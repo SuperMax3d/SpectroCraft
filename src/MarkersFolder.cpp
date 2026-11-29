@@ -587,7 +587,8 @@ void MarkerFolderWindow::copySelectedToClipboard ()
     for (int r : selectedRowIndices ())
     {
         const auto& row = rows[(size_t) r];
-        text << "\r\n" << row.m.name.replace ("\t", " ")
+        text << "\r\n" << row.file.getFileName ().replace ("\t", " ")
+             << '\t' << row.m.name.replace ("\t", " ")
              << '\t' << juce::String (row.m.start, 6)
              << '\t' << (row.m.end < 0 ? "-" : juce::String (row.m.end, 6))
              << '\t' << row.m.comment.replace ("\r\n", " ")
