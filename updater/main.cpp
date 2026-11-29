@@ -41,7 +41,9 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -404,7 +406,8 @@ std::string relaunch (const std::string& exe, const std::vector<std::string>& ar
 
     // This program has a single thread, so fork() is safe here.
     const pid_t child = fork();
-    if (child < 0) return false;
+    if (child < 0)
+        return "fork failed (" + std::string (strerror (errno)) + ")";
     if (child == 0)
     {
         setsid();
