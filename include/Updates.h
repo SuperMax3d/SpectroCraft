@@ -208,9 +208,10 @@ juce::File findUpdaterBinary (const juce::File& stagingDir);
     (that folder holds the user's settings, models and caches). */
 juce::File updateTempDir();
 
-/** Where the macOS / Linux updater's output goes: <temp>/SpectroCraft/
-    update-log.txt (next to updateTempDir(), so it outlives the cleanup after
-    the update; the Windows updater has its own console). */
+/** Where the updater's log goes on every platform: <temp>/SpectroCraft/
+    update-log.txt (outside updateTempDir(), so it outlives the cleanup after
+    the update). On Windows this is the only record of what the updater did:
+    its console window closes with the program. */
 juce::File updaterLogFile();
 
 /** <stagingDir>/update-plan.txt — the plain-text file the updater reads:

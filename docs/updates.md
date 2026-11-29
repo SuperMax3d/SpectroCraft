@@ -184,7 +184,10 @@ disk full) restores every `.old` it already moved — the previous version comes
 `<install>/update-result.json`, and still relaunches the app. On success it relaunches with
 `--finish-update`. A failure before the swap (the plan or a staged file missing) also relaunches
 the previous version once the app has gone, so the user is told instead of left without a
-program; only a timeout waiting for the app does not (the app is still running).
+program; only a timeout waiting for the app does not (the app is still running). If starting
+the new program fails (for example antivirus software refusing to run it), the updater retries
+once and records the failure in `update-result.json`, so the next manual start reports it
+instead of leaving the user wondering why nothing opened.
 
 On the next start the app reads and deletes `update-result.json` (`readUpdateResult`), reports it
 (*After the install* above), and removes what the updater could not: the `.old` backups (one of
@@ -212,6 +215,7 @@ them is the updater's own running image) and the staging folder. A result file i
 | Install folder not writable (Program Files without permission) | *… this folder is not writable*, nothing is downloaded |
 | Updater fails mid-swap | *Update failed* + the reason; the old files are back in place |
 | Updater cannot be launched | *The update could not be started*, the app stays open |
+| Updater cannot start the new program (e.g. antivirus) | retry once; on the next manual start *Updated* + "could not be started automatically"; `<temp>/SpectroCraft/update-log.txt` has the error code |
 
 In every case the install folder is either untouched or restored; the app never runs a half-installed
 mix of two versions.
@@ -237,7 +241,7 @@ running app. `spectrocraft-updater --help` lists its modes (`--sign`, `--verify`
 | Install folder (`installDir()`) | the folder holding `SpectroCraft.exe` | the `SpectroCraft.app` bundle (any name) | the folder holding `SpectroCraft` |
 | Archive top folder (`root`) | none | `SpectroCraft.app` | `Debug` |
 | Updater (`updaterPath()`) | `SpectroCraft/spectrocraft-updater.exe` | `Contents/MacOS/spectrocraft-updater` | `spectrocraft-updater` |
-| Started by | `CreateProcessW`, own console | `posix_spawn`, output in `<temp>/SpectroCraft/update-log.txt` | same as macOS |
+| Started by | `CreateProcessW`, own console; the updater also logs to `<temp>/SpectroCraft/update-log.txt` | `posix_spawn`; the updater writes its own log to `<temp>/SpectroCraft/update-log.txt` | same as macOS |
 | Relaunch | the exe, without a console (`DETACHED_PROCESS`); the app also leaves the console JUCE attaches it to, when it sees `--finish-update` (#49: closing the updater's console window used to end the updated app) | `/usr/bin/open -n <bundle> --args --finish-update` | the executable |
 | `.old` backups | removed by the app on the next start | removed by the updater once every file is in place | same as macOS |
 
