@@ -1071,18 +1071,13 @@ bool launchUpdater (const juce::File& updater, const juce::File& install,
     for (auto& a : args) argv.push_back (a.data());
     argv.push_back (nullptr);
 
-    // posix_spawn, not fork(): this process has many threads. The updater's
-    // output goes to a log file (a closed terminal or pipe must not kill it
-    // with SIGPIPE halfway through the swap), its input is /dev/null.
-    const juce::File log = updaterLogFile();
-    log.getParentDirectory().createDirectory();
-    const std::string logPath = log.getFullPathName().toStdString();
-
+    // posix_spawn, not fork(): this process has many threads. The updater
+    // writes its own log to <temp>/SpectroCraft/update-log.txt (a closed
+    // terminal or pipe must not kill it with SIGPIPE halfway through the
+    // swap); its input is /dev/null.
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init (&actions);
     posix_spawn_file_actions_addopen (&actions, 0, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_addopen (&actions, 1, logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    posix_spawn_file_actions_adddup2 (&actions, 1, 2);
 
     posix_spawnattr_t attr;
     posix_spawnattr_init (&attr);

@@ -353,7 +353,9 @@ bool endsWith (const std::string& s, const std::string& tail)
     return s.size() >= tail.size() && s.compare (s.size() - tail.size(), tail.size(), tail) == 0;
 }
 
-bool relaunch (const std::string& exe, const std::vector<std::string>& args)
+// Empty string on success; otherwise what went wrong. A failed auto-start is
+// recorded in update-result.json and the log, never silent (#92).
+std::string relaunch (const std::string& exe, const std::vector<std::string>& args)
 {
 #ifdef _WIN32
     std::wstring cmd = toWide (quoteForCmd (exe));
@@ -371,10 +373,10 @@ bool relaunch (const std::string& exe, const std::vector<std::string>& args)
     const BOOL ok = CreateProcessW (nullptr, mutableCmd.data(), nullptr, nullptr, FALSE,
                                     DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
                                     nullptr, nullptr, &si, &pi);
-    if (! ok) return false;
+    if (! ok) return "CreateProcessW failed (Windows error " + std::to_string (GetLastError()) + ")";
     CloseHandle (pi.hProcess);
     CloseHandle (pi.hThread);
-    return true;
+    return {};
 #else
     // A macOS bundle is opened through Launch Services, like a double-click
     // (-n: a new instance even if the system still lists the old one).
@@ -390,6 +392,15 @@ bool relaunch (const std::string& exe, const std::vector<std::string>& args)
     std::vector<char*> cargv;
     for (auto& s : argv) cargv.push_back (s.data());
     cargv.push_back (nullptr);
+
+    // The direct-exec path: a missing or non-executable file would only be
+    // visible in the child (which exits 127 unobserved), so check it here.
+    if (argv[0] != "/usr/bin/open")
+    {
+        struct stat st {};
+        if (stat (exe.c_str(), &st) != 0 || ! (st.st_mode & 0111))
+            return "the file does not exist or is not executable: " + exe;
+    }
 
     // This program has a single thread, so fork() is safe here.
     const pid_t child = fork();
@@ -415,9 +426,10 @@ bool relaunch (const std::string& exe, const std::vector<std::string>& args)
     {
         int status = 0;
         while (waitpid (child, &status, 0) < 0 && errno == EINTR) {}
-        return WIFEXITED (status) && WEXITSTATUS (status) == 0;
+        return WIFEXITED (status) && WEXITSTATUS (status) == 0 ? std::string()
+             : "/usr/bin/open failed (exit " + std::to_string (WEXITSTATUS (status)) + ")";
     }
-    return true;
+    return {};
 #endif
 }
 
@@ -541,10 +553,30 @@ Plan readPlan (const std::string& path)
     return p;
 }
 
+// The updater's own log, on every platform: <temp>/SpectroCraft/update-log.txt.
+// On Windows the console window closes with the program, so this file is what
+// survives; a failed update must be diagnosable after the fact (#92).
+std::string logFilePath()
+{
+    const char* tmp = std::getenv ("TMPDIR");
+    if (! tmp || ! *tmp) tmp = std::getenv ("TEMP");
+    if (! tmp || ! *tmp) tmp = "/tmp";
+    return join (join (tmp, "SpectroCraft"), "update-log.txt");
+}
+
 void logLine (const std::string& text)
 {
     std::printf ("%s\n", text.c_str());
     std::fflush (stdout);
+
+    static const std::string path = logFilePath();
+    createParentDirs (path);
+    std::ofstream out (path, std::ios::binary | std::ios::app);
+    if (out)
+    {
+        out.write (text.data(), (std::streamsize) text.size());
+        out << "\n";
+    }
 }
 
 // ------------------------------------------------------------------ the update
@@ -588,15 +620,32 @@ int runUpdate (const Options& opt)
     logLine ("  install dir : " + opt.installDir);
     logLine ("  staging dir : " + opt.stagingDir);
 
+    // One attempt plus a retry after a short pause: right after the swap,
+    // antivirus software may still be scanning the new executable and briefly
+    // refuse to start it. Returns what went wrong; empty when SpectroCraft was
+    // started (or no relaunch was requested).
+    auto tryRelaunch = [&opt]() -> std::string
+    {
+        std::string err = relaunch (opt.relaunchExe, { "--finish-update" });
+        if (! err.empty())
+        {
+            std::this_thread::sleep_for (std::chrono::milliseconds (2000));
+            err = relaunch (opt.relaunchExe, { "--finish-update" });
+        }
+        if (! err.empty())
+            logLine ("warning: could not start " + opt.relaunchExe + ": " + err
+                   + " - open SpectroCraft yourself.");
+        return err;
+    };
+
     // Once the app has quit, a failure must still bring it back: the user
     // gets the previous version and the reason (--finish-update reads
     // update-result.json), not a program that silently vanished.
-    auto relaunchAfterFailure = [&opt]
+    auto relaunchAfterFailure = [&opt, &tryRelaunch]() -> std::string
     {
-        if (opt.noRelaunch || opt.relaunchExe.empty()) return;
+        if (opt.noRelaunch || opt.relaunchExe.empty()) return {};
         logLine ("starting SpectroCraft (the update failed)...");
-        if (! relaunch (opt.relaunchExe, { "--finish-update" }))
-            logLine ("warning: could not start " + opt.relaunchExe + " - open SpectroCraft yourself.");
+        return tryRelaunch();
     };
 
     const Plan plan = readPlan (planPath);
@@ -606,7 +655,14 @@ int runUpdate (const Options& opt)
         writeResult (opt.installDir, "", false, plan.error, planPath, {}, {}, { opt.stagingDir });
         // Nothing was touched; wait for the app to be gone before starting it
         // again, or the user ends up with two windows.
-        if (! opt.havePid || waitForExit (opt.pid, opt.waitMs)) relaunchAfterFailure();
+        if (! opt.havePid || waitForExit (opt.pid, opt.waitMs))
+        {
+            const std::string relErr = relaunchAfterFailure();
+            if (! relErr.empty())
+                writeResult (opt.installDir, "", false,
+                             plan.error + "; SpectroCraft also could not be started automatically: " + relErr,
+                             planPath, {}, {}, { opt.stagingDir });
+        }
         return 1;
     }
 
@@ -638,7 +694,12 @@ int runUpdate (const Options& opt)
             logLine ("error: the staged file is missing: " + rel);
             writeResult (opt.installDir, plan.version, false,
                          "The staged file is missing: " + rel, rel, {}, {}, { opt.stagingDir });
-            relaunchAfterFailure();
+            const std::string relErr = relaunchAfterFailure();
+            if (! relErr.empty())
+                writeResult (opt.installDir, plan.version, false,
+                             "The staged file is missing: " + rel
+                                 + "; SpectroCraft also could not be started automatically: " + relErr,
+                             rel, {}, {}, { opt.stagingDir });
             return 1;
         }
     }
@@ -717,9 +778,15 @@ int runUpdate (const Options& opt)
     {
         logLine (success ? "starting SpectroCraft " + plan.version + "..."
                          : "starting SpectroCraft (the update failed)...");
-        if (! relaunch (opt.relaunchExe, { "--finish-update" }))
-            logLine ("warning: could not start " + opt.relaunchExe
-                   + " - open SpectroCraft yourself.");
+        const std::string relErr = tryRelaunch();
+        if (! relErr.empty())
+            // The swap itself succeeded: say so, and that the auto-start did
+            // not. The next manual start reports this from update-result.json.
+            writeResult (opt.installDir, plan.version, success,
+                         (success ? "installed, but SpectroCraft could not be started automatically: "
+                                  : why + "; SpectroCraft also could not be started automatically: ")
+                             + relErr,
+                         failedFile, replaced, oldFiles, cleanup);
     }
 
     logLine (success ? "update applied." : "update failed.");

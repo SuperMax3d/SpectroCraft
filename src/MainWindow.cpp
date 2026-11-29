@@ -6220,10 +6220,12 @@ void MainWindow::reportFinishedUpdate()
                          { { "result", "installed" }, { "version", res.version },
                            { "files", (int) res.replaced.size() } });
         if (sc::alert::isHeadless()) return;
-        sc::alert::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Updated",
-            "SpectroCraft " + res.version + " is installed.\n\n"
-            + juce::String ((int) res.replaced.size()) + " files were replaced.",
-            "", this);
+        juce::String msg = "SpectroCraft " + res.version + " is installed.\n\n"
+                        + juce::String ((int) res.replaced.size()) + " files were replaced.";
+        // Non-empty on success only when the swap worked but the automatic
+        // restart did not (the updater recorded it in update-result.json).
+        if (res.reason.isNotEmpty()) msg += "\n\n" + res.reason;
+        sc::alert::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Updated", msg, "", this);
         return;
     }
 

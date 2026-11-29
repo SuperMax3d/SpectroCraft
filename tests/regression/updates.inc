@@ -976,6 +976,13 @@ static void updTest_updaterProgram()
                && res.replaced.size() == 3,
            "update-result.json reports the swap");
 
+    // The updater keeps a log on every platform (<temp>/SpectroCraft/
+    // update-log.txt): on Windows its console window closes with the program,
+    // so this file is what survives for diagnosis.
+    CHECK (scupd::updaterLogFile().existsAsFile()
+               && scupd::updaterLogFile().loadFileAsString().contains ("update applied."),
+           "the updater writes its log to <temp>/SpectroCraft/update-log.txt");
+
     // A failure halfway: the second file cannot be installed (its folder is
     // read-only), so the first one is put back.
 #if ! JUCE_WINDOWS
@@ -1020,6 +1027,23 @@ static void updTest_updaterProgram()
     CHECK (rc3 != 0 && install.getChildFile ("app.bin").loadFileAsString() == "new program",
            "a missing staged file stops the updater before anything moves");
     scupd::readUpdateResult (install, res);
+
+    // A failed auto-start must be recorded in update-result.json: the swap
+    // succeeded, but the new executable cannot be started.
+    const juce::File staging4 = makeTempFile ("updprog_staging4");
+    staging4.createDirectory();
+    staging4.getChildFile ("app.bin").replaceWithText ("newest program");
+    scupd::updatePlanFile (staging4).replaceWithText (
+        "spectrocraft-update-plan/1\nversion=1.0.2303\nfile=app.bin\n");
+    const juce::File missingExe = install.getChildFile ("definitely-missing-exe-98765");
+    const int rc4 = runUpdaterProgram (updater, { "--install-dir", install.getFullPathName(),
+                                                 "--staging-dir", staging4.getFullPathName(),
+                                                 "--relaunch", missingExe.getFullPathName() }, out);
+    CHECK (rc4 == 0 && install.getChildFile ("app.bin").loadFileAsString() == "newest program",
+           "the swap still succeeds when the relaunch target is missing");
+    scupd::readUpdateResult (install, res);
+    CHECK (res.success && res.reason.contains ("could not be started automatically"),
+           "update-result.json records the failed auto-start: " + res.reason);
 }
 
 // ---------------------------------------------------------------------------
