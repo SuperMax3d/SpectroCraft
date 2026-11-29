@@ -54,6 +54,53 @@ juce::File fileMetaSidecarPath (const juce::File& audioFile)
     return juce::File (audioFile.getFullPathName() + ".meta.json");
 }
 
+std::vector<Marker> readFileMarkers (const juce::File& f)
+{
+    std::vector<Marker> out;
+    if (!f.existsAsFile ())
+        return out;
+
+    const bool isWav = f.getFileExtension().equalsIgnoreCase (".wav");
+
+    // 1. Unified sidecar.
+    const juce::File unified = fileMetaSidecarPath (f);
+    if (unified.existsAsFile ())
+    {
+        MetaBundle b;
+        if (parseBundle (unified.loadFileAsString (), b) && b.haveMarkers)
+            return b.markers;
+    }
+
+    // 2. Legacy sidecar.
+    MarkerManager mm;
+    if (mm.loadSidecar (f))
+        return mm.markers();
+
+    if (!isWav)
+        return out;
+
+    // 3. Embedded SCMD chunk, then 4. RIFF cue/adtl chunks.
+    std::string scmdJson;
+    if (readRiffChunkPayload (f, "SCMD", scmdJson))
+    {
+        MetaBundle b;
+        if (parseBundle (juce::String::fromUTF8 (scmdJson.c_str ()), b) && b.haveMarkers)
+            return b.markers;
+    }
+
+    double rate = 0.0;
+    {   // the cue/adtl payloads are sample-based: the file's own rate is needed
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        if (std::unique_ptr<juce::AudioFormatReader> reader { fm.createReaderFor (f) })
+            rate = reader->sampleRate;
+    }
+    if (rate > 0.0 && mm.loadFromWavFile (f, rate))
+        return mm.markers();
+
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // WAV metadata-chunk scanner (header-only, constant memory).
 

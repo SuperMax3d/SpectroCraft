@@ -5924,7 +5924,7 @@ void MarkerListPanel::deleteAudioData ()
 }
 
 MarkerListPanel::MarkerListPanel (Application& appIn)
-    : app (appIn), addBtn ("Add Marker (F8)"), deleteBtn ("Delete")
+    : app (appIn), addBtn ("Add Marker (F8)"), deleteBtn ("Delete"), folderBtn ("Folder...")
 {
     auto& header = table.getHeader();
     // JUCE TableHeaderComponent column IDs must be non-zero. The Comment
@@ -5944,6 +5944,7 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     addAndMakeVisible (&table);
     addAndMakeVisible (&addBtn);
     addAndMakeVisible (&deleteBtn);
+    addAndMakeVisible (&folderBtn);
     addAndMakeVisible (&beginEdit);
     addAndMakeVisible (&endEdit);
     addAndMakeVisible (&lengthEdit);
@@ -5988,6 +5989,29 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     };
 
     deleteBtn.onClick = [this] { deleteSelected (); };
+
+    // Folder-wide marker search (#93): a resizable window that scans the
+    // markers of every WAV in a folder. It is created on first use and kept
+    // alive afterwards so its cache survives closing and reopening.
+    folderBtn.setTooltip ("Search the markers of every file in a folder.");
+    folderBtn.onClick = [this] {
+        if (folderWin == nullptr)
+        {
+            folderWin = std::make_unique<MarkerFolderWindow> (app);
+            // Double-clicking a row opens that file and selects its marker here.
+            folderWin->onOpenMarker = [this] (const juce::File& f, int id)
+            {
+                if (!app.openFile (f)) return;
+                refresh ();
+                const auto& ms = app.markers().markers();
+                for (size_t r = 0; r < ms.size (); ++r)
+                    if (ms[r].id == id)
+                        { selectRow ((int) r); break; }
+            };
+        }
+        folderWin->setVisible (true);
+        folderWin->toFront (false);
+    };
 
     // The detail editors commit on Return / focus loss (and before the row
     // selection moves), not on every keystroke: per-keystroke commits re-sorted
@@ -6759,6 +6783,9 @@ void MarkerListPanel::resized()
     addBtn.setBounds (buttons.removeFromLeft (std::min (addW, buttons.getWidth())));
     buttons.removeFromLeft (8);
     deleteBtn.setBounds (buttons.removeFromLeft (std::min (70, buttons.getWidth())));
+    const int folderW = juce::GlyphArrangement::getStringWidthInt (btnFont, folderBtn.getButtonText()) + 24;
+    buttons.removeFromLeft (8);
+    folderBtn.setBounds (buttons.removeFromLeft (std::min (folderW, buttons.getWidth())));
 
     const int labelX = b.getX() + 2;
     for (const auto& line : lines)

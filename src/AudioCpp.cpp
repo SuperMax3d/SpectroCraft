@@ -659,6 +659,15 @@ bool commitDownload(const juce::File& part, const juce::File& dest,
         if (errOut) *errOut = "Could not move the downloaded file into place.";
         return false;
     }
+    // The rename succeeded, but something (an antivirus quarantine, a sync
+    // folder) may have taken the file away right after: report it instead of
+    // letting the next Run silently re-download forever (#98).
+    if (!dest.existsAsFile () || dest.getSize() <= 0)
+    {
+        if (errOut) *errOut = "The downloaded file is not on disk after installation "
+                             "(antivirus quarantine or a sync folder?).";
+        return false;
+    }
     return true;
 }
 

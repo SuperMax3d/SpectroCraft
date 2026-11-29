@@ -113,6 +113,19 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   `Title,Begin,End,Comment` table with times in seconds (`-` for point-marker
   ends; fields containing commas/quotes are quoted per RFC 4180; import appends
   the parsed markers and clamps them to the file duration).
+  The **Folder...** button opens a resizable window that searches the markers of
+  every WAV in a folder (optionally including subfolders): the folder is scanned
+  as soon as it is chosen, each file's marker metadata is cached on its
+  modification time, and the results update live while typing. The search field
+  accepts a small expression language - `Keyword1 && !Keyword2` (AND / NOT),
+  `Keyword3 || Keyword4` (OR) - where one extra character of an operator escapes
+  it as literal text (`&&&`, `|||`, `!!`); the options row covers subfolders,
+  titles vs comments, case sensitivity and whole words. Right-clicking the
+  results offers **Copy Selected To Clipboard**, **Export Selected To CSV...**
+  (a `File,Title,Comment,Begin,End,Duration` table) and **Export Selected as
+  Trimmed WAV files...**, which writes each selected marker's range to a new file
+  using a `{file}__{title}` naming pattern; double-clicking a row opens its file
+  and selects the marker there.
   Marker overlays depend on which views are visible: the **waveform always**
   draws the full overlay (vertical line for points, top bracket line + two
   vertical lines + yellow title for regions); while it is stacked above,

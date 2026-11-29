@@ -31821,6 +31821,7 @@ static void testWriteDataToNewChannels()
 #include "regression/file_info.inc"     // File Info panel: WAV text metadata, Markdown (issue #67)
 #include "regression/bss.inc"           // blind source separation (issue #68)
 #include "regression/reverb.inc"        // reverberation analysis: the window on a recorded sweep or impulse
+#include "regression/markers_folder.inc"  // Markers panel folder-wide search (issue #93)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32053,6 +32054,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("markers", testMarkers);
     SC_RUN_TEST ("marker insert adj", testMarkerInsertionAdjust);
     SC_RUN_TEST ("marker csv", testMarkerCsvRoundTrip);
+    SC_RUN_TEST ("markers folder search (#93)", testMarkersFolderSearch);
     SC_RUN_TEST ("undo/redo", testUndo);
     SC_RUN_TEST ("zero-crossing", testZeroCrossing);
     SC_RUN_TEST ("spectral engine", testSpectral);

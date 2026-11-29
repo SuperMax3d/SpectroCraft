@@ -198,6 +198,12 @@ void resolveVideoTracks (std::vector<VideoTrackData>& tracks, const juce::File& 
 /** The external sidecar path: "<audio file>.meta.json". */
 juce::File fileMetaSidecarPath (const juce::File& audioFile);
 
+/** Reads a file's markers with the same detection chain as FileDoc::load:
+    unified .meta.json > legacy .markers.json > embedded SCMD chunk > RIFF
+    cue/adtl chunks. The audio data is never read (a WAV is streamed chunk by
+    chunk); non-WAV files only get their sidecars. */
+std::vector<Marker> readFileMarkers (const juce::File& f);
+
 /** True when the WAV contains any of the managed metadata chunks
     (cue / LIST(adtl) / SCTT / SCMD). Cheap header-only scan. */
 bool wavHasMetadataChunks (const juce::File& wav, std::string* errOut = nullptr);
