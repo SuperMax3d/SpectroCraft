@@ -4156,8 +4156,16 @@ private:
             // keep showing a stale wait/hourglass cursor until the next mouse
             // move. Answer this query with the component's own cursor so the
             // correct one is restored as soon as the window re-activates.
+            //
+            // lParam carries the hit-test code for the current position: over
+            // non-client regions (the title bar and the resize borders) we must
+            // let DefWindowProc set the native caption/resize cursor, or the
+            // double-arrow cursors at the window edges never appear (#91).
             case WM_SETCURSOR:
             {
+                if (lParam != HTCLIENT)
+                    return DefWindowProc (h, message, wParam, lParam);
+
                 const auto mc = getComponent().getMouseCursor();
                 HCURSOR cur = LoadCursor (nullptr, IDC_ARROW);
                 if      (mc == juce::MouseCursor::IBeamCursor)               cur = LoadCursor (nullptr, IDC_IBEAM);

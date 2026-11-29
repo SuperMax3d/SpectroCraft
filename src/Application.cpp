@@ -255,6 +255,7 @@ void Application::loadSettings ()
     settings.acppModelWHV2      = recentStore->getValue ("acpp_model_whv2", juce::String ());
     settings.acppModelCSS       = recentStore->getValue ("acpp_model_css", juce::String ());
     settings.stemSepOutputMode  = std::clamp ((int) recentStore->getIntValue ("stem_sep_output", 1), 1, 3);
+    settings.markersFolder      = recentStore->getValue ("markers_folder", juce::String ());
     // Super Resolution (Effects menu).
     settings.superResMode       = std::clamp ((int) recentStore->getIntValue ("super_res_mode", 1), 1, 2);
     settings.superResModel      = recentStore->getValue ("super_res_model", juce::String ());
@@ -368,6 +369,7 @@ void Application::saveSettings ()
     recentStore->setValue ("acpp_model_whv2", settings.acppModelWHV2);
     recentStore->setValue ("acpp_model_css", settings.acppModelCSS);
     recentStore->setValue ("stem_sep_output", settings.stemSepOutputMode);
+    recentStore->setValue ("markers_folder", settings.markersFolder);
     recentStore->setValue ("super_res_mode", settings.superResMode);
     recentStore->setValue ("super_res_model", settings.superResModel);
     recentStore->setValue ("super_res_output", settings.superResOutputMode);

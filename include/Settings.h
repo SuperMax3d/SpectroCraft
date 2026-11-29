@@ -200,6 +200,7 @@ struct Settings
     juce::String acppModelWHV2;          // selected GGUF file name in htdemucs-whine-hiss_v2 mode ("" = none)
     juce::String acppModelCSS;           // selected GGUF file name in htdemucs-whine-hiss_clicks_speech_v1 mode ("" = none)
     int stemSepOutputMode = 1;           // result handling: 1=new file 2=overwrite current 3=append to current
+    juce::String markersFolder;          // last folder used by the Markers panel's Folder... search ("" = none)
     int superResMode = 1;                // super-resolution family: 1=FlashSR 2=AudioSR
     juce::String superResModel;          // selected model file name ("" = none)
     int superResOutputMode = 1;          // result handling: 1=new file 2=overwrite current 3=append to current
@@ -276,6 +277,7 @@ struct Settings
             && acppModelWH == o.acppModelWH && acppModelWHCB == o.acppModelWHCB
             && acppModelWHV2 == o.acppModelWHV2 && acppModelCSS == o.acppModelCSS
             && stemSepOutputMode == o.stemSepOutputMode
+            && markersFolder == o.markersFolder
             && superResMode == o.superResMode && superResModel == o.superResModel
             && superResOutputMode == o.superResOutputMode
             && eqLastCurve == o.eqLastCurve

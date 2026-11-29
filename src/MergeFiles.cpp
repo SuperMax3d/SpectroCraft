@@ -11,32 +11,9 @@ namespace
 {
     // Load a source file's markers with the same detection chain as
     // FileDoc::load: unified .meta.json > legacy sidecar > SCMD chunk > cue/adtl.
-    void loadSourceMarkers (const juce::File& f, double nativeRate, std::vector<Marker>& out)
+    void loadSourceMarkers (const juce::File& f, std::vector<Marker>& out)
     {
-        const bool isWav = f.getFileExtension().equalsIgnoreCase (".wav");
-        MarkerManager mm;
-
-        const juce::File unified = fileMetaSidecarPath (f);
-        if (unified.existsAsFile ())
-        {
-            MetaBundle b;
-            if (parseBundle (unified.loadFileAsString (), b) && b.haveMarkers)
-            { out = std::move (b.markers); return; }
-        }
-
-        if (mm.loadSidecar (f))
-        { out = mm.markers(); return; }
-
-        std::string scmdJson;
-        if (isWav && readRiffChunkPayload (f, "SCMD", scmdJson))
-        {
-            MetaBundle b;
-            if (parseBundle (juce::String::fromUTF8 (scmdJson.c_str ()), b) && b.haveMarkers)
-            { out = std::move (b.markers); return; }
-        }
-
-        if (isWav && mm.loadFromWavFile (f, nativeRate))
-            out = mm.markers();
+        out = readFileMarkers (f);
     }
 
     bool cancelled (const std::atomic<bool>* c) { return c != nullptr && c->load (); }
@@ -225,7 +202,7 @@ bool readMergeSource (const juce::File& f, double targetRate, MergeSource& out,
     if (!resampleMergeSource (out, wantRate, cancel))
         return false;
 
-    loadSourceMarkers (f, nativeRate, out.markers);   // seconds - valid after resample too
+    loadSourceMarkers (f, out.markers);               // seconds - valid after resample too
     return true;
 }
 
