@@ -38,8 +38,9 @@ static void testRegAiAcppValidateDownload()
            "acpp validate: empty body rejected");
 }
 
-// audio.cpp downloader: the .part file only replaces dest when valid; a
-// rejected transfer leaves the previous dest untouched and no .part behind.
+// audio.cpp downloader: the .part file only replaces dest when valid. A
+// rejected transfer leaves the previous dest untouched; an interrupted one
+// keeps its .part prefix for the next resume (#98), any other failure does not.
 static void testRegAiAcppCommitDownload()
 {
     const juce::File dir = makeTempFile ("acpp_commit");
@@ -50,19 +51,29 @@ static void testRegAiAcppCommitDownload()
     dest.replaceWithText ("OLD");
 
     std::string err;
-    part.replaceWithText ("0123456789");   // 10 bytes
+    part.replaceWithText ("0123456789");   // 10 bytes of a 20-byte file
     CHECK (!sc::acpp::commitDownload (part, dest, 200, 0, 20, 10, false, &err),
            "acpp commit: wrong size rejected");
     CHECK (!err.empty (), "acpp commit: rejection explained");
-    CHECK (!part.exists (), "acpp commit: rejected .part deleted");
+    CHECK (part.exists () && part.getSize() == 10,
+           "acpp commit: truncated transfer keeps its .part for resume (#98)");
     CHECK (dest.loadFileAsString () == "OLD", "acpp commit: rejected download leaves dest untouched");
 
     err.clear ();
     part.replaceWithText ("0123456789");
     CHECK (!sc::acpp::commitDownload (part, dest, 200, 10, 10, 10, true, &err),
            "acpp commit: interrupted transfer rejected");
-    CHECK (!part.exists () && dest.loadFileAsString () == "OLD",
+    CHECK (part.exists () && part.getSize() == 10,
+           "acpp commit: interrupted transfer keeps its .part for resume (#98)");
+    CHECK (dest.loadFileAsString () == "OLD",
            "acpp commit: interrupted transfer leaves dest untouched");
+
+    err.clear ();
+    part.replaceWithText ("0123456789");
+    CHECK (!sc::acpp::commitDownload (part, dest, 404, 10, 10, 10, false, &err),
+           "acpp commit: HTTP error rejected");
+    CHECK (!part.exists () && dest.loadFileAsString () == "OLD",
+           "acpp commit: HTTP error deletes the .part (no resume from an error page)");
 
     err.clear ();
     part.replaceWithText ("0123456789");
@@ -195,11 +206,77 @@ static void testRegAiNoiseSuppressCommitHop()
 }
 #endif   // SC_ENABLE_AI
 
+// audio.cpp downloader (#98): resume decisions are made from the .part file an
+// interrupted attempt leaves behind; stale partials are discarded.
+static void testRegAiAcppDownloadResume()
+{
+    const juce::File dir = makeTempFile ("acpp_resume_dir");
+    dir.deleteRecursively ();
+    dir.createDirectory ();
+
+    const juce::File dest = dir.getChildFile ("zz_resume_test.bin");
+    const juce::File part = dest.getSiblingFile (dest.getFileName () + ".part");
+    dest.deleteFile (); part.deleteFile ();
+
+    // No partial file: start from scratch.
+    CHECK (sc::acpp::prepareResume (dest, 100) == 0, "resume: no .part -> offset 0");
+
+    // A partial smaller than the expected size: resume right after it.
+    {
+        auto out = part.createOutputStream ();
+        CHECK (out != nullptr && !out->failedToOpen (), "resume: can create .part");
+        if (out) out->write ("0123456789", 10);
+    }
+    CHECK (sc::acpp::prepareResume (dest, 100) == 10, "resume: 10-byte .part -> offset 10");
+
+    // Unknown expected size: any partial is resumable.
+    CHECK (sc::acpp::prepareResume (dest, 0) == 10, "resume: unknown size -> offset 10");
+
+    // A partial already at the expected size is stale (a finished download that
+    // was never committed): discard it and start over.
+    CHECK (sc::acpp::prepareResume (dest, 10) == 0, "resume: .part at expected size -> discarded");
+    CHECK (!part.exists (), "resume: stale .part deleted");
+
+    // A partial bigger than the expected size is corrupt: discard it too.
+    {
+        auto out = part.createOutputStream ();
+        if (out) out->write ("0123456789ab", 12);
+    }
+    CHECK (sc::acpp::prepareResume (dest, 10) == 0, "resume: oversized .part -> discarded");
+    CHECK (!part.exists (), "resume: oversized .part deleted");
+
+    dest.deleteFile (); part.deleteFile ();
+}
+
+// audio.cpp downloader (#98): the Windows ranged request splits the URL by hand.
+static void testRegAiAcppParseHttpUrl()
+{
+    sc::acpp::ParsedUrl u;
+    CHECK (sc::acpp::parseHttpUrl ("https://huggingface.co/x/y/resolve/main/f.gguf", u)
+           && u.host == "huggingface.co" && u.port == 443 && u.path == "/x/y/resolve/main/f.gguf",
+           "http url: https default port");
+    CHECK (sc::acpp::parseHttpUrl ("http://example.com/a.wav", u)
+           && u.host == "example.com" && u.port == 80 && u.path == "/a.wav",
+           "http url: plain http is port 80");
+    CHECK (sc::acpp::parseHttpUrl ("https://host.example:8443/p/q.bin", u)
+           && u.host == "host.example" && u.port == 8443 && u.path == "/p/q.bin",
+           "http url: explicit port");
+    CHECK (sc::acpp::parseHttpUrl ("https://user:pass@host.example/p", u)
+           && u.host == "host.example" && u.port == 443 && u.path == "/p",
+           "http url: user:pass dropped");
+    CHECK (!sc::acpp::parseHttpUrl ("https://host.example:notaport/", u),
+           "http url: non-numeric port rejected");
+    CHECK (!sc::acpp::parseHttpUrl ("not a url", u), "http url: no scheme rejected");
+    CHECK (!sc::acpp::parseHttpUrl ("https://", u), "http url: empty host rejected");
+}
+
 static void runRegression_ai()
 {
     testRegAiAcppParseContentLength ();
     testRegAiAcppValidateDownload ();
     testRegAiAcppCommitDownload ();
+    testRegAiAcppDownloadResume ();
+    testRegAiAcppParseHttpUrl ();
 #if defined(SC_ENABLE_AI)
     testRegAiEnsureInstalledDeletesCorruptFile ();
     testRegAiNoiseSuppressCommitHop ();

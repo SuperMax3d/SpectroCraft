@@ -7,6 +7,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "AiDownloadPrompt.h"
+#include "AlertGate.h"
 #include "AudioCpp.h"
 #include "WorkProgress.h"
 
@@ -64,7 +65,7 @@ inline void downloadMissing (juce::Component* parent, const juce::File& root, in
     prog->setProgress (0.0);
     prog->beginModal();
 
-    std::thread ([prog, root, binaryChoice, model, alive, onDone]
+    std::thread ([prog, root, binaryChoice, model, alive, onDone, parent]
     {
         auto setStatus = [prog] (const juce::String& s)
             { juce::MessageManager::callAsync ([prog, s] { prog->setStatusText (s); }); };
@@ -110,10 +111,12 @@ inline void downloadMissing (juce::Component* parent, const juce::File& root, in
 
         const bool cancelled = prog->cancelled.load();
         const juce::String error (err);
-        juce::MessageManager::callAsync ([prog, ok, cancelled, error, alive, onDone]
+        juce::MessageManager::callAsync ([prog, ok, cancelled, error, alive, onDone, parent]
         {
             delete prog;
             if (! alive || ! alive->load()) return;   // the window closed meanwhile
+            if (! ok && ! cancelled)
+                sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Download failed", error, "", parent);
             if (onDone) onDone (ok, cancelled, error);
         });
     }).detach();

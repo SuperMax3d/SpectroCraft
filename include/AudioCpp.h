@@ -235,14 +235,17 @@ void setInstalledVariant(const juce::String& variantId, const juce::File& d = {}
 // Downloads (blocking - call from a worker thread).
 // ---------------------------------------------------------------------------
 
-/** Download url to dest via dest.part + rename. onProgress(fraction 0..1)
-    returning false cancels the transfer. Returns true on success: a 2xx
-    HTTP status, a complete transfer (no network error, Content-Length
-    honoured), when expectedBytes > 0 exactly that many bytes and, when a
-    SHA-256 is known (expectedSha256, else knownSha256ForUrl(url)), bytes
-    with exactly that digest. Anything else deletes the .part file and
-    leaves dest untouched. WinINet on Windows, juce::WebInputStream elsewhere
-    (NSURLSession on macOS, libcurl on Linux). */
+/** Download url to dest via dest.part + rename. An interrupted attempt keeps
+    the .part file and the next call resumes from where it stopped (HTTP
+    Range), so multi-GB models survive flaky connections (#98). onProgress
+    (fraction 0..1) returning false cancels the transfer. Returns true on
+    success: a 2xx HTTP status, a complete transfer (no network error,
+    Content-Length honoured), when expectedBytes > 0 exactly that many bytes
+    and, when a SHA-256 is known (expectedSha256, else knownSha256ForUrl(url)),
+    bytes with exactly that digest. Any other failure deletes the .part file
+    (an interrupted transfer keeps it for resume) and leaves dest untouched.
+    WinINet on Windows, juce::WebInputStream elsewhere (NSURLSession on macOS,
+    libcurl on Linux). */
 bool downloadFile(const std::string& url, const juce::File& dest,
                   const std::function<bool(float)>& onProgress,
                   std::string* errOut, int64_t expectedBytes = 0,
@@ -251,6 +254,16 @@ bool downloadFile(const std::string& url, const juce::File& dest,
 /** Parse an HTTP Content-Length header value (64-bit); 0 when absent or
     malformed. */
 int64_t parseContentLength(const char* text);
+
+/** Split an http(s) URL into host / port / path; false when url is not a
+    plain absolute URL. Used by the Windows ranged-resume request. */
+struct ParsedUrl { std::string host; int port = 443; std::string path; };
+bool parseHttpUrl(const std::string& url, ParsedUrl& out);
+
+/** Resume support (#98): offset to continue a download of dest from, based on
+    any "dest.part" file left by an interrupted attempt. Stale partials (at or
+    above the expected size, when that is known) are deleted and 0 returned. */
+int64_t prepareResume(const juce::File& dest, int64_t expectedBytes);
 
 /** Empty when a finished transfer may be installed, else the user-facing
     reason. httpStatus / contentLength / expectedBytes of 0 mean unknown. */
@@ -264,7 +277,8 @@ juce::String validateSha256(const std::string& expectedSha256, const std::string
 /** Final step of downloadFile (platform-independent, exposed for tests):
     validates the transfer, the SHA-256 of the received bytes (when
     expectedSha256 is non-empty) and the bytes on disk, then renames part to
-    dest. On failure part is deleted, dest is left untouched and errOut is set. */
+    dest. On failure dest is left untouched and errOut is set; an interrupted
+    transfer keeps part for the next resume (#98), any other failure deletes it. */
 bool commitDownload(const juce::File& part, const juce::File& dest,
                     int httpStatus, int64_t contentLength, int64_t expectedBytes,
                     int64_t received, bool transferError, std::string* errOut,
