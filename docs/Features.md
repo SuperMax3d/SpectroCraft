@@ -1982,7 +1982,8 @@ not installed marked *(Download Required)*. **Run** with a missing model, or
 without the audio.cpp tool, first asks once ("Download and Run" / "Cancel"),
 listing what is needed and its size, with the tool's build to install
 (preselected from the **Backend** setting); it then downloads it (with progress
-and cancel) and runs:
+and cancel) and runs. An interrupted download keeps its partial file, so the
+next attempt resumes from where it stopped instead of starting over (#98):
 
 - **Binary** — one variant of this platform's build from the
   [0xShug0/audio.cpp](https://github.com/0xShug0/audio.cpp) v0.9.2-drama3-base-small

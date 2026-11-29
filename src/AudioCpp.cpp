@@ -558,6 +558,50 @@ void setInstalledVariant(const juce::String& variantId, const juce::File& d)
 // Downloads.
 // ---------------------------------------------------------------------------
 
+// Split an http(s) URL into host / port / path for the ranged-resume request
+// (InternetOpenUrlA cannot carry a Range header). False on anything that is
+// not a plain absolute URL.
+bool parseHttpUrl(const std::string& url, ParsedUrl& out)
+{
+    const char* sep = strstr (url.c_str (), "://");
+    if (sep == nullptr) return false;
+    const char* rest = sep + 3;
+    const char* slash = strchr (rest, '/');
+    std::string authority (slash != nullptr ? std::string (rest, slash) : rest);
+    out.path = slash != nullptr ? std::string (slash) : "/";
+    // No user:pass in the catalogue URLs; drop it if one ever appears.
+    const size_t at = authority.rfind ('@');
+    if (at != std::string::npos) authority.erase (0, at + 1);
+    out.port = url.rfind ("https://", 0) == 0 ? 443 : 80;
+    const size_t colon = authority.rfind (':');
+    if (colon != std::string::npos && colon > 0)
+    {
+        int p = 0;
+        bool digits = false;
+        for (const char c : authority.substr ((size_t) colon + 1))
+            if (c >= '0' && c <= '9')
+                { p = p * 10 + (c - '0'); digits = true; }
+        if (!digits || p <= 0 || p > 65535) return false;
+        out.port = p;
+        authority.erase (colon);   // keep the host without its port
+    }
+    out.host = authority;
+    return !out.host.empty ();
+}
+
+// Resume support (#98): an interrupted attempt leaves a .part file behind.
+// Continue from where it stopped instead of re-downloading the whole model -
+// that is what makes multi-GB files survivable on slow or flaky connections.
+int64_t prepareResume(const juce::File& dest, int64_t expectedBytes)
+{
+    const juce::File part = dest.getSiblingFile (dest.getFileName () + ".part");
+    const int64_t existing = part.existsAsFile () ? part.getSize() : 0;
+    if (existing > 0 && (expectedBytes <= 0 || existing < expectedBytes))
+        return existing;
+    part.deleteFile ();   // stale or already complete: start over
+    return 0;
+}
+
 int64_t parseContentLength(const char* text)
 {
     if (text == nullptr) return 0;
@@ -582,12 +626,12 @@ juce::String validateDownload(int httpStatus, int64_t contentLength, int64_t exp
                + " (no internet access, a proxy or a captive portal?). Install the file manually.";
     if (transferError)
         return "The network transfer was interrupted after " + juce::String (received)
-               + " bytes. Please retry the download.";
+               + " bytes. Retry the download - it resumes from where it stopped.";
     if (received <= 0)
         return "The server returned an empty file.";
     if (contentLength > 0 && received != contentLength)
         return "Incomplete download (" + juce::String (received) + " of "
-               + juce::String (contentLength) + " bytes). Please retry the download.";
+               + juce::String (contentLength) + " bytes). Retry the download - it resumes from where it stopped.";
     if (expectedBytes > 0 && received != expectedBytes)
         return "Unexpected download size (" + juce::String (received) + " bytes instead of "
                + juce::String (expectedBytes) + "): the server probably returned an error page "
@@ -646,7 +690,14 @@ bool commitDownload(const juce::File& part, const juce::File& dest,
 
     if (problem.isNotEmpty ())
     {
-        part.deleteFile ();   // never leave a partial / invalid file behind
+        // An interrupted transfer leaves a valid prefix on disk: keep it so the
+        // next attempt resumes instead of re-downloading from zero (#98). Any
+        // other failure deletes the partial file.
+        const int64_t fullSize = contentLength > 0 ? contentLength : expectedBytes;
+        const bool interrupted = (httpStatus == 0 || (httpStatus >= 200 && httpStatus <= 299))
+                                 && received > 0
+                                 && (transferError || (fullSize > 0 && received < fullSize));
+        if (!interrupted) part.deleteFile ();
         if (errOut) *errOut = problem.toStdString ();
         return false;
     }
@@ -706,7 +757,51 @@ bool downloadFile(const std::string& url, const juce::File& dest,
 #ifdef INTERNET_FLAG_NO_CACHE_WRITE
     flags |= INTERNET_FLAG_NO_CACHE_WRITE;
 #endif
-    HINTERNET hRequest = InternetOpenUrlA (hInternet, url.c_str (), nullptr, 0, flags, 0);
+    // Resume (#98): an interrupted attempt leaves a .part file behind. Continue
+    // from where it stopped instead of re-downloading the whole model - that is
+    // what makes multi-GB files survivable on slow or flaky connections.
+    const juce::File part = dest.getSiblingFile (dest.getFileName () + ".part");
+    int64_t resumedFrom = prepareResume (dest, expectedBytes);
+
+    HINTERNET hConnect = nullptr, hRequest = nullptr;
+    if (resumedFrom > 0)
+    {
+        // InternetOpenUrlA cannot carry request headers, so the ranged attempt
+        // goes through HttpOpenRequest with the URL split by hand.
+        ParsedUrl pu;
+        if (parseHttpUrl (url, pu))
+        {
+            hConnect = InternetConnectA (hInternet, pu.host.c_str (), (INTERNET_PORT) pu.port,
+                                         nullptr, nullptr, INTERNET_SERVICE_HTTP, flags, 0);
+            if (hConnect != nullptr)
+                hRequest = HttpOpenRequestA (hConnect, "GET", pu.path.c_str (), nullptr,
+                                             nullptr, nullptr, flags, 0);
+            if (hRequest == nullptr)
+            {
+                InternetCloseHandle (hConnect);
+                hConnect = nullptr;
+            }
+        }
+        if (hRequest != nullptr)
+        {
+            const juce::String headers = "Range: bytes=" + juce::String (resumedFrom) + "-\r\n";
+            if (!HttpSendRequestA (hRequest, headers.toRawUTF8 (),
+                                   (DWORD) headers.getNumBytesAsUTF8 (), nullptr, 0))
+            {
+                InternetCloseHandle (hRequest);
+                hRequest = nullptr;
+            }
+        }
+    }
+    if (hRequest == nullptr)
+    {
+        if (resumedFrom > 0)
+        {
+            part.deleteFile ();   // cannot resume: start over from scratch
+            resumedFrom = 0;
+        }
+        hRequest = InternetOpenUrlA (hInternet, url.c_str (), nullptr, 0, flags, 0);
+    }
     if (!hRequest)
     {
         const DWORD e = GetLastError ();
@@ -715,36 +810,71 @@ bool downloadFile(const std::string& url, const juce::File& dest,
         return false;
     }
 
-    // Final status code (redirects are followed by WinINet). 0 = unknown.
-    DWORD status = 0, statusSize = sizeof (status);
-    if (!HttpQueryInfoA (hRequest, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER,
-                         &status, &statusSize, nullptr))
-        status = 0;
-
-    // Content-Length is read as text: the numeric form is a 32-bit DWORD and
-    // the model files exceed 4 GB. 0 = unknown (chunked responses).
-    int64_t contentLength = 0;
+    // Final status code and Content-Length. The numeric length form is a 32-bit
+    // DWORD and the model files exceed 4 GB, so it is read as text. For a 206
+    // response the length covers the remaining bytes only. 0 = unknown
+    // (chunked responses). Redirects are followed by WinINet.
+    auto queryResponse = [&] (HINTERNET req, DWORD& stOut, int64_t& clOut)
     {
+        DWORD stSize = sizeof (stOut);
+        if (!HttpQueryInfoA (req, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &stOut, &stSize, nullptr))
+            stOut = 0;
         char lenText[64] = {};
         DWORD lenSize = sizeof (lenText) - 1;
-        if (HttpQueryInfoA (hRequest, HTTP_QUERY_CONTENT_LENGTH, lenText, &lenSize, nullptr))
-            contentLength = parseContentLength (lenText);
+        clOut = 0;
+        if (HttpQueryInfoA (req, HTTP_QUERY_CONTENT_LENGTH, lenText, &lenSize, nullptr))
+            clOut = parseContentLength (lenText);
+    };
+
+    DWORD status = 0;
+    int64_t contentLength = 0;
+    queryResponse (hRequest, status, contentLength);
+    if (resumedFrom > 0 && status >= 200 && status <= 299 && status != 206)
+    {
+        // The server ignored the Range request and sent the whole file again:
+        // write this body fresh instead of appending it to the old prefix.
+        part.deleteFile ();
+        resumedFrom = 0;
     }
-    const int64_t totalBytes = contentLength > 0 ? contentLength : expectedBytes;
+
+    const int64_t totalBytes = resumedFrom > 0 && contentLength > 0 ? resumedFrom + contentLength
+                                               : (contentLength > 0 ? contentLength : expectedBytes);
 
     dest.getParentDirectory ().createDirectory ();   // e.g. models/audiocpp/flashsr
-    const juce::File part = dest.getSiblingFile (dest.getFileName () + ".part");
-    part.deleteFile ();   // FileOutputStream appends to an existing file
     bool ok = false, cancelled = false, openFailed = false, transferError = false;
-    int64_t got = 0;
+    int64_t got = 0;   // bytes received in this attempt (resumedFrom is separate)
     sc::ai::Sha256 digest;
+    if (resumedFrom > 0)
+    {
+        // Hash the prefix already on disk so the final SHA covers the whole file.
+        juce::FileInputStream pin (part);
+        if (!pin.failedToOpen ())
+        {
+            char pbuf[1 << 18];
+            for (;;)
+            {
+                const int n = pin.read (pbuf, sizeof (pbuf));
+                if (n <= 0) break;
+                digest.update ((const uint8_t*) pbuf, (size_t) n);
+            }
+        }
+        else
+        {
+            InternetCloseHandle (hRequest);
+            if (hConnect != nullptr) InternetCloseHandle (hConnect);
+            InternetCloseHandle (hInternet);
+            if (errOut) *errOut = "Could not read the partial file to resume it; delete "
+                                 + part.getFileName ().toStdString () + " and retry.";
+            return false;
+        }
+    }
     if (status != 0 && (status < 200 || status > 299))
     {
         // Error page: do not save its body, commitDownload reports the code.
     }
     else
     {
-        juce::FileOutputStream out (part);
+        juce::FileOutputStream out (part);   // appends to the resumed prefix
         if (!out.failedToOpen ())
         {
             char buf[1 << 18];
@@ -764,7 +894,8 @@ bool downloadFile(const std::string& url, const juce::File& dest,
                     break;   // the on-disk size check in commitDownload reports it
                 digest.update ((const uint8_t*) buf, (size_t) nRead);
                 got += (int64_t) nRead;
-                float frac = totalBytes > 0 ? (float) ((double) got / (double) totalBytes) : 1.0f;
+                const int64_t done = resumedFrom + got;
+                float frac = totalBytes > 0 ? (float) ((double) done / (double) totalBytes) : 1.0f;
                 if (frac > 1.0f) frac = 1.0f;
                 if (onProgress && !onProgress (frac))
                     cancelled = true;
@@ -780,13 +911,15 @@ bool downloadFile(const std::string& url, const juce::File& dest,
     }
     else if (!cancelled)
     {
-        ok = commitDownload (part, dest, (int) status, contentLength, expectedBytes,
-                             got, transferError, errOut, expectedSha256,
+        ok = commitDownload (part, dest, (int) status, totalBytes, expectedBytes,
+                             resumedFrom + got, transferError, errOut, expectedSha256,
                              expectedSha256.empty () ? std::string () : digest.hexDigest ());
     }
 
-    if (!ok) part.deleteFile ();   // leave no partial file behind
+    // An interrupted attempt keeps its .part for the next resume (#98); every
+    // other failure deletes it inside commitDownload.
     InternetCloseHandle (hRequest);
+    if (hConnect != nullptr) InternetCloseHandle (hConnect);
     InternetCloseHandle (hInternet);
     return ok;
 }
@@ -802,13 +935,19 @@ bool downloadFile(const std::string& url, const juce::File& dest,
     // sc::ai::ModelManager's downloader on these platforms).
     const std::string expectedSha256 = expectedSha256In.empty () ? knownSha256ForUrl (url)
                                                                  : expectedSha256In;
+    // Resume (#98): same .part logic as the WinINet version above.
+    dest.getParentDirectory ().createDirectory ();
+    const juce::File part = dest.getSiblingFile (dest.getFileName () + ".part");
+    int64_t resumedFrom = prepareResume (dest, expectedBytes);
+
     juce::WebInputStream in (juce::URL (juce::String (url)), false);
     // GitHub release assets and Hugging Face "resolve" URLs redirect to a
     // CDN. The timeout covers the connection and, through libcurl's
     // low-speed limit / NSURLSession's idle timeout, a stalled transfer.
     in.withConnectionTimeout (60000)
       .withNumRedirectsToFollow (10)
-      .withExtraHeaders ("User-Agent: SpectroCraft");
+      .withExtraHeaders ("User-Agent: SpectroCraft"
+                         + (resumedFrom > 0 ? "\r\nRange: bytes=" + juce::String (resumedFrom) + "-" : ""));
     if (!in.connect (nullptr))
     {
         if (errOut) *errOut = "HTTP request failed (no network connection?).";
@@ -817,22 +956,48 @@ bool downloadFile(const std::string& url, const juce::File& dest,
 
     const int status = in.getStatusCode ();   // final status, after the redirects
     int64_t contentLength = (int64_t) in.getTotalLength ();
-    if (contentLength < 0) contentLength = 0;   // unknown (chunked)
-    const int64_t totalBytes = contentLength > 0 ? contentLength : expectedBytes;
+    if (contentLength < 0) contentLength = 0;   // unknown (chunked); for a 206: remaining bytes only
+    if (resumedFrom > 0 && status != 206)
+    {
+        part.deleteFile ();   // the server ignored the range and sent the full body
+        resumedFrom = 0;
+    }
+    const int64_t totalBytes = resumedFrom > 0 && contentLength > 0 ? resumedFrom + contentLength
+                                               : (contentLength > 0 ? contentLength : expectedBytes);
 
-    dest.getParentDirectory ().createDirectory ();
-    const juce::File part = dest.getSiblingFile (dest.getFileName () + ".part");
-    part.deleteFile ();   // FileOutputStream appends to an existing file
     bool ok = false, cancelled = false, openFailed = false, transferError = false;
-    int64_t got = 0;
+    int64_t got = 0;   // bytes received in this attempt (resumedFrom is separate)
     sc::ai::Sha256 digest;
+    if (resumedFrom > 0)
+    {
+        // Hash the prefix already on disk so the final SHA covers the whole file.
+        juce::FileInputStream pin (part);
+        if (!pin.failedToOpen ())
+        {
+            // On the heap: macOS worker threads have small stacks.
+            constexpr int pbufSize = 1 << 18;
+            std::unique_ptr<char[]> pbuf (new char[(size_t) pbufSize]);
+            for (;;)
+            {
+                const int n = pin.read (pbuf.get (), pbufSize);
+                if (n <= 0) break;
+                digest.update ((const uint8_t*) pbuf.get (), (size_t) n);
+            }
+        }
+        else
+        {
+            if (errOut) *errOut = "Could not read the partial file to resume it; delete "
+                                 + part.getFileName ().toStdString () + " and retry.";
+            return false;
+        }
+    }
     if (status != 0 && (status < 200 || status > 299))
     {
         // Error page: do not save its body, commitDownload reports the code.
     }
     else
     {
-        juce::FileOutputStream out (part);
+        juce::FileOutputStream out (part);   // appends to the resumed prefix
         if (!out.failedToOpen ())
         {
             // On the heap: macOS worker threads have small stacks.
@@ -854,7 +1019,8 @@ bool downloadFile(const std::string& url, const juce::File& dest,
                     break;   // the on-disk size check in commitDownload reports it
                 digest.update ((const uint8_t*) buf.get (), (size_t) nRead);
                 got += (int64_t) nRead;
-                float frac = totalBytes > 0 ? (float) ((double) got / (double) totalBytes) : 1.0f;
+                const int64_t done = resumedFrom + got;
+                float frac = totalBytes > 0 ? (float) ((double) done / (double) totalBytes) : 1.0f;
                 if (frac > 1.0f) frac = 1.0f;
                 if (onProgress && !onProgress (frac))
                     cancelled = true;
@@ -870,11 +1036,13 @@ bool downloadFile(const std::string& url, const juce::File& dest,
     }
     else if (!cancelled)
     {
-        ok = commitDownload (part, dest, status, contentLength, expectedBytes,
-                             got, transferError, errOut, expectedSha256,
+        ok = commitDownload (part, dest, status, totalBytes, expectedBytes,
+                             resumedFrom + got, transferError, errOut, expectedSha256,
                              expectedSha256.empty () ? std::string () : digest.hexDigest ());
     }
-    if (!ok) part.deleteFile ();   // leave no partial file behind
+
+    // An interrupted attempt keeps its .part for the next resume (#98); every
+    // other failure deletes it inside commitDownload.
     return ok;
 }
 
