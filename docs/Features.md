@@ -113,8 +113,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   `Title,Begin,End,Comment` table with times in seconds (`-` for point-marker
   ends; fields containing commas/quotes are quoted per RFC 4180; import appends
   the parsed markers and clamps them to the file duration).
-  The **Folder...** button opens a resizable window that searches the markers of
-  every WAV in a folder (optionally including subfolders): the folder is scanned
+  The **Folder...** button opens the **Markers - Folder** panel, detached into
+  its own floating window like any other panel group (it also appears in the
+  Window menu right under Markers), and searches the markers of every WAV in a
+  folder (optionally including subfolders): the folder is scanned
   as soon as it is chosen, each file's marker metadata is cached on its
   modification time, and the results update live while typing. The search field
   accepts a small expression language - `Keyword1 && !Keyword2` (AND / NOT),

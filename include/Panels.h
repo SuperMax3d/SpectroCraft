@@ -6,7 +6,6 @@
 #include "Envelope.h"
 #include "PythonScripts.h"
 #include "Measures.h"   // headless spectrum / 1/3-octave / curve computations
-#include "MarkersFolder.h"   // the Markers panel's folder-wide search window (#93)
 #include "SplitterStyle.h"   // the shared 6 px separator bar with its 3-line grip
 
 #include <array>
@@ -1270,10 +1269,6 @@ public:
     juce::TableListBox& listTable() { return table; }
     juce::TextButton& addMarkerButton() { return addBtn; }
     juce::TextButton& deleteMarkerButton() { return deleteBtn; }
-    // The Markers panel's folder-wide search window (issue #93): created on
-    // the first "Folder..." click, kept alive afterwards so its cache survives.
-    MarkerFolderWindow* folderSearchWindow() const { return folderWin.get (); }
-
     // Detail section layout (#42). Begin / End / Length sit on one line when
     // each box can still show "hh:mm:ss.xxxx", else Begin and End share a line
     // and Length takes the next, else one per line: timeRowCount() is 1, 2 or 3.
@@ -1333,7 +1328,6 @@ private:
     juce::TableListBox table { "", &model };
 
     juce::TextButton addBtn, deleteBtn, folderBtn;
-    std::unique_ptr<MarkerFolderWindow> folderWin;   // created on first use
     juce::TextEditor beginEdit, endEdit, lengthEdit, titleEdit, commentEdit;
     ViewSplitter splitter_;          // list | details, between the buttons and Begin
     int commentWanted_ = -1;         // Comments height the user dragged to (-1 = 4 lines)

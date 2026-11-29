@@ -5990,28 +5990,12 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
 
     deleteBtn.onClick = [this] { deleteSelected (); };
 
-    // Folder-wide marker search (#93): a resizable window that scans the
-    // markers of every WAV in a folder. It is created on first use and kept
-    // alive afterwards so its cache survives closing and reopening.
+    // Folder-wide marker search (#93): a dockable panel that scans the markers
+    // of every WAV in a folder. It is registered like every other panel but
+    // starts closed; this button detaches it into a floating window (or brings
+    // an existing one to the front).
     folderBtn.setTooltip ("Search the markers of every file in a folder.");
-    folderBtn.onClick = [this] {
-        if (folderWin == nullptr)
-        {
-            folderWin = std::make_unique<MarkerFolderWindow> (app);
-            // Double-clicking a row opens that file and selects its marker here.
-            folderWin->onOpenMarker = [this] (const juce::File& f, int id)
-            {
-                if (!app.openFile (f)) return;
-                refresh ();
-                const auto& ms = app.markers().markers();
-                for (size_t r = 0; r < ms.size (); ++r)
-                    if (ms[r].id == id)
-                        { selectRow ((int) r); break; }
-            };
-        }
-        folderWin->setVisible (true);
-        folderWin->toFront (false);
-    };
+    folderBtn.onClick = [this] { if (app.onShowMarkersFolder) app.onShowMarkersFolder (); };
 
     // The detail editors commit on Return / focus loss (and before the row
     // selection moves), not on every keystroke: per-keystroke commits re-sorted

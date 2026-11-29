@@ -23,6 +23,7 @@
 #include "control/UiBridge.h"   // AI control: what commands may ask of this window
 #include "ModelPanel.h"
 #include "FileInfoPanel.h"   // WAV text metadata (issue #67)
+#include "MarkersFolder.h"   // folder-wide marker search panel (#93)
 
 class StemSeparationWindow;   // defined in StemSeparation.h
 class VideoWindow;            // defined in VideoWindow.h
@@ -504,6 +505,7 @@ public:
     bool isPanelOpen (const juce::String& id) const;
     void setPanelVisible (const juce::String& id, bool visible);
     juce::Component* panelForId (const juce::String& id) const;   // unit tests
+    void showMarkersFolderPanel();   // Folder... button: detach into a floating window
 
     /** onApplied (optional) is called with the success flag once the effect
         has been applied - used by action replay to chain steps. */
@@ -938,6 +940,7 @@ private:
     void refreshVideoSolo();
     std::unique_ptr<SpectralControlsPanel> controlsPanel;
     std::unique_ptr<MarkerListPanel> markersPanel;
+    std::unique_ptr<MarkerFolderPanel> markersFolderPanel;   // folder-wide marker search (#93); closed by default, floats on demand
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     std::unique_ptr<TranscriptionPanel> transcriptionPanel;   // Whisper segments (Phase 3)
 #endif

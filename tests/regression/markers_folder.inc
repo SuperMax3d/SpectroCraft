@@ -120,7 +120,7 @@ static void testMarkersFolderSearch()
     store.deleteFile ();
     {
         Application app (store);
-        MarkerFolderWindow win (app);
+        MarkerFolderPanel win (app);
 
         CHECK (!win.hasFolder (), "no folder before setFolder");
         win.setFolder (dir);

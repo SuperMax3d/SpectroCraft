@@ -182,15 +182,9 @@ juce::String sanitiseFileNamePart (const juce::String& s)
 
 }   // namespace
 
-MarkerFolderWindow::MarkerFolderWindow (Application& appIn)
-    : DocumentWindow ("Markers - Folder", juce::Colours::lightgrey, allButtons),
-      app (appIn)
+MarkerFolderPanel::MarkerFolderPanel (Application& appIn)
+    : app (appIn)
 {
-    setUsingNativeTitleBar (true);
-    centreWithSize (780, 480);
-    setResizable (true, true);
-    setResizeLimits (520, 300, 10000, 10000);
-
     pathEdit.setMultiLine (false);
     pathEdit.setReadOnly (true);   // the folder is changed with Browse...
     browseBtn.setButtonText ("Browse...");
@@ -216,9 +210,7 @@ MarkerFolderWindow::MarkerFolderWindow (Application& appIn)
 
     statusLine.setText (juce::String (), dontSendNotification);
 
-    // DocumentWindow inherits ResizableWindow, whose addAndMakeVisible()
-    // asserts; call the base-class method explicitly (like StemSeparation).
-    juce::Component::addAndMakeVisible (&pathEdit);
+    addAndMakeVisible (&pathEdit);
     juce::Component::addAndMakeVisible (&browseBtn);
     juce::Component::addAndMakeVisible (&subfoldersBox);
     juce::Component::addAndMakeVisible (&titlesBox);
@@ -240,12 +232,13 @@ MarkerFolderWindow::MarkerFolderWindow (Application& appIn)
         setFolder (def);
 }
 
-MarkerFolderWindow::~MarkerFolderWindow ()
+MarkerFolderPanel::~MarkerFolderPanel ()
 {
     stopScanThread ();
+    *alive_ = false;   // invalidate scan callbacks still queued (message thread)
 }
 
-void MarkerFolderWindow::resized()
+void MarkerFolderPanel::resized()
 {
     const int m = 10;
     auto area = getLocalBounds ().reduced (m, m);
@@ -278,7 +271,7 @@ void MarkerFolderWindow::resized()
     table.setBounds (area);
 }
 
-juce::File MarkerFolderWindow::defaultFolder () const
+juce::File MarkerFolderPanel::defaultFolder () const
 {
     if (app.doc () != nullptr)
         return app.doc ()->file.getParentDirectory ();
@@ -288,7 +281,7 @@ juce::File MarkerFolderWindow::defaultFolder () const
     return {};
 }
 
-void MarkerFolderWindow::browseFolder ()
+void MarkerFolderPanel::browseFolder ()
 {
     juce::FileChooser chooser ("Choose the folder to search...",
                                hasFolder () ? folder : defaultFolder ());
@@ -297,7 +290,7 @@ void MarkerFolderWindow::browseFolder ()
     setFolder (chooser.getResult ());
 }
 
-void MarkerFolderWindow::setFolder (const juce::File& dir)
+void MarkerFolderPanel::setFolder (const juce::File& dir)
 {
     if (!dir.exists () || !dir.isDirectory ())
         return;
@@ -315,14 +308,14 @@ void MarkerFolderWindow::setFolder (const juce::File& dir)
     startScanAsync ();
 }
 
-void MarkerFolderWindow::stopScanThread ()
+void MarkerFolderPanel::stopScanThread ()
 {
     cancelScan = true;
     if (scanThread.joinable ())
         scanThread.join ();
 }
 
-int MarkerFolderWindow::scanWorker ()
+int MarkerFolderPanel::scanWorker (const std::shared_ptr<bool>& alive)
 {
     cancelScan = false;
     auto files = folder.findChildFiles (juce::File::findFiles,
@@ -359,7 +352,8 @@ int MarkerFolderWindow::scanWorker ()
         if ((scanFilesDone & 15) == 0)   // throttled progress to the UI thread
         {
             const int done = scanFilesDone, total = scanFilesTotal;
-            juce::MessageManager::callAsync ([this, done, total] {
+            juce::MessageManager::callAsync ([this, alive, done, total] {
+                if (!*alive) return;   // panel destroyed before this ran
                 statusLine.setText ("Scanning " + juce::String (done) + "/" + juce::String (total) + "...",
                                     dontSendNotification);
             });
@@ -368,16 +362,18 @@ int MarkerFolderWindow::scanWorker ()
     return readFromDisk;
 }
 
-void MarkerFolderWindow::startScanAsync ()
+void MarkerFolderPanel::startScanAsync ()
 {
     stopScanThread ();
     if (!hasFolder ())
         return;
     scanning = true;
     statusLine.setText ("Scanning...", dontSendNotification);
-    scanThread = std::thread ([this] {
-        const int readFromDisk = scanWorker ();
-        juce::MessageManager::callAsync ([this, readFromDisk] {
+    auto alive = alive_;   // keeps queued callbacks safe after destruction
+    scanThread = std::thread ([this, alive] {
+        const int readFromDisk = scanWorker (alive);
+        juce::MessageManager::callAsync ([this, alive, readFromDisk] {
+            if (!*alive) return;      // panel destroyed before this ran
             if (cancelScan.load ())   // a newer folder took over meanwhile
                 return;
             lastReadFromDisk = readFromDisk;
@@ -391,13 +387,13 @@ void MarkerFolderWindow::startScanAsync ()
     });
 }
 
-int MarkerFolderWindow::scanNow ()
+int MarkerFolderPanel::scanNow ()
 {
     stopScanThread ();
     if (!hasFolder ())
         return 0;
     scanning = true;
-    const int readFromDisk = scanWorker ();
+    const int readFromDisk = scanWorker (alive_);
     lastReadFromDisk = readFromDisk;
     refreshRows ();
     scanning = false;
@@ -407,7 +403,7 @@ int MarkerFolderWindow::scanNow ()
     return readFromDisk;
 }
 
-void MarkerFolderWindow::refreshRows ()
+void MarkerFolderPanel::refreshRows ()
 {
     std::vector<MarkerFolderRow> newRows;
     {
@@ -436,19 +432,19 @@ void MarkerFolderWindow::refreshRows ()
                             dontSendNotification);
 }
 
-void MarkerFolderWindow::setQueryText (const juce::String& text)
+void MarkerFolderPanel::setQueryText (const juce::String& text)
 {
     query = sc::markersfolder::parseQuery (text);
     refreshRows ();
 }
 
-void MarkerFolderWindow::textEditorTextChanged (juce::TextEditor& ed)
+void MarkerFolderPanel::textEditorTextChanged (juce::TextEditor& ed)
 {
     if (&ed == &searchEdit)
         setQueryText (searchEdit.getText ());
 }
 
-void MarkerFolderWindow::buttonClicked (juce::Button* b)
+void MarkerFolderPanel::buttonClicked (juce::Button* b)
 {
     const bool subfoldersWas = opts.includeSubfolders;
     opts.includeSubfolders = subfoldersBox.getToggleState ();
@@ -463,7 +459,7 @@ void MarkerFolderWindow::buttonClicked (juce::Button* b)
         refreshRows ();
 }
 
-void MarkerFolderWindow::mouseDown (const juce::MouseEvent& e)
+void MarkerFolderPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (!e.mods.isRightButtonDown () || e.mods.isLeftButtonDown ())
         return;
@@ -500,7 +496,7 @@ void MarkerFolderWindow::mouseDown (const juce::MouseEvent& e)
     showContextMenuAtMousePosition ();
 }
 
-void MarkerFolderWindow::openRow (int rowNumber)
+void MarkerFolderPanel::openRow (int rowNumber)
 {
     if (rowNumber < 0 || rowNumber >= rows.size ())
         return;
@@ -511,7 +507,7 @@ void MarkerFolderWindow::openRow (int rowNumber)
         app.openFile (r.file);
 }
 
-juce::PopupMenu MarkerFolderWindow::buildContextMenu ()
+juce::PopupMenu MarkerFolderPanel::buildContextMenu ()
 {
     juce::PopupMenu m;
     const int sel = (int) selectedRowIndices ().size ();
@@ -521,7 +517,7 @@ juce::PopupMenu MarkerFolderWindow::buildContextMenu ()
     return m;
 }
 
-void MarkerFolderWindow::showContextMenuAtMousePosition ()
+void MarkerFolderPanel::showContextMenuAtMousePosition ()
 {
     const int id = buildContextMenu ().showMenu (juce::PopupMenu::Options().withMousePosition());
     if (id == 1)
@@ -532,7 +528,7 @@ void MarkerFolderWindow::showContextMenuAtMousePosition ()
         exportWavDialog ();
 }
 
-void MarkerFolderWindow::exportCsvDialog ()
+void MarkerFolderPanel::exportCsvDialog ()
 {
     juce::FileChooser chooser ("Export Selected Markers as CSV",
                                hasFolder () ? folder : juce::File (), "*.csv");
@@ -547,7 +543,7 @@ void MarkerFolderWindow::exportCsvDialog ()
                                    "", this);
 }
 
-void MarkerFolderWindow::exportWavDialog ()
+void MarkerFolderPanel::exportWavDialog ()
 {
     juce::FileChooser chooser ("Choose the folder for the trimmed WAV files",
                                hasFolder () ? folder : juce::File ());
@@ -580,7 +576,7 @@ void MarkerFolderWindow::exportWavDialog ()
                                    err, "", this);
 }
 
-std::vector<int> MarkerFolderWindow::selectedRowIndices () const
+std::vector<int> MarkerFolderPanel::selectedRowIndices () const
 {
     std::vector<int> out;
     const auto sel = table.getSelectedRows ();
@@ -591,7 +587,7 @@ std::vector<int> MarkerFolderWindow::selectedRowIndices () const
     return out;
 }
 
-void MarkerFolderWindow::copySelectedToClipboard ()
+void MarkerFolderPanel::copySelectedToClipboard ()
 {
     juce::String text = "File\tTitle\tBegin\tEnd\tComment";
     for (int r : selectedRowIndices ())
@@ -608,7 +604,7 @@ void MarkerFolderWindow::copySelectedToClipboard ()
     juce::SystemClipboard::copyTextToClipboard (text);
 }
 
-bool MarkerFolderWindow::exportSelectedCsv (const juce::File& target)
+bool MarkerFolderPanel::exportSelectedCsv (const juce::File& target)
 {
     if (target.getFileExtension ().isEmpty ())
         return false;
@@ -630,7 +626,7 @@ bool MarkerFolderWindow::exportSelectedCsv (const juce::File& target)
     return out.write (csv.getCharPointer (), csv.getNumBytesAsUTF8 ());
 }
 
-int MarkerFolderWindow::exportSelectedTrimmedWavs (const juce::File& dir, const juce::String& pattern, juce::String* errOut)
+int MarkerFolderPanel::exportSelectedTrimmedWavs (const juce::File& dir, const juce::String& pattern, juce::String* errOut)
 {
     if (!dir.exists () || !dir.isDirectory ())
         return -1;
@@ -702,17 +698,17 @@ int MarkerFolderWindow::exportSelectedTrimmedWavs (const juce::File& dir, const 
 // ---------------------------------------------------------------------------
 // Table model.
 
-MarkerFolderWindow::Model::Model (MarkerFolderWindow* ownerIn)
+MarkerFolderPanel::Model::Model (MarkerFolderPanel* ownerIn)
     : owner (ownerIn)
 {
 }
 
-int MarkerFolderWindow::Model::getNumRows ()
+int MarkerFolderPanel::Model::getNumRows ()
 {
     return owner->numResultRows ();
 }
 
-void MarkerFolderWindow::Model::paintRowBackground (juce::Graphics& g, int, int width, int height,
+void MarkerFolderPanel::Model::paintRowBackground (juce::Graphics& g, int, int width, int height,
                                                    bool selected)
 {
     if (selected)
@@ -722,7 +718,7 @@ void MarkerFolderWindow::Model::paintRowBackground (juce::Graphics& g, int, int 
     }
 }
 
-void MarkerFolderWindow::Model::paintCell (juce::Graphics& g, int rowNumber, int columnId,
+void MarkerFolderPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int columnId,
                                            int width, int height, bool)
 {
     if (rowNumber < 0 || rowNumber >= owner->numResultRows ())
@@ -745,7 +741,7 @@ void MarkerFolderWindow::Model::paintCell (juce::Graphics& g, int rowNumber, int
     g.drawText (text, 4, 0, width - 8, height, juce::Justification::centredLeft, false);
 }
 
-void MarkerFolderWindow::Model::cellClicked (int rowNumber, int, const juce::MouseEvent& e)
+void MarkerFolderPanel::Model::cellClicked (int rowNumber, int, const juce::MouseEvent& e)
 {
     if (rowNumber < 0 || rowNumber >= owner->numResultRows ())
         return;
@@ -759,7 +755,7 @@ void MarkerFolderWindow::Model::cellClicked (int rowNumber, int, const juce::Mou
     }
 }
 
-void MarkerFolderWindow::Model::cellDoubleClicked (int rowNumber, int, const juce::MouseEvent&)
+void MarkerFolderPanel::Model::cellDoubleClicked (int rowNumber, int, const juce::MouseEvent&)
 {
     if (rowNumber >= 0 && rowNumber < owner->numResultRows ())
         owner->openRow (rowNumber);
