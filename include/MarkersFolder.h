@@ -208,6 +208,7 @@ private:
     bool scanning = false;
     std::atomic<bool> cancelScan { false };
     int scanFilesTotal = 0, scanFilesDone = 0;
+    int lastReadFromDisk = 0;   // for the status line after filtering
     std::thread scanThread;
 
     /** Enumerates the folder and fills the cache; called on a worker thread

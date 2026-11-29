@@ -251,8 +251,9 @@ void MarkerFolderWindow::resized()
     auto area = getLocalBounds ().reduced (m, m);
 
     // Row 1: the folder path and Browse....
-    browseBtn.setBounds (area.removeFromRight (84));
-    pathEdit.setBounds (area.removeFromTop (26).removeFromRight (8));
+    auto row1 = area.removeFromTop (26);
+    browseBtn.setBounds (row1.removeFromRight (84));
+    pathEdit.setBounds (row1.withRight (row1.getRight () - 8));
 
     // Row 2: the search options.
     auto optsRow = area.removeFromTop (24);
@@ -379,6 +380,7 @@ void MarkerFolderWindow::startScanAsync ()
         juce::MessageManager::callAsync ([this, readFromDisk] {
             if (cancelScan.load ())   // a newer folder took over meanwhile
                 return;
+            lastReadFromDisk = readFromDisk;
             refreshRows ();
             scanning = false;
             statusLine.setText (juce::String (scanFilesDone) + " files scanned ("
@@ -396,6 +398,7 @@ int MarkerFolderWindow::scanNow ()
         return 0;
     scanning = true;
     const int readFromDisk = scanWorker ();
+    lastReadFromDisk = readFromDisk;
     refreshRows ();
     scanning = false;
     statusLine.setText (juce::String (scanFilesDone) + " files scanned ("
@@ -424,6 +427,13 @@ void MarkerFolderWindow::refreshRows ()
     rows = std::move (newRows);
     table.updateContent ();
     table.repaint ();
+
+    // Keep the status line in sync when a filter change re-filters the rows.
+    if (!scanning)
+        statusLine.setText (juce::String (scanFilesDone) + " files scanned ("
+                            + juce::String (lastReadFromDisk) + " read from disk), "
+                            + juce::String (rows.size ()) + " markers match",
+                            dontSendNotification);
 }
 
 void MarkerFolderWindow::setQueryText (const juce::String& text)
