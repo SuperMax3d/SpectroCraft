@@ -82,25 +82,36 @@ struct MarkerFolderRow
     Marker m;                 // copy (the cache may be rescanned)
 };
 
-/** The resizable "Markers: Folder..." window opened from the Markers panel.
+/* The "Markers - Folder" panel (issue #93), opened from the Markers panel's
+   Folder... button or Window > Markers - Folder.
 
-    Layout, top to bottom: the folder path + Browse button, the options row
-    (Include subfolders / Titles / Comments / Case sensitive / Whole word),
-    the search field, the results table (File | Title | Comment | Start |
-    Stop | Duration) and a status line with the scan progress.
+   It scans the markers of every WAV file in a folder (and its subfolders,
+   optionally) and lists them with their title, comment, start/stop times
+   and duration. The scan is cached per file by modification time; typing in
+   the search field re-filters the cache live.
 
-    Double-clicking a row opens its file and selects the marker there
-    (onOpenMarker). Right-click shows Copy Selected To Clipboard / Export
-    Selected To CSV... / Export Selected as Trimmed WAV files.... */
-class MarkerFolderWindow : public juce::DocumentWindow,
-                           private juce::TextEditor::Listener,
-                           private juce::Button::Listener
+   Layout, top to bottom: the folder path + Browse button, the options row
+   (Include subfolders / Titles / Comments / Case sensitive / Whole word),
+   the search field, the results table (File | Title | Comment | Start |
+   Stop | Duration) and a status line with the scan progress.
+
+   Double-clicking a row opens its file and selects the marker there
+   (onOpenMarker). Right-click shows Copy Selected To Clipboard / Export
+   Selected To CSV... / Export Selected as Trimmed WAV files....
+
+   It is registered like every other panel (id "markersfolder") but starts
+   closed: the Folder... button detaches it into a floating window, so by
+   default it behaves like a detached panel group with all the usual options
+   (close / undock / dock back / always-on-top from its tab menu, drag-to-dock
+   with magnet snap). */
+class MarkerFolderPanel : public juce::Component,
+                          private juce::TextEditor::Listener,
+                          private juce::Button::Listener
 {
 public:
-    explicit MarkerFolderWindow (Application& appIn);
-    ~MarkerFolderWindow() override;
+    explicit MarkerFolderPanel (Application& appIn);
+    ~MarkerFolderPanel();
 
-    void closeButtonPressed() override { setVisible (false); }
     void resized() override;
 
     // ---- folder ---------------------------------------------------------
@@ -161,7 +172,7 @@ private:
     class Model : public juce::TableListBoxModel
     {
     public:
-        explicit Model (MarkerFolderWindow* owner);
+        explicit Model (MarkerFolderPanel* owner);
         int getNumRows() override;
         void paintRowBackground (juce::Graphics& g, int rowNumber, int width, int height,
                                  bool selected) override;
@@ -171,7 +182,7 @@ private:
         void cellDoubleClicked (int rowNumber, int columnId, const juce::MouseEvent&) override;
 
     private:
-        MarkerFolderWindow* owner;
+        MarkerFolderPanel* owner;
     };
 
     void textEditorTextChanged (juce::TextEditor&) override;
@@ -210,12 +221,16 @@ private:
     int scanFilesTotal = 0, scanFilesDone = 0;
     int lastReadFromDisk = 0;   // for the status line after filtering
     std::thread scanThread;
+    // Guards the async callbacks posted from the scan worker: set to false
+    // in the destructor so a queued callback can never touch a destroyed
+    // panel (the worker thread is joined first, these lambdas are not).
+    std::shared_ptr<bool> alive_ { std::make_shared<bool> (true) };
 
     /** Enumerates the folder and fills the cache; called on a worker thread
         (startScanAsync) or directly by tests (scanNow). Returns how many
         files were read from disk this pass. */
-    int scanWorker ();
+    int scanWorker (const std::shared_ptr<bool>& alive);
     void stopScanThread();
 
-    JUCE_DECLARE_NON_COPYABLE (MarkerFolderWindow)
+    JUCE_DECLARE_NON_COPYABLE (MarkerFolderPanel)
 };

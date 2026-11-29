@@ -1156,6 +1156,11 @@ public:
     // channels) so the main views can be re-synced.
     std::function<void()> onStateChange;
 
+    // Set by MainWindow: opens the Markers - Folder panel detached into a
+    // floating window (the Markers panel's Folder... button); if it is already
+    // floating, just brings it to the front.
+    std::function<void()> onShowMarkersFolder;
+
     // Set by MainWindow: sets both views' time window to [t0, t1]. Used by
     // ensureTimeRangeVisible() when a panel asks for something to be shown.
     std::function<void(double, double)> onSetTimeWindow;

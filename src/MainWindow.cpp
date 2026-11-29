@@ -503,6 +503,21 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     fftPanel      = std::make_unique<FFTAnalysisView> (app);
     controlsPanel = std::make_unique<SpectralControlsPanel> (app);
     markersPanel  = std::make_unique<MarkerListPanel> (app);
+    // Folder-wide marker search (#93): a dockable panel, closed by default;
+    // the Markers panel's Folder... button detaches it into a floating window.
+    markersFolderPanel = std::make_unique<MarkerFolderPanel> (app);
+    // Double-clicking a row opens that file and selects its marker in the
+    // Markers panel.
+    markersFolderPanel->onOpenMarker = [this] (const juce::File& f, int id)
+    {
+        if (! app.openFile (f)) return;
+        if (markersPanel == nullptr) return;
+        markersPanel->refresh ();
+        const auto& ms = app.markers().markers();
+        for (size_t r = 0; r < ms.size (); ++r)
+            if (ms[r].id == id)
+                { markersPanel->selectRow ((int) r); break; }
+    };
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     transcriptionPanel = std::make_unique<TranscriptionPanel> (app);
 #endif
@@ -652,8 +667,14 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     };
     for (const auto& e : leftPanelEntries ())
         if (auto* c = panelForId (e.id))
-            dock_->registerPanel ({ e.id, e.name, c, true, 340, 300 });
+        {
+            // The folder-wide marker search wants a wider default than the
+            // other panels: its table has six columns.
+            const bool wide = (juce::String (e.id) == "markersfolder");
+            dock_->registerPanel ({ e.id, e.name, c, true, wide ? 780 : 340, wide ? 480 : 300 });
+        }
     dock_->setClosedByDefault ("fileinfo");   // issue #67: also in layouts saved before it existed
+    dock_->setClosedByDefault ("markersfolder");   // #93: floats on demand from the Folder... button
     // A panel with no remembered place joins its default group (the one of
     // Frequency Analysis or Spectral Controls).
     for (const auto& e : leftPanelEntries ())
@@ -904,6 +925,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
 
     // Panels notify us when they change shared state
     app.onStateChange = [this] { syncSharedState(); };
+    app.onShowMarkersFolder = [this] { showMarkersFolderPanel (); };
 
     // The footer's editable selection fields push new start/stop values back
     // into the shared selection (Application clamps them to the file).
@@ -1669,6 +1691,7 @@ const char* MainWindow::panelIdFor (juce::Component* c) const
     if (c == tablesPanel.get())         return "tables";
     if (c == controlsPanel.get())       return "controls";
     if (c == markersPanel.get())        return "markers";
+    if (c == markersFolderPanel.get())  return "markersfolder";
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     if (c == transcriptionPanel.get())  return "transcription";
 #endif
@@ -1695,6 +1718,7 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         { "tables",      "Tables",             true  },
         { "controls",    "Spectral Controls",  false },
         { "markers",     "Markers",            false },
+        { "markersfolder","Markers - Folder",   false },
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
         { "transcription","Transcription",     false },
 #endif
@@ -1720,6 +1744,7 @@ juce::Component* MainWindow::panelForId (const juce::String& id) const
     if (id == "tables")      return tablesPanel.get ();
     if (id == "controls")    return controlsPanel.get ();
     if (id == "markers")     return markersPanel.get ();
+    if (id == "markersfolder") return markersFolderPanel.get ();
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     if (id == "transcription") return transcriptionPanel.get ();
 #endif
@@ -1745,6 +1770,26 @@ void MainWindow::setPanelVisible (const juce::String& id, bool visible)
     else
         dock_->closePanel (id);   // the Video panel then hands its picture back
                                   // to the Video window (handlePanelOpenChanged)
+}
+
+// The Markers panel's Folder... button: the folder-wide marker search is a
+// real dock panel, but it starts detached - this opens it and floats it into
+// a window centred on the main one. If it is already floating it just comes
+// to the front; if it was docked (the user moved it there) it detaches again.
+void MainWindow::showMarkersFolderPanel ()
+{
+    const juce::String id ("markersfolder");
+    if (dock_ == nullptr || ! dock_->isOpen (id))
+        setPanelVisible (id, true);
+    if (dock_->isFloating (id))
+        dock_->showPanel (id);    // activate the tab + bring the window to front
+    else
+    {
+        const auto around = getScreenBounds ();
+        juce::Rectangle<int> area = juce::Rectangle<int> (780, 460)
+                                       .withCentre (around.getCentre ());
+        dock_->floatPanel (id, area);
+    }
 }
 
 juce::StringArray MainWindow::panelGroupTitles (const juce::String& id) const
@@ -1936,7 +1981,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockGroup ({ "tables", "video" }), 0.26 } }), 0.57 },
             { dockSplit (false, {
                   { dockGroup ({ "controls", "drawing" }), 0.55 },
-                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo" });
+                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder" });
 
     if (id == "analysis")
         // A wide Frequency Analysis beside the Editor, three groups below.
@@ -1947,7 +1992,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
             { dockSplit (true, {
                   { dockGroup ({ "controls", "selection", "drawing" }), 0.34 },
                   { dockGroup ({ "markers", "transcription", "history" }), 0.33 },
-                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo" });
+                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder" });
 
     if (id == "video")
         // The picture large above the Editor.
@@ -1959,7 +2004,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockSplit (true, {
                         { dockGroup ({ "video" }), 0.55 },
                         { dockGroup ({ "controls", "fft" }), 0.45 } }), 0.46 },
-                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo" });
+                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder" });
 
     // "default": the classic arrangement - a left column with two groups
     // beside the Editor. Frequency Analysis is the selected tab, Model sits
@@ -1969,7 +2014,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
         { dockSplit (false, {
               { dockGroup ({ "fft", "python", "tables", "model", "video" }, "fft"), 0.52 },
               { dockGroup ({ "controls", "markers", "transcription", "selection", "drawing" }), 0.48 } }), 0.245 },
-        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo" });
+        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder" });
 }
 
 std::vector<sc::dock::Workspaces::Entry> MainWindow::builtInWorkspaces() const

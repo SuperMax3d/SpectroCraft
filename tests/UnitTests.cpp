@@ -4238,9 +4238,9 @@ static void testClosePanelsAndWindowMenu()
     store.deleteFile ();   // deterministic per-run name: never trust leftovers
 
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-const int kNumPanels = 10;
+const int kNumPanels = 11;   // includes Markers - Folder (#93), closed by default
 #else
-const int kNumPanels = 9;
+const int kNumPanels = 10;
 #endif
 
     auto windowMenuIndex = [] (MainWindow& win) -> int
@@ -4287,6 +4287,7 @@ const int kNumPanels = 9;
         // +2: the "Workspaces" submenu and "Maximize Panel Group" above the
         // panels, +1: "Video" listed with them (after Drawing, issue #10),
         // +1: "Model" (issue #40), +1: "File Info" (last; issue #67),
+        // +1: "Markers - Folder" (#93, right under Markers),
         // +1 the "Allow multiple instances" toggle,
         // +1 "Allow AI control (localhost)" when the control server is built
         // in (separators are not counted by getNumItems). The Diagnostic Log
@@ -4312,6 +4313,7 @@ const int kNumPanels = 9;
         ids.add ("python");  ids.add ("tables");
         ids.add ("controls");
         ids.add ("markers");
+        ids.add ("markersfolder");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
         ids.add ("transcription");
 #endif
