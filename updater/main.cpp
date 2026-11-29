@@ -562,6 +562,7 @@ Plan readPlan (const std::string& path)
 std::string logFilePath()
 {
     const char* tmp = std::getenv ("TMPDIR");
+    if (! tmp || ! *tmp) tmp = std::getenv ("TMP");
     if (! tmp || ! *tmp) tmp = std::getenv ("TEMP");
     if (! tmp || ! *tmp) tmp = "/tmp";
     return join (join (tmp, "SpectroCraft"), "update-log.txt");

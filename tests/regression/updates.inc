@@ -692,9 +692,8 @@ static void updTest_folders()
            "installDir is the folder holding the running executable");
     CHECK (scupd::relaunchTarget() == exe, "the updater relaunches the running executable");
 #endif
-    CHECK (scupd::updaterLogFile().getParentDirectory() == tmp.getParentDirectory()
-               && ! scupd::updaterLogFile().isAChildOf (tmp),
-           "the updater log sits next to the staging folder, so the cleanup keeps it");
+    CHECK (! scupd::updaterLogFile().isAChildOf (tmp),
+           "the updater log is outside the staging folder, so the cleanup keeps it");
 
     const juce::File writable = makeTempFile ("updwritable");
     writable.createDirectory();

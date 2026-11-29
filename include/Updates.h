@@ -209,7 +209,7 @@ juce::File findUpdaterBinary (const juce::File& stagingDir);
 juce::File updateTempDir();
 
 /** Where the updater's log goes on every platform: <temp>/SpectroCraft/
-    update-log.txt (next to updateTempDir(), so it outlives the cleanup after
+    update-log.txt (outside updateTempDir(), so it outlives the cleanup after
     the update). On Windows this is the only record of what the updater did:
     its console window closes with the program. */
 juce::File updaterLogFile();

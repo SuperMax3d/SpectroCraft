@@ -949,7 +949,14 @@ juce::File updateTempDir()
 
 juce::File updaterLogFile()
 {
-    return updateTempDir().getSiblingFile ("update-log.txt");
+    // Derived from the environment alone, exactly like logFilePath() in
+    // updater/main.cpp: JUCE's tempDirectory is per-executable on macOS
+    // ($TMPDIR/<exe name>), which a plain C++ updater cannot reproduce.
+    juce::String tmp = juce::SystemStats::getEnvironmentVariable ("TMPDIR", {});
+    if (tmp.isEmpty()) tmp = juce::SystemStats::getEnvironmentVariable ("TMP", {});
+    if (tmp.isEmpty()) tmp = juce::SystemStats::getEnvironmentVariable ("TEMP", {});
+    if (tmp.isEmpty()) tmp = "/tmp";
+    return juce::File (tmp).getChildFile ("SpectroCraft").getChildFile ("update-log.txt");
 }
 
 juce::File updatePlanFile (const juce::File& stagingDir)
