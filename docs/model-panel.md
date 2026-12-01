@@ -131,6 +131,15 @@ Noise states:
 
 The `synthesis` string repeats the rendering formulas for a reader of the file.
 
+**Calibrated units (issue #90).** A component analysed on a calibrated channel
+(Scale form: Pa, V or g) is exported in that channel's unit: its harmonic
+`level` / `accel` / `decel` curves and its noise `psdDb` values are in dB-SPL
+(re 20 uPa) for Pa, dBV for V, dB re 1 g for g, and the component carries
+`"levelUnit"`, `"levelOffsetDb"` (the dB added to the full-scale values),
+`"physicalUnit"` and `"fullScale"` (the physical value of a full-scale sample).
+Import takes `levelOffsetDb` back off, so an exported model imports as before.
+Components of uncalibrated channels stay in dB re full scale.
+
 ## Limits and choices to confirm
 
 - **One parameter per component.** Two parameters, e.g. speed and load, would need a grid of cells. Max's earlier prototype had one; this first version keeps a single parameter.

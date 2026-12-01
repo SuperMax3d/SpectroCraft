@@ -209,7 +209,11 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     curve-analysis modes:
     **Freq vs Time** (the tracked dominant frequency plotted against time —
     the cursor readout also shows each channel's level), **Amp vs Time**
-    (level over time) and **Amp vs Freq** (a per-bin spectrum of the analysed
+    (level over time; its **Level** option, after Ref Time, is *Track* - the
+    level of what Track follows -, *Z (flat)* - each frame's energetic level,
+    its RMS from every bin inside the mask, in dB-SPL for a file calibrated in
+    Pascal - or *A-weighted* - the same through the IEC 61672 A weighting, in
+    dB-A; issue #85) and **Amp vs Freq** (a per-bin spectrum of the analysed
     region; it uses fixed 2048-point Hann frames, so the FFT size / window type
     controls are hidden in that mode). The curve modes analyse the selection
     frame by frame with 2048-point Hann frames (capped at 2048 points per

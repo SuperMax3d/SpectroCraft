@@ -203,6 +203,7 @@ void Application::loadSettings ()
                              ? sm : ((sm >= 1 && sm <= 4) ? 3 : 0);
     }
     settings.fftTrack      = std::clamp ((int) recentStore->getIntValue ("fft_track", settings.fftTrack), 0, 2);
+    settings.fftLevelMode  = std::clamp ((int) recentStore->getIntValue ("fft_level_mode", settings.fftLevelMode), 0, 2);
     // Drawing panel defaults (last used ink settings for new drawings).
     settings.drawWidth     = std::clamp (recentStore->getValue ("draw_width",
                                                                juce::String (settings.drawWidth)).getFloatValue(),
@@ -343,6 +344,7 @@ void Application::saveSettings ()
     recentStore->setValue ("fft_ref_time", settings.fftRefTime);
     recentStore->setValue ("fft_smooth", settings.fftSmooth);
     recentStore->setValue ("fft_track", settings.fftTrack);
+    recentStore->setValue ("fft_level_mode", settings.fftLevelMode);
     recentStore->setValue ("draw_width", settings.drawWidth);
     recentStore->setValue ("draw_colour", settings.drawColourARGB);
     recentStore->setValue ("draw_text_size", settings.drawTextSize);

@@ -116,6 +116,7 @@ struct Settings
     int fftRefTime = 0;         // time-based modes: 0=Relative, 1=Absolute
     int fftSmooth = 0;          // curve smoothing window in frames: 0=None, or 3/5/7/9/11
     int fftTrack = 0;           // 0=Max (strongest component), 1=Total, 2=Weighted
+    int fftLevelMode = 0;       // Amp vs Time level (issue #85): 0=Track, 1=Z (flat), 2=A-weighted
 
     // Drawing panel defaults - the last used ink settings for NEW drawings.
     // Persisted between sessions (saved by the Drawing panel on change); not
@@ -255,7 +256,7 @@ struct Settings
             && fftAxisMode == o.fftAxisMode && fftLocalN == o.fftLocalN
             && fftThirdOctOrder == o.fftThirdOctOrder
             && fftRefTime == o.fftRefTime && fftSmooth == o.fftSmooth
-            && fftTrack == o.fftTrack
+            && fftTrack == o.fftTrack && fftLevelMode == o.fftLevelMode
             && allowMultipleInstances == o.allowMultipleInstances
             && controlEnabled == o.controlEnabled
             && diagLogEnabled == o.diagLogEnabled
