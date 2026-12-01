@@ -276,6 +276,7 @@ public:
     /** Whether tooltips can show (Help > Show Tooltips) (unit tests). */
     bool tooltipsActive() const noexcept { return tooltipWindow != nullptr; }
     juce::Component* tablesSepComp()   { return tablesSep.get (); }        // unit tests
+    juce::Component* viewSplitterComp() { return splitter.get (); }        // unit tests
     /** Top/bottom insets (px) that keep a view's vertical scrollbar clear of its own time ruler strip. */
     static void vScrollInsetsForView (Application& app, juce::Component* view,
                                       int& topInset, int& botInset);
@@ -806,6 +807,10 @@ public:
                                std::function<void(bool)> onDone = nullptr);
 
     void handleSplitterDrag (const juce::MouseEvent& e);      // waveform/spectral divider
+    /** The divider dragged to `ratio` of the views' area (0 = top): sets the
+        split, or hides / shows a view past the snap point (issue #89). */
+    void applySplitterRatio (double ratio);
+    double splitterRatio() const { return splitRatio; }
     void handleTablesSepDrag (const juce::MouseEvent& e);     // dedicated tables track divider
     const char* panelIdFor (juce::Component*) const;          // stable id for a panel component
     struct LeftPanelEntry { const char* id; juce::String name; bool defaultTop; };
@@ -929,6 +934,7 @@ private:
     std::unique_ptr<SpectralView> spectralView;
     std::unique_ptr<ViewSplitter> splitter;   // draggable divider between the views
     double splitRatio = 0.55;                 // fraction of main area used by waveform
+    juce::Rectangle<int> splitMainArea_;      // the views' area in the Editor panel (layoutEditor)
     int tablesSepAnchorY = 0;                 // strip top (Editor panel coords) for the drag handler
     double tablesSepRefH = 1.0;               // reference height for tablesTrackRatio
     bool showWaveformView = true, showSpectralView = true;  // View menu visibility

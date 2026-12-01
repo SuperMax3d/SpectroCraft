@@ -296,8 +296,16 @@ struct Settings
 
 enum class ColourMap : int
 {
-    Classic = 0, Viridis, Plasma, Inferno, Magma, Hot, Cool, Grayscale
+    Classic = 0, Viridis, Plasma, Inferno, Magma, Hot, Cool, Grayscale,
+    // Stereo pan (issue #97): one spectrogram for both channels of a stereo
+    // file, brightness = their average magnitude, hue = the pan. PanPalette
+    // takes its hues from the Classic map (left = purple ... right = yellow),
+    // PanRGB is blue = left, green = centre, red = right. Other files are
+    // drawn with Classic.
+    PanPalette, PanRGB
 };
+
+inline bool isStereoPanMap (ColourMap m) { return m == ColourMap::PanPalette || m == ColourMap::PanRGB; }
 
 // Control points for the colour maps: { position, r, g, b }
 struct ColourStop { float pos; uint8_t r, g, b; };
@@ -337,7 +345,9 @@ inline const std::array<std::array<ColourStop, 8>, 8>& colourMapStops()
 // Build a 256-entry RGBA LUT for a colour map
 inline std::array<uint8_t, 256 * 4> buildColourLUT (ColourMap map)
 {
-    const auto& stops = colourMapStops()[(int) map];
+    // The pan maps colour single channels (mono files) like Classic.
+    const int index = (int) map >= 0 && (int) map < (int) colourMapStops().size() ? (int) map : 0;
+    const auto& stops = colourMapStops()[(size_t) index];
     std::array<uint8_t, 256 * 4> lut{};
     for (int i = 0; i < 256; ++i)
     {

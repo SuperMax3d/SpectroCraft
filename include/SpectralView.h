@@ -79,6 +79,14 @@ public:
             repaint();
         }
     }
+    /** Stereo pan colours (issue #97): the one row shown (channel 0) is
+        drawn from channels 0 and 1 together. MainWindow sets it with the
+        visible channels. */
+    void setStereoPan (bool on)
+    {
+        if (on != stereoPan_) { stereoPan_ = on; imageDirty = true; repaint(); }
+    }
+    bool stereoPan() const { return stereoPan_; }
     void setSelection (juce::Range<double> s)
     {
         if (s != selection) { selection = s; repaint(); }
@@ -432,6 +440,7 @@ private:
     double viewStart = 0, viewEnd = 10;
     double freqMin = 20.0, freqMax = 20000.0;   // local frequency axis limits
     std::vector<int> channels;
+    bool stereoPan_ = false;   // issue #97
     juce::Range<double> selection{ 0, 0 };
     double playhead = 0;
     const std::vector<Marker>* markerList = nullptr;
@@ -510,6 +519,7 @@ private:
     struct RenderSnapshot
     {
         std::vector<int> channels;
+        bool stereoPan = false;             // one row: channels 0 + 1 (issue #97)
         double t0 = 0.0, t1 = 0.0;          // time window
         double fMin = 20.0, fMax = 20000.0; // frequency-axis limits
         double sampleRate = 0.0;

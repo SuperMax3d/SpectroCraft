@@ -631,6 +631,86 @@ bool SpectralEngine::renderToPixels (const AudioEngine& engine, const Settings& 
     return true;
 }
 
+juce::Colour SpectralEngine::panColour (ColourMap map, float level, float pan, float saturation)
+{
+    level = juce::jlimit (0.0f, 1.0f, level);
+    pan = juce::jlimit (-1.0f, 1.0f, pan);
+    saturation = juce::jlimit (0.0f, 1.0f, saturation);
+    const float side = (pan + 1.0f) * 0.5f;   // 0 = left, 1 = right
+    if (map == ColourMap::PanRGB)
+        return juce::Colour::fromHSV ((1.0f - side) * (2.0f / 3.0f), saturation, level, 1.0f);   // blue, green, red
+    // The Classic map's own colours, from its purple to its yellow.
+    static const auto lut = buildColourLUT (ColourMap::Classic);
+    const int i = juce::jlimit (0, 255, (int) std::lround ((0.30f + 0.70f * side) * 255.0f));
+    const auto c = juce::Colour::fromRGB (lut[(size_t) i * 4], lut[(size_t) i * 4 + 1], lut[(size_t) i * 4 + 2]);
+    return juce::Colour::fromHSV (c.getHue(), c.getSaturation() * saturation, level, 1.0f);
+}
+
+bool SpectralEngine::renderPanToPixels (const AudioEngine& engine, const Settings& s,
+                                        int width, int height, double t0, double t1,
+                                        int left, int right, std::vector<uint8_t>& rgba,
+                                        const std::atomic<bool>* cancel)
+{
+    rgba.assign ((size_t) std::max (0, width) * (size_t) std::max (0, height) * 4, 0);
+    if (! engine.isFileLoaded() || width <= 0 || height <= 0)
+        return true;
+    std::vector<float> dbL, dbR;
+    if (! renderToDb (engine, s, width, height, t0, t1, { left }, dbL, cancel)
+        || ! renderToDb (engine, s, width, height, t0, t1, { right }, dbR, cancel))
+        return false;
+    const size_t n = std::min (dbL.size(), dbR.size());
+    std::vector<float> dbMean (n), pans (n, 0.0f);
+    constexpr float kNoData = -299.0f;
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (dbL[i] <= kNoData || dbR[i] <= kNoData) { dbMean[i] = -300.0f; continue; }
+        const double l = std::pow (10.0, (double) dbL[i] / 20.0), r = std::pow (10.0, (double) dbR[i] / 20.0);
+        const double mean = 0.5 * (l + r);
+        dbMean[i] = (float) (20.0 * std::log10 (std::max (mean, 1e-15)));
+        pans[i] = (float) ((r - l) / std::max (l + r, 1e-15));
+    }
+    balanceLevels (dbMean, width, height, s);   // Readability on the shared level
+
+    const auto map = isStereoPanMap (colourMap_) ? colourMap_ : ColourMap::PanPalette;
+    const double range = std::max (1e-6, (double) s.dbMaxDb - (double) s.dbMinDb);
+    std::vector<float> levels (n, -1.0f);
+    std::vector<float> sorted;
+    sorted.reserve (n);
+    for (size_t i = 0; i < n; ++i)
+        if (dbMean[i] > kNoData)
+        {
+            const double norm = (((double) dbMean[i] - (double) s.dbMinDb) / range) * (double) s.gain + (double) s.bias;
+            levels[i] = (float) std::clamp (norm, 0.0, 1.0);
+            sorted.push_back (levels[i]);
+        }
+    // Quiet pixels lose their colour so that noise, whose pan is random, does
+    // not flicker between hues: grey up to a little above the picture's
+    // median level (the noise floor of most pictures), full colour 0.2 of the
+    // dB window above that. Relative to the picture, so it holds for any dB
+    // window, FFT size or gain.
+    float floorLevel = 0.0f;
+    if (! sorted.empty())
+    {
+        auto mid = sorted.begin() + (std::ptrdiff_t) (sorted.size() / 2);
+        std::nth_element (sorted.begin(), mid, sorted.end());
+        floorLevel = *mid;
+    }
+    const float greyTo = floorLevel + 0.05f, colourFrom = floorLevel + 0.25f;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const size_t o = i * 4;
+        rgba[o + 3] = 255;
+        if (levels[i] < 0.0f)
+            continue;   // beyond the audio: black
+        const float sat = (levels[i] - greyTo) / (colourFrom - greyTo);
+        const auto c = panColour (map, levels[i], pans[i], sat);
+        rgba[o + 0] = c.getRed();
+        rgba[o + 1] = c.getGreen();
+        rgba[o + 2] = c.getBlue();
+    }
+    return true;
+}
+
 void SpectralEngine::balanceLevels (std::vector<float>& db, int width, int height, const Settings& s)
 {
     if (! s.readability || width <= 0 || height <= 0 || db.size() < (size_t) width * (size_t) height)

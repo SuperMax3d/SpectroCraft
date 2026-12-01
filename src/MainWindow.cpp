@@ -1618,8 +1618,10 @@ void MainWindow::layoutEditor()
         tablesSepRefH    = std::max (1.0, (double) tablesRefH);
     };
 
+    // The separator: between the two views, or alone at the edge where the
+    // hidden view was (issue #89: dragging it back reveals that view).
     if (splitter)
-        splitter->setVisible (showWave && showSpec);
+        splitter->setVisible (haveFile && (showWave || showSpec));
 
     auto placeViewWithScrollBar = [&](juce::Rectangle<int> full, juce::Component* view,
                                       juce::Component* vbar) -> void
@@ -1658,14 +1660,23 @@ void MainWindow::layoutEditor()
     }
     else if (showWave)
     {
-        placeViewWithScrollBar (mainArea, waveformView.get(), waveVScroll.get());
-        placeTablesStrip (mainArea);
+        // The spectrogram is hidden below: the bar sits at the bottom edge.
+        auto viewArea = mainArea;
+        if (haveFile && splitter)
+            splitter->setBounds (viewArea.removeFromBottom (sc::ui::kSplitterH));
+        placeViewWithScrollBar (viewArea, waveformView.get(), waveVScroll.get());
+        placeTablesStrip (viewArea);
     }
     else if (showSpec)
     {
-        placeViewWithScrollBar (mainArea, spectralView.get(), specVScroll.get());
-        placeTablesStrip (mainArea);
+        // The waveform is hidden above: the bar sits at the top edge.
+        auto viewArea = mainArea;
+        if (haveFile && splitter)
+            splitter->setBounds (viewArea.removeFromTop (sc::ui::kSplitterH));
+        placeViewWithScrollBar (viewArea, spectralView.get(), specVScroll.get());
+        placeTablesStrip (viewArea);
     }
+    splitMainArea_ = mainArea;   // the drag works out the split in it (#89)
 
     // Aligned with the views' plot area: inset by the axis strip on whichever
     // side it is placed and stopping where their vertical scrollbars begin,
@@ -2244,21 +2255,51 @@ void MainWindow::handleWorkspaceCommand (int menuId, const juce::String& clicked
 
 void MainWindow::handleSplitterDrag (const juce::MouseEvent& e)
 {
-    if (!waveformView || !spectralView || !e.eventComponent)
+    if (!waveformView || !spectralView || !e.eventComponent || editorPanel_ == nullptr)
         return;
-
-    const auto topLeft = waveformView->localPointToGlobal (juce::Point<int> (0, 0));
-    const double mainTop = (double) topLeft.y;
-    const double mainH = (double) waveformView->getHeight() + 6.0
-                       + (double) spectralView->getHeight();
+    const double mainH = (double) splitMainArea_.getHeight();
     if (mainH <= 10.0)
         return;
 
-    // e.position is in the splitter's LOCAL coordinates: convert to global Y
-    // before comparing with the main area's global top edge.
+    // e.position is in the splitter's LOCAL coordinates: convert to the
+    // Editor panel's, where the main area was laid out.
     const auto globalPos = e.eventComponent->localPointToGlobal (
         juce::Point<int> ((int) e.position.x, (int) e.position.y));
-    splitRatio = std::clamp ((globalPos.y - mainTop) / mainH, 0.15, 0.85);
+    const auto inEditor = editorPanel_->getLocalPoint (nullptr, globalPos);
+    applySplitterRatio (((double) inEditor.y - (double) splitMainArea_.getY()) / mainH);
+}
+
+// Issue #89: past its minimum height (15 % of the area) a view keeps that
+// height until the bar goes 80 % of the remaining way to the edge; there it
+// snaps shut (the view is hidden, as with the View menu). With one view
+// hidden the bar waits at that edge; dragging it back past the same point
+// shows the view again.
+void MainWindow::applySplitterRatio (double r)
+{
+    constexpr double kMin = 0.15, kSnap = kMin * (1.0 - 0.8);
+    const bool wave = showWaveformView, spec = showSpectralView;
+    if (wave && spec)
+    {
+        if (r < kSnap)          showWaveformView = false;
+        else if (r > 1.0 - kSnap) showSpectralView = false;
+        else                    splitRatio = std::clamp (r, kMin, 1.0 - kMin);
+    }
+    else if (spec)   // the waveform is hidden at the top
+    {
+        if (r >= kSnap)
+        {
+            showWaveformView = true;
+            splitRatio = std::clamp (r, kMin, 1.0 - kMin);
+        }
+    }
+    else if (wave)   // the spectrogram is hidden at the bottom
+    {
+        if (r <= 1.0 - kSnap)
+        {
+            showSpectralView = true;
+            splitRatio = std::clamp (r, kMin, 1.0 - kMin);
+        }
+    }
     resized();
 }
 
@@ -3017,7 +3058,12 @@ void MainWindow::syncSharedState()
     if (spectralView)
     {
         spectralView->setSelection (app.selection);
-        spectralView->setVisibleChannels (app.visibleChannels);
+        // Stereo pan colours (issue #97): a stereo file with both channels
+        // shown gets one row, drawn from both.
+        const bool pan = isStereoPanMap (app.colourMap) && app.audioEngine().isFileLoaded()
+                         && app.audioEngine().numChannels() == 2 && app.visibleChannels.size() == 2;
+        spectralView->setStereoPan (pan);
+        spectralView->setVisibleChannels (pan ? std::vector<int> { 0 } : app.visibleChannels);
         spectralView->setSettings (app.settings);
         spectralView->setPlayhead (app.playhead);
         spectralView->setMarkers (&app.markers().markers());
