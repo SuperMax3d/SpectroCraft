@@ -117,6 +117,10 @@ private:
     /** The phone's top bar menu: views, spectrogram log / linear and range,
         Save, Save As. */
     void showMainMenu();
+    /** Menu > Level Meter > Show Level Meter (issue #86), remembered. */
+    bool meterShown() const { return ctx.props.getBoolValue ("meterVisible", true); }
+    /** Menu > New (issue #106): asks about unsaved work, then an empty document. */
+    void newDocument();
     void saveDocument();
     /** Asks a name, then saves to the recordings folder under it. */
     void saveDocumentAs();
@@ -158,6 +162,14 @@ private:
     std::unique_ptr<GeneratorPane> generatorPane;
     std::unique_ptr<CalibrationPane> calibrationPane;
     std::unique_ptr<InputPane> inputPane;
+    /** Menu > Input... (issue #86): a panel shown full screen with Done; it
+        borrows the pane from its tab while it is open. */
+    class FullScreenPanel;
+    std::unique_ptr<FullScreenPanel> fullPanel;
+    void showInputFullScreen();
+    /** Menu > Camera (issue #86): films with camera `index` (remembered). */
+    void chooseCamera (int index);
+    void closeFullScreenPanel();
     std::unique_ptr<EditPane> editPane;
     std::unique_ptr<SoundMapPane> soundMapPane;
     bool mapCamera = false;   // the Map tab uses the camera (its preview is the pane's)

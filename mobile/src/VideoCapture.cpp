@@ -46,8 +46,9 @@ void VideoCapture::open (std::function<void (juce::String)> done)
     closing.reset();
 
     opening = true;
-    // The back camera: on iOS / Android JUCE lists it first.
-    juce::CameraDevice::openDeviceAsync (0, [this, token = alive] (juce::CameraDevice* cam, const juce::String& error)
+    // The chosen camera; by default the back camera (iOS / Android list it first).
+    const int which = juce::jlimit (0, names.size() - 1, index);
+    juce::CameraDevice::openDeviceAsync (which, [this, token = alive] (juce::CameraDevice* cam, const juce::String& error)
     {
         if (! *token) { delete cam; return; }
         opening = false;
@@ -67,6 +68,20 @@ void VideoCapture::open (std::function<void (juce::String)> done)
         viewer.reset (camera->createViewerComponent());
         answerWaiters ({});
     }, 640, 360, 1920, 1080, true);
+}
+
+juce::StringArray VideoCapture::cameraNames()
+{
+    return juce::CameraDevice::getAvailableDevices();
+}
+
+bool VideoCapture::switchCamera (int i, std::function<void (juce::String)> done)
+{
+    if (recording) return false;
+    setCameraIndex (i);
+    close (true);
+    open (std::move (done));
+    return true;
 }
 
 void VideoCapture::close (bool immediately)

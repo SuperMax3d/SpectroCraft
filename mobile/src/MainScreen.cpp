@@ -35,16 +35,18 @@ void LevelMeter::paint (juce::Graphics& g)
     float rms, pk;
     double splOffset = 0.0;
     bool spl = false;
+    // Issue #85: the RMS can be read through the A weighting (Menu > Level Meter).
+    const bool aWeighted = ctx.props.getIntValue ("meterWeighting", 0) == 1;
     if (rec)
     {
-        rms = ctx.audio.inputRmsDb (0);
+        rms = aWeighted ? ctx.audio.inputRmsADb (0) : ctx.audio.inputRmsDb (0);
         pk = ctx.audio.inputPeakDb (0);
         const auto cal = ctx.currentInputCalibration();
         if (cal.valid()) { spl = true; splOffset = cal::fullScaleDbSpl (cal.fullScalePa); }
     }
     else
     {
-        rms = ctx.audio.playbackRmsDb();
+        rms = aWeighted ? ctx.audio.playbackRmsADb() : ctx.audio.playbackRmsDb();
         pk = ctx.audio.playbackPeakDb();
         const auto cal = ctx.document.calibration();
         if (cal.isCalibratedFor (0) && cal.unit == ScaleCalibration::Unit::Pascal) { spl = true; splOffset = cal.levelOffsetDb (0); }
@@ -55,13 +57,52 @@ void LevelMeter::paint (juce::Graphics& g)
     g.fillRoundedRectangle (r.withRight (toX (rms)), 3.0f);
     g.setColour (juce::Colours::white);
     g.fillRect (toX (pk) - 1.0f, r.getY(), 2.0f, r.getHeight());
-    juce::String text = rms > -150.0f ? juce::String (rms, 1) + " dBFS" : juce::String ("-- dBFS");
-    if (spl && rms > -150.0f)
-        text = juce::String (rms + splOffset, 1) + " dB-SPL";
+    const juce::String unit = spl ? (aWeighted ? " dB-A" : " dB-SPL") : (aWeighted ? " dBFS(A)" : " dBFS");
+    const juce::String text = rms > -150.0f ? juce::String (rms + (spl ? splOffset : 0.0), 1) + unit
+                                            : juce::String ("--") + unit;
     g.setFont (style::font (12.0f, true));
     g.setColour (style::text);
     g.drawText (text, r.reduced (4.0f, 0.0f), juce::Justification::centredRight);
 }
+
+// ------------------------------------------------------------------ full-screen panel
+
+// A panel over the whole screen (issue #86: Menu > Input...): a bar with its
+// name and Done, the panel below. The panel is borrowed, not owned.
+class MainScreen::FullScreenPanel : public juce::Component
+{
+public:
+    FullScreenPanel (const juce::String& name, juce::Component& contentIn, std::function<void()> onDone)
+        : content (contentIn)
+    {
+        title.setText (name, juce::dontSendNotification);
+        title.setFont (style::font (17.0f, true));
+        title.setColour (juce::Label::textColourId, style::text);
+        addAndMakeVisible (title);
+        done.setButtonText ("Done");
+        done.onClick = std::move (onDone);
+        addAndMakeVisible (done);
+        addAndMakeVisible (content);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (style::appBackground);
+        g.setColour (style::barBackground);
+        g.fillRect (getLocalBounds().removeFromTop (style::kTouch));
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto bar = r.removeFromTop (style::kTouch).reduced (style::kGap, 4);
+        done.setBounds (bar.removeFromRight (84));
+        title.setBounds (bar);
+        content.setBounds (r);
+    }
+    juce::Component& content;
+private:
+    juce::Label title;
+    juce::TextButton done;
+};
 
 // ------------------------------------------------------------------ screen
 
@@ -119,6 +160,7 @@ MainScreen::MainScreen (AppContext& c)
     stopButton.onClick = [this] { stopPlayback(); };
     videoButton.setClickingTogglesState (true);
     videoButton.onClick = [this] { toggleVideo(); };
+    ctx.video.setCameraIndex (ctx.props.getIntValue ("cameraIndex", 0));   // Menu > Camera (issue #86)
     modeBox.addItem ("Unlimited", 1);
     modeBox.addItem ("Loop 10 s", 10);
     modeBox.addItem ("Loop 30 s", 30);
@@ -524,7 +566,16 @@ void MainScreen::refreshVideo()
     const auto movie = ctx.document.linkedVideo();
     videoPane.setMovie (! rec && movie.existsAsFile() ? movie : juce::File(), ctx.document.linkedVideoOffset());
     // the camera's preview is the Map tab's while it uses the camera
-    videoPane.setLive (videoButton.getToggleState() && ctx.video.isOpen() && ! mapCamera ? ctx.video.preview() : nullptr);
+    const bool liveWanted = videoButton.getToggleState() && ctx.video.isOpen() && ! mapCamera;
+    // Issue #86: the pane is on screen and laid out before the preview joins
+    // it. On Android a preview attached to a hidden pane showed as a small
+    // black box over the waveform, or stayed black.
+    if (liveWanted && ! videoPane.isVisible() && ! mapFullScreen())
+    {
+        videoPane.setVisible (true);
+        resized();
+    }
+    videoPane.setLive (liveWanted ? ctx.video.preview() : nullptr);
     videoPane.setPreferMovie (reviewMovie);
     videoPane.setFilming (ctx.video.isRecording());
     const bool show = videoPane.hasContent() && ! mapFullScreen();
@@ -635,6 +686,8 @@ void MainScreen::applyPanels()
         tabButtons[i]->setVisible (! isTablet || tablet.panelsVisible);
         if (auto* c = tabContent (i))
         {
+            if (fullPanel != nullptr && c == &fullPanel->content)
+                continue;   // shown full screen for now (Menu > Input...)
             if (shown && c->getParentComponent() != this) addAndMakeVisible (c);
             else if (! shown && c->getParentComponent() == this) removeChildComponent (c);
         }
@@ -682,6 +735,12 @@ void MainScreen::showTab (int t)
 void MainScreen::showMainMenu()
 {
     juce::PopupMenu m, range;
+    // Issue #106: New, at the top: an empty document in place of the open one.
+    m.addItem (8, "New", ! ctx.recorder.isRecording());
+    m.addSeparator();
+    // Issue #86: the microphone and output settings, full screen.
+    m.addItem (9, "Input...");
+    m.addSeparator();
     m.addItem (1, "Waveform", true, layout == Layout::Waveform);
     m.addItem (2, "Spectrogram", true, layout == Layout::Spectrogram);
     m.addItem (3, "Waveform and Spectrogram", true, layout == Layout::Both);
@@ -693,6 +752,26 @@ void MainScreen::showMainMenu()
     for (int db : { 60, 90, 120, 150 })
         range.addItem (100 + db, juce::String (db) + " dB", true, editPane->displayRangeDb() == db);
     m.addSubMenu ("Spectrogram Range", range);
+    m.addSeparator();
+    // Issue #86: which camera films (not while it is filming).
+    {
+        const auto cams = VideoCapture::cameraNames();
+        if (cams.size() > 1)
+        {
+            juce::PopupMenu camMenu;
+            for (int i = 0; i < cams.size() && i < 10; ++i)
+                camMenu.addItem (40 + i, cams[i], ! ctx.video.isRecording(), ctx.video.cameraIndex() == i);
+            m.addSubMenu ("Camera", camMenu);
+        }
+    }
+    // The level meter (issues #85, #86): shown or not, flat or A-weighted.
+    juce::PopupMenu meterMenu;
+    const bool aWeighted = ctx.props.getIntValue ("meterWeighting", 0) == 1;
+    meterMenu.addItem (20, "Show Level Meter", true, meterShown());
+    meterMenu.addSeparator();
+    meterMenu.addItem (21, "dB-SPL (flat)", true, ! aWeighted);
+    meterMenu.addItem (22, "dB-A (A-weighted)", true, aWeighted);
+    m.addSubMenu ("Level Meter", meterMenu);
     m.addSeparator();
     const bool canSave = ctx.document.hasAudio() && ! ctx.recorder.isRecording();
     m.addItem (6, "Save", canSave);
@@ -707,7 +786,87 @@ void MainScreen::showMainMenu()
         else if (r == 4 || r == 5) safe->editPane->setLogFrequency (r == 4);
         else if (r == 6) safe->saveDocument();
         else if (r == 7) safe->saveDocumentAs();
+        else if (r == 8) safe->newDocument();
+        else if (r == 9) safe->showInputFullScreen();
+        else if (r >= 40 && r < 50) safe->chooseCamera (r - 40);
+        else if (r == 20)
+        {
+            safe->ctx.props.setValue ("meterVisible", ! safe->meterShown());
+            safe->resized();
+        }
+        else if (r == 21 || r == 22)
+        {
+            safe->ctx.props.setValue ("meterWeighting", r == 22 ? 1 : 0);
+            safe->meter.repaint();
+        }
         else if (r > 100) safe->editPane->setDisplayRangeDb (r - 100);
+    });
+}
+
+void MainScreen::chooseCamera (int index)
+{
+    ctx.props.setValue ("cameraIndex", index);
+    if (! ctx.video.isOpen())
+    {
+        ctx.video.setCameraIndex (index);   // used when the camera opens next
+        return;
+    }
+    videoPane.setLive (nullptr);   // the preview goes with the camera
+    juce::Component::SafePointer<MainScreen> safe (this);
+    if (! ctx.video.switchCamera (index, [safe] (juce::String err)
+        {
+            if (safe == nullptr) return;
+            if (err.isNotEmpty()) showMessage ("Camera", err);
+            safe->refreshVideo();
+        }))
+        showMessage ("Camera", "The camera cannot change while it is filming.");
+    telemetry::capture ("camera_switched", {});
+}
+
+void MainScreen::showInputFullScreen()
+{
+    if (fullPanel != nullptr) return;
+    juce::Component::SafePointer<MainScreen> safe (this);
+    fullPanel = std::make_unique<FullScreenPanel> ("Input", *inputPane, [safe]
+    {
+        // Done: closed after the click has been handled (the button is in it)
+        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->closeFullScreenPanel(); });
+    });
+    addAndMakeVisible (*fullPanel);
+    fullPanel->setBounds (safeBounds());
+    fullPanel->toFront (true);
+    inputPane->refresh();
+    telemetry::capture ("input_full_screen", {});
+}
+
+void MainScreen::closeFullScreenPanel()
+{
+    if (fullPanel == nullptr) return;
+    fullPanel->removeChildComponent (inputPane.get());
+    fullPanel.reset();
+    applyPanels();   // the Input tab takes its pane back when it is shown
+    resized();
+    inputPane->refresh();
+    calibrationPane->refresh();
+}
+
+void MainScreen::newDocument()
+{
+    if (ctx.recorder.isRecording()) return;
+    // Issue #106: what is not saved is asked about first (Save / Discard /
+    // Cancel, as before a new take); then an empty document at the input's
+    // rate and channel count replaces the open one.
+    juce::Component::SafePointer<MainScreen> safe (this);
+    filesPane->confirmDiscard ([safe]
+    {
+        if (safe == nullptr || safe->ctx.recorder.isRecording()) return;
+        safe->stopPlayback();
+        auto& a = safe->ctx.audio;
+        const double rate = a.isOpen() && a.sampleRate() > 0.0 ? a.sampleRate() : 48000.0;
+        const int chans = a.isOpen() ? std::max (1, a.numInputs()) : 1;
+        if (! safe->ctx.document.startNew (chans, rate))
+            showMessage ("New", "Could not create a new document.");
+        telemetry::capture ("new_document", {});
     });
 }
 
@@ -914,6 +1073,12 @@ void MainScreen::resized()
     }
     if (screen::isTablet (form)) layoutTablet (r);
     else layoutPhone (r);
+    if (fullPanel != nullptr)
+    {
+        fullPanel->setBounds (r);
+        fullPanel->resized();   // its pane may have been placed by the layout above
+        fullPanel->toFront (false);
+    }
     repaint();
 }
 
@@ -921,11 +1086,19 @@ void MainScreen::layoutPhone (juce::Rectangle<int> r)
 {
     const bool landscape = r.getWidth() > r.getHeight() * 1.2;
 
-    // top bar: the file's name, the menu at the right
+    // top bar (issue #86): REC, Play, Stop and the time, the menu at the
+    // right. The file's name is in the Files tab.
     auto top = r.removeFromTop (style::kTouch).reduced (style::kGap, 3);
     menuButton.setBounds (top.removeFromRight (52));
     top.removeFromRight (style::kGap);
-    title.setBounds (top);
+    title.setVisible (false);
+    {
+        const int unit = juce::jlimit (44, 72, top.getWidth() / 6);
+        recordButton.setBounds (top.removeFromLeft (unit + unit / 3)); top.removeFromLeft (4);
+        playButton.setBounds (top.removeFromLeft (unit)); top.removeFromLeft (4);
+        stopButton.setBounds (top.removeFromLeft (unit)); top.removeFromLeft (style::kGap);
+        timeLabel.setBounds (top);
+    }
 
     // the Map tab: everything below the top bar but the tabs
     const bool full = mapFullScreen() && soundMapPane != nullptr;
@@ -962,12 +1135,21 @@ void MainScreen::layoutPhone (juce::Rectangle<int> r)
     if (auto* c = tabContent (currentTab); c != nullptr && panelOpen)
         c->setBounds (panelArea);
 
-    layoutTransport (r.removeFromBottom (screen::transportHeight (false)).reduced (style::kGap, 3), false);
+    // the rest of the transport, one row above the tabs: mode, Video, meter
+    {
+        auto bar = r.removeFromBottom (style::kTouch - 6).reduced (style::kGap, 3);
+        const int unit = juce::jlimit (60, 104, bar.getWidth() / 6);
+        modeBox.setBounds (bar.removeFromLeft (unit * 3 / 2 + 8).reduced (0, 2)); bar.removeFromLeft (4);
+        videoButton.setBounds (bar.removeFromLeft (unit)); bar.removeFromLeft (style::kGap);
+        meter.setBounds (bar.reduced (0, 4));
+    }
+    meter.setVisible (meterShown());
     layoutViews (r);
 }
 
 void MainScreen::layoutTablet (juce::Rectangle<int> r)
 {
+    title.setVisible (true);
     frame = screen::tabletFrame (r, form, tablet);
 
     // top bar: [panels] name ... [undo][redo]  [W][S][W+S]  [Save]
@@ -1019,6 +1201,7 @@ void MainScreen::layoutTablet (juce::Rectangle<int> r)
     groupSplitter.setBounds (frame.groupSplitter);
 
     layoutTransport (frame.transport.reduced (style::kGap, 3), frame.transportSingleRow);
+    meter.setVisible (meterShown());
     layoutViews (frame.views);
 }
 

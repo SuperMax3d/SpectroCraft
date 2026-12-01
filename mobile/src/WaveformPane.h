@@ -26,7 +26,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
-    static constexpr int kAxisW = 44;
+    static constexpr int kAxisW = 32;   // issue #86: was 44; the labels shrink to fit
     static constexpr int kRulerH = 22;
 
     /** Min / max per pixel column of one channel over [t0, t1). */

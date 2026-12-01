@@ -13,6 +13,7 @@
 #include "FileDoc.h"
 #include "FileMeta.h"
 #include "LiveAudio.h"
+#include "AWeighting.h"
 #include "MobileDocument.h"
 #include "MobileStyle.h"
 #include "Recorder.h"
@@ -1058,6 +1059,50 @@ public:
     }
 };
 
+// Issue #85: the level meter's A weighting (IEC 61672-1 values), as a filter
+// on a tone and through its own frequency response.
+class AWeightingTests : public juce::UnitTest
+{
+public:
+    AWeightingTests() : juce::UnitTest ("A weighting", "SpectroCraftMobile") {}
+
+    void runTest() override
+    {
+        beginTest ("#85: the response follows IEC 61672-1 at 48 and 44.1 kHz");
+        for (double rate : { 48000.0, 44100.0 })
+        {
+            scm::AWeighting w;
+            w.prepare (rate);
+            const auto db = [&] (double hz) { return 20.0 * std::log10 (w.magnitudeAt (hz, rate)); };
+            expectWithinAbsoluteError (db (1000.0), 0.0, 0.01);
+            expectWithinAbsoluteError (db (100.0), -19.1, 0.2);
+            expectWithinAbsoluteError (db (31.5), -39.4, 0.4);
+            expectWithinAbsoluteError (db (4000.0), 1.0, 0.3);
+            expectWithinAbsoluteError (db (8000.0), -1.1, 0.8);
+        }
+
+        beginTest ("#85: filtering a tone gives its weighted RMS");
+        {
+            const double rate = 48000.0;
+            for (auto [hz, expectDb] : { std::pair { 1000.0, 0.0 }, std::pair { 100.0, -19.1 } })
+            {
+                scm::AWeighting w;
+                w.prepare (rate);
+                double sumIn = 0.0, sumOut = 0.0;
+                const int n = (int) rate * 2;
+                for (int i = 0; i < n; ++i)
+                {
+                    const float x = (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * i / rate);
+                    const float y = w.process (x);
+                    if (i >= n / 2) { sumIn += (double) x * x; sumOut += (double) y * y; }   // settled
+                }
+                expectWithinAbsoluteError (10.0 * std::log10 (sumOut / sumIn), expectDb, 0.2);
+            }
+        }
+    }
+};
+
+static AWeightingTests aWeightingTests;
 static GeneratorTests generatorTests;
 static CalibrationTests calibrationTests;
 static StoredPlotsTests storedPlotsTests;

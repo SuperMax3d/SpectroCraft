@@ -18,53 +18,31 @@ struct Split
 {
     juce::Rectangle<int> pane;   // the video pane: title row + picture
     juce::Rectangle<int> rest;   // what is left for the waveform / spectrogram
-    bool sideColumn = false;     // the pane is a column on the left (else a strip on top)
 };
 
-/** Gives the video pane its own part of the views area, sized to the picture.
-
-    `aspect` is the picture's width / height (a phone held upright films a
-    portrait picture, < 1). The picture goes where it is largest within
-    kMaxShare of the views: a column on the left (portrait pictures, wide
-    views) or a strip on top (landscape pictures, tall views). A collapsed
-    pane is only its title row, on top. */
+/** Gives the video pane its own part of the views area: a panel at the
+    bottom (issue #86: a portrait picture used to be a column on the left),
+    as wide as the views, its height fitted to the picture within kMaxShare
+    of the views' height. `aspect` is the picture's width / height (a phone
+    held upright films a portrait picture, < 1); VideoPane centres the
+    picture in the panel. A collapsed pane is only its title row, at the
+    bottom. */
 inline Split split (juce::Rectangle<int> views, double aspect, bool collapsed)
 {
     Split s;
     if (views.isEmpty()) { s.rest = views; return s; }
     if (collapsed || ! (aspect > 0.0))
     {
-        s.pane = views.removeFromTop (kHeaderHeight);
-        views.removeFromTop (kGap);
+        s.pane = views.removeFromBottom (kHeaderHeight);
+        views.removeFromBottom (kGap);
         s.rest = views;
         return s;
     }
-
-    const double w = views.getWidth(), h = views.getHeight() - kHeaderHeight;
-
-    // side column: the picture as tall as the views, at most kMaxShare of the width
-    double colH = h, colW = colH * aspect;
-    if (colW > w * kMaxShare) { colW = w * kMaxShare; colH = colW / aspect; }
-
-    // top strip: the picture as wide as the views, at most kMaxShare of the height
-    double stripW = w, stripH = stripW / aspect;
-    if (stripH > (views.getHeight() * kMaxShare) - kHeaderHeight)
-    {
-        stripH = std::max (0.0, views.getHeight() * kMaxShare - kHeaderHeight);
-        stripW = stripH * aspect;
-    }
-
-    if (colW * colH > stripW * stripH)
-    {
-        s.sideColumn = true;
-        s.pane = views.removeFromLeft (std::max (1, juce::roundToInt (colW)));
-        views.removeFromLeft (kGap);
-    }
-    else
-    {
-        s.pane = views.removeFromTop (kHeaderHeight + std::max (0, juce::roundToInt (stripH)));
-        views.removeFromTop (kGap);
-    }
+    const double w = views.getWidth();
+    const double maxPicture = std::max (0.0, views.getHeight() * kMaxShare - kHeaderHeight);
+    const double pictureH = std::min (w / aspect, maxPicture);
+    s.pane = views.removeFromBottom (kHeaderHeight + std::max (0, juce::roundToInt (pictureH)));
+    views.removeFromBottom (kGap);
     s.rest = views;
     return s;
 }
