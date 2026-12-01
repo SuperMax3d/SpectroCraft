@@ -5100,11 +5100,17 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
 {
     const ColourMap maps[] = { ColourMap::Classic, ColourMap::Viridis, ColourMap::Plasma,
                                ColourMap::Inferno, ColourMap::Magma, ColourMap::Hot,
-                               ColourMap::Cool, ColourMap::Grayscale };
+                               ColourMap::Cool, ColourMap::Grayscale,
+                               ColourMap::PanPalette, ColourMap::PanRGB };
     const char* names[] = { "Classic (Default)", "Viridis", "Plasma", "Inferno",
-                            "Magma", "Hot", "Cool", "Grayscale" };
-    for (int i = 0; i < 8; ++i)
+                            "Magma", "Hot", "Cool", "Grayscale",
+                            "Stereo Pan (Classic hues)", "Stereo Pan (Blue L, Green C, Red R)" };
+    for (int i = 0; i < 10; ++i)
+    {
+        if (i == 8)
+            colourMapCombo.addSeparator();   // issue #97: stereo files only
         colourMapCombo.addItem (names[i], (int) maps[i] + 1);
+    }
 
     colourMapCombo.onChange = [this] {
         app.colourMap = (ColourMap) (colourMapCombo.getSelectedId() - 1);
@@ -5311,7 +5317,9 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
                            "recomputation. Shortcut: F5 (works from any focus).");
 
     colourMapCombo.setTooltip ("Colour map used by the spectrogram. 'Classic (Default)' is the "
-                                "traditional DAW spectral palette.");
+                                "traditional DAW spectral palette. The Stereo Pan maps draw a stereo "
+                                "file as one spectrogram: brightness = the level of both channels, "
+                                "colour = where the sound sits between left and right (grey when quiet).");
     dBRangeSlider.setTooltip ("Spectral dynamic range in dB (1-160): how far below the top of "
                                "the palette the spectrogram displays. Higher values reveal quieter detail.");
     dbRangeEdit.setTooltip ("Type any dB range greater than 1. Values above 160 apply beyond the slider's reach.");

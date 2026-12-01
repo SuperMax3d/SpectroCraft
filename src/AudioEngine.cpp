@@ -752,11 +752,13 @@ void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& bufferT
 // bottleneck for multi-GB files (a 4 GB stereo WAV cost ~20 full passes over
 // the disk plus hundreds of thousands of seeks).
 //
-// Values are bit-identical to the legacy per-level re-scan: each block's min/
-// max is clamped against zero exactly as before, and coarser levels (built by
-// pairwise reduction in rebuildMipmaps) equal a direct re-scan because min/max
-// decimation composes: the min over a union of blocks is the min of the block
-// mins.
+// Each block holds its samples' true min / max (an empty tail block 0 / 0).
+// They used to be clamped against zero, which only a filled waveform could
+// afford: since issue #89 the waveform is drawn as its outline, and a clamp
+// would draw a false line on zero under any signal with an offset. Coarser
+// levels (built by pairwise reduction in rebuildMipmaps) equal a direct
+// re-scan because min/max decimation composes: the min over a union of
+// blocks is the min of the block mins.
 bool AudioEngine::buildFinestLevel (AudioEngine& eng, int64_t factor,
                                     MipLevel& lv,
                                     std::function<void(float)> onProgress,
@@ -809,10 +811,8 @@ bool AudioEngine::buildFinestLevel (AudioEngine& eng, int64_t factor,
                 mmr->readMaxLevels (s, cnt, res.data(), nchans);
                 for (int ch = 0; ch < nchans; ++ch)
                 {
-                    float mn = res[ch].getStart();
-                    float mx = res[ch].getEnd();
-                    if (mn > 0.0f) mn = 0.0f;
-                    if (mx < 0.0f) mx = 0.0f;
+                    const float mn = cnt > 0 ? res[ch].getStart() : 0.0f;
+                    const float mx = cnt > 0 ? res[ch].getEnd() : 0.0f;
                     lv.min[ch][(size_t) i] = mn;
                     lv.max[ch][(size_t) i] = mx;
                 }
@@ -843,8 +843,6 @@ bool AudioEngine::buildFinestLevel (AudioEngine& eng, int64_t factor,
                     mn = r.getStart();
                     mx = r.getEnd();
                 }
-                if (mn > 0.0f) mn = 0.0f;
-                if (mx < 0.0f) mx = 0.0f;
                 lv.min[ch][(size_t) i] = mn;
                 lv.max[ch][(size_t) i] = mx;
             }
@@ -859,21 +857,22 @@ bool AudioEngine::buildFinestLevel (AudioEngine& eng, int64_t factor,
     {
         const int64_t chunk = std::min<int64_t> (1ll << 20, N); // frames per read
         juce::AudioBuffer<float> buf (nchans, (int) chunk);
-        std::vector<float> mn ((size_t) nchans, 0.0f), mx ((size_t) nchans, 0.0f);
+        // +inf / -inf until the block's first sample; an empty block stores 0 / 0.
+        const float inf = std::numeric_limits<float>::infinity();
+        std::vector<float> mn ((size_t) nchans, inf), mx ((size_t) nchans, -inf);
         int64_t bi = 0;                 // current finest block index
         int64_t nextBoundary = factor;  // sample index ending the current block
 
         auto flushBlock = [&] {
+            if (bi >= n) return;
             for (int ch = 0; ch < nchans; ++ch)
             {
-                float a = mn[ch], b = mx[ch];
-                if (a > 0.0f) a = 0.0f;
-                if (b < 0.0f) b = 0.0f;
-                lv.min[ch][(size_t) bi] = a;
-                lv.max[ch][(size_t) bi] = b;
+                const bool empty = mn[ch] > mx[ch];
+                lv.min[ch][(size_t) bi] = empty ? 0.0f : mn[ch];
+                lv.max[ch][(size_t) bi] = empty ? 0.0f : mx[ch];
             }
-            std::fill (mn.begin(), mn.end(), 0.0f);
-            std::fill (mx.begin(), mx.end(), 0.0f);
+            std::fill (mn.begin(), mn.end(), inf);
+            std::fill (mx.begin(), mx.end(), -inf);
             ++bi;
         };
 
@@ -975,12 +974,17 @@ bool AudioEngine::rebuildMipmaps(std::function<void(float)> onProgress,
             up.max[ch].resize ((size_t) n2);
         }
 
+        // A finer block that starts past the end holds no samples (its 0/0
+        // must not pull a real neighbour towards zero now that blocks are
+        // not clamped against zero).
+        const int64_t prevF = mips.back().factor;
+        auto hasSamples = [&] (int64_t j) { return j * prevF < totalSamples; };
         for (int64_t i = 0; i < n2; ++i)
         {
             const int64_t j0 = 2 * i;
-            if (j0 >= prevN)
+            if (j0 >= prevN || ! hasSamples (j0))
             {
-                // Empty tail block: legacy behaviour is exactly 0/0.
+                // Empty tail block: exactly 0/0.
                 for (int ch = 0; ch < nchans; ++ch)
                 {
                     up.min[ch][(size_t) i] = 0.0f;
@@ -994,7 +998,7 @@ bool AudioEngine::rebuildMipmaps(std::function<void(float)> onProgress,
                 {
                     float a = prevMin[ch][(size_t) j0];
                     float b = prevMax[ch][(size_t) j0];
-                    if (j1 > j0 + 1)
+                    if (j1 > j0 + 1 && hasSamples (j0 + 1))
                     {
                         a = std::min (a, prevMin[ch][(size_t) (j0 + 1)]);
                         b = std::max (b, prevMax[ch][(size_t) (j0 + 1)]);

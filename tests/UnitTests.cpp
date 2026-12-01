@@ -11738,7 +11738,8 @@ static void testMipmapReflectsEdits()
         worstCh0     = std::max (worstCh0, std::abs (lv.min[0][(size_t) i])
                                        + std::abs (lv.max[0][(size_t) i]));
         worstCh1Min  = std::max (worstCh1Min, std::abs (lv.min[1][(size_t) i] - (-0.25f)));
-        worstCh1Max  = std::max (worstCh1Max, std::abs (lv.max[1][(size_t) i]));
+        // True min / max since issue #89 (no clamp against zero): -0.25 both.
+        worstCh1Max  = std::max (worstCh1Max, std::abs (lv.max[1][(size_t) i] - (-0.25f)));
     }
     CHECK (worstCh0 == 0.0f, "ch0 mipmap flat in silenced range");
     CHECK (worstCh1Min < 1e-6 && worstCh1Max < 1e-6,
@@ -15993,8 +15994,8 @@ static void testMaskedEditRebuildsMipmaps()
         return m;
     };
 
-    // Ground truth: highest POSITIVE sample in the engine buffer. The finest
-    // mipmap level stores per-sample max clamped at zero, so it matches this.
+    // Ground truth: highest POSITIVE sample in the engine buffer (the peak
+    // over the finest level's block maxima, starting from 0, is the same).
     auto bufPosPeak = [&] () -> float
     {
         std::vector<float> x ((size_t) kToneFrames);
@@ -21604,8 +21605,8 @@ static bool scWriteWavI16 (const juce::File& path, int nchans, double rate, int6
     return out.write (d.data(), (int) d.size());
 }
 
-// Reference mipmap with the legacy semantics, computed directly from float
-// samples: per-block min/max clamped against zero, empty tail blocks 0/0.
+// Reference mipmap computed directly from float samples: each block's true
+// min / max (no clamp against zero since issue #89), empty tail blocks 0/0.
 static std::vector<AudioEngine::MipLevel> scRefMips (const std::vector<std::vector<float>>& chs)
 {
     const int nchans = (int) chs.size();
@@ -21631,9 +21632,9 @@ static std::vector<AudioEngine::MipLevel> scRefMips (const std::vector<std::vect
             lv.max[ch].resize ((size_t) n);
             for (int64_t i = 0; i < n; ++i)
             {
-                float mn = 0.0f, mx = 0.0f;
                 const int64_t s = i * f;
                 const int64_t e = std::min (s + f, N);
+                float mn = s < e ? chs[ch][(size_t) s] : 0.0f, mx = mn;
                 for (int64_t p = s; p < e; ++p)
                 {
                     const float v = chs[ch][(size_t) p];
@@ -31826,6 +31827,7 @@ static void testWriteDataToNewChannels()
 #include "regression/markers_folder.inc"  // Markers panel folder-wide search (issue #93)
 #include "regression/desktop_103_110.inc" // desktop issues #103-#110 (presets, unsaved question, footer, Markers - Folder)
 #include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
+#include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32065,6 +32067,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("markers folder: Ctrl+Shift+F, open file's folder, transcription (#108)", testMarkersFolderTranscription);
     SC_RUN_TEST ("file browser helpers (#109)", testFileBrowserHelpers);
     SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);
+    SC_RUN_TEST ("view separator snaps a view shut and back (#89)", testViewSeparatorSnap);
+    SC_RUN_TEST ("waveform outline at every zoom, zeros visible (#89)", testWaveformOutline);
+    SC_RUN_TEST ("stereo pan colour maps (#97)", testStereoPanColours);
     SC_RUN_TEST ("undo/redo", testUndo);
     SC_RUN_TEST ("zero-crossing", testZeroCrossing);
     SC_RUN_TEST ("spectral engine", testSpectral);

@@ -206,6 +206,22 @@ public:
                          std::vector<uint8_t>& rgba,
                          const std::atomic<bool>* cancel = nullptr);
 
+    /** Stereo pan picture (issue #97): channels `left` and `right` rendered
+        as one, the brightness from their average magnitude through the dB
+        window (and Readability), the hue from the pan (getColourMap() picks
+        the palette or the blue / green / red hues), the colour dialled
+        down to grey near the picture's median level (its noise floor) so noise stays grey. Same layout and
+        return value as renderToPixels(). */
+    bool renderPanToPixels (const AudioEngine& engine, const Settings& s,
+                            int width, int height, double t0, double t1,
+                            int left, int right, std::vector<uint8_t>& rgba,
+                            const std::atomic<bool>* cancel = nullptr);
+
+    /** The colour of one pan pixel (pure; tests): `level` 0..1 after the dB
+        window (the brightness), `pan` -1 (left) .. +1 (right) (the hue),
+        `saturation` 0 (grey) .. 1. */
+    static juce::Colour panColour (ColourMap map, float level, float pan, float saturation);
+
     // Offline: render whole-file spectrogram to a PNG.
     bool renderToPng (const AudioEngine& engine, const Settings& s,
                       const juce::File& audioFile, const juce::File& pngFile,

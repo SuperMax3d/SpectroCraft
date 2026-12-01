@@ -8,6 +8,7 @@
 #include "Diagnostics.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 // Time-pan speed: content moves this many px per cursor pixel (0.5 = half
 // speed, matching the amplitude-axis grab pan).
@@ -1175,35 +1176,34 @@ void WaveformView::drawTablesOverlay (juce::Graphics& g)
     }
 }
 
-// Fill the min/max envelope of one channel row: for every pixel column take
-// the sample min/max, then fill between the top edge (left->right) and the
-// bottom edge (right->left). This is the classic DAW min/max envelope waveform.
-static void fillEnvelope (juce::Graphics& g, const std::vector<float>& tops,
-                          const std::vector<float>& bots, float rowTop, float rowBottom)
+// The min/max envelope of one channel row: for every pixel column the
+// sample min/max. Issue #89: the min/max envelope is drawn as its outline (the upper and the
+// lower edge as two lines), empty under the curve as when zoomed in to the
+// samples; a filled shape also had no height where the samples are all zero,
+// so silence disappeared when zoomed out. Two lines always show it.
+static void strokeEnvelope (juce::Graphics& g, const std::vector<float>& tops,
+                            const std::vector<float>& bots, float rowTop, float rowBottom)
 {
     if (tops.empty() || tops.size() != bots.size())
         return;
 
-    juce::Path path;
-    bool started = false;
+    // A NaN column has no data (its min/max level is not ready): the lines
+    // stop there rather than claim silence.
+    juce::Path upper, lower;
+    bool open = false;
     for (size_t x = 0; x < tops.size(); ++x)
     {
+        if (std::isnan (tops[x]) || std::isnan (bots[x])) { open = false; continue; }
         float t = std::clamp (tops[x], rowTop, rowBottom);
         float b = std::clamp (bots[x], rowTop, rowBottom);
         if (b < t) std::swap (t, b);
         const float px = (float) x + 0.5f;
-        if (!started) { path.startNewSubPath (px, t); started = true; }
-        else          path.lineTo (px, t);
+        if (! open) { upper.startNewSubPath (px, t); lower.startNewSubPath (px, b); open = true; }
+        else        { upper.lineTo (px, t);          lower.lineTo (px, b); }
     }
-    for (size_t x = tops.size(); x-- > 0;)
-    {
-        float t = std::clamp (tops[x], rowTop, rowBottom);
-        float b = std::clamp (bots[x], rowTop, rowBottom);
-        if (b < t) std::swap (t, b);
-        path.lineTo ((float) x + 0.5f, b);
-    }
-    path.closeSubPath();
-    g.fillPath (path);
+    const juce::PathStrokeType stroke (1.0f);
+    g.strokePath (upper, stroke);
+    g.strokePath (lower, stroke);
 }
 
 void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH,
@@ -1289,13 +1289,15 @@ void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH
         // Envelope x-coordinates are relative to the plot area: shift by kAxisW.
         g.saveState();
         g.addTransform (juce::AffineTransform::translation ((float) pr.getX(), 0.0f));
-        fillEnvelope (g, tops, bots, rowTop, rowBottom);
+        strokeEnvelope (g, tops, bots, rowTop, rowBottom);
         g.restoreState();
         return;
     }
 
-    // Initialise to centre so out-of-range columns render as a flat line
-    std::vector<float> tops ((size_t) w, center), bots ((size_t) w, center);
+    // Columns without pyramid data (not computed yet) stay NaN: nothing is
+    // drawn there, rather than a line that would read as silence (#89).
+    const float noData = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> tops ((size_t) w, noData), bots ((size_t) w, noData);
 
     if (ch < (int) best->min.size() && !best->min[ch].empty())
     {
@@ -1305,7 +1307,7 @@ void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH
             const int64_t idx = s0 + (int64_t) ((double) x / w * (s1 - s0));
             const int64_t mi = idx / f;
             if (mi < 0 || mi >= (int64_t) best->min[ch].size())
-                continue; // stays at centre -> flat line
+                continue; // no data for this column
             const float mn = best->min[ch][mi], mx = best->max[ch][mi];
             tops[x] = center + (vOffset - mx) * amp;
             bots[x] = center + (vOffset - mn) * amp;
@@ -1315,7 +1317,7 @@ void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH
     // Envelope x-coordinates are relative to the plot area: shift by kAxisW.
     g.saveState();
     g.addTransform (juce::AffineTransform::translation ((float) pr.getX(), 0.0f));
-    fillEnvelope (g, tops, bots, rowTop, rowBottom);
+    strokeEnvelope (g, tops, bots, rowTop, rowBottom);
     g.restoreState();
 }
 

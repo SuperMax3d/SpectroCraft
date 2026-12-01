@@ -1739,6 +1739,7 @@ SpectralView::RenderSnapshot SpectralView::makeRenderSnapshot() const
 {
     RenderSnapshot s;
     s.channels = channels;
+    s.stereoPan = stereoPan_ && channels.size () == 1 && app.audioEngine().numChannels() == 2;
     s.t0 = viewStart;
     s.t1 = viewEnd;
     s.fMin = freqMin;
@@ -1832,7 +1833,10 @@ bool SpectralView::renderSpectralRows (SpectralEngine& spectral, AudioEngine& au
         // and the current zoom levels, so it is resolved per row from the
         // caller's base settings (which carry the live frequency limits).
         const Settings rsRow = effectiveSettingsFor (rs, rr.getHeight(), s);
-        spectral.renderToPixels (audio, rsRow, w, rr.getHeight(), s.t0, s.t1, { ch }, pixels, cancel);
+        if (s.stereoPan)
+            spectral.renderPanToPixels (audio, rsRow, w, rr.getHeight(), s.t0, s.t1, 0, 1, pixels, cancel);
+        else
+            spectral.renderToPixels (audio, rsRow, w, rr.getHeight(), s.t0, s.t1, { ch }, pixels, cancel);
         if (cancelled()) return false;
 
         for (int y = 0; y < rr.getHeight(); ++y)
@@ -2801,6 +2805,8 @@ void SpectralView::drawChannelLabels (juce::Graphics& g, bool showMuteState)
 
 juce::String SpectralView::channelLabel (int ch) const
 {
+    if (stereoPan_ && channels.size () == 1 && app.audioEngine().numChannels() == 2)
+        return "LR";   // the stereo pan row stands for both channels (#97)
     return app.channelName (ch);   // per track in a session (L, R, L, R)
 }
 

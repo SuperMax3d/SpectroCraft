@@ -47,7 +47,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   own row separated by a thin dark gap, and every row shows its channel label
   ("L"/"R" for stereo, numbers otherwise) — even when only one channel is
   visible. When zoomed in to ~4 samples per pixel or fewer the
-  view switches from min/max envelope columns to a **per-sample polyline** —
+  view switches from the min/max envelope to a **per-sample polyline** —
   every individual sample is drawn as a connected line, so at high zoom you see
   the actual sample values (flat tops and vertical jumps on square waves,
   fine detail on anything else) instead of blocky columns. The time ruler adapts
@@ -88,6 +88,16 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   - Colour maps: Classic default (black → dark purple/magenta → red/orange →
     yellow, the traditional DAW spectrogram ramp) plus Viridis, Plasma, Inferno,
     Magma, Hot, Cool and Grayscale.
+  - **Stereo Pan** colour maps (for a stereo file with both channels shown):
+    one spectrogram row, labelled `LR`, instead of one per channel. The
+    brightness is the average magnitude of the two channels (through the dB
+    window and Readability), the colour is the pan: **Stereo Pan (Classic
+    hues)** goes from the Classic map's purple (left) through its red (centre)
+    to its yellow (right); **Stereo Pan (Blue L, Green C, Red R)** is blue on
+    the left, green in the centre, red on the right. Near the picture's median
+    level (its noise floor) the colour fades to grey, full colour 0.2 of the dB
+    window above it, so noise, whose pan is random, stays grey. Mono files, or a
+    stereo file with one channel hidden, are drawn with Classic.
 - **Markers**: point & region markers with editable **Title and Comments**
   (multi-line box starting on the label row), editable Begin/End times plus an
   editable **Length** field that stays in sync with End (editing Length moves
@@ -2413,6 +2423,7 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Spectrogram FFT size one step up / down the 256..65536 ladder; from Auto, switches to manual one step away | Alt+Shift+= / Alt+Shift+- |
 | Toggle a channel's visibility (like the View menu items); show ONLY that channel with Shift held — pressing again while solo restores every channel | Ctrl+1..9 / Ctrl+Shift+1..9 |
 | Cycle view layout: both → waveform only → spectrogram only (reverse direction with Shift) | F9 / Shift+F9 |
+| Hide a view by dragging the separator: past the 15 % minimum, 80 % of the remaining way to the edge snaps the waveform (top) or the spectrogram (bottom) shut; the separator then waits at that edge, and dragging it back shows the view again | drag the separator |
 | Start/stop recording (Transport > Record; mode via Transport > Recording Options) | Shift+F10 |
 | Change Gain... (dB dialog on the selection or whole file) | Ctrl+Shift+G |
 | Raise / lower the current selection by 6 dB, shaped as an ease-in / hold / ease-out envelope (works on a spectral selection too; needs a selection, otherwise the key is ignored) | + / - |
@@ -2530,10 +2541,17 @@ fall in one pixel column of the plot:
 
 | Zoom | What is drawn |
 |---|---|
-| A pyramid block still fits inside one column | Filled min/max envelope columns taken from the min/max pyramid built when the file is opened |
-| A pyramid block would be **wider** than the column it fills | The same filled columns, but each column's min/max is computed **from the file itself** |
+| A pyramid block still fits inside one column | The min/max envelope's outline (its upper and lower edges as two lines, empty under the curve as at every zoom) from the min/max pyramid built when the file is opened |
+| A pyramid block would be **wider** than the column it fills | The same outline, but each column's min/max is computed **from the file itself** |
 | Up to 4 samples per column | The samples joined as a polyline (the true sample shape) |
 | Fewer than 60 samples in the whole view | The polyline **plus one dot per sample** (see the gesture table above) |
+
+The outline (issue #89) keeps the waveform empty under the curve at every zoom,
+and a run of zero samples stays visible as a line on zero when zoomed out (a
+filled shape had no height there). The pyramid keeps each block's true min and
+max for this (it used to clamp them against zero, which only a filled shape
+could hide); columns whose pyramid data is not ready yet are left blank rather
+than drawn as silence.
 
 The second level is what keeps a deep zoom smooth: a pyramid block coarser than
 the column it is drawn into repeats the same min/max across several columns,
