@@ -31823,6 +31823,7 @@ static void testWriteDataToNewChannels()
 #include "regression/disk_changes.inc"  // files changed / deleted on disk (issue #70)
 #include "regression/file_info.inc"     // File Info panel: WAV text metadata, Markdown (issue #67)
 #include "regression/bss.inc"           // blind source separation (issue #68)
+#include "regression/stem_98.inc"          // Stem Separation: the simple view's description (issue #98)
 #include "regression/reverb.inc"        // reverberation analysis: the window on a recorded sweep or impulse
 #include "regression/markers_folder.inc"  // Markers panel folder-wide search (issue #93)
 #include "regression/desktop_103_110.inc" // desktop issues #103-#110 (presets, unsaved question, footer, Markers - Folder)
@@ -32144,6 +32145,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("zoom-out-full fits data", testZoomOutFullFitsData);
     SC_RUN_TEST ("axis-mode change triggers zoom fit", testAxisModeChangeTriggersFit);
     SC_RUN_TEST ("stem-sep window layout + close", testStemSepWindowLayoutAndClose);
+    SC_RUN_TEST ("stem-sep simple view description (#98)", testStemSimpleViewDescription);
     SC_RUN_TEST ("stem-sep mode/output combos", testStemSepModeOutputCombos);
     SC_RUN_TEST ("stem-sep output-mode persistence", testStemSepOutputModePersistence);
     SC_RUN_TEST ("stem-sep apply output modes", testStemSepApplyOutputModes);

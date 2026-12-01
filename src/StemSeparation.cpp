@@ -801,6 +801,28 @@ void StemSeparationWindow::removeDesc(int index)
 // Run
 //==============================================================================
 
+std::vector<StemDescEntry> StemSeparationWindow::collectDescriptions() const
+{
+    // Issue #98: the `else` of the simple view used to bind to the inner `if`
+    // of the advanced loop (no braces), so the simple view's text was never
+    // read ("Enter a description first.").
+    std::vector<StemDescEntry> descs;
+    if (advanced_)
+    {
+        for (const auto& d : descs_)
+            if (!d.text.trim().isEmpty())
+                descs.push_back (d);
+    }
+    else
+    {
+        StemDescEntry e;
+        e.text = descEdit_.getText ();
+        if (!e.text.trim().isEmpty())
+            descs.push_back (e);
+    }
+    return descs;
+}
+
 void StemSeparationWindow::startRun()
 {
     if (running_.load ()) return;
@@ -817,16 +839,7 @@ void StemSeparationWindow::startRun()
     std::vector<StemDescEntry> descs;
     if (!demucs)
     {
-        if (advanced_)
-            for (auto& d : descs_)
-                if (!d.text.trim().isEmpty()) descs.push_back (d);
-        else
-        {
-            StemDescEntry e;
-            e.text = descEdit_.getText ();
-            if (!e.text.trim().isEmpty()) descs.push_back (e);
-        }
-
+        descs = collectDescriptions ();
         if (descs.empty ())
         { statusLabel_.setText ("Enter a description first.", juce::dontSendNotification); return; }
     }
