@@ -703,6 +703,7 @@ FFTAnalysisView::FFTAnalysisView (Application& appIn)
     refTime_ = std::clamp (app.settings.fftRefTime, 0, 1);
     smooth_ = syncSmoothValue (app.settings.fftSmooth);
     track_ = std::clamp (app.settings.fftTrack, 0, 2);
+    levelMode_ = std::clamp (app.settings.fftLevelMode, 0, 2);
 
     for (int n = 1024; n <= 65536; n *= 2)
         fftSizeCombo.addItem (juce::String (n), n);
@@ -843,6 +844,32 @@ FFTAnalysisView::FFTAnalysisView (Application& appIn)
         if (app.onStateChange) app.onStateChange();
         repaint();
     };
+
+    // Amp vs Time's level (issue #85): the Track's level, or the energetic
+    // level of each frame, flat (Z: dB-SPL for a file calibrated in Pa) or
+    // A-weighted (dB-A).
+    levelCombo.addItem ("Track", 1);
+    levelCombo.addItem ("Z (flat)", 2);
+    levelCombo.addItem ("A-weighted", 3);
+    levelCombo.setSelectedId (levelMode_ + 1, juce::dontSendNotification);
+    levelCombo.onChange = [this] {
+        levelMode_ = levelCombo.getSelectedId() - 1;
+        app.settings.fftLevelMode = levelMode_;   // persisted between sessions
+        cachedCurveTrack = -1;                    // the live curve is recomputed
+        liveCurves.clear();
+        cachedCurveMode = -1;
+        settingsGen++;
+        recomputeCurveSlots();
+        fitPending_ = true;
+        if (app.onStateChange) app.onStateChange();
+        repaint();
+    };
+    levelCombo.setTooltip ("Level of the Amp vs Time curve. Track: the level of what Track follows "
+                           "(the strongest component, or the summed magnitudes). Z (flat): the level "
+                           "of the whole sound in each frame (its RMS), in dB-SPL when the file is "
+                           "calibrated in Pascal. A-weighted: the same through the A weighting, in "
+                           "dB-A. A spectral selection limits both to the frequencies it covers.");
+    addAndMakeVisible (&levelCombo);
 
     for (int i = 0; i < 8; ++i)
     {
@@ -1309,6 +1336,15 @@ void FFTAnalysisView::resyncFromSettings ()
     const int newRefTime = std::clamp (app.settings.fftRefTime, 0, 1);
     const int newSmooth = syncSmoothValue (app.settings.fftSmooth);
     const int newTrack  = std::clamp (app.settings.fftTrack, 0, 2);
+    const int newLevel  = std::clamp (app.settings.fftLevelMode, 0, 2);
+    if (newLevel != levelMode_)
+    {
+        levelMode_ = newLevel;
+        levelCombo.setSelectedId (levelMode_ + 1, juce::dontSendNotification);
+        liveCurves.clear();
+        cachedCurveMode = -1;
+        settingsGen++;
+    }
     const int newN      = std::clamp (app.settings.fftLocalN, 1024, 65536);
     const int newOrder  = syncThirdOctOrderLocal (app.settings.fftThirdOctOrder);
 
@@ -1575,7 +1611,7 @@ void FFTAnalysisView::recomputeCurve (double t0, double t1)
         // this mode and no longer affect it.
         measures::spectrumCurve (eng, chans, t0, t1, kTimeModeFFT, 1, track_, mask, out);
     else
-        measures::timeCurve (eng, chans, t0, t1, track_, mask, out);
+        measures::timeCurve (eng, chans, t0, t1, track_, mask, out, {}, curveLevelMode());
 
     // Moving-average smoothing on the plotted series. In Amp vs Freq mode only
     // the amplitude is smoothed: the x values are bin centres and must stay
@@ -1723,6 +1759,9 @@ void FFTAnalysisView::resized()
             fftSizeCombo.setVisible (false);
             windowCombo.setVisible (false);
             refTimeCombo.setBounds (58, row1.getY(), 120, 22);
+            // Amp vs Time: the level option after Ref Time (issue #85).
+            levelCombo.setVisible (axisMode_ == 4);
+            levelCombo.setBounds (222, row1.getY(), 105, 22);
         }
         else if (axisMode_ == 2 && pascalThirdOct())
         {
@@ -1754,6 +1793,8 @@ void FFTAnalysisView::resized()
         windowCombo.setVisible (false);
         orderCombo.setVisible (false);
     }
+    if (! isTimeAxisMode() || axisMode_ != 4)
+        levelCombo.setVisible (false);
 
     auto row2 = b.removeFromTop (26);
     // The axis combo grows to show its full text when the panel is wide
@@ -1815,7 +1856,11 @@ void FFTAnalysisView::paint (juce::Graphics& g)
     if (hasRow1)
     {
         if (isTimeAxisMode())
+        {
             g.drawText ("Ref Time", 6, topRow.getY() + 5, 48, 16, juce::Justification::centredLeft, false);
+            if (axisMode_ == 4)
+                g.drawText ("Level", 186, topRow.getY() + 5, 34, 16, juce::Justification::centredLeft, false);
+        }
         else if (axisMode_ == 2 && pascalThirdOct())
         {
             g.drawText ("FFT", 6, topRow.getY() + 5, 22, 16, juce::Justification::centredLeft, false);
@@ -2689,8 +2734,7 @@ juce::String FFTAnalysisView::buildCurveCursorInfo (int x, int y, bool& snapped,
                       + ScaleCalibration::formatSpectralLevel (cd.ampDb[nearest[c]], sc,
                                                               curveCh (c));
             else
-                info += ScaleCalibration::formatSpectralLevel (cd.ampDb[nearest[c]], sc,
-                                                              curveCh (c));
+                info += curveLevelText (cd.ampDb[nearest[c]], curveCh (c));
         }
     }
     else   // Amp vs Freq: cursor frequency + per-channel level at the nearest bin.
@@ -2749,10 +2793,21 @@ juce::String FFTAnalysisView::freqTickLabel (double fHz) const
     return sc::axes::formatTickNumber (d);
 }
 
+juce::String FFTAnalysisView::curveLevelText (double relDb, int ch) const
+{
+    auto t = ScaleCalibration::formatSpectralLevel (relDb, app.scale(), ch);
+    if (curveLevelMode() != measures::LevelA)
+        return t;
+    // A-weighted Amp vs Time (issue #85): say so in the unit.
+    if (t.endsWith (" dB-SPL")) return t.dropLastCharacters (7) + " dB-A";
+    if (t.endsWith (" dB"))     return t + "(A)";
+    return t + " (A)";
+}
+
 juce::String FFTAnalysisView::levelTickLabel (double relDb, int ch) const
 {
     const auto* e = ampUnitEntry();
-    if (e == nullptr) return ScaleCalibration::formatSpectralLevel (relDb, app.scale(), ch);
+    if (e == nullptr) return curveLevelText (relDb, ch);
     const double v = std::pow (10.0, relDb / 20.0) * e->scaleFor (ch);
     if (e->units == 0) return v > 0.0 ? juce::String (20.0 * std::log10 (v), 1) : juce::String ("-inf");
     return ScaleCalibration::formatLevelValue (v, 3);
@@ -3136,7 +3191,8 @@ void FFTAnalysisView::recomputeCurveSlot (int i)
         measures::spectrumCurve (cs.source->engine, cs.chans, cs.t0, cs.t1,
                                  kTimeModeFFT, 1, track_, mask, out);
     else
-        measures::timeCurve (cs.source->engine, cs.chans, cs.t0, cs.t1, track_, mask, out);
+        measures::timeCurve (cs.source->engine, cs.chans, cs.t0, cs.t1, track_, mask, out, {},
+                             cs.mode == 4 ? levelMode_ : 0);
 
     if (smooth_ > 1)
         for (auto& cd : out)

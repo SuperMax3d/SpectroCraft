@@ -138,6 +138,22 @@ namespace sc::model
         static bool fromVar (const juce::var& v, Model& out, juce::String* error = nullptr);
         juce::String toJson() const;
         static bool fromJson (const juce::String& text, Model& out, juce::String* error = nullptr);
+
+        /** One channel's calibration for an export in physical units (issue #90). */
+        struct ExportCalibration
+        {
+            bool calibrated = false;
+            double levelOffsetDb = 0.0;    // dB re full scale -> dB in levelUnit
+            juce::String levelUnit;        // "dB-SPL" / "dBV" / "dB/g"
+            juce::String physicalUnit;     // "Pa" / "V" / "g"
+            double fullScale = 0.0;        // physical value of a full-scale sample
+        };
+        /** The JSON of an export (issue #90): a component analysed on a
+            calibrated channel has its levels (harmonic level / accel / decel
+            curves, noise PSD) in that channel's unit, with `levelUnit`,
+            `levelOffsetDb`, `physicalUnit` and `fullScale` beside them;
+            fromJson() takes the offset back off, so the file imports as before. */
+        juce::String toJson (const std::function<ExportCalibration (int channel)>& calibration) const;
     };
 
     // ---------------------------------------------------------------- inputs

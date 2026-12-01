@@ -317,6 +317,11 @@ public:
     juce::ComboBox& refTimeComboRef() { return refTimeCombo; }
     juce::ComboBox& smoothComboRef() { return smoothCombo; }
     juce::ComboBox& trackComboRef() { return trackCombo; }
+    juce::ComboBox& levelComboRef() { return levelCombo; }   // Amp vs Time: Track / Z / A (issue #85)
+    int levelMode() const { return levelMode_; }
+    /** formatSpectralLevel, with "dB-A" / "dB(A)" when the Amp vs Time curve is
+        A-weighted (issue #85). */
+    juce::String curveLevelText (double relDb, int ch) const;
 
     // Stored-snapshot state (unit tests).
     double snapshotT0 (int i) const { return snapshots[i].t0; }
@@ -608,6 +613,11 @@ private:
     juce::ComboBox orderCombo;
     // Curve-mode options (visible only in the new analysis modes):
     juce::ComboBox refTimeCombo, smoothCombo, trackCombo;
+    juce::ComboBox levelCombo;   // Amp vs Time level: Track / Z (flat) / A-weighted (issue #85)
+    int levelMode_ = 0;          // sc::measures::LevelMode
+    /** levelMode_ in Amp vs Time, else LevelTrack. */
+    int curveLevelMode() const { return axisMode_ == 4 ? levelMode_ : 0; }
+
     SnapshotButton snapBtns[8];
 
     int localN = 2048;          // independent from the spectrogram's FFT size

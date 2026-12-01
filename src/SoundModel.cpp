@@ -1160,6 +1160,16 @@ bool Model::fromVar (const juce::var& v, Model& out, juce::String* error)
                     if (! s.psdDb.empty() && s.psdDb.size() != m.bandHz.size()) c.analysed = false;
                     c.states.push_back (s);
                 }
+            // An export in physical units (issue #90): back to dB re full scale.
+            if (cv.hasProperty ("levelOffsetDb"))
+            {
+                const double off = (double) cv["levelOffsetDb"];
+                for (auto& l : c.lines)
+                    for (auto* curve : { &l.levelDb, &l.accelDb, &l.decelDb })
+                        for (auto& x : curve->v) x -= off;
+                for (auto& st : c.states)
+                    for (auto& x : st.psdDb) x = (float) ((double) x - off);
+            }
             if (c.id.isEmpty() || m.indexOf (c.id) >= 0)
                 c.id = "c" + juce::String ((int) m.components.size() + 1) + "_" + juce::String (juce::Random::getSystemRandom().nextInt (100000));
             m.components.push_back (c);
@@ -1171,6 +1181,64 @@ bool Model::fromVar (const juce::var& v, Model& out, juce::String* error)
 juce::String Model::toJson() const
 {
     return juce::JSON::toString (toVar(), false, 6);
+}
+
+namespace
+{
+    // Adds `offset` dB to a curve object's "db" values, or to an array.
+    void offsetCurve (const juce::var& curve, double offset)
+    {
+        if (auto* a = curve["db"].getArray())
+            for (auto& x : *a) x = (double) x + offset;
+    }
+    void offsetArray (const juce::var& array, double offset)
+    {
+        if (auto* a = array.getArray())
+            for (auto& x : *a) x = (double) x + offset;
+    }
+    // A component's levels moved by `offset` dB (both ways: export / import).
+    void offsetComponentLevels (const juce::var& comp, double offset)
+    {
+        if (auto* lines = comp["lines"].getArray())
+            for (const auto& l : *lines)
+            {
+                offsetCurve (l["level"], offset);
+                offsetCurve (l["accel"], offset);
+                offsetCurve (l["decel"], offset);
+            }
+        if (auto* states = comp["states"].getArray())
+            for (const auto& st : *states)
+                offsetArray (st["psdDb"], offset);
+    }
+}
+
+juce::String Model::toJson (const std::function<ExportCalibration (int channel)>& calibration) const
+{
+    juce::var root = toVar();
+    bool any = false;
+    if (calibration != nullptr)
+        if (auto* comps = root["components"].getArray())
+            for (auto& cv : *comps)
+            {
+                const auto cal = calibration ((int) cv["channel"]);
+                auto* o = cv.getDynamicObject();
+                if (! cal.calibrated || o == nullptr)
+                    continue;
+                offsetComponentLevels (cv, cal.levelOffsetDb);
+                o->setProperty ("levelUnit", cal.levelUnit);
+                o->setProperty ("levelOffsetDb", cal.levelOffsetDb);
+                o->setProperty ("physicalUnit", cal.physicalUnit);
+                o->setProperty ("fullScale", cal.fullScale);
+                any = true;
+            }
+    if (any)
+        if (auto* o = root.getDynamicObject())
+            o->setProperty ("units", "harmonic levels: RMS, noise: power spectral density per Hz; in dB re full "
+                                     "scale, or, for a component with a levelUnit (its channel is calibrated), in "
+                                     "that unit (dB-SPL: re 20 uPa; dBV: re 1 V; dB/g: re 1 g) - subtract its "
+                                     "levelOffsetDb for dB re full scale. physicalUnit / fullScale: the physical "
+                                     "value of a full-scale sample.");
+    return juce::JSON::toString (root, false, 6);
 }
 
 bool Model::fromJson (const juce::String& text, Model& out, juce::String* error)

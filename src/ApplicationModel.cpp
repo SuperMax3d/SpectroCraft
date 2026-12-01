@@ -7,6 +7,7 @@
  */
 #include "Application.h"
 #include "FFTHelpers.h"
+#include "Measures.h"   // channel calibration for the export (issue #90)
 #include "Tables.h"
 
 #include <algorithm>
@@ -369,7 +370,23 @@ bool Application::exportModel (const juce::File& target, juce::String* err)
 {
     auto* m = soundModel();
     if (m == nullptr || m->empty()) { if (err) *err = "The model is empty."; return false; }
-    if (! target.replaceWithText (m->toJson()))
+    // Calibrated channels export in their unit (issue #90): dB-SPL for Pa,
+    // dBV for V, dB re 1 g for g.
+    const ScaleCalibration* cal = &scale();
+    const auto json = m->toJson ([cal] (int ch)
+    {
+        md::Model::ExportCalibration e;
+        const auto cc = sc::measures::channelCalibration (cal, ch);
+        if (! cc.calibrated || ! (cc.fullScale > 0.0))
+            return e;
+        e.calibrated = true;
+        e.levelOffsetDb = cc.levelOffsetDb;
+        e.levelUnit = juce::String (sc::measures::absUnitFor (cal));
+        e.physicalUnit = juce::String (sc::measures::physicalUnitFor (cal));
+        e.fullScale = cc.fullScale;
+        return e;
+    });
+    if (! target.replaceWithText (json))
     {
         if (err) *err = "Could not write " + target.getFullPathName() + ".";
         return false;

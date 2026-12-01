@@ -600,9 +600,19 @@ int timeCurveFftSize (double rate, const SpectralSelection* mask, int64_t region
     return n;
 }
 
+double aWeightingDb (double f)
+{
+    if (! (f > 0.0)) return -300.0;
+    const double f2 = f * f;
+    const double c1 = 20.598997 * 20.598997, c2 = 107.65265 * 107.65265,
+                 c3 = 737.86223 * 737.86223, c4 = 12194.217 * 12194.217;
+    const double ra = c4 * f2 * f2 / ((f2 + c1) * std::sqrt ((f2 + c2) * (f2 + c3)) * (f2 + c4));
+    return 20.0 * std::log10 (ra) + 2.00;
+}
+
 bool timeCurve (const AudioEngine& eng, const std::vector<int>& chans,
                 double t0, double t1, int track, const SpectralSelection* mask,
-                std::vector<CurveData>& out, const ProgressFn& progress)
+                std::vector<CurveData>& out, const ProgressFn& progress, int levelMode)
 {
     const double rate = eng.sampleRate();
     const double durS = eng.duration();
@@ -627,9 +637,21 @@ bool timeCurve (const AudioEngine& eng, const std::vector<int>& chans,
         for (int i = 0; i < fftN; ++i)
             win[(size_t) i] = 0.5f * (1.0f - std::cos (2.0 * juce::MathConstants<double>::pi
                                                        * (double) i / (double) fftN));
-        double sumW = 0.0;
-        for (float w : win) sumW += w;
+        double sumW = 0.0, sumW2 = 0.0;
+        for (float w : win) { sumW += w; sumW2 += (double) w * w; }
         const double ampScale = std::sqrt (2.0) / std::max (1e-12, sumW);
+        // Energetic levels (issue #85): Parseval on the one-sided spectrum of
+        // the windowed frame, divided by the window's power, gives the
+        // frame's mean square (a full-scale sine reads -3.01 dB).
+        const bool energetic = levelMode == LevelZ || levelMode == LevelA;
+        const double powScale = 2.0 / ((double) fftN * std::max (1e-12, sumW2));
+        std::vector<double> binWeight;
+        if (levelMode == LevelA)
+        {
+            binWeight.resize ((size_t) fftN / 2 + 1, 0.0);
+            for (int k = 1; k <= fftN / 2; ++k)
+                binWeight[(size_t) k] = std::pow (10.0, aWeightingDb ((double) k * rate / (double) fftN) / 10.0);
+        }
 
         std::vector<float> samples ((size_t) fftN, 0.0f);   // zero-filled: partial reads at the file end stay silent
         std::vector<float> buf ((size_t) fftN * 2, 0.0f);
@@ -648,7 +670,7 @@ bool timeCurve (const AudioEngine& eng, const std::vector<int>& chans,
                 buf[i] = samples[i] * win[(size_t) i];
             scfft::realForward (buf.data(), order);
 
-            double maxMag = 0.0, maxF = 0.0, sumLin = 0.0, wsum = 0.0;
+            double maxMag = 0.0, maxF = 0.0, sumLin = 0.0, wsum = 0.0, sumPow = 0.0;
             int maxK = -1, binsIn = 0;
             auto magAt = [&buf] (int k)
             {
@@ -666,6 +688,8 @@ bool timeCurve (const AudioEngine& eng, const std::vector<int>& chans,
                 if (m > maxMag) { maxMag = m; maxF = f; maxK = k; }
                 sumLin += m;
                 wsum += m * f;
+                if (energetic)
+                    sumPow += m * m * (binWeight.empty() ? 1.0 : binWeight[(size_t) k]);
             }
             // No bin of this frame inside the selection (a thin brush stroke
             // between two bin centres): no point, rather than a drop to 0 Hz
@@ -696,9 +720,10 @@ bool timeCurve (const AudioEngine& eng, const std::vector<int>& chans,
             // of the window, single-sided RMS), so a tone of peak A reads
             // A/sqrt(2).
             const double lin = (track == 0 ? maxMag : sumLin) * ampScale;
+            const double db = energetic ? 10.0 * std::log10 (std::max (1e-24, sumPow * powScale))
+                                        : 20.0 * std::log10 (std::max (1e-12, lin));
             cd.x.push_back (tMid);
-            cd.ampDb.push_back ((float) std::max (-kNormFloorDb,
-                                                  20.0 * std::log10 (std::max (1e-12, lin))));
+            cd.ampDb.push_back ((float) std::max (-kNormFloorDb, db));
             cd.freqHz.push_back ((float) ((track == 0) ? maxF
                                                       : (sumLin > 1e-30 ? wsum / sumLin : 0.0)));
         }

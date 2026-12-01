@@ -277,7 +277,18 @@ namespace sc::measures
         cancelled. */
     bool timeCurve (const AudioEngine& eng, const std::vector<int>& chans,
                     double t0, double t1, int track, const SpectralSelection* mask,
-                    std::vector<CurveData>& out, const ProgressFn& progress = {});
+                    std::vector<CurveData>& out, const ProgressFn& progress = {},
+                    int levelMode = 0);
+
+    /** A weighting (IEC 61672-1) in dB at `hz`: 0 at 1 kHz, about -19.1 at
+        100 Hz, -oo at 0 Hz. */
+    double aWeightingDb (double hz);
+    /** The level option of Amp vs Time (issue #85), timeCurve's `levelMode`:
+        LevelTrack = the Track's level (the strongest bin, or the summed
+        magnitudes); LevelZ = each frame's energetic level (its RMS from every
+        bin inside the mask, flat: dB-SPL when calibrated in Pa); LevelA = the
+        same with A weighting (dB-A). The frequency still follows Track. */
+    enum LevelMode { LevelTrack = 0, LevelZ = 1, LevelA = 2 };
 
     /** Amp vs Freq (was FFTAnalysisView::computeSpectrumCurveFrom): per-bin
         Max or mean (Total) magnitude over the frames under [t0, t1]. */
