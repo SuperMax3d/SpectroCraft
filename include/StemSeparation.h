@@ -60,6 +60,11 @@ public:
     void refreshModelListForTest() { refreshModelList (); }
     int selectedModeId() const { return modeCombo_.getSelectedItemIndex () + 1; }   // 1=Sam Audio 2-7=htdemucs
     bool demucsMode() const { return modeCombo_.getSelectedItemIndex () >= 1; }
+    /** The Sam Audio descriptions Run uses: the simple view's text, or the
+        advanced view's non-empty rows (issue #98: the simple view's text was
+        never read). */
+    std::vector<StemDescEntry> collectDescriptions() const;
+    void setAdvancedForTest (bool on) { setAdvanced (on); }
 
     // Called by the DescRow buttons (a separate class), so these are public.
     void addAnchorFromSelection(int descIndex, bool include);
