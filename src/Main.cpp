@@ -1037,37 +1037,20 @@ public:
 
         // Ask before losing unsaved work: audio edits OR metadata that has
         // not been written to disk yet (markers, selections, calibrations,
-        // transcription).
-        if (app != nullptr)
+        // transcription). One question per file, "Save changes?" Yes / No /
+        // Cancel (issue #105): Yes saves it first, Cancel keeps the app open.
+        if (app != nullptr && mainWindow != nullptr)
         {
-            const auto unsaved = app->unsavedDocNames ();
-            if (!unsaved.empty ())
+            if (mainWindow->resolvingUnsaved ())
+                return;   // a save asked for by the previous question is running
+            std::vector<FileDoc*> unsaved;
+            for (const auto& d : app->docs)
+                if (app->docIsUnsaved (*d))
+                    unsaved.push_back (d.get ());
+            if (! unsaved.empty ())
             {
-                juce::String list;
-                for (const auto& n : unsaved)
-                {
-                    if (!list.isEmpty()) list += "\n";
-                    list += n;
-                }
-
-                juce::AlertWindow dlg ("Quit SpectroCraft",
-                    "You have unsaved files:\n\n" + list +
-                    "\n\nDo you want to quit?", juce::AlertWindow::WarningIcon,
-                    mainWindow.get ());
-                dlg.addButton ("Yes, Quit", 1);
-                dlg.addButton ("Cancel", 0);
-
-                // Activate and raise the dialog before entering the modal loop.
-                // If our process does not hold the foreground when the dialog is
-                // created (another app or instance was active), SetFocus inside
-                // enterModalState() silently fails and the window appears without
-                // activation; the user's first click on "Yes, Quit" then only
-                // activates it and can be swallowed by Windows, so they have to
-                // click twice. We still hold input rights (the user just clicked X
-                // or File > Quit), so BringWindowToTop via toFront() activates it.
-                dlg.toFront (true);
-
-                if (dlg.runModalLoop () != 1) return;   // stay open
+                mainWindow->resolveUnsavedThen (unsaved, "Quit SpectroCraft", [] { quit (); });
+                return;
             }
         }
         quit();

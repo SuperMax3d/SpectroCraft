@@ -143,7 +143,9 @@ public:
         (issue #14); a small one imports at once. */
     void importCsvTables (std::vector<juce::File> files);
     static constexpr juce::int64 kCsvProgressBytes = 2 * 1024 * 1024;
-    void runSaveAsync (const juce::File& file, bool saveAs);      // background save + dialog
+    /** Background save + progress dialog. onDone (message thread, when the
+        window is still alive) gets true once the audio and the metadata are on disk. */
+    void runSaveAsync (const juce::File& file, bool saveAs, std::function<void (bool)> onDone = {});
     /** Files dropped on the tracks of an open file join its session where
         they were dropped (issue #21): the track under the mouse, from the
         time under it. False when (x, y) is not on a view's tracks. */
@@ -152,7 +154,7 @@ public:
                               const SpectralView::SpectralExportOptions& opts = {});
                                                           // background PNG render + dialog
     void handleExportSpectral();                            // File > Spectrogram > Save As... / Ctrl+Shift+E
-    void takeSpectrogramSnapshot();                         // File > Spectrogram > Take snapshot (Ctrl+Shift+F)
+    void takeSpectrogramSnapshot();                         // File > Spectrogram > Take snapshot
     void refreshSpectrogram();                              // Spectral Controls > Refresh / F5: clear the tile cache and force a full re-render
     void toggleHarmonicMarkers();                           // Spectral Controls > "Show harmonics" / Ctrl+H
     /** Timestamped snapshot path next to the WAV: <name>_snapshot_<yyyy-mm-dd>_<hh-mm-ss>.png,
@@ -165,9 +167,29 @@ public:
     void handleSaveMetadataOnly();
     void handleCloseAll();
     /** Ctrl+W / Ctrl+F4 / File > Close: closes the active document, asking
-        first when it has unsaved changes (same prompt style as Close All /
-        Quit). Returns true if a document was closed. */
+        first when it has unsaved changes ("Save changes?" Yes / No / Cancel,
+        issue #105). Returns true if the document was closed before returning
+        (Yes closes it once its save has finished). */
     bool handleCloseFile();
+
+    // ---- Unsaved changes (issue #105) -------------------------------------
+    enum class SaveChoice { save, discard, cancel };
+    /** "File: <name> has unsaved changes. Save changes?" Yes / No / Cancel. */
+    SaveChoice askSaveChanges (const juce::String& title, const juce::String& name);
+    static juce::String unsavedQuestionText (const juce::String& name);
+    /** Tests answer the question instead of the modal dialog (name -> choice). */
+    std::function<SaveChoice (const juce::String&)> saveChoiceForTests;
+    /** Saves `d` (activating it first). done (true) once it is on disk; done
+        (false) when the save failed or Save As was cancelled. */
+    void saveDocThen (FileDoc& d, std::function<void (bool)> done);
+    /** Asks about each document of `docs` that still has unsaved changes, in
+        turn: Yes saves it, No leaves it. Then calls proceed(). Cancel, or a
+        save that fails, stops there without calling it. */
+    void resolveUnsavedThen (std::vector<FileDoc*> docs, const juce::String& title,
+                             std::function<void()> proceed);
+    /** True while resolveUnsavedThen waits for a save (a second Close or
+        Quit is ignored meanwhile). */
+    bool resolvingUnsaved() const { return resolvingUnsaved_; }
 
     // ---- Files changed on disk (issue #70) -------------------------------
     /** Compares every document with what the disk watcher last saw (another
@@ -387,6 +409,16 @@ public:
     void openScaleForm (int axisKind);
     /** Reveal the active document's file in the file browser. */
     void openActiveDocFolder();
+    /** Stores a Resample preset typed after its button's right-click Edit...
+        (issue #103): rate = true for the sample-rate buttons, false for the
+        channel ones; index 0 or 1. False (nothing stored) when invalid. */
+    bool setResamplePreset (bool rate, int index, const juce::String& text);
+    /** Footer "View:" / "Sel:" double-click (issue #110): selects the range
+        the views show. */
+    void selectViewedRange();
+    /** Footer "Diagnostic log" double-click (issue #110): opens the current
+        log in the default text editor. */
+    void openDiagnosticLog();
     /** Which kind a "Add Axis" in the Scale form defaults to: the axis of the
         track whose context menu opened it. */
     int ctxScaleKind = 1;   // sc::axes::Kind
@@ -540,7 +572,7 @@ public:
     void showFilterEqDialog(std::function<void(bool)> onApplied = nullptr);
     void showEnvelopeDialog(std::function<void(bool)> onApplied = nullptr);
 
-    /** Ctrl+Shift+F: re-dispatches the previously run effect (one of the
+    /** Ctrl+Shift+R: re-dispatches the previously run effect (one of the
         classic Effects-menu items). No-op until an effect has been run. */
     void repeatLastEffect();
     int getLastEffectId() const { return lastEffectId; }   // unit tests
@@ -989,6 +1021,7 @@ private:
 
     // Status bar at the very bottom: mouse probe + selection/playhead times.
     std::unique_ptr<StatusBar> statusBar;
+    bool resolvingUnsaved_ = false;   // issue #105: a save-then-close is under way
 
     // Single app-wide tooltip window (JUCE shows tooltips for any component
     // implementing juce::TooltipClient once this exists).

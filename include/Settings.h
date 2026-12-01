@@ -201,6 +201,9 @@ struct Settings
     juce::String acppModelCSS;           // selected GGUF file name in htdemucs-whine-hiss_clicks_speech_v1 mode ("" = none)
     int stemSepOutputMode = 1;           // result handling: 1=new file 2=overwrite current 3=append to current
     juce::String markersFolder;          // last folder used by the Markers panel's Folder... search ("" = none)
+    // Resample dialog preset buttons (issue #103); right-click one to change it.
+    std::array<double, 2> resampleRatePresets { 44100.0, 48000.0 };   // Hz
+    std::array<int, 2> resampleChanPresets { 1, 2 };                  // channels
     int superResMode = 1;                // super-resolution family: 1=FlashSR 2=AudioSR
     juce::String superResModel;          // selected model file name ("" = none)
     int superResOutputMode = 1;          // result handling: 1=new file 2=overwrite current 3=append to current
@@ -278,6 +281,8 @@ struct Settings
             && acppModelWHV2 == o.acppModelWHV2 && acppModelCSS == o.acppModelCSS
             && stemSepOutputMode == o.stemSepOutputMode
             && markersFolder == o.markersFolder
+            && resampleRatePresets == o.resampleRatePresets
+            && resampleChanPresets == o.resampleChanPresets
             && superResMode == o.superResMode && superResModel == o.superResModel
             && superResOutputMode == o.superResOutputMode
             && eqLastCurve == o.eqLastCurve

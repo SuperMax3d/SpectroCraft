@@ -9826,8 +9826,8 @@ static void testEffectShortcutsAndRepeat()
     const auto press = [&] (char c)
         { return win->keyPressed (juce::KeyPress (c, ctrlShift, 0), nullptr); };
 
-    // No effect has been run yet: Ctrl+Shift+F is a no-op.
-    CHECK (press ('f'), "Ctrl+Shift+F consumed before any effect ran");
+    // No effect has been run yet: Ctrl+Shift+R (Ctrl+Shift+F until #108) is a no-op.
+    CHECK (press ('r'), "Ctrl+Shift+R consumed before any effect ran");
     CHECK (win->getLastEffectId() == 0, "no last effect recorded yet");
 
     app.setSelection ({ 0.5, 1.5 });
@@ -9847,9 +9847,9 @@ static void testEffectShortcutsAndRepeat()
         CHECK (win->getLastEffectId() == MainWindow::MenuIDs::ToolsNormalize,
                "normalize recorded as the last effect");
 
-        // Ctrl+Shift+F repeats it: re-normalizing an already-full-scale range
+        // Ctrl+Shift+R repeats it: re-normalizing an already-full-scale range
         // is a no-op on the audio but must still be dispatched.
-        CHECK (press ('f'), "Ctrl+Shift+F consumed after an effect ran");
+        CHECK (press ('r'), "Ctrl+Shift+R consumed after an effect ran");
     }
 
     // Ctrl+Shift+I / O: fade in/out over the selection.
@@ -9860,7 +9860,7 @@ static void testEffectShortcutsAndRepeat()
         CHECK (std::abs (readOneSample (eng, 0, 24001)) < 0.05f,
                "fade-in zeroed the selection start");
 
-        // Ctrl+Shift+F must really run the fade-in again: one more undo step,
+        // Ctrl+Shift+R must really run the fade-in again: one more undo step,
         // and the level a quarter of the way into the selection (where the
         // linear fade-in gain is ~0.25) drops by that factor once more. It
         // used to be dispatched to the context-menu handler, which does not
@@ -9876,12 +9876,12 @@ static void testEffectShortcutsAndRepeat()
         const float before = peakNear (quarter);
         const auto undoBefore = app.undo().undoSize();
         app.setSelection ({ 0.5, 1.5 });
-        CHECK (press ('f'), "Ctrl+Shift+F consumed after the fade-in");
+        CHECK (press ('r'), "Ctrl+Shift+R consumed after the fade-in");
         const float after = peakNear (quarter);
         CHECK (app.undo().undoSize() == undoBefore + 1,
-               "Ctrl+Shift+F repeated the fade-in (one more undo step)");
+               "Ctrl+Shift+R repeated the fade-in (one more undo step)");
         CHECK (before > 0.2f && after > before * 0.2f && after < before * 0.3f,
-               "Ctrl+Shift+F faded in again (" + juce::String (before, 3) + " -> "
+               "Ctrl+Shift+R faded in again (" + juce::String (before, 3) + " -> "
                + juce::String (after, 3) + " at 25 % of the selection)");
         CHECK (win->getLastEffectId() == MainWindow::MenuIDs::ToolsFadeIn,
                "the repeated effect stays the last effect");
@@ -31824,6 +31824,8 @@ static void testWriteDataToNewChannels()
 #include "regression/bss.inc"           // blind source separation (issue #68)
 #include "regression/reverb.inc"        // reverberation analysis: the window on a recorded sweep or impulse
 #include "regression/markers_folder.inc"  // Markers panel folder-wide search (issue #93)
+#include "regression/desktop_103_110.inc" // desktop issues #103-#110 (presets, unsaved question, footer, Markers - Folder)
+#include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32057,6 +32059,12 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("marker insert adj", testMarkerInsertionAdjust);
     SC_RUN_TEST ("marker csv", testMarkerCsvRoundTrip);
     SC_RUN_TEST ("markers folder search (#93)", testMarkersFolderSearch);
+    SC_RUN_TEST ("footer: View: range and double-clicks (#107, #110)", testFooterViewRange);
+    SC_RUN_TEST ("resample presets (#103)", testResamplePresets);
+    SC_RUN_TEST ("unsaved changes: Save changes? Yes / No / Cancel (#105), Ctrl+Shift+C (#104)", testUnsavedQuestion);
+    SC_RUN_TEST ("markers folder: Ctrl+Shift+F, open file's folder, transcription (#108)", testMarkersFolderTranscription);
+    SC_RUN_TEST ("file browser helpers (#109)", testFileBrowserHelpers);
+    SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);
     SC_RUN_TEST ("undo/redo", testUndo);
     SC_RUN_TEST ("zero-crossing", testZeroCrossing);
     SC_RUN_TEST ("spectral engine", testSpectral);

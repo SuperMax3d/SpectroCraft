@@ -56,6 +56,7 @@ struct Options
     bool includeSubfolders = false;   // scan subdirectories too
     bool searchTitles      = true;    // match marker titles
     bool searchComments    = true;    // match marker comments
+    bool searchTranscription = false; // also list matching transcription segments (#108)
     bool caseSensitive     = false;
     bool wholeWord         = false;   // terms must sit on word boundaries
 
@@ -71,6 +72,10 @@ bool termMatches (const Term& term, const juce::String& haystack,
     text is the title and/or comment per `opts`; an empty query matches all. */
 bool queryMatches (const Query& q, const Marker& m, const Options& opts);
 
+/** The same rules on one piece of text (a transcription segment, #108):
+    an empty query matches all, empty text never matches a query. */
+bool textMatches (const Query& q, const juce::String& text, const Options& opts);
+
 
 }}   // namespace sc::markersfolder
 
@@ -78,8 +83,11 @@ bool queryMatches (const Query& q, const Marker& m, const Options& opts);
 struct MarkerFolderRow
 {
     juce::File file;
-    int markerIndex = 0;      // index into that file's cached marker list
+    int markerIndex = 0;      // index into that file's cached marker (or segment) list
     Marker m;                 // copy (the cache may be rescanned)
+    /** A transcription segment (#108): m.name is its text, m.start / m.end its
+        times, m.comment is empty. */
+    bool transcription = false;
 };
 
 /* The "Markers - Folder" panel (issue #93), opened from the Markers panel's
@@ -91,7 +99,9 @@ struct MarkerFolderRow
    the search field re-filters the cache live.
 
    Layout, top to bottom: the folder path + Browse button, the options row
-   (Include subfolders / Titles / Comments / Case sensitive / Whole word),
+   (Include subfolders / Titles / Comments / Transcription / Case sensitive /
+   Whole word; Transcription also lists the matching segments of the files'
+   transcriptions, issue #108),
    the search field, the results table (File | Title | Comment | Start |
    Stop | Duration) and a status line with the scan progress.
 
@@ -119,6 +129,11 @@ public:
     const juce::File& getFolder() const { return folder; }
     /** Chooses the folder to scan and starts scanning it immediately. */
     void setFolder (const juce::File& dir);
+    /** Switches to the open file's folder when a saved file is open (issue
+        #108: MainWindow calls it each time the panel is opened). */
+    void useActiveFileFolder();
+    /** Keyboard focus in the search field, its text selected (issue #108). */
+    void focusSearchField();
 
     // ---- search ---------------------------------------------------------
     const sc::markersfolder::Query& currentQuery() const { return query; }
@@ -167,6 +182,9 @@ public:
     // ---- wiring set by MainWindow ----------------------------------------
     /** Opens the file of a row and selects its marker in the Markers panel. */
     std::function<void (const juce::File&, int)> onOpenMarker;
+    /** Opens the file of a transcription row and selects its time range. */
+    std::function<void (const juce::File&, double, double)> onOpenRange;
+    juce::ToggleButton& transcriptionToggle() { return transcriptBox; }   // tests
 
 private:
     class Model : public juce::TableListBoxModel
@@ -199,7 +217,7 @@ private:
 
     juce::TextEditor pathEdit;
     juce::TextButton browseBtn;
-    juce::ToggleButton subfoldersBox, titlesBox, commentsBox, caseBox, wholeWordBox;
+    juce::ToggleButton subfoldersBox, titlesBox, commentsBox, transcriptBox, caseBox, wholeWordBox;
     juce::TextEditor searchEdit;
     Model model { this };
     juce::TableListBox table { "", &model };
@@ -211,7 +229,7 @@ private:
 
     // The cache: path -> (mtime, markers). Written by the scan thread, read on
     // the message thread - both sides hold cs.
-    struct Cached { int64_t mtime = 0; std::vector<Marker> markers; };
+    struct Cached { int64_t mtime = 0; std::vector<Marker> markers; std::vector<Marker> segments; };
     juce::CriticalSection cs;
     std::map<juce::String, Cached> cache;
 

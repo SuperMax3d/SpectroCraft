@@ -195,12 +195,13 @@ static void regMwCloseAsksAndRespectsJobs()
         CHECK (asked, "reg mw: Ctrl+W on an unsaved file asks first");
         CHECK (app.numDocs () == 1, "reg mw: Cancel keeps the unsaved file open");
     }
-    // ... and Close discards it.
+    // ... and "No" (do not save, issue #105: Yes = 1, No = 2, Cancel = 0)
+    // closes it without saving.
     {
         bool asked = false;
         ScModalDriver driver ([&] (juce::Component& m)
         {
-            if (auto* aw = isClosePrompt (m)) { asked = true; aw->exitModalState (1); return true; }
+            if (auto* aw = isClosePrompt (m)) { asked = true; aw->exitModalState (2); return true; }
             return false;
         });
         win->menuItemSelected (MainWindow::MenuIDs::FileClose, 0);

@@ -204,6 +204,11 @@ juce::File fileMetaSidecarPath (const juce::File& audioFile);
     chunk); non-WAV files only get their sidecars. */
 std::vector<Marker> readFileMarkers (const juce::File& f);
 
+/** Reads a file's transcription as FileDoc::load does: the unified
+    .meta.json's transcription, else a WAV's SCTT chunk. Empty when there is
+    none. The audio data is never read (Markers - Folder, issue #108). */
+ScttData readFileTranscription (const juce::File& f);
+
 /** True when the WAV contains any of the managed metadata chunks
     (cue / LIST(adtl) / SCTT / SCMD). Cheap header-only scan. */
 bool wavHasMetadataChunks (const juce::File& wav, std::string* errOut = nullptr);
