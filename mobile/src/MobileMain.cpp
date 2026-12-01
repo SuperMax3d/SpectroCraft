@@ -128,7 +128,7 @@ public:
             if (env ("SC_MOBILE_SOUNDMAP_QUANTITY").isNotEmpty()) screen->showSoundMapQuantity (env ("SC_MOBILE_SOUNDMAP_QUANTITY").getIntValue());
             if (env ("SC_MOBILE_SOUNDMAP_POINT").isNotEmpty()) screen->selectSoundMapPoint (env ("SC_MOBILE_SOUNDMAP_POINT").getIntValue());
         }
-        if (env ("SC_MOBILE_ANALYSIS").isNotEmpty())   // 0 FFT Linear, 1 FFT Log, 2 1/3 octave
+        if (env ("SC_MOBILE_ANALYSIS").isNotEmpty())   // 0 FFT Linear, 1 FFT Log, 2 1/3 octave, 3 Level vs Time
             screen->setAnalysisMode (env ("SC_MOBILE_ANALYSIS").getIntValue());
         if (env ("SC_MOBILE_PRECISE").containsChar (','))   // "fx,fy": the precision reticle, after 1.5 s
         {

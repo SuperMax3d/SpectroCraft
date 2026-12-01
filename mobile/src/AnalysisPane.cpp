@@ -1,6 +1,7 @@
 #include "AnalysisPane.h"
 #include "AnalysisRange.h"
 #include "StoredPlots.h"
+#include "LevelTime.h"   // Level vs Time (issue #85)
 #include "MobileStyle.h"
 #include "Measures.h"
 #include "Telemetry.h"
@@ -20,6 +21,7 @@ public:
         double t0 = 0, t1 = 0;
         int channel = 0;
         int fftSize = 8192;
+        bool aWeighted = false;   // Level vs Time
         ScaleCalibration cal;
         miccomp::Compensation comp;   // the recording's microphone compensation (issue #80)
         int serial = 0;
@@ -46,7 +48,7 @@ public:
             job = j;
             has = true;
             otherKind = running.load() && (j.mode != runningJob.mode || j.fftSize != runningJob.fftSize
-                                    || j.channel != runningJob.channel);
+                                    || j.channel != runningJob.channel || j.aWeighted != runningJob.aWeighted);
         }
         // Issue #79: a new range (recording, a selection being dragged) lets
         // the running analysis finish, then the latest one runs: cancelling on
@@ -104,6 +106,27 @@ public:
             c.unit = calibrated ? juce::String (j.cal.levelUnitLabel()) : juce::String ("dBFS");
             const ScaleCalibration* calPtr = calibrated ? &j.cal : nullptr;
 
+            if (j.mode == AnalysisMode::LevelTime)
+            {
+                // Issue #85: the frames' energetic levels, flat or A-weighted
+                // (the microphone's compensation, per frequency, is not applied).
+                const auto lt = analysis::levelOverTime (eng, j.channel, j.t0, j.t1, j.aWeighted, calPtr, progress);
+                if (lt.cancelled || cancel.load()) continue;
+                c.f = lt.t;
+                c.db = lt.db;
+                c.unit = lt.unit;
+                c.leq = lt.leq;
+                c.maxDb = lt.maxDb;
+                c.minDb = lt.minDb;
+                c.compensated = false;
+                c.fftSize = sc::measures::kTimeModeFFT;
+                juce::Component::SafePointer<AnalysisPane> safe (&pane);
+                juce::MessageManager::callAsync ([safe, c]() mutable
+                {
+                    if (safe != nullptr) safe->curveReady (std::move (c));
+                });
+                continue;
+            }
             if (j.mode == AnalysisMode::ThirdOctave)
             {
                 sc::measures::ThirdOctaveParams p;
@@ -203,8 +226,9 @@ AnalysisPane::AnalysisPane (MobileDocument& d, TimeViewport& v) : document (d), 
     gestures.onPinchStart = [this]
     {
         const bool linear = (AnalysisMode) (modeBox.getSelectedId() - 1) == AnalysisMode::FftLinear;
-        pinchLo = linear ? linLo : fLo;
-        pinchHi = linear ? linHi : fHi;
+        const bool timeAxis = shownMode() == AnalysisMode::LevelTime;
+        pinchLo = timeAxis ? tLo : linear ? linLo : fLo;
+        pinchHi = timeAxis ? tHi : linear ? linHi : fHi;
         pinchTop = dbTop;
         pinchRange = dbRange;
     };
@@ -212,7 +236,19 @@ AnalysisPane::AnalysisPane (MobileDocument& d, TimeViewport& v) : document (d), 
     {
         const auto plot = plotArea();
         const auto mode = (AnalysisMode) (modeBox.getSelectedId() - 1);
-        if (mode != AnalysisMode::ThirdOctave && p.startDx > 40.0f && p.dx > 1.0f)
+        if (mode == AnalysisMode::LevelTime && p.startDx > 40.0f && p.dx > 1.0f)
+        {
+            // the time axis, linear, inside the analysed range
+            const double span = std::max (0.01, current.t1 - current.t0);
+            const auto r = analysis::zoomAxis (pinchLo, pinchHi,
+                                               (p.startMid.x - plot.getX()) / plot.getWidth(),
+                                               (p.mid.x - plot.getX()) / plot.getWidth(),
+                                               (double) p.dx / p.startDx, false, 0.0, span, std::min (span, 0.2));
+            tLo = r.first;
+            tHi = r.second;
+            zoomedT = true;
+        }
+        else if (mode != AnalysisMode::ThirdOctave && p.startDx > 40.0f && p.dx > 1.0f)
         {
             const bool linear = mode == AnalysisMode::FftLinear;
             const auto r = analysis::zoomAxis (pinchLo, pinchHi,
@@ -240,14 +276,29 @@ AnalysisPane::AnalysisPane (MobileDocument& d, TimeViewport& v) : document (d), 
     modeBox.addItem ("FFT Linear", 1);
     modeBox.addItem ("FFT Log", 2);
     modeBox.addItem ("1/3 Octave", 3);
+    modeBox.addItem ("Level vs Time", 4);   // issue #85
     modeBox.setSelectedId (2, juce::dontSendNotification);
     modeBox.onChange = [this]
     {
         telemetry::capture ("analysis_settings", { { "mode", analysisModeName ((AnalysisMode) (modeBox.getSelectedId() - 1)) },
                                                    { "fft_size", 1024 << (fftBox.getSelectedId() - 1) } });
+        cursorOn = false;
+        resized();   // Level vs Time shows its weighting in place of the FFT size
         request();
     };
     addAndMakeVisible (modeBox);
+
+    // The unit on the plot says dB-SPL / dB-A (calibrated in Pa) or dBFS.
+    weightBox.addItem ("Flat (Z)", 1);
+    weightBox.addItem ("A-weighted", 2);
+    weightBox.setSelectedId (1, juce::dontSendNotification);
+    weightBox.onChange = [this]
+    {
+        telemetry::capture ("analysis_settings", { { "mode", "Level vs Time" },
+                                                   { "a_weighted", weightBox.getSelectedId() == 2 } });
+        request();
+    };
+    addChildComponent (weightBox);
 
     for (int n = 1024, id = 1; n <= 65536; n *= 2, ++id)
         fftBox.addItem ("FFT " + juce::String (n), id);
@@ -323,6 +374,7 @@ void AnalysisPane::request()
     Worker::Job j;
     j.mode = (AnalysisMode) (modeBox.getSelectedId() - 1);
     j.fftSize = 1024 << (fftBox.getSelectedId() - 1);
+    j.aWeighted = weightBox.getSelectedId() == 2;
     j.cal = document.calibration();
     j.comp = document.micCompensation();
     j.channel = 0;
@@ -334,7 +386,12 @@ void AnalysisPane::request()
     in.playhead = document.playhead();
     in.windowSeconds = (double) j.fftSize / std::max (1.0, document.sampleRate());
     in.visible = { view.start(), view.end() };
-    const auto range = analysis::rangeFor (in);
+    // Level vs Time (issue #85): the selection, else the visible range (not
+    // one window at the playhead); the last 10 s while recording.
+    if (j.mode == AnalysisMode::LevelTime) in.windowSeconds = 0.0;
+    auto range = analysis::rangeFor (in);
+    if (j.mode == AnalysisMode::LevelTime && live)
+        range = { std::max (0.0, document.duration() - 10.0), document.duration() };
     j.t0 = range.getStart();
     j.t1 = range.getEnd();
     if (j.t1 - j.t0 < 1e-3) return;
@@ -345,8 +402,28 @@ void AnalysisPane::request()
 void AnalysisPane::curveReady (Curve c)
 {
     if (c.serial < current.serial) return;
+    const bool newSpan = std::abs ((c.t1 - c.t0) - (current.t1 - current.t0)) > 1e-9 || c.mode != current.mode;
     current = std::move (c);
+    if (current.mode == AnalysisMode::LevelTime && (newSpan || ! zoomedT))
+    {
+        tLo = 0.0;
+        tHi = std::max (0.01, current.t1 - current.t0);
+        zoomedT = false;
+    }
     if (! zoomedY) autoLevelRange();
+    if (current.mode == AnalysisMode::LevelTime)
+    {
+        // Leq (LAeq with the A weighting) and the range of the frame levels
+        const juce::String region = live ? juce::String ("last 10 s")
+            : juce::String (current.t0, 3) + " - " + juce::String (current.t1, 3) + " s";
+        const juce::String eq = current.unit.containsChar ('A') ? "LAeq " : "Leq ";
+        summary.setText (eq + juce::String (current.leq, 1) + " " + current.unit
+                         + "   Max " + juce::String (current.maxDb, 1)
+                         + "   Min " + juce::String (current.minDb, 1)
+                         + "   (" + region + ")", juce::dontSendNotification);
+        repaint();
+        return;
+    }
     const juce::String region = live ? juce::String ("last second")
         : juce::String (current.t0, 3) + " - " + juce::String (current.t1, 3) + " s";
     summary.setText ("RMS " + juce::String (current.rmsDb, 1) + " " + current.unit
@@ -358,13 +435,19 @@ void AnalysisPane::curveReady (Curve c)
 
 void AnalysisPane::autoLevelRange()
 {
-    // 10 dB above the highest point, 100 dB tall
-    double mx = -1e9;
-    for (double v : current.db) mx = std::max (mx, v);
+    // 10 dB above the highest point, 100 dB tall (Level vs Time: down to
+    // the lowest point, 40 to 100 dB)
+    double mx = -1e9, mn = 1e9;
+    const int fam = family (shownMode());
+    if (family (current.mode) == fam)
+        for (double v : current.db) { mx = std::max (mx, v); mn = std::min (mn, v); }
     for (const auto& p : document.plots().plots())
-        if (p.visible) for (double v : p.db) mx = std::max (mx, v);
+        if (p.visible && family (p.mode) == fam)
+            for (double v : p.db) { mx = std::max (mx, v); mn = std::min (mn, v); }
     if (mx > -900.0) dbTop = std::ceil ((mx + 5.0) / 10.0) * 10.0;
     dbRange = 100.0;
+    if (fam == 2 && mx > -900.0)
+        dbRange = juce::jlimit (40.0, 100.0, std::ceil ((dbTop - mn + 5.0) / 10.0) * 10.0);
 }
 
 double AnalysisPane::nyquistHz() const
@@ -377,6 +460,9 @@ void AnalysisPane::resetZoom()
     fLo = 20.0;
     fHi = linHi = nyquistHz();
     linLo = 0.0;
+    tLo = 0.0;
+    tHi = std::max (0.01, current.t1 - current.t0);
+    zoomedT = false;
     zoomedY = false;
     autoLevelRange();
     repaint();
@@ -476,6 +562,10 @@ void AnalysisPane::resized()
     modeBox.setBounds (row.removeFromLeft (std::min (150, row.getWidth() / 3)));
     row.removeFromLeft (style::kGap);
     fftBox.setBounds (row.removeFromLeft (std::min (140, row.getWidth() / 2)));
+    weightBox.setBounds (fftBox.getBounds());
+    const bool timeMode = shownMode() == AnalysisMode::LevelTime;
+    fftBox.setVisible (! timeMode);
+    weightBox.setVisible (timeMode);
     row.removeFromLeft (style::kGap);
     storeButton.setBounds (row.removeFromLeft (90));
     r.removeFromTop (style::kGap);
@@ -513,6 +603,8 @@ double AnalysisPane::freqToX (double f) const
 {
     const auto p = plotArea();
     const auto mode = (AnalysisMode) (modeBox.getSelectedId() - 1);
+    if (mode == AnalysisMode::LevelTime)   // f is a time here (s from the range's start)
+        return p.getX() + (f - tLo) / std::max (1e-6, tHi - tLo) * p.getWidth();
     if (mode == AnalysisMode::FftLinear)
         return p.getX() + (f - linLo) / std::max (1.0, linHi - linLo) * p.getWidth();
     const auto [lo, hi] = logRange();
@@ -524,6 +616,7 @@ double AnalysisPane::xToFreq (double x) const
     const auto p = plotArea();
     const double t = (x - p.getX()) / std::max (1.0f, p.getWidth());
     const auto mode = (AnalysisMode) (modeBox.getSelectedId() - 1);
+    if (mode == AnalysisMode::LevelTime) return tLo + t * (tHi - tLo);
     if (mode == AnalysisMode::FftLinear) return linLo + t * (linHi - linLo);
     const auto [lo, hi] = logRange();
     return lo * std::pow (hi / lo, t);
@@ -594,7 +687,15 @@ void AnalysisPane::paint (juce::Graphics& g)
                     juce::Justification::centredRight);
     }
     std::vector<double> ticks;
-    if (mode == AnalysisMode::FftLinear)
+    if (mode == AnalysisMode::LevelTime)
+    {
+        // seconds from the start of the analysed range, 1-2-5 steps
+        const double rough = (tHi - tLo) / 5.0, p10 = std::pow (10.0, std::floor (std::log10 (std::max (1e-6, rough))));
+        const double step = rough / p10 < 2 ? 2 * p10 : rough / p10 < 5 ? 5 * p10 : 10 * p10;
+        for (double t = std::ceil (tLo / step) * step; t <= tHi + 1e-9; t += step)
+            ticks.push_back (t);
+    }
+    else if (mode == AnalysisMode::FftLinear)
     {
         const double rough = (linHi - linLo) / 6.0, p10 = std::pow (10.0, std::floor (std::log10 (rough)));
         const double step = rough / p10 < 2 ? 2 * p10 : rough / p10 < 5 ? 5 * p10 : 10 * p10;
@@ -614,26 +715,34 @@ void AnalysisPane::paint (juce::Graphics& g)
         g.setColour (style::grid);
         g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
         g.setColour (style::axisLabel);
-        const auto t = f >= 1000.0 ? juce::String (f / 1000.0, f >= 10000.0 || std::fmod (f, 1000.0) == 0.0 ? 0 : 1) + "k"
-                                   : juce::String ((int) f);
+        juce::String t;
+        if (mode == AnalysisMode::LevelTime)
+        {
+            const double step = ticks.size() > 1 ? ticks[1] - ticks[0] : 1.0;
+            t = f < 60.0 ? juce::String (f, step < 0.1 ? 2 : step < 1.0 ? 1 : 0) + " s"
+                         : juce::String ((int) (f / 60.0)) + ":" + juce::String ((int) std::fmod (f, 60.0)).paddedLeft ('0', 2);
+        }
+        else
+            t = f >= 1000.0 ? juce::String (f / 1000.0, f >= 10000.0 || std::fmod (f, 1000.0) == 0.0 ? 0 : 1) + "k"
+                            : juce::String ((int) f);
         const float lx = juce::jlimit (plot.getX() - 20.0f, plot.getRight() - 40.0f, x - 20.0f);
         g.drawText (t, juce::Rectangle<float> (lx, plot.getBottom() + 2.0f, 40.0f, 14.0f),
                     juce::Justification::centred);
     }
 
-    // stored plots of the same family (FFT on the FFT modes, bands on 1/3 octave)
+    // stored plots of the same family (FFT on the FFT modes, bands on 1/3
+    // octave, levels over time on Level vs Time)
     g.saveState();
     g.reduceClipRegion (plot.toNearestInt());
     for (const auto& p : document.plots().plots())
     {
-        if (! p.visible) continue;
+        if (! p.visible || family (p.mode) != family (mode)) continue;
         const bool bands = p.mode == AnalysisMode::ThirdOctave;
-        if (bands != (mode == AnalysisMode::ThirdOctave)) continue;
         // issue #79: wide and translucent, so overlapping curves stay visible
         drawCurve (g, p.freqs, p.db, bands ? AnalysisMode::ThirdOctave : mode,
                    style::plotColour (p.colourIndex).withAlpha (0.5f), 3.5f);
     }
-    if (! current.f.empty() && (current.mode == AnalysisMode::ThirdOctave) == (mode == AnalysisMode::ThirdOctave))
+    if (! current.f.empty() && family (current.mode) == family (mode))
         drawCurve (g, current.f, current.db, mode, juce::Colours::white, 1.8f);
     g.restoreState();
 
@@ -649,7 +758,10 @@ void AnalysisPane::paint (juce::Graphics& g)
     {
         const auto cal = document.calibration();
         const bool spl = cal.isCalibratedFor (0) && cal.unit == ScaleCalibration::Unit::Pascal;
-        const juce::String unit = current.f.empty() ? juce::String (spl ? "dB-SPL" : "dBFS") : current.unit;
+        const bool aw = mode == AnalysisMode::LevelTime && weightBox.getSelectedId() == 2;
+        const juce::String unit = current.f.empty() || family (current.mode) != family (mode)
+                                      ? juce::String (spl ? (aw ? "dB-A" : "dB-SPL") : (aw ? "dBFS(A)" : "dBFS"))
+                                      : current.unit;
         g.setColour (style::axisLabel);
         g.setFont (style::font (12.0f, true));
         g.drawText (unit, plot.withHeight (16.0f).translated (4.0f, 2.0f), juce::Justification::centredLeft);
@@ -669,15 +781,17 @@ void AnalysisPane::paint (juce::Graphics& g)
     // the readout: frequency and level of the current curve where the finger
     // last was (it stays until the next tap), and the difference from the one
     // stored curve shown, if there is exactly one
-    if (cursorOn && ! current.f.empty() && (current.mode == AnalysisMode::ThirdOctave) == (mode == AnalysisMode::ThirdOctave))
+    if (cursorOn && ! current.f.empty() && family (current.mode) == family (mode))
     {
         const bool bands = mode == AnalysisMode::ThirdOctave;
+        const bool timeAxis = mode == AnalysisMode::LevelTime;
         size_t best = 0;
         double bestD = 1e300;
         for (size_t i = 0; i < current.f.size(); ++i)
         {
-            const double dd = mode == AnalysisMode::FftLinear ? std::abs (current.f[i] - cursorFreq)
-                                                              : std::abs (std::log (std::max (1e-3, current.f[i]) / std::max (1e-3, cursorFreq)));
+            const double dd = mode == AnalysisMode::FftLinear || timeAxis
+                                  ? std::abs (current.f[i] - cursorFreq)
+                                  : std::abs (std::log (std::max (1e-3, current.f[i]) / std::max (1e-3, cursorFreq)));
             if (dd < bestD) { bestD = dd; best = i; }
         }
         const double f = current.f[best], v = current.db[best];
@@ -685,11 +799,12 @@ void AnalysisPane::paint (juce::Graphics& g)
         g.setColour (style::selectionEdge);
         g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
         g.fillEllipse (x - 4.0f, y - 4.0f, 8.0f, 8.0f);
-        juce::String text = juce::String (f, f < 100.0 ? 1 : 0) + " Hz   " + juce::String (v, 1) + " " + current.unit;
+        juce::String text = timeAxis ? juce::String (f, 2) + " s   " + juce::String (v, 1) + " " + current.unit
+                                     : juce::String (f, f < 100.0 ? 1 : 0) + " Hz   " + juce::String (v, 1) + " " + current.unit;
         const StoredPlot* only = nullptr;
         int shown = 0;
         for (const auto& p : document.plots().plots())
-            if (p.visible && (p.mode == AnalysisMode::ThirdOctave) == bands) { ++shown; only = &p; }
+            if (p.visible && family (p.mode) == family (mode)) { ++shown; only = &p; }
         if (shown == 1 && only != nullptr)
             if (const auto stored = analysis::valueAt (only->freqs, only->db, f, bands))
             {
