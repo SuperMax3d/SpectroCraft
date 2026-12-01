@@ -7,6 +7,7 @@
 #include "PythonScripts.h"
 #include "Measures.h"   // headless spectrum / 1/3-octave / curve computations
 #include "SplitterStyle.h"   // the shared 6 px separator bar with its 3-line grip
+#include "CellEditor.h"      // edit a list cell in place (issue #94)
 
 #include <array>
 #include <atomic>
@@ -1283,6 +1284,14 @@ public:
     void setCommentHeight (int px);
     void resetCommentHeight();
     juce::Component& detailSplitter() { return splitter_; }
+    // Issue #94: the double chevron after Folder... hides the Begin / End /
+    // Length / Title / Comments fields (the list takes their room); remembered.
+    void setDetailsCollapsed (bool collapsed);
+    bool detailsCollapsed() const { return detailsCollapsed_; }
+    sc::ui::CollapseChevron& detailsToggle() { return detailsBtn_; }
+    // Issue #94: a slow second click on a cell edits it in place (Title,
+    // Begin, End, Comment).
+    sc::ui::TableCellEditor& cellEditor() { return cellEdit_; }
 
     // Find (Ctrl+F / F3 / Ctrl+F3): case-insensitive substring search over
     // marker titles and comments. The query/anchor state is independent of
@@ -1326,6 +1335,9 @@ private:
 
     Model model { this };
     juce::TableListBox table { "", &model };
+    sc::ui::TableCellEditor cellEdit_ { table };   // issue #94
+    sc::ui::CollapseChevron detailsBtn_;           // issue #94
+    bool detailsCollapsed_ = false;
 
     juce::TextButton addBtn, deleteBtn, folderBtn;
     juce::TextEditor beginEdit, endEdit, lengthEdit, titleEdit, commentEdit;
@@ -1439,6 +1451,7 @@ public:
     int numSelectedRows() const { return table.getNumSelectedRows (); }
     std::vector<int> selectedRowIndices() const;
     juce::TableListBox& listTable() { return table; }
+    sc::ui::TableCellEditor& cellEditor() { return cellEdit_; }
 
     // Set by MainWindow: opens the model/language dialog and starts the run.
     std::function<void()> onRunRequested;
@@ -1465,6 +1478,9 @@ private:
                         bool selected) override;
         void cellClicked (int rowNumber, int columnId, const juce::MouseEvent&) override;
         void cellDoubleClicked (int rowNumber, int columnId, const juce::MouseEvent&) override;
+        void selectedRowsChanged (int) override;
+        // DEL with the list focused removes the selected segments (issue #94).
+        void deleteKeyPressed (int) override;
 
     private:
         TranscriptionPanel* owner;
@@ -1474,6 +1490,7 @@ private:
 
     Model model { this };
     juce::TableListBox table { "", &model };
+    sc::ui::TableCellEditor cellEdit_ { table };   // Start / End / Text in place (issue #94)
 
     juce::TextButton runBtn, folderBtn;
 
@@ -1612,6 +1629,7 @@ public:
     int numSelectedRows() const { return table.getNumSelectedRows (); }
     std::vector<int> selectedRowIndices() const;
     juce::TableListBox& listTable() { return table; }
+    sc::ui::TableCellEditor& cellEditor() { return cellEdit_; }
     void simulateCellClick (int row, int columnId, const juce::MouseEvent& e)
     {
         model.cellClicked (row, columnId, e);
@@ -1662,6 +1680,7 @@ private:
 
     Model model { this };
     juce::TableListBox table { "", &model };
+    sc::ui::TableCellEditor cellEdit_ { table };   // Name / Comment in place (issue #94)
 
     juce::TextButton saveBtn, recallBtn, deleteBtn;
     juce::Label savedLab;
@@ -1789,6 +1808,7 @@ public:
     int numSelectedRows() const { return table.getNumSelectedRows (); }
     std::vector<int> selectedRowIndices() const;
     juce::TableListBox& listTable() { return table; }
+    sc::ui::TableCellEditor& cellEditor() { return cellEdit_; }
     void simulateCellClick (int row, int columnId, const juce::MouseEvent& e)
     {
         model.cellClicked (row, columnId, e);
@@ -1831,6 +1851,7 @@ private:
 
     Model model { this };
     juce::TableListBox table { "", &model };
+    sc::ui::TableCellEditor cellEdit_ { table };   // Comment / group name in place (issue #94)
 
     // Top row: master visibility switch + the defaults for NEW drawings.
     EyeButton showAllBtn { "Show" };
@@ -2111,7 +2132,8 @@ public:
     void onRowClicked (int row, const juce::MouseEvent& e);
 
     /** Comment column (issue #51): the note of a row's table or parameter,
-        edited by double-clicking the cell. */
+        edited in place by a slow second click on the cell (issue #94), like
+        the Name. */
     juce::String commentForRow (int row) const;
     void setCommentForRow (int row, const juce::String& text);
     /** A click on a Comment cell acts like a click on any other cell of the
@@ -2192,6 +2214,7 @@ public:
 
     // Accessors for headless unit tests.
     juce::TableListBox& listTable() { return table; }
+    sc::ui::TableCellEditor& cellEditor() { return cellEdit_; }
     TablesPlotView& plotView() { return plot; }
     TablesSplitter& plotSplitter() { return splitter; }
     juce::ComboBox& displayModeCombo() { return modeCombo; }
@@ -2216,9 +2239,8 @@ private:
         void paintCell (juce::Graphics& g, int rowNumber, int columnId, int width, int height,
                         bool selected) override;
         void cellClicked (int rowNumber, int columnId, const juce::MouseEvent&) override;
-        // Column 4: an editable Comment label (double-click edits).
-        juce::Component* refreshComponentForCell (int rowNumber, int columnId, bool selected,
-                                                  juce::Component* existing) override;
+        void cellDoubleClicked (int rowNumber, int columnId, const juce::MouseEvent&) override;
+        void selectedRowsChanged (int) override;
         // DEL with the list focused removes the selected tables and
         // parameters (issue #53).
         void deleteKeyPressed (int) override;
@@ -2229,6 +2251,7 @@ private:
 
     Model model { this };
     juce::TableListBox table { "", &model };
+    sc::ui::TableCellEditor cellEdit_ { table };   // Name / Comment in place (issue #94)
 
     juce::ComboBox modeCombo;            // display mode: item id = sc::tables::kMode* + 1
     juce::Label statusLabel;             // pending-alignment hints + import errors
@@ -2303,6 +2326,26 @@ public:
     // Right side: editable selection range and playhead position.
     void setSelection (double t0, double t1);
     void setPlayhead (double t);
+    /** The time range the views show (issue #107). With no selection the
+        range fields read "View:" and show it, read-only; t1 <= t0 = no file. */
+    void setViewRange (double t0, double t1);
+    /** True while the range fields show the viewed range ("View:"), not a selection. */
+    bool showsViewRange() const { return viewVisible_ && ! selVisible_; }
+    /** The label in front of the range fields: "Sel:", "View:" or empty when hidden. */
+    juce::String rangeLabelText() const;
+
+    // Double-click shortcuts (issue #110), set by MainWindow.
+    /** The "Sel:" / "View:" label: select what the views show. */
+    std::function<void()> onRangeLabelDoubleClicked;
+    /** The sample rate after the file name: open Edit > Resample. */
+    std::function<void()> onSampleRateDoubleClicked;
+    /** The "Diagnostic log" indicator: open the log in a text editor. */
+    std::function<void()> onDiagLogDoubleClicked;
+    /** Where each double-clickable item is drawn (empty when not shown). */
+    juce::Rectangle<int> rangeLabelBounds() const;
+    juce::Rectangle<int> sampleRateBounds() const;
+    juce::Rectangle<int> diagLogBounds() const;
+    void mouseDoubleClick (const juce::MouseEvent& e) override;
 
     /** Time-axis scale context for the footer fields + playhead readout:
         values are displayed/parsed in the active mode's units. */
@@ -2422,6 +2465,16 @@ private:
     // x where the channel numbers start: after the file name and the sample
     // rate, measured exactly as paint() lays them out.
     int fileAndRateEnd() const;
+    /** Where paint() draws the left-side texts after the channel numbers and
+        the disk alert (empty rectangles for what is not shown). */
+    struct LeftItems
+    {
+        juce::Rectangle<int> rate, recDot, mode, control, diagDot, diag;
+        int mouseX = 0;   // where the mouse probe text starts
+    };
+    LeftItems computeLeftItems() const;
+    bool rangeFieldsShown() const { return rightFits_ && (selVisible_ || viewVisible_); }
+    void syncRangeFields();
     int chanCount_ = 0;
     juce::String diskAlert_;   // issue #70
     std::vector<bool> chanShown_, chanMuted_;
@@ -2447,7 +2500,9 @@ private:
     bool diagActive_ = false;  // diagnostic log indicator
     bool recActive_ = false;   // red dot before the mode text while recording
     bool selVisible_ = false, posVisible_ = false, rightFits_ = true;
+    bool viewVisible_ = false;   // a viewed range is known (issue #107)
     double curStart = 0.0, curStop = 0.0, curPos = 0.0;
+    double viewStart_ = 0.0, viewEnd_ = 0.0;
 
     // Time-axis scale context (set by MainWindow via setTimeContext).
     TimeAxisMode timeCtxMode = TimeAxisMode::Time;
@@ -2544,6 +2599,8 @@ public:
     void handleRecord();   // toggle recording on/off
     void handleRun();      // run the selected action via onRunRequested
     void handleBatch();    // open the batch window via onBatchRequested
+    /** Right-click > Remove Selected, and DEL in the list (issue #94). */
+    void removeSelected();
 
     /** Set by MainWindow: called with the index of the action to replay. */
     std::function<void(int)> onRunRequested;
@@ -2586,6 +2643,8 @@ private:
         // anchor to this row - handled by the panel.
         void cellClicked (int rowNumber, int columnId, const juce::MouseEvent&) override;
         void selectedRowsChanged (int) override;
+        // DEL with the list focused removes the selected actions (issue #94).
+        void deleteKeyPressed (int) override;
 
     private:
         ActionsPanel* owner;

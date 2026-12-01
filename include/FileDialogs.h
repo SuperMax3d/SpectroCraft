@@ -21,4 +21,25 @@ bool useNativeDialogs();
     value ("" when unset), `systemDialogWorks` the result of that check. Pure;
     for the tests. */
 bool useNativeDialogsFor (const juce::String& envValue, bool systemDialogWorks);
+
+/** Shows `f` in the system's file browser: its folder opens with the file
+    selected where the platform can do it (Explorer, Finder); a folder is
+    opened as it is. Never goes through the shell's association for folders,
+    which on some machines handed the path back to SpectroCraft itself.
+    Issue #109: on Windows this ran juce::File ("explorer.exe"), a relative
+    path JUCE resolves against the current folder, where there is no
+    explorer.exe, so nothing opened. Does nothing in headless tests. */
+void revealInFileBrowser (const juce::File& f);
+
+/** Opens the folder `dir` in the system's file browser. Headless: nothing. */
+void openFolderInFileBrowser (const juce::File& dir);
+
+/** Opens a text file in the system's default text editor, whatever its
+    extension (the .txt association on Windows, open -t on macOS, xdg-open on
+    Linux). Issue #110: the diagnostic log is a .jsonl file, which usually has
+    no association of its own. Headless: nothing. */
+void openInTextEditor (const juce::File& f);
+
+/** Windows' explorer.exe as an absolute path (empty elsewhere). */
+juce::File windowsExplorer();
 } // namespace sc::files

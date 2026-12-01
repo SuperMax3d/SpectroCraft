@@ -256,6 +256,15 @@ void Application::loadSettings ()
     settings.acppModelCSS       = recentStore->getValue ("acpp_model_css", juce::String ());
     settings.stemSepOutputMode  = std::clamp ((int) recentStore->getIntValue ("stem_sep_output", 1), 1, 3);
     settings.markersFolder      = recentStore->getValue ("markers_folder", juce::String ());
+    // Resample presets (issue #103); a bad stored value falls back to the default.
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const double r = recentStore->getDoubleValue ("resample_rate_preset_" + juce::String ((int) i + 1),
+                                                      i == 0 ? 44100.0 : 48000.0);
+        settings.resampleRatePresets[i] = std::isfinite (r) && r > 0.0 && r <= 10.0e6 ? r : (i == 0 ? 44100.0 : 48000.0);
+        const int c = recentStore->getIntValue ("resample_chans_preset_" + juce::String ((int) i + 1), (int) i + 1);
+        settings.resampleChanPresets[i] = c >= 1 && c <= 512 ? c : (int) i + 1;
+    }
     // Super Resolution (Effects menu).
     settings.superResMode       = std::clamp ((int) recentStore->getIntValue ("super_res_mode", 1), 1, 2);
     settings.superResModel      = recentStore->getValue ("super_res_model", juce::String ());
@@ -370,6 +379,11 @@ void Application::saveSettings ()
     recentStore->setValue ("acpp_model_css", settings.acppModelCSS);
     recentStore->setValue ("stem_sep_output", settings.stemSepOutputMode);
     recentStore->setValue ("markers_folder", settings.markersFolder);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        recentStore->setValue ("resample_rate_preset_" + juce::String ((int) i + 1), settings.resampleRatePresets[i]);
+        recentStore->setValue ("resample_chans_preset_" + juce::String ((int) i + 1), settings.resampleChanPresets[i]);
+    }
     recentStore->setValue ("super_res_mode", settings.superResMode);
     recentStore->setValue ("super_res_model", settings.superResModel);
     recentStore->setValue ("super_res_output", settings.superResOutputMode);

@@ -12,6 +12,7 @@
 
 #include <JuceHeader.h>
 #include "SoundModel.h"
+#include "SplitterStyle.h"   // sc::ui::CollapseChevron
 
 class Application;
 
@@ -121,8 +122,10 @@ private:
     juce::ToggleButton dynamicsTgl { "Rising / falling levels" }, variationTgl { "Reproduce variation" };
     juce::Label tracksText, report;
     std::unique_ptr<Plot> plot;
-    class CollapseButton;
-    std::unique_ptr<CollapseButton> collapseBtn;
+    // The chevron left of the report: hides or shows the plot and the
+    // Analysis settings below it, like the Video panel's button over its
+    // tracks (issue #51).
+    std::unique_ptr<sc::ui::CollapseChevron> collapseBtn;
     bool bottomCollapsed_ = false;
     int dragFromRow_ = -1, dropIndex_ = -1;
     bool rowDragging_ = false;

@@ -1,0 +1,78 @@
+#pragma once
+// SpectroCraft - edit a list's cell in place (issue #94).
+//
+// Like renaming a file in Windows Explorer: click a row to select it, then
+// click a cell of that same row again, slowly (not a double-click). After
+// the double-click delay a text field opens over the cell, its text
+// selected. Enter or a click elsewhere keeps the new text, Esc cancels.
+//
+// One TableCellEditor per TableListBox. The panel's model forwards three
+// callbacks to it: cellClicked (FIRST, before the panel changes the
+// selection itself), cellDoubleClicked and selectedRowsChanged. The panel
+// says which cells can be edited, what text they start with and what to do
+// with the new text.
+#include <JuceHeader.h>
+#include <functional>
+
+namespace sc::ui
+{
+class TableCellEditor : private juce::Timer,
+                        private juce::TextEditor::Listener
+{
+public:
+    explicit TableCellEditor (juce::TableListBox& table);
+    ~TableCellEditor() override;
+
+    /** Whether a cell can be edited (column ids as in the table header). */
+    std::function<bool (int row, int columnId)> canEdit;
+    /** The text the field starts with. */
+    std::function<juce::String (int row, int columnId)> textFor;
+    /** Applies the new text. False = refused (the old value stays). */
+    std::function<bool (int row, int columnId, const juce::String& text)> onCommit;
+    /** Whether `row` is, alone, what the list has selected. Unset: the only
+        selected row. A group's row that brings its members' rows along sets
+        its own rule. */
+    std::function<bool (int row)> rowIsTheSelection;
+
+    /** From the model's cellClicked, before the panel handles the click. A
+        plain single click on the row that was already the only one selected
+        starts the delay; anything else cancels a waiting edit. */
+    void cellClicked (int row, int columnId, const juce::MouseEvent& e);
+    /** From the model's cellDoubleClicked: a double-click never edits. */
+    void cellDoubleClicked();
+    /** From the model's selectedRowsChanged. */
+    void selectionChanged();
+
+    /** Opens the field over a cell now (the delay's end; tests). */
+    bool beginEdit (int row, int columnId);
+    void commit();
+    void cancel();
+
+    bool isEditing() const { return row_ >= 0; }
+    bool isPending() const { return isTimerRunning(); }
+    int editingRow() const { return row_; }
+    int editingColumn() const { return col_; }
+    juce::TextEditor& field() { return field_; }
+    /** Tests: end the delay at once. */
+    void firePending() { if (isTimerRunning()) timerCallback(); }
+
+    /** The wait after the second click, so that a double-click is not taken
+        for a rename: the system's double-click time, at least 500 ms. */
+    static int delayMs();
+
+private:
+    void timerCallback() override;
+    void textEditorReturnKeyPressed (juce::TextEditor&) override;
+    void textEditorEscapeKeyPressed (juce::TextEditor&) override;
+    void textEditorFocusLost (juce::TextEditor&) override;
+
+    juce::TableListBox& table_;
+    juce::TextEditor field_;
+    int row_ = -1, col_ = -1;                  // the cell being edited
+    int pendingRow_ = -1, pendingCol_ = -1;    // waiting for the delay
+    juce::Time lastSelectionChange_;
+    bool isTheSelection (int row) const;
+
+    JUCE_DECLARE_NON_COPYABLE (TableCellEditor)
+};
+} // namespace sc::ui

@@ -518,6 +518,14 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
             if (ms[r].id == id)
                 { markersPanel->selectRow ((int) r); break; }
     };
+    // A transcription row (#108) opens its file and selects the segment.
+    markersFolderPanel->onOpenRange = [this] (const juce::File& f, double t0, double t1)
+    {
+        if (! app.openFile (f)) return;
+        app.selectionRow = -1;
+        app.setSelection (juce::Range<double> (t0, std::max (t0, t1)));
+        app.ensureTimeRangeVisible (t0, std::max (t0, t1));
+    };
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     transcriptionPanel = std::make_unique<TranscriptionPanel> (app);
 #endif
@@ -941,6 +949,15 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     // shared state (Application clamps it to the file and notifies the views).
     if (statusBar)
         statusBar->onPositionEdited = [this] (double t) { app.setPlayhead (t); };
+    // Footer double-clicks (issue #110): "View:" / "Sel:" selects what the
+    // views show, the sample rate opens Resample, the diagnostic-log
+    // indicator opens the log in the default text editor.
+    if (statusBar)
+    {
+        statusBar->onRangeLabelDoubleClicked = [this] { selectViewedRange (); };
+        statusBar->onSampleRateDoubleClicked = [this] { showResampleDialog (); };
+        statusBar->onDiagLogDoubleClicked    = [this] { openDiagnosticLog (); };
+    }
     // The footer's channel numbers show/hide a channel; Ctrl+click (Cmd on
     // macOS) shows only that one, and again on the lone visible one shows
     // them all (the View > Channel N rules).
@@ -1386,6 +1403,7 @@ void MainWindow::applyTimeWindow (double t0, double t1)
 
     app.viewStart = t0;
     app.viewEnd = t1;
+    if (statusBar) statusBar->setViewRange (t0, t1);   // "View:" in the footer (#107)
 
     // No-op on the view that already has this range; the other view's change
     // fires its own onChange -> applyTimeWindow again with identical values,
@@ -1779,17 +1797,29 @@ void MainWindow::setPanelVisible (const juce::String& id, bool visible)
 void MainWindow::showMarkersFolderPanel ()
 {
     const juce::String id ("markersfolder");
-    if (dock_ == nullptr || ! dock_->isOpen (id))
+    const bool wasOpen = dock_ != nullptr && dock_->isOpen (id);
+    // Opening it starts on the open file's folder (issue #108); when it is
+    // already open it is only brought to the front.
+    if (! wasOpen && markersFolderPanel != nullptr)
+        markersFolderPanel->useActiveFileFolder ();
+    if (! wasOpen)
         setPanelVisible (id, true);
+    if (dock_ == nullptr)
+        return;
     if (dock_->isFloating (id))
         dock_->showPanel (id);    // activate the tab + bring the window to front
-    else
+    else if (! wasOpen)
     {
         const auto around = getScreenBounds ();
         juce::Rectangle<int> area = juce::Rectangle<int> (780, 460)
                                        .withCentre (around.getCentre ());
         dock_->floatPanel (id, area);
     }
+    else
+        dock_->showPanel (id);    // docked by the user: activate its tab
+    // Type straight away (#108): once the window is up, focus the search field.
+    juce::Component::SafePointer<MarkerFolderPanel> panel (markersFolderPanel.get ());
+    juce::MessageManager::callAsync ([panel] { if (panel != nullptr) panel->focusSearchField (); });
 }
 
 juce::StringArray MainWindow::panelGroupTitles (const juce::String& id) const
@@ -3043,6 +3073,10 @@ void MainWindow::syncSharedState()
         statusBar->setTimeContext (app.timeAxisMode, app.timeOffsetSecs,
                                    app.audioEngine().sampleRate());
         statusBar->setSelection (app.selection.getStart(), app.selection.getEnd());
+        if (app.audioEngine().isFileLoaded())
+            statusBar->setViewRange (app.viewStart, app.viewEnd);
+        else
+            statusBar->setViewRange (0.0, 0.0);
         statusBar->setPlayhead (app.playhead);
         // Channel numbers: dim when hidden, red when muted.
         // One chip per group (issue #48: a session's L, R, L, R read L, R):
@@ -4509,7 +4543,7 @@ void MainWindow::handleFileOpen()
 
 // Save on a background thread with a progress dialog so writing large files
 // never blocks the UI thread.
-void MainWindow::runSaveAsync (const juce::File& file, bool saveAs)
+void MainWindow::runSaveAsync (const juce::File& file, bool saveAs, std::function<void (bool)> onDone)
 {
     auto* dlg = new WorkProgressDialog ("Saving", "Saving " + file.getFileName() + " ...",
                                         false, this);
@@ -4528,9 +4562,9 @@ void MainWindow::runSaveAsync (const juce::File& file, bool saveAs)
     AudioEngine* eng = &app.audioEngine();
     juce::Component::SafePointer<MainWindow> self (this);
 
-    std::thread ([self, eng, file, saveAs, dlg, d, metaSnapshot] {
+    std::thread ([self, eng, file, saveAs, dlg, d, metaSnapshot, onDone] {
         const bool ok = saveAs ? eng->saveFileAs (file) : eng->saveFile (file);
-        juce::MessageManager::callAsync ([self, dlg, ok, file, d, saveAs, metaSnapshot] {
+        juce::MessageManager::callAsync ([self, dlg, ok, file, d, saveAs, metaSnapshot, onDone] {
             // The progress dialog blocks closing while the save runs, but be
             // defensive: the window (or the document) may be gone by now.
             if (self == nullptr)
@@ -4551,8 +4585,10 @@ void MainWindow::runSaveAsync (const juce::File& file, bool saveAs)
                                                        + ".\nCheck that the folder is writable, the file is not "
                                                          "locked by another program and the disk is not full.",
                                                    "", mw);
+                if (onDone) onDone (false);
                 return;
             }
+            bool saved = true;
 
             // Save As: the document's path AND display name now follow the new
             // location (Files list, footer, unsaved-changes prompts, Open Recent).
@@ -4563,6 +4599,7 @@ void MainWindow::runSaveAsync (const juce::File& file, bool saveAs)
             if (doc != nullptr)
             {
                 const bool metaWritten = app.completeSave (*doc, file, saveAs, metaSnapshot);
+                saved = metaWritten;   // markers etc. still unsaved: not "saved" for a close
                 if (saveAs)
                 {
                     if (mw->statusBar && doc == app.doc ())
@@ -4578,6 +4615,7 @@ void MainWindow::runSaveAsync (const juce::File& file, bool saveAs)
             }
 
             mw->updateTitle();
+            if (onDone) onDone (saved);
         });
     }).detach();
 }
@@ -4770,28 +4808,132 @@ bool MainWindow::isBackgroundJobRunning() const
 
 bool MainWindow::handleCloseFile()
 {
-    if (app.numDocs () == 0 || isBackgroundJobRunning ()) return false;
+    if (app.numDocs () == 0 || isBackgroundJobRunning () || resolvingUnsaved_) return false;
 
     // Same document Application::closeFile() closes.
     const int idx = (app.activeDocIndex >= 0 && app.activeDocIndex < app.numDocs ())
                         ? app.activeDocIndex : 0;
-    const FileDoc& d = *app.docs[(size_t) idx];
-    if (app.docIsUnsaved (d))
+    FileDoc* const d = app.docs[(size_t) idx].get ();
+    auto indexOf = [this] (const FileDoc* doc)
     {
-        const juce::String name = d.name.isNotEmpty () ? d.name : d.file.getFileName ();
-        juce::AlertWindow dlg ("Close File",
-            "This file has unsaved changes:\n\n" + name +
-            "\n\nDo you want to close it and discard the changes?",
-            juce::AlertWindow::WarningIcon, this);
-        dlg.addButton ("Close", 1);
-        dlg.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-        if (dlg.runModalLoop () != 1) return false;   // keep it open
-    }
+        for (int i = 0; i < app.numDocs (); ++i)
+            if (app.docs[(size_t) i].get () == doc) return i;
+        return -1;
+    };
+    // Unsaved: "Save changes?" Yes saves first and closes once it is on disk,
+    // No closes without saving, Cancel keeps it open (issue #105).
+    // closeDoc() fires onActiveDocChanged (or resets the empty state), which
+    // refreshes every panel and view.
+    resolveUnsavedThen ({ d }, "Close File", [this, d, indexOf]
+    {
+        if (const int i = indexOf (d); i >= 0)
+            app.closeDoc (i);
+    });
+    return indexOf (d) < 0;
+}
 
-    // closeFile() fires onActiveDocChanged (or resets the empty state),
-    // which refreshes every panel and view.
-    app.closeFile ();
-    return true;
+juce::String MainWindow::unsavedQuestionText (const juce::String& name)
+{
+    return "File: " + name + " has unsaved changes.\n\nSave changes?";
+}
+
+MainWindow::SaveChoice MainWindow::askSaveChanges (const juce::String& title, const juce::String& name)
+{
+    if (saveChoiceForTests)
+        return saveChoiceForTests (name);
+    juce::AlertWindow dlg (title, unsavedQuestionText (name), juce::AlertWindow::WarningIcon, this);
+    dlg.addButton ("Yes", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    dlg.addButton ("No", 2);
+    dlg.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    // Activate and raise the dialog before its modal loop: when another app
+    // held the foreground, the first click on a button only activated the
+    // window on Windows and was swallowed (the user had to click twice).
+    dlg.toFront (true);
+    switch (dlg.runModalLoop ())
+    {
+        case 1:  return SaveChoice::save;
+        case 2:  return SaveChoice::discard;
+        default: return SaveChoice::cancel;
+    }
+}
+
+void MainWindow::saveDocThen (FileDoc& d, std::function<void (bool)> done)
+{
+    // runSaveAsync saves the active document.
+    for (int i = 0; i < app.numDocs (); ++i)
+        if (app.docs[(size_t) i].get () == &d && i != app.activeDocIndex)
+            app.activate (i);
+    const juce::File f = app.audioEngine ().getFile ();
+    if (app.audioEngine ().isFileLoaded () && ! f.getFullPathName ().isEmpty ())
+    {
+        runSaveAsync (f, false, std::move (done));
+        return;
+    }
+    // A brand-new document: Save As first (the same chooser as File > Save As).
+    juce::FileChooser chooser ("Save Audio File As",
+                               juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+                                   .getChildFile (d.name.isNotEmpty () ? d.name : juce::String ("Untitled.wav")),
+                               "*.wav;*.aiff;*.aif;*.flac;*.ogg", sc::files::useNativeDialogs ());
+    if (! chooser.browseForFileToSave (true))
+    {
+        if (done) done (false);
+        return;
+    }
+    runSaveAsync (chooser.getResult (), true, std::move (done));
+}
+
+void MainWindow::resolveUnsavedThen (std::vector<FileDoc*> docs, const juce::String& title,
+                                     std::function<void()> proceed)
+{
+    if (resolvingUnsaved_)
+        return;
+    // One document at a time; a save resumes the walk from its completion.
+    // The walk holds itself only weakly: the caller's pointer keeps it alive
+    // during this call, a pending save's callback while the save runs.
+    using Walk = std::function<void (size_t)>;
+    auto walk = std::make_shared<Walk> ();
+    std::weak_ptr<Walk> weak = walk;
+    juce::Component::SafePointer<MainWindow> self (this);
+    *walk = [self, docs, title, proceed, weak] (size_t i)
+    {
+        if (self == nullptr)
+            return;
+        MainWindow& mw = *self;
+        Application& a = mw.app;
+        for (; i < docs.size (); ++i)
+        {
+            FileDoc* d = docs[i];
+            const bool alive = std::any_of (a.docs.begin (), a.docs.end (),
+                                            [d] (const std::unique_ptr<FileDoc>& p) { return p.get () == d; });
+            if (! alive || ! a.docIsUnsaved (*d))
+                continue;
+            const juce::String name = d->name.isNotEmpty () ? d->name : d->file.getFileName ();
+            const auto choice = mw.askSaveChanges (title, name);
+            if (choice == SaveChoice::cancel)
+            {
+                mw.resolvingUnsaved_ = false;
+                return;
+            }
+            if (choice == SaveChoice::save)
+            {
+                mw.resolvingUnsaved_ = true;
+                mw.saveDocThen (*d, [self, next = weak.lock (), i] (bool ok)
+                {
+                    if (self == nullptr || next == nullptr)
+                        return;
+                    self->resolvingUnsaved_ = false;
+                    if (ok)   // a failed save said why; everything stays open
+                        (*next) (i + 1);
+                });
+                return;
+            }
+            // No: left unsaved; the caller closes or quits without it.
+        }
+        mw.resolvingUnsaved_ = false;
+        if (proceed)
+            proceed ();
+    };
+    (*walk) (0);
 }
 
 void MainWindow::handleCloseAll()
@@ -4885,7 +5027,7 @@ void MainWindow::handleExportSpectral()
 
 // File > Spectrogram > Take snapshot:
 // writes a PNG next to the WAV file with a date/time stamp in its name.
-// (Ctrl+Shift+F is now the repeat-last-effect shortcut.) If the audio has
+// (Ctrl+Shift+F now opens Markers - Folder.) If the audio has
 // no file location yet, falls back to the normal save dialog.
 void MainWindow::takeSpectrogramSnapshot()
 {
@@ -4921,7 +5063,7 @@ void MainWindow::toggleHarmonicMarkers()
     if (app.onStateChange) app.onStateChange ();
 }
 
-// Ctrl+Shift+F: re-dispatch the previously run effect. Dialog-based effects
+// Ctrl+Shift+R: re-dispatch the previously run effect. Dialog-based effects
 // reopen their dialog (pre-filled with the last-used values where supported);
 // immediate effects are applied directly.
 void MainWindow::repeatLastEffect()
@@ -4929,7 +5071,7 @@ void MainWindow::repeatLastEffect()
     if (lastEffectId == 0) return;   // no effect has been run yet this session
     // lastEffectId holds an Effects menu id (ToolsFadeIn, ToolsChangeGain...),
     // so it goes through the menu's own dispatch. handleContextMenuAction only
-    // knows the context-menu ids, which made Ctrl+Shift+F do nothing.
+    // knows the context-menu ids, which made the repeat key do nothing.
     menuItemSelected (lastEffectId, juce::jmax (0, getMenuBarNames().indexOf ("Effects")));
 }
 
@@ -5535,7 +5677,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         }
 
         // Immediate effects record themselves as the "last effect" so that
-        // Ctrl+Shift+F can repeat them; dialog-based effects do the same at
+        // Ctrl+Shift+R can repeat them; dialog-based effects do the same at
         // their apply points.
         case ToolsSilence:   runMenuCommand ("effect.silence", {}, ToolsSilence); break;
         case ToolsFadeIn:    runMenuCommand ("effect.fadeIn", {}, ToolsFadeIn); break;
@@ -5579,8 +5721,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         {
             const juce::File dir = sc::diag::folder ();
             dir.createDirectory ();
-            if (! sc::alert::isHeadless ())   // never launch the file browser from the tests
-                dir.startAsProcess ();
+            sc::files::openFolderInFileBrowser (dir);   // nothing from the tests
             break;
         }
         case HelpCopyDiagSummary: copyDiagnosticSummary (); break;
@@ -5628,7 +5769,7 @@ std::unique_ptr<juce::HyperlinkButton> MainWindow::makeDiagFolderLink (const juc
     link->onClick = [folder]
     {
         folder.createDirectory ();
-        folder.startAsProcess ();
+        sc::files::openFolderInFileBrowser (folder);
     };
     const int w = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (15.0f)), folder.getFullPathName ());
     link->setSize (juce::jlimit (120, 560, w + 12), 24);
@@ -5745,7 +5886,7 @@ void MainWindow::showSupportBundleDialog ()
     const juce::File zip = chooser.getResult ().withFileExtension ("zip");
     juce::String error;
     if (writeSupportBundleTo (zip, &error))
-        zip.revealToUser ();
+        sc::files::revealInFileBrowser (zip);
     else
         sc::alert::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Create Support Bundle",
                                         error, "", this);
@@ -6537,43 +6678,37 @@ void MainWindow::openScaleForm (int axisKind)
     scaleForm->setAlwaysOnTop (true);
 }
 
-/** Reveal the file the active document came from in the file browser. A
-   brand-new document has no path yet and says so in the status bar. */
-/* Show a file in the OS file browser: the folder opens with the file selected
-   where the platform can do it. Opening the parent directory with
-   File::startAsProcess left the choice to the shell's association for folders,
-   which on this machine meant handing the path back to SpectroCraft itself - a
-   second instance instead of a file browser. */
-static void revealInFileBrowser (const juce::File& f)
+// Footer "View:" / "Sel:" double-click (issue #110): select exactly the time
+// range the views show, on every channel.
+void MainWindow::selectViewedRange ()
 {
-    if (sc::alert::isHeadless ()) return;   // never launch a browser from the tests
-
-    const juce::String path = f.getFullPathName();
-    if (path.isEmpty()) return;
-
-   #if JUCE_WINDOWS
-    // explorer.exe takes /select,<path>; the path is quoted for names with spaces.
-    if (f.existsAsFile ())
-    {
-        juce::File ("explorer.exe").startAsProcess ("/select,\"" + path + "\"");
+    if (! app.audioEngine().isFileLoaded() || app.viewEnd <= app.viewStart)
         return;
-    }
-   #elif JUCE_MACOS
-    if (f.existsAsFile ())
-    {
-        juce::File ("/usr/bin/open").startAsProcess ("-R \"" + path + "\"");
-        return;
-    }
-   #endif
-
-    f.getParentDirectory().startAsProcess();   // no file to select: just the folder
+    app.selectionRow = -1;
+    app.setSelection (juce::Range<double> (app.viewStart, app.viewEnd));
 }
 
+// Footer "Diagnostic log" double-click (issue #110): the current log in the
+// default text editor.
+void MainWindow::openDiagnosticLog ()
+{
+    const juce::File log = sc::diag::currentFile ();
+    if (! log.existsAsFile ())
+    {
+        sc::alert::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Diagnostic Log",
+            "There is no diagnostic log yet. Turn it on with Help > Diagnostic Log.", "", this);
+        return;
+    }
+    sc::files::openInTextEditor (log);
+}
+
+/** Reveal the file the active document came from in the file browser. A
+   brand-new document has no path yet and says so in the status bar. */
 void MainWindow::openActiveDocFolder()
 {
     if (FileDoc* d = app.doc(); d != nullptr && ! d->file.getFullPathName().isEmpty())
     {
-        revealInFileBrowser (d->file);
+        sc::files::revealInFileBrowser (d->file);   // issue #109
         return;
     }
     if (statusBar) statusBar->setModeText ("This document has no file path yet.");
@@ -7271,18 +7406,133 @@ public:
 
     juce::TextEditor* editor() const { return editor_; }
 
+    /** Preset buttons after the field (issue #103): a click puts the preset's
+        value in the field; a right-click offers Edit..., which asks for a new
+        value and hands it to onEdit, which returns the button's new text
+        (empty = rejected). */
+    void setPresets (const juce::StringArray& values, const juce::String& unit,
+                     std::function<juce::String (int, const juce::String&)> onEdit)
+    {
+        onEdit_ = std::move (onEdit);
+        unit_ = unit;
+        for (int i = 0; i < values.size(); ++i)
+        {
+            auto* b = new PresetButton (*this, i);
+            b->setName (editor_->getName() + "Preset" + juce::String (i));
+            addAndMakeVisible (b);
+            presets_.push_back (b);
+            setPresetText (i, values[i]);
+        }
+        resized();
+    }
+    juce::TextButton* presetButton (int i) const
+    {
+        return i >= 0 && i < (int) presets_.size() ? presets_[(size_t) i] : nullptr;
+    }
+    /** What a click on preset i does (tests call it directly). */
+    void applyPreset (int i)
+    {
+        if (auto* b = presetButton (i))
+        {
+            editor_->setText (b->getButtonText(), true);
+            if (editor_->isShowing())
+            {
+                editor_->grabKeyboardFocus();
+                editor_->selectAll();
+            }
+        }
+    }
+    /** What Edit... does once a value was typed (tests call it directly). */
+    bool editPreset (int i, const juce::String& text)
+    {
+        if (presetButton (i) == nullptr || ! onEdit_)
+            return false;
+        const juce::String shown = onEdit_ (i, text.trim());
+        if (shown.isEmpty())
+            return false;
+        setPresetText (i, shown);
+        return true;
+    }
+
     void resized() override
     {
         label_->setBounds (0, 3, kLabelW, 18);
+        int right = getWidth();
+        for (auto it = presets_.rbegin(); it != presets_.rend(); ++it)
+        {
+            const int w = std::max (28, juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (13.0f)),
+                                                                                   (*it)->getButtonText()) + 14);
+            (*it)->setBounds (right - w, 0, w, 24);
+            right -= w + 4;
+        }
         editor_->setBounds (kLabelW + 6, 0,
-                           std::max (40, getWidth() - kLabelW - 6), 24);
+                           std::max (40, right - (presets_.empty() ? 0 : 2) - kLabelW - 6), 24);
     }
 
 private:
+    struct PresetButton : juce::TextButton
+    {
+        PresetButton (LabeledField& f, int i) : owner (f), index (i)
+        {
+            onClick = [this] { owner.applyPreset (index); };
+        }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (! e.mods.isPopupMenu()) { juce::TextButton::mouseDown (e); return; }
+            juce::PopupMenu m;
+            m.addItem (1, "Edit...");
+            juce::Component::SafePointer<PresetButton> self (this);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                             [self] (int r) { if (r == 1 && self != nullptr) self->owner.promptEdit (self->index); });
+        }
+        LabeledField& owner;
+        const int index;
+    };
+
+    void setPresetText (int i, const juce::String& value)
+    {
+        auto* b = presetButton (i);
+        if (b == nullptr) return;
+        b->setButtonText (value);
+        b->setTooltip ("Set " + value + unit_ + ". Right-click to change this preset (remembered).");
+        resized();
+    }
+
+    void promptEdit (int i)
+    {
+        auto* b = presetButton (i);
+        if (b == nullptr) return;
+        juce::AlertWindow w ("Edit Preset", "New value for this preset:", juce::AlertWindow::NoIcon, this);
+        w.addTextEditor ("value", b->getButtonText());
+        w.addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        if (w.runModalLoop() != 1) return;
+        if (! editPreset (i, w.getTextEditorContents ("value")))
+            sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Edit Preset",
+                                       "\"" + w.getTextEditorContents ("value").trim() + "\" is not a valid value.",
+                                       "", this);
+    }
+
     juce::Label* label_ = nullptr;
     juce::TextEditor* editor_ = nullptr;
+    std::vector<juce::TextButton*> presets_;   // children: deleted with the others
+    std::function<juce::String (int, const juce::String&)> onEdit_;
+    juce::String unit_;
     static constexpr int kLabelW = 132;
 };
+
+/** A sample rate for a text field or a message: an integer rate without
+    decimals ("48000", not "48000.000"; issue #103), otherwise up to three
+    decimals without trailing zeros. */
+static juce::String sampleRateText (double hz)
+{
+    if (std::isfinite (hz) && std::abs (hz - std::round (hz)) < 1e-9)
+        return juce::String ((juce::int64) std::llround (hz));
+    auto t = juce::String (hz, 3);
+    while (t.containsChar ('.') && (t.endsWithChar ('0') || t.endsWithChar ('.')))
+        t = t.dropLastCharacters (1);
+    return t;
+}
 
 // Effects > Resample... — prompt for a new sample rate AND channel count and
 // resample/remix the whole file (SoXR, same engine as Audacity). Not undoable:
@@ -8956,7 +9206,7 @@ juce::AlertWindow* MainWindow::createResampleDialog()
                                       + " tracks (each track is converted)";
 
     auto* w = new OwningAlertWindow ("Resample",
-                                     "Current rate: " + juce::String (cur, 3) + " Hz, "
+                                     "Current rate: " + sampleRateText (cur) + " Hz, "
                                      + chansText + "\n"
                                      "(whole file; cannot be undone)",
                                      juce::AlertWindow::QuestionIcon, this);
@@ -8964,14 +9214,32 @@ juce::AlertWindow* MainWindow::createResampleDialog()
     // Captioned input rows: the label sits in front of (left of) its field.
     // AlertWindow stacks custom components by their current height, so each
     // one must be sized before it is added.
-    auto* rateRow = new LabeledField ("Sample Rate:", juce::String (cur, 3),
+    auto* rateRow = new LabeledField ("Sample Rate:", sampleRateText (cur),
         "New sample rate in Hz - the whole file is resampled with SoXR.");
-    rateRow->setSize (kInputRowW, kInputRowH);
-    w->addCustomComponent (rateRow);
     auto* chansRow = new LabeledField ("Number of Channels:", juce::String (curChans),
         "Number of output channels (1-" + juce::String (kResampleMaxChans)
         + "). Changing it rebuilds the mix matrix below.");
-    chansRow->setSize (kInputRowW, kInputRowH);
+    rateRow->editor()->setName ("newRate");
+    chansRow->editor()->setName ("newChans");
+    // Preset buttons (issue #103): 44100 / 48000 Hz and 1 / 2 channels by
+    // default; a right-click changes one, remembered between sessions.
+    rateRow->setPresets ({ sampleRateText (app.settings.resampleRatePresets[0]),
+                           sampleRateText (app.settings.resampleRatePresets[1]) }, " Hz",
+                         [this] (int i, const juce::String& t)
+                         {
+                             return setResamplePreset (true, i, t)
+                                        ? sampleRateText (app.settings.resampleRatePresets[(size_t) i]) : juce::String();
+                         });
+    chansRow->setPresets ({ juce::String (app.settings.resampleChanPresets[0]),
+                            juce::String (app.settings.resampleChanPresets[1]) }, " channel(s)",
+                          [this] (int i, const juce::String& t)
+                          {
+                              return setResamplePreset (false, i, t)
+                                         ? juce::String (app.settings.resampleChanPresets[(size_t) i]) : juce::String();
+                          });
+    rateRow->setSize (kInputRowW + 120, kInputRowH);
+    w->addCustomComponent (rateRow);
+    chansRow->setSize (kInputRowW + 120, kInputRowH);
     w->addCustomComponent (chansRow);
 
     auto* grid = new RemixGrid (curChans);
@@ -8994,8 +9262,6 @@ juce::AlertWindow* MainWindow::createResampleDialog()
 
     auto* rateEditor = rateRow->editor();
     auto* chansEditor = chansRow->editor();
-    rateEditor->setName ("newRate");
-    chansEditor->setName ("newChans");
     if (mixedTracks)
     {
         chansEditor->setReadOnly (true);
@@ -9199,6 +9465,30 @@ void MainWindow::showResampleDialog(std::function<void(bool)> onApplied)
     runResampleAsync (newRate, weights, onApplied);
 }
 
+// Resample preset edited from its button's right-click menu (issue #103):
+// a positive rate up to 10 MHz, or a whole channel count 1-512.
+bool MainWindow::setResamplePreset (bool rate, int index, const juce::String& text)
+{
+    if (index < 0 || index > 1) return false;
+    const juce::String t = text.trim();
+    if (t.isEmpty() || ! t.containsOnly (rate ? "0123456789." : "0123456789"))
+        return false;
+    if (rate)
+    {
+        const double v = t.getDoubleValue();
+        if (! std::isfinite (v) || v <= 0.0 || v > 10.0e6) return false;
+        app.settings.resampleRatePresets[(size_t) index] = v;
+    }
+    else
+    {
+        const int v = t.getIntValue();
+        if (v < 1 || v > kResampleMaxChans) return false;
+        app.settings.resampleChanPresets[(size_t) index] = v;
+    }
+    app.saveSettings();
+    return true;
+}
+
 // Effects > Split Spectral Selection Configuration / Shift+F12 - modal
 // window editing settings.splitConfig. Closing it (OK or X) saves the
 // configuration and marks the active document as configured for this file
@@ -9302,7 +9592,7 @@ void MainWindow::showNewFileDialog()
                                      "Sample rate (Hz):",
                                      juce::AlertWindow::QuestionIcon, this);
     w->addTextEditor ("channels", juce::String (defChans));
-    w->addTextEditor ("rate", juce::String (defRate, 3));
+    w->addTextEditor ("rate", sampleRateText (defRate));
     if (auto* e = w->getTextEditor ("channels"))
         e->setTooltip ("Number of channels of the new file.");
     if (auto* e = w->getTextEditor ("rate"))
@@ -9488,7 +9778,7 @@ void MainWindow::runResampleAsync (double newRate,
     const std::vector<std::vector<double>> perTrack = remixWeights;
     const auto engineWeights = app.resampleEngineWeights (perTrack);
     const double fromRate = eng.sampleRate();
-    juce::String what = "Resampling to " + juce::String (newRate, 3) + " Hz";
+    juce::String what = "Resampling to " + sampleRateText (newRate) + " Hz";
     const int fromChans = remixWeights.empty() ? 0 : (int) remixWeights[0].size();
     if (!remixWeights.empty() && (int) remixWeights.size() != fromChans)
         what += ", " + juce::String (fromChans) + " -> "
@@ -10444,8 +10734,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         {
             const bool canExport = app.audioEngine().isFileLoaded() && showSpectralView;
             juce::PopupMenu specMenu;
-            // Ctrl+Shift+E / Ctrl+Shift+F now belong to the effect shortcuts
-            // (Filter EQ / repeat last effect), so no hints here.
+            // Ctrl+Shift+E belongs to Filter EQ, so no hints here.
             specMenu.addItem (FileExportSpectral, "Save Spectrogram As...", canExport);
             specMenu.addItem (FileSnapshot, "Take Snapshot", canExport);
             specMenu.addSeparator ();
@@ -10467,7 +10756,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addSeparator();
         menu.addItem (EditCut, "Cut\tCtrl+X", !app.selection.isEmpty(), false);
         menu.addItem (EditCopy, "Copy\tCtrl+C", !app.selection.isEmpty(), false);
-        menu.addItem (EditCopyToNewFile, "Copy to New File",
+        menu.addItem (EditCopyToNewFile, "Copy to New File\tCtrl+Shift+C",
                       app.audioEngine().isFileLoaded()
                           && app.audioEngine().numSamples() > 0,
                       false);
@@ -10909,8 +11198,18 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     }
     if (key == juce::KeyPress ('e', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { showFilterEqDialog(); return true; }
     if (key == juce::KeyPress ('t', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { showTimeStretchDialog(); return true; }
-    // Ctrl+Shift+F repeats the previously run effect.
-    if (key == juce::KeyPress ('f', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { repeatLastEffect(); return true; }
+    // Ctrl+Shift+R repeats the previously run effect (it was Ctrl+Shift+F
+    // until that key went to Markers - Folder, issue #108).
+    if (key == juce::KeyPress ('r', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { repeatLastEffect(); return true; }
+    // Ctrl+Shift+F opens Window > Markers - Folder, or raises it (issue #108).
+    if (key == juce::KeyPress ('f', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { showMarkersFolderPanel(); return true; }
+    // Ctrl+Shift+C: Edit > Copy to New File (issue #104).
+    if (key == juce::KeyPress ('c', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
+    {
+        if (app.audioEngine().isFileLoaded() && app.audioEngine().numSamples() > 0)
+            runMenuCommand ("edit.copyToNewFile");
+        return true;
+    }
 
     // Ctrl+Shift+P runs the selected action on the active document.
     if (key == juce::KeyPress ('p', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
@@ -11812,7 +12111,8 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "cmd+o", "File > Open" }, { "cmd+s", "File > Save" }, { "cmd+shift+s", "File > Save As" },
             { "cmd+shift+g", "Change Gain" }, { "cmd+shift+n", "Normalize" }, { "cmd+shift+i", "Fade In" },
             { "cmd+shift+o", "Fade Out" }, { "cmd+shift+e", "Filter EQ" }, { "cmd+shift+t", "Time Stretch" },
-            { "cmd+shift+f", "Repeat the last effect" }, { "cmd+shift+p", "Run the selected action" },
+            { "cmd+shift+r", "Repeat the last effect" }, { "cmd+shift+p", "Run the selected action" },
+            { "cmd+shift+f", "Markers - Folder" }, { "cmd+shift+c", "Copy to New File" },
             { "alt+shift+=", "FFT size up" }, { "alt+shift++", "FFT size up" }, { "alt+shift+-", "FFT size down" },
             { "=", "Raise the selection by 6 dB" }, { "+", "Raise the selection by 6 dB" },
             { "-", "Lower the selection by 6 dB" }, { "shift+=", "Raise the selection by 1 dB" },

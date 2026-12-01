@@ -34,6 +34,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/WaveformView.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/MarkerManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/MarkersFolder.cpp   # Markers panel folder-wide search (#93)
+        ${CMAKE_CURRENT_SOURCE_DIR}/CellEditor.cpp      # edit a list's cell in place (#94)
         ${CMAKE_CURRENT_SOURCE_DIR}/PythonScripts.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Actions.cpp     # recorded actions (record/replay/batch)
         ${CMAKE_CURRENT_SOURCE_DIR}/Panels.cpp

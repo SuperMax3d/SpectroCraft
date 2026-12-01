@@ -129,6 +129,16 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   FastMNMF2, blocks with order matching), the window `include/BlindSeparationWindow.h`; the result goes through
   `Application::applyStemSeparationResult` (undo label parameter). Tests `tests/regression/bss.inc`;
   timings `SC_BENCH=1 SC_TEST_FILTER=bench` in a Release build.
+- Lists (issue #94): a cell is edited in place by a slow second click through `sc::ui::TableCellEditor`
+  (`include/CellEditor.h`): the model forwards `cellClicked` (first, before the panel changes the selection),
+  `cellDoubleClicked` and `selectedRowsChanged`; the panel gives `canEdit` / `textFor` / `onCommit`. Every list
+  handles DEL (`deleteKeyPressed`) on its selected items. The fold chevron is `sc::ui::CollapseChevron`
+  (`include/SplitterStyle.h`). Tests `tests/regression/lists_94.inc`.
+- Unsaved changes (issue #105): Close and Quit ask "Save changes?" per file through
+  `MainWindow::resolveUnsavedThen` (Yes saves with `runSaveAsync`'s completion callback, then goes on); tests
+  answer through `MainWindow::saveChoiceForTests`. Showing a file or folder in the system's file browser or a
+  log in the text editor: `sc::files::revealInFileBrowser` / `openFolderInFileBrowser` / `openInTextEditor`
+  (`include/FileDialogs.h`), never `juce::File ("explorer.exe")` (a relative path, issue #109).
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

@@ -101,6 +101,23 @@ std::vector<Marker> readFileMarkers (const juce::File& f)
     return out;
 }
 
+ScttData readFileTranscription (const juce::File& f)
+{
+    ScttData out;
+    if (!f.existsAsFile ())
+        return out;
+    const juce::File unified = fileMetaSidecarPath (f);
+    if (unified.existsAsFile ())
+    {
+        MetaBundle b;
+        if (parseBundle (unified.loadFileAsString (), b) && b.haveTranscription)
+            return b.transcription;
+    }
+    if (f.getFileExtension ().equalsIgnoreCase (".wav"))
+        readScttChunk (f, out);   // absent / corrupt chunks leave it empty
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // WAV metadata-chunk scanner (header-only, constant memory).
 

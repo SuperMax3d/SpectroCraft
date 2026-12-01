@@ -56,4 +56,38 @@ namespace sc::ui
         g.fillAll (splitterFill ());
         drawSplitterDots (g, area, vertical);
     }
+
+    /** The small double-chevron button that folds part of a panel away: the
+        Model panel's plot and settings (issue #51), the Markers panel's
+        fields (issue #94). Points down while the part is shown (a click
+        hides it), up while it is hidden. */
+    class CollapseChevron : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        bool collapsed = false;
+        std::function<void()> onClick;
+
+        void setCollapsed (bool c) { if (c != collapsed) { collapsed = c; repaint(); } }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (juce::Colour::fromRGB (38, 42, 50));
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
+            g.setColour (juce::Colours::white.withAlpha (isMouseOver() ? 0.95f : 0.75f));
+            const float cx = getWidth() * 0.5f, cy = getHeight() * 0.5f;
+            g.addTransform (juce::AffineTransform::rotation (collapsed ? -1.5708f : 1.5708f, cx, cy));
+            for (int k = 0; k < 2; ++k)
+            {
+                const float x0 = cx - 4.0f + (float) k * 4.0f;
+                juce::Path p;
+                p.startNewSubPath (x0, cy - 3.5f);
+                p.lineTo (x0 + 3.0f, cy);
+                p.lineTo (x0, cy + 3.5f);
+                g.strokePath (p, juce::PathStrokeType (1.4f));
+            }
+        }
+        void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+        void mouseExit (const juce::MouseEvent&) override  { repaint(); }
+        void mouseDown (const juce::MouseEvent&) override  { if (onClick != nullptr) onClick(); }
+    };
 }

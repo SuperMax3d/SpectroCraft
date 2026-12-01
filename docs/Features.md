@@ -127,7 +127,26 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   (a `File,Title,Comment,Begin,End,Duration` table) and **Export Selected as
   Trimmed WAV files...**, which writes each selected marker's range to a new file
   using a `{file}__{title}` naming pattern; double-clicking a row opens its file
-  and selects the marker there.
+  and selects the marker there. **Ctrl+Shift+F** opens the panel (or brings it
+  to the front); opening it starts on the open file's folder and puts the
+  keyboard in the search field. The **Transcription** option (between Comments
+  and Case sensitive) also searches the transcription saved with each file (in
+  the WAV or its `.meta.json`): matching segments are listed with their text in
+  the Title column, and double-clicking one opens its file with the segment's
+  time range selected.
+  The **double chevron** after the Folder... button folds the Begin / End /
+  Length / Title / Comments fields away so the list takes their room (and
+  unfolds them again); the choice is remembered.
+  **Editing in place** (as when renaming a file in Windows Explorer): click a
+  row to select it, then click one of its cells again, slowly (not a
+  double-click): a text field opens over the cell. Enter or a click elsewhere
+  keeps the new text, Esc cancels. It works in the Markers list (Title, Begin,
+  End, Comment), the Transcription list (Start, End, Text), the Selection list
+  (Name, Comment, a group's name), the Drawing list (Comment, a group's name)
+  and the Tables list (Name, Comment). **DEL** with a list focused removes its
+  selected items in every list: markers, transcription segments, stored
+  selections, drawings, tables and parameters, actions, model components and
+  their time ranges.
   Marker overlays depend on which views are visible: the **waveform always**
   draws the full overlay (vertical line for points, top bracket line + two
   vertical lines + yellow title for regions); while it is stacked above,
@@ -724,7 +743,13 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     for Volts/g files) while hovering over either view; right side shows the
     **selection start, stop and length as three editable fields**
     (`Sel: [start] - [stop] ([len])`) whenever a selection exists — updated
-    continuously while dragging it in either view. Click into any field to type
+    continuously while dragging it in either view. Without a selection the
+    same fields show the **time range the views show**, read-only
+    (`View: [start] - [stop] ([len])`), following every zoom and scroll.
+    Double-clicking the `View:` / `Sel:` label selects exactly what the views
+    show; double-clicking the **sample rate** after the file name opens
+    Resample...; double-clicking the **Diagnostic log** indicator opens the log
+    in the default text editor. Click into any field to type
     or paste a new value (plain seconds like `12.5` or clock style like
     `1:02:35.127`); parseable changes apply live, Enter normalises the field,
     and losing focus reverts invalid text. Times of a minute or more display in
@@ -965,7 +990,11 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   grid presets the whole matrix: *Default* (identity for an unchanged count,
   equal split otherwise), *Identity* (1 on the diagonal, 0 elsewhere),
   *Merge* (every input averaged onto every output), *Ones* and *Zeros*. All
-  fields and buttons carry explanatory tooltips. Whole-file operation,
+  fields and buttons carry explanatory tooltips. **Preset buttons** sit after
+  the two fields: *44100* / *48000* Hz and *1* / *2* channels by default; a
+  click puts the value in the field, and a right-click > Edit... changes the
+  preset (remembered between sessions). A whole-number rate shows without
+  decimals (`48000`, not `48000.000`). Whole-file operation,
   requires the file fully in memory, not undoable (the old data is discarded);
   the footer shows the current sample rate and channel count.
 - **AI features** (built by default; see [AI features](#ai-features) below):
@@ -2392,7 +2421,9 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Fade In / Fade Out (on the time selection, or whole file when none) | Ctrl+Shift+I / Ctrl+Shift+O |
 | Filter EQ... (graphical curve equalizer dialog) | Ctrl+Shift+E |
 | Time Stretch... (SoundTouch tempo change dialog) | Ctrl+Shift+T |
-| Repeat last effect (re-applies the most recent Effects-menu edit; re-opens its dialog for dialog-based effects like Change Gain / Filter EQ / Time Stretch / Content Aware Time Scale / Envelope) | Ctrl+Shift+F |
+| Repeat last effect (re-applies the most recent Effects-menu edit; re-opens its dialog for dialog-based effects like Change Gain / Filter EQ / Time Stretch / Content Aware Time Scale / Envelope) | Ctrl+Shift+R |
+| Copy to New File (the time selection, or the whole file, into a new document) | Ctrl+Shift+C |
+| Markers - Folder (opens the panel on the open file's folder with the search field focused, or raises it) | Ctrl+Shift+F |
 | Resample... (Edit menu, own section: new sample rate + optional channel remix) | F11 |
 | Run selected action (Actions panel; opens the prompt dialogs for *prompt* steps) | Ctrl+Shift+P |
 | Split Spectral Selection Configuration — per-channel input → destination setup; closing saves without splitting | Shift+F12 |
@@ -3076,10 +3107,13 @@ Every document tracks whether its non-audio state differs from what is on disk
 (`FileDoc::metaDirty`, set by marker edits, storing/deleting/importing named
 selections, transcription writes, scale/axis calibration changes and undo/redo
 of such states). The title bar shows `*` for unsaved audio edits *and* dirty
-metadata. **Quit** (Ctrl+Q or closing the window) asks "You have unsaved files…
-Do you want to quit?" when any document has unsaved work, and **File → Close
-All** offers Close all / Close unmodified only / Cancel when some documents are
-dirty (immediate close-all otherwise).
+metadata. **File → Close** (Ctrl+W) and **Quit** (Ctrl+Q or closing the
+window) ask about each document with unsaved work in turn: "File: <name> has
+unsaved changes. Save changes?" with **Yes** (save it, then go on once it is on
+disk; a new document gets a Save As dialog first), **No** (go on without
+saving it) and **Cancel** (stop: the file, or the app, stays open). **File →
+Close All** offers Close all / Close unmodified only / Cancel when some
+documents are dirty (immediate close-all otherwise).
 
 ---
 

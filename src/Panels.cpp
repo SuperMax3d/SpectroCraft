@@ -15,13 +15,6 @@
 #include <cmath>
 #include <limits>
 
-#if JUCE_WINDOWS
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <shellapi.h>   // ShellExecuteW (Open Containing Folder)
-#endif
 
 // This vendored JUCE's SparseSet has no begin()/end(): expand its ranges
 // into a plain vector so panels can iterate their selected rows.
@@ -143,21 +136,7 @@ void FileListPanel::openContainingFolder (int row)
     if (row < 0 || row >= app.numDocs()) return;
     const juce::File f = app.docs[(size_t) row]->file;
     if (f.getFullPathName().isEmpty()) return;   // brand-new document: no folder yet
-    const juce::File folder = f.getParentDirectory();
-#if JUCE_WINDOWS
-    // Opens Windows Explorer at the folder.
-    ShellExecuteW (nullptr, L"open", folder.getFullPathName().toWideCharPointer(),
-                   nullptr, nullptr, SW_SHOWNORMAL);
-#else
-   #if JUCE_MAC
-    const juce::String opener ("open ");
-   #else
-    const juce::String opener ("xdg-open ");
-   #endif
-    const juce::String cmd = opener + "\""
-                            + folder.getFullPathName() + "\"";
-    std::system (cmd.toRawUTF8());
-#endif
+    sc::files::revealInFileBrowser (f);   // issue #109
 }
 
 void FileListPanel::showFileMenu (int row)
@@ -5836,6 +5815,30 @@ static bool findRowInDirection (int n, int anchor, int dir,
     return false;
 }
 
+// Issue #94: a group's row may be edited in place when the list's selection
+// is that row, alone or with its own members' rows (selecting a group's row
+// selects its members too).
+template <typename PanelT>
+static bool groupAwareSoleSelection (const PanelT& p, int row)
+{
+    const auto sel = p.selectedRowIndices ();
+    if (std::find (sel.begin (), sel.end (), row) == sel.end ())
+        return false;
+    if (sel.size () == 1)
+        return true;
+    if (p.groupOfRow (row) == 0)
+        return false;
+    const auto members = p.itemsOfRows ({ row });
+    for (const int r : sel)
+        if (r != row)
+        {
+            const int item = p.itemOfRow (r);
+            if (item < 0 || std::find (members.begin (), members.end (), item) == members.end ())
+                return false;
+        }
+    return true;
+}
+
 // ================================================================= MarkerListPanel
 
 MarkerListPanel::Model::Model (MarkerListPanel* ownerIn) : owner (ownerIn) {}
@@ -5874,14 +5877,18 @@ void MarkerListPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int co
     }
 }
 
-void MarkerListPanel::Model::cellClicked (int rowNumber, int, const juce::MouseEvent& e)
+void MarkerListPanel::Model::cellClicked (int rowNumber, int columnId, const juce::MouseEvent& e)
 {
     if (rowNumber >= 0 && rowNumber < getNumRows())
+    {
+        owner->cellEdit_.cellClicked (rowNumber, columnId, e);   // first: a slow second click edits (#94)
         owner->onRowClicked (rowNumber, e);
+    }
 }
 
 void MarkerListPanel::Model::cellDoubleClicked (int rowNumber, int, const juce::MouseEvent&)
 {
+    owner->cellEdit_.cellDoubleClicked();
     if (rowNumber >= 0 && rowNumber < getNumRows())
         owner->activateRow (rowNumber);
 }
@@ -5898,6 +5905,7 @@ void MarkerListPanel::activateRow (int row)
 
 void MarkerListPanel::Model::selectedRowsChanged (int)
 {
+    owner->cellEdit_.selectionChanged ();
     owner->onSelectionSetChanged ();
 }
 
@@ -5951,6 +5959,45 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     addAndMakeVisible (&titleEdit);
     addAndMakeVisible (&commentEdit);
     addAndMakeVisible (&splitter_);
+
+    // Issue #94: the double chevron folds the fields away (remembered), and
+    // a slow second click on a cell edits it in place. The edit goes through
+    // the fields below, so it follows exactly their rules (times in the
+    // active scale, an empty End makes a point marker...).
+    addAndMakeVisible (detailsBtn_);
+    detailsBtn_.setComponentID ("markers-details-toggle");
+    detailsBtn_.setTooltip ("Hide or show the Begin, End, Length, Title and Comments fields");
+    detailsBtn_.onClick = [this] { setDetailsCollapsed (! detailsCollapsed_); };
+    if (app.recentStore != nullptr)
+        detailsCollapsed_ = app.recentStore->getBoolValue ("markers_details_collapsed", false);
+    detailsBtn_.setCollapsed (detailsCollapsed_);
+    cellEdit_.canEdit = [this] (int row, int col)
+    {
+        return row >= 0 && row < (int) app.markers().count() && col >= 1 && col <= 4;
+    };
+    cellEdit_.textFor = [this] (int row, int col) -> juce::String
+    {
+        if (row < 0 || row >= (int) app.markers().count()) return {};
+        const auto& m = app.markers().markers()[(size_t) row];
+        switch (col)
+        {
+            case 1:  return m.name;
+            case 2:  return markerTimeText (m.start, false);
+            case 3:  return m.end < 0 ? juce::String() : markerTimeText (m.end, false);
+            default: return m.comment;
+        }
+    };
+    cellEdit_.onCommit = [this] (int row, int col, const juce::String& text)
+    {
+        commitPendingEdits();            // whatever was typed below first
+        if (row != selectedRow || row < 0 || row >= (int) app.markers().count())
+            return false;
+        juce::TextEditor& field = col == 1 ? titleEdit : col == 2 ? beginEdit : col == 3 ? endEdit : commentEdit;
+        field.setText (text, false);
+        pendingEdits |= col == 1 ? kPendingTitle : col == 2 ? kPendingBegin : col == 3 ? kPendingEnd : kPendingComment;
+        commitPendingEdits();
+        return true;
+    };
 
     // The bar between the buttons and Begin: dragging it trades the list's
     // height for the Comments box's (#42). The box grows by however far the
@@ -6747,10 +6794,16 @@ void MarkerListPanel::resized()
     // list takes the rest.
     const int commentH = juce::jlimit (commentHeightForLines (1), maxCommentHeight(),
                                        commentWanted_ > 0 ? commentWanted_ : commentHeightForLines (4));
-    auto commentRow = b.removeFromBottom (commentH);
-    auto titleRow   = b.removeFromBottom (kMarkerRowH);
-    auto timeArea   = b.removeFromBottom (timeRows_ * kMarkerRowH);
-    splitter_.setBounds (b.removeFromBottom (sc::ui::kSplitterH));
+    // Folded (#94): no fields, no bar; the list goes down to the buttons.
+    for (juce::Component* c : { (juce::Component*) &beginEdit, (juce::Component*) &endEdit,
+                                (juce::Component*) &lengthEdit, (juce::Component*) &titleEdit,
+                                (juce::Component*) &commentEdit, (juce::Component*) &splitter_ })
+        c->setVisible (! detailsCollapsed_);
+    auto commentRow = detailsCollapsed_ ? juce::Rectangle<int>() : b.removeFromBottom (commentH);
+    auto titleRow   = detailsCollapsed_ ? juce::Rectangle<int>() : b.removeFromBottom (kMarkerRowH);
+    auto timeArea   = detailsCollapsed_ ? juce::Rectangle<int>() : b.removeFromBottom (timeRows_ * kMarkerRowH);
+    if (! detailsCollapsed_)
+        splitter_.setBounds (b.removeFromBottom (sc::ui::kSplitterH));
     auto buttons    = b.removeFromBottom (kMarkerButtonsH);
     table.setBounds (b);
 
@@ -6763,6 +6816,11 @@ void MarkerListPanel::resized()
     hdr.setColumnWidth (4, std::max (40, table.getWidth () - fixedW));
 
     const juce::Font btnFont = getLookAndFeel().getTextButtonFont (addBtn, kMarkerButtonsH);
+    // The fold chevron (#94) keeps its room even in a narrow panel: the
+    // buttons share what is left, and it sits right after Folder....
+    constexpr int kChevronW = 18, kChevronGap = 8;
+    const int chevronRight = buttons.getRight();
+    buttons.removeFromRight (kChevronW + kChevronGap);
     const int addW = juce::GlyphArrangement::getStringWidthInt (btnFont, addBtn.getButtonText()) + 24;
     addBtn.setBounds (buttons.removeFromLeft (std::min (addW, buttons.getWidth())));
     buttons.removeFromLeft (8);
@@ -6770,7 +6828,11 @@ void MarkerListPanel::resized()
     const int folderW = juce::GlyphArrangement::getStringWidthInt (btnFont, folderBtn.getButtonText()) + 24;
     buttons.removeFromLeft (8);
     folderBtn.setBounds (buttons.removeFromLeft (std::min (folderW, buttons.getWidth())));
+    const int chevronX = std::min (folderBtn.getRight() + kChevronGap, chevronRight - kChevronW);
+    detailsBtn_.setBounds (chevronX, buttons.getCentreY() - kChevronW / 2, kChevronW, kChevronW);
 
+    if (detailsCollapsed_)
+        return;
     const int labelX = b.getX() + 2;
     for (const auto& line : lines)
     {
@@ -6804,6 +6866,19 @@ void MarkerListPanel::resized()
     // first line and still ends before the editor column starts.
     labels_.push_back ({ "Comments:", { labelX, commentRow.getY(), 72, kMarkerRowH } });
     commentEdit.setBounds (xoffset (commentRow, kMarkerLabelCol));
+}
+
+void MarkerListPanel::setDetailsCollapsed (bool collapsed)
+{
+    if (collapsed == detailsCollapsed_) return;
+    if (collapsed)
+        commitPendingEdits();   // nothing typed is lost with the fields
+    detailsCollapsed_ = collapsed;
+    detailsBtn_.setCollapsed (collapsed);
+    if (app.recentStore != nullptr)
+        app.recentStore->setValue ("markers_details_collapsed", collapsed);
+    resized();
+    repaint();
 }
 
 void MarkerListPanel::paint (juce::Graphics& g)
@@ -6902,18 +6977,21 @@ void StatusBar::resized()
 
 void StatusBar::applyFieldVisibility()
 {
-    startEdit.setVisible (rightFits_ && selVisible_);
-    stopEdit.setVisible  (rightFits_ && selVisible_);
-    lenEdit.setVisible   (rightFits_ && selVisible_);
+    startEdit.setVisible (rangeFieldsShown());
+    stopEdit.setVisible  (rangeFieldsShown());
+    lenEdit.setVisible   (rangeFieldsShown());
     posEdit.setVisible   (rightFits_ && posVisible_);
 }
 
 double StatusBar::fieldTime (const juce::TextEditor& ed) const
 {
-    if (&ed == &startEdit) return curStart;
-    if (&ed == &stopEdit)  return curStop;
+    // Without a selection the range fields show the viewed range (#107).
+    const bool view = showsViewRange();
+    const double a = view ? viewStart_ : curStart, b = view ? viewEnd_ : curStop;
+    if (&ed == &startEdit) return a;
+    if (&ed == &stopEdit)  return b;
     if (&ed == &posEdit)   return curPos;
-    return curStop - curStart;
+    return b - a;
 }
 
 void StatusBar::commitField (juce::TextEditor& ed)
@@ -6927,6 +7005,8 @@ void StatusBar::commitField (juce::TextEditor& ed)
         if (onPositionEdited) onPositionEdited (v);
         return;
     }
+    if (showsViewRange())
+        return;   // the viewed range is shown read-only
 
     double a = curStart, b = curStop;
     if (&ed == &startEdit)      a = jlimit (0.0, curStop, v);
@@ -6981,34 +7061,22 @@ void StatusBar::paint (juce::Graphics& g)
     g.drawLine (0.0f, 0.0f, (float) b.getWidth(), 0.0f);
 
     g.setFont (12.0f);
-    int leftX = 6;
+    const auto L = computeLeftItems();
     if (!fileName.isEmpty())
     {
         // The active file's name sits at the far left; its sample rate follows
         // it, and the mouse probe text starts to their right when present.
         g.setColour (juce::Colour::fromRGB (235, 235, 240));
         const juce::Font f (12.0f);
-        const int w = std::min (b.getWidth() / 2 - leftX,
+        const int w = std::min (b.getWidth() / 2 - 6,
                                 (int) juce::GlyphArrangement::getStringWidth (f, fileName) + 8);
         if (w > 10)
-        {
-            g.drawText (fileName, leftX, 0, w, b.getHeight(),
-                        juce::Justification::left, false);
-            leftX += w + 12;
-        }
+            g.drawText (fileName, 6, 0, w, b.getHeight(), juce::Justification::left, false);
     }
-    if (!ratePart.isEmpty() && leftX < b.getWidth() - 8)
+    if (! L.rate.isEmpty())
     {
         g.setColour (juce::Colour::fromRGB (205, 205, 215));
-        const juce::Font f (12.0f);
-        const int w = std::min (b.getWidth() / 2 + 60 - leftX,
-                                (int) juce::GlyphArrangement::getStringWidth (f, ratePart) + 8);
-        if (w > 10)
-        {
-            g.drawText (ratePart, leftX, 0, w, b.getHeight(),
-                        juce::Justification::left, false);
-            leftX += w + 12;
-        }
+        g.drawText (ratePart, L.rate, juce::Justification::left, false);
     }
     // Channel numbers: dim = hidden, red = muted; a click shows/hides one.
     if (const auto chips = channelChipRects(); !chips.empty())
@@ -7024,7 +7092,6 @@ void StatusBar::paint (juce::Graphics& g)
                                : (shown ? juce::Colour::fromRGB (235, 235, 240) : juce::Colour::fromRGB (110, 110, 120)));
             g.drawText (channelChipLabel ((int) i), chips[i], juce::Justification::centred, false);
         }
-        leftX = chips.back().getRight() + 12;
         g.setFont (12.0f);
     }
     if (const auto alert = diskAlertBounds(); ! alert.isEmpty())
@@ -7034,85 +7101,57 @@ void StatusBar::paint (juce::Graphics& g)
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
         g.drawText (diskAlert_, alert, juce::Justification::centredLeft, false);
         g.setFont (12.0f);
-        leftX = alert.getRight() + 12;
     }
-    if (!modeText.isEmpty() && leftX < b.getWidth() - 8)
+    // Live recording indicator: a solid red dot drawn as graphics so it
+    // never depends on font glyph coverage (a "●" character in the text
+    // was missing from some system fonts and corrupted the footer layout).
+    if (! L.recDot.isEmpty())
     {
-        // Live recording indicator: a solid red dot drawn as graphics so it
-        // never depends on font glyph coverage (a "\u25CF" character in the text
-        // was missing from some system fonts and corrupted the footer layout).
-        if (recActive_)
-        {
-            g.setColour (juce::Colour::fromRGB (255, 70, 70));
-            g.fillEllipse (juce::Rectangle<float> ((float) leftX,
-                                                   b.getHeight() * 0.5f - 4.0f,
-                                                   8.0f, 8.0f));
-            leftX += 14;
-        }
-
+        g.setColour (juce::Colour::fromRGB (255, 70, 70));
+        g.fillEllipse (juce::Rectangle<float> ((float) L.recDot.getX(), b.getHeight() * 0.5f - 4.0f, 8.0f, 8.0f));
+    }
+    if (! L.mode.isEmpty())
+    {
         // The active spectral tool name, in a distinct colour so it reads as
         // a mode indicator rather than probe data.
         g.setColour (juce::Colour::fromRGB (120, 170, 255));
-        const juce::Font f (12.0f);
-        const int w = std::min (b.getWidth() - leftX - 8,
-                                (int) juce::GlyphArrangement::getStringWidth (f, modeText) + 8);
-        if (w > 10)
-        {
-            g.drawText (modeText, leftX, 0, w, b.getHeight(),
-                        juce::Justification::left, false);
-            leftX += w + 12;
-        }
+        g.drawText (modeText, L.mode, juce::Justification::left, false);
     }
-    if (!controlText_.isEmpty() && leftX < b.getWidth() - 8)
+    if (! L.control.isEmpty())
     {
         // AI control indicator (a client is connected to the control server).
         g.setColour (juce::Colour::fromRGB (255, 190, 80));
-        const juce::Font f (12.0f);
-        const int w = std::min (b.getWidth() - leftX - 8,
-                                (int) juce::GlyphArrangement::getStringWidth (f, controlText_) + 8);
-        if (w > 10)
-        {
-            g.drawText (controlText_, leftX, 0, w, b.getHeight(), juce::Justification::left, false);
-            leftX += w + 12;
-        }
+        g.drawText (controlText_, L.control, juce::Justification::left, false);
     }
-    if (diagActive_ && leftX < b.getWidth() - 8)
+    if (! L.diag.isEmpty())
     {
         // Diagnostic log on: a small green dot (graphics, not a glyph) and a
         // short label, so the user always knows the log is being written.
-        const juce::String label ("Diagnostic log");
-        const juce::Font f (12.0f);
-        const int w = std::min (b.getWidth() - leftX - 8,
-                                (int) juce::GlyphArrangement::getStringWidth (f, label) + 20);
-        if (w > 30)
-        {
-            g.setColour (juce::Colour::fromRGB (110, 200, 130));
-            g.fillEllipse (juce::Rectangle<float> ((float) leftX, b.getHeight() * 0.5f - 3.0f, 6.0f, 6.0f));
-            g.setColour (juce::Colour::fromRGB (175, 205, 180));
-            g.drawText (label, leftX + 10, 0, w - 10, b.getHeight(), juce::Justification::left, false);
-            leftX += w + 12;
-        }
+        g.setColour (juce::Colour::fromRGB (110, 200, 130));
+        g.fillEllipse (juce::Rectangle<float> ((float) L.diag.getX(), b.getHeight() * 0.5f - 3.0f, 6.0f, 6.0f));
+        g.setColour (juce::Colour::fromRGB (175, 205, 180));
+        g.drawText ("Diagnostic log", L.diag.withTrimmedLeft (10), juce::Justification::left, false);
     }
-    if (!mouseText.isEmpty() && leftX < b.getWidth() - 8)
+    if (!mouseText.isEmpty() && L.mouseX < b.getWidth() - 8)
     {
         g.setColour (juce::Colour::fromRGB (205, 205, 215));
-        int w = std::max (10, b.getWidth() / 2 + 60 - leftX);
-        // Keep the probe text clear of the editable selection fields.
-        if (rightFits_ && selVisible_)
-            w = std::min (w, computeRightLayout (b.getWidth()).selLabelX - leftX - 8);
-        g.drawText (mouseText, leftX, 0, std::max (10, w), b.getHeight(),
+        int w = std::max (10, b.getWidth() / 2 + 60 - L.mouseX);
+        // Keep the probe text clear of the range fields.
+        if (rangeFieldsShown())
+            w = std::min (w, computeRightLayout (b.getWidth()).selLabelX - L.mouseX - 8);
+        g.drawText (mouseText, L.mouseX, 0, std::max (10, w), b.getHeight(),
                     juce::Justification::left, false);
     }
 
-    if (rightFits_ && selVisible_)
+    if (rangeFieldsShown())
     {
-        const auto L = computeRightLayout (b.getWidth());
+        const auto R = computeRightLayout (b.getWidth());
         g.setColour (juce::Colour::fromRGB (160, 190, 235));
         g.setFont (12.0f);
-        g.drawText ("Sel:", L.selLabelX, 0, 34, b.getHeight(), juce::Justification::left, false);
-        g.drawText ("-", L.dashX, 0, 10, b.getHeight(), juce::Justification::centred, false);
-        g.drawText ("(", L.openX, 0, 8, b.getHeight(), juce::Justification::centred, false);
-        g.drawText (")", L.closeX, 0, 8, b.getHeight(), juce::Justification::centred, false);
+        g.drawText (rangeLabelText(), R.selLabelX, 0, 34, b.getHeight(), juce::Justification::left, false);
+        g.drawText ("-", R.dashX, 0, 10, b.getHeight(), juce::Justification::centred, false);
+        g.drawText ("(", R.openX, 0, 8, b.getHeight(), juce::Justification::centred, false);
+        g.drawText (")", R.closeX, 0, 8, b.getHeight(), juce::Justification::centred, false);
     }
 
     if (!playPart.isEmpty())
@@ -7122,8 +7161,8 @@ void StatusBar::paint (juce::Graphics& g)
         if (rightFits_ && posVisible_)
         {
             // The editable field shows the value; only its label is painted here.
-            const auto L = computeRightLayout (b.getWidth());
-            g.drawText ("Pos:", L.posLabelX, 0, kPosLabelW, b.getHeight(),
+            const auto R = computeRightLayout (b.getWidth());
+            g.drawText ("Pos:", R.posLabelX, 0, kPosLabelW, b.getHeight(),
                         juce::Justification::left, false);
         }
         else if (!rightFits_)
@@ -7135,6 +7174,79 @@ void StatusBar::paint (juce::Graphics& g)
                         juce::Justification::right, false);
         }
     }
+}
+
+StatusBar::LeftItems StatusBar::computeLeftItems() const
+{
+    // The same measurements and order as paint(): file name, sample rate,
+    // channel numbers, disk alert, recording dot + mode text, AI control,
+    // diagnostic log, then the mouse probe text.
+    LeftItems r;
+    const int W = getWidth(), H = getHeight();
+    const juce::Font f (juce::FontOptions (12.0f));
+    auto textW = [&f] (const juce::String& s) { return (int) juce::GlyphArrangement::getStringWidth (f, s); };
+    int leftX = 6;
+    if (!fileName.isEmpty())
+    {
+        const int w = std::min (W / 2 - leftX, textW (fileName) + 8);
+        if (w > 10) leftX += w + 12;
+    }
+    if (!ratePart.isEmpty() && leftX < W - 8)
+    {
+        const int w = std::min (W / 2 + 60 - leftX, textW (ratePart) + 8);
+        if (w > 10) { r.rate = { leftX, 0, w, H }; leftX += w + 12; }
+    }
+    if (const auto chips = channelChipRects(); !chips.empty())
+        leftX = chips.back().getRight() + 12;
+    if (const auto alert = diskAlertBounds(); ! alert.isEmpty())
+        leftX = alert.getRight() + 12;
+    if (!modeText.isEmpty() && leftX < W - 8)
+    {
+        if (recActive_) { r.recDot = { leftX, H / 2 - 4, 8, 8 }; leftX += 14; }
+        const int w = std::min (W - leftX - 8, textW (modeText) + 8);
+        if (w > 10) { r.mode = { leftX, 0, w, H }; leftX += w + 12; }
+    }
+    if (!controlText_.isEmpty() && leftX < W - 8)
+    {
+        const int w = std::min (W - leftX - 8, textW (controlText_) + 8);
+        if (w > 10) { r.control = { leftX, 0, w, H }; leftX += w + 12; }
+    }
+    if (diagActive_ && leftX < W - 8)
+    {
+        const int w = std::min (W - leftX - 8, textW ("Diagnostic log") + 20);
+        if (w > 30) { r.diag = { leftX, 0, w, H }; leftX += w + 12; }
+    }
+    r.mouseX = leftX;
+    return r;
+}
+
+juce::String StatusBar::rangeLabelText() const
+{
+    if (selVisible_) return "Sel:";
+    if (viewVisible_) return "View:";
+    return {};
+}
+
+juce::Rectangle<int> StatusBar::rangeLabelBounds() const
+{
+    if (! rangeFieldsShown()) return {};
+    const auto R = computeRightLayout (getWidth());
+    return { R.selLabelX, 0, R.startX - R.selLabelX, getHeight() };
+}
+
+juce::Rectangle<int> StatusBar::sampleRateBounds() const { return computeLeftItems().rate; }
+juce::Rectangle<int> StatusBar::diagLogBounds() const    { return computeLeftItems().diag; }
+
+void StatusBar::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) return;
+    const auto p = e.getPosition();
+    if (rangeLabelBounds().contains (p))
+    {   if (onRangeLabelDoubleClicked) onRangeLabelDoubleClicked(); }
+    else if (sampleRateBounds().contains (p))
+    {   if (onSampleRateDoubleClicked) onSampleRateDoubleClicked(); }
+    else if (diagLogBounds().contains (p))
+    {   if (onDiagLogDoubleClicked) onDiagLogDoubleClicked(); }
 }
 
 int StatusBar::fileAndRateEnd() const
@@ -7251,19 +7363,48 @@ void StatusBar::setSelection (double t0, double t1)
 {
     const bool has = (t1 > t0);
     if (has) { curStart = t0; curStop = t1; }
+    if (has != selVisible_) repaint();   // "Sel:" <-> "View:"
     selVisible_ = has;
-    applyFieldVisibility();
-    if (!has) return;
+    syncRangeFields();
+}
 
-    auto sync = [this] (juce::TextEditor& e, double v, bool duration)
+void StatusBar::setViewRange (double t0, double t1)
+{
+    const bool has = (t1 > t0);
+    if (has == viewVisible_ && (! has || (t0 == viewStart_ && t1 == viewEnd_)))
+        return;
+    if (has) { viewStart_ = t0; viewEnd_ = t1; }
+    if (has != viewVisible_) repaint();
+    viewVisible_ = has;
+    syncRangeFields();
+}
+
+void StatusBar::syncRangeFields()
+{
+    applyFieldVisibility();
+    // The viewed range is information only: its fields are read-only (#107).
+    const bool view = showsViewRange();
+    for (auto* e : { &startEdit, &stopEdit, &lenEdit })
+        if (e->isReadOnly() != view)
+        {
+            e->setReadOnly (view);
+            e->setTooltip (view ? juce::String ("Time range shown in the views. "
+                                                "Double-click View: to select it.")
+                                : e == &startEdit ? juce::String ("Selection start. Type a time to move it.")
+                                : e == &stopEdit  ? juce::String ("Selection end. Type a time to move it.")
+                                                  : juce::String ("Selection length. Type a duration to change the end."));
+        }
+    if (! selVisible_ && ! viewVisible_) return;
+
+    auto sync = [this] (juce::TextEditor& e)
     {
         // Never clobber a field the user is currently editing.
-        if (!e.hasKeyboardFocus (false))
-            e.setText (formatFieldTime (v, duration), false);
+        if (!e.hasKeyboardFocus (false) || e.isReadOnly())
+            e.setText (formatFieldTime (fieldTime (e), &e == &lenEdit), false);
     };
-    sync (startEdit, curStart, false);
-    sync (stopEdit, curStop, false);
-    sync (lenEdit, curStop - curStart, true);
+    sync (startEdit);
+    sync (stopEdit);
+    sync (lenEdit);
 }
 
 void StatusBar::setPlayhead (double t)
@@ -7329,8 +7470,10 @@ void TranscriptionPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int
     }
 }
 
-void TranscriptionPanel::Model::cellClicked (int rowNumber, int, const juce::MouseEvent& e)
+void TranscriptionPanel::Model::cellClicked (int rowNumber, int columnId, const juce::MouseEvent& e)
 {
+    // A slow second click on a cell edits it in place (#94); always told first.
+    owner->cellEdit_.cellClicked (rowNumber, columnId, e);
     // Left clicks drive the Excel-style multi-selection; a right click shows
     // a small context menu for the segment under the cursor.
     if (!e.mods.isRightButtonDown ())
@@ -7376,8 +7519,19 @@ void TranscriptionPanel::Model::cellClicked (int rowNumber, int, const juce::Mou
         owner->pasteFromClipboard ();
 }
 
+void TranscriptionPanel::Model::selectedRowsChanged (int)
+{
+    owner->cellEdit_.selectionChanged();
+}
+
+void TranscriptionPanel::Model::deleteKeyPressed (int)
+{
+    owner->removeSelectedRows (-1);
+}
+
 void TranscriptionPanel::Model::cellDoubleClicked (int rowNumber, int, const juce::MouseEvent&)
 {
+    owner->cellEdit_.cellDoubleClicked();
     owner->activateRow (rowNumber);
 }
 
@@ -7835,6 +7989,36 @@ TranscriptionPanel::TranscriptionPanel (Application& appIn)
     table.setMultipleSelectionEnabled (true);
     table.setSuppressShiftRangeSelection (true);   // we do the exact-range shift select ourselves
 
+    // Issue #94: Start, End and Text are edited in place by a slow second
+    // click, with the Edit... dialog's rules (times as shown, M:SS.mmm or seconds).
+    cellEdit_.canEdit = [this] (int row, int col)
+    {
+        const auto* d = app.doc ();
+        return d != nullptr && row >= 0 && row < (int) d->sctt.segments.size () && col >= 2 && col <= 4;
+    };
+    cellEdit_.textFor = [this] (int row, int col) -> juce::String
+    {
+        const auto* d = app.doc ();
+        if (d == nullptr || row < 0 || row >= (int) d->sctt.segments.size ()) return {};
+        const auto& seg = d->sctt.segments[(size_t) row];
+        if (col == 2) return formatTimeCode (seg.startSec);
+        if (col == 3) return formatTimeCode (seg.endSec);
+        return juce::String::fromUTF8 (seg.text.c_str ());
+    };
+    cellEdit_.onCommit = [this] (int row, int col, const juce::String& text)
+    {
+        const auto* d = app.doc ();
+        if (d == nullptr || row < 0 || row >= (int) d->sctt.segments.size ()) return false;
+        const auto& seg = d->sctt.segments[(size_t) row];
+        double t0 = seg.startSec, t1 = seg.endSec;
+        juce::String words = juce::String::fromUTF8 (seg.text.c_str ());
+        if (col == 4)
+            words = text.trim ();
+        else if (! parseTimeText (text, col == 2 ? t0 : t1))
+            return false;   // not a time: the segment keeps its value
+        return applySegmentEdit (row, t0, t1, words);
+    };
+
     runBtn.setTooltip ("Run Whisper transcription on the whole file. The first use downloads "
                        "the model weights to %APPDATA%/SpectroCraft/models.");
     folderBtn.setTooltip ("Batch-transcribe every .wav in a chosen folder tree with Whisper. "
@@ -8119,15 +8303,18 @@ void SelectionPanel::Model::cellClicked (int rowNumber, int columnId, const juce
         const int x0 = hdr.getColumnPosition (hdr.getIndexOfColumnId (1, true)).getX ();
         if (e.x - x0 < sc::groups::kDisclosureW)
         {
+            owner->cellEdit_.cellDoubleClicked ();   // never a rename
             owner->toggleCollapsed (rowNumber);
             return;
         }
     }
+    owner->cellEdit_.cellClicked (rowNumber, columnId, e);   // a slow second click edits (#94)
     owner->onRowClicked (rowNumber, e);
 }
 
 void SelectionPanel::Model::cellDoubleClicked (int rowNumber, int columnId, const juce::MouseEvent&)
 {
+    owner->cellEdit_.cellDoubleClicked ();
     // A double-click on a group's name renames the group.
     if (columnId == 1)
         if (const int g = owner->groupOfRow (rowNumber); g != 0)
@@ -8141,6 +8328,7 @@ void SelectionPanel::Model::cellDoubleClicked (int rowNumber, int columnId, cons
 
 void SelectionPanel::Model::selectedRowsChanged (int)
 {
+    owner->cellEdit_.selectionChanged ();
     owner->onSelectionSetChanged ();
 }
 
@@ -8169,6 +8357,46 @@ SelectionPanel::SelectionPanel (Application& appIn)
     const int fixedFlags = juce::TableHeaderComponent::notResizableOrSortable;
     header.addColumn ("Name", 1, 120, 60, -1, fixedFlags);
     header.addColumn ("Comment", 2, 95, 40, -1, fixedFlags);
+
+    // Issue #94: a slow second click edits a Name or a Comment in place; a
+    // group's row has only its name.
+    cellEdit_.rowIsTheSelection = [this] (int row) { return groupAwareSoleSelection (*this, row); };
+    cellEdit_.canEdit = [this] (int row, int col)
+    {
+        const auto* d = app.doc ();
+        if (d == nullptr || row < 0 || row >= numListRows ()) return false;
+        if (groupOfRow (row) != 0) return col == 1;
+        const int item = itemOfRow (row);
+        return item >= 0 && item < (int) d->savedSelections.size () && (col == 1 || col == 2);
+    };
+    cellEdit_.textFor = [this] (int row, int col) -> juce::String
+    {
+        const auto* d = app.doc ();
+        if (d == nullptr) return {};
+        if (const int g = groupOfRow (row); g != 0) return d->selectionGroups.nameOf (g);
+        const int item = itemOfRow (row);
+        if (item < 0 || item >= (int) d->savedSelections.size ()) return {};
+        return col == 1 ? d->savedSelections[(size_t) item].name : d->savedSelections[(size_t) item].comment;
+    };
+    cellEdit_.onCommit = [this] (int row, int col, const juce::String& text)
+    {
+        auto* d = app.doc ();
+        if (d == nullptr || row != primaryRow ()) return false;
+        if (const int g = groupOfRow (row); g != 0)
+        {
+            if (text.trim ().isEmpty ()) return false;
+            app.renameSelectionGroup (g, text.trim ());
+            refresh ();
+            return true;
+        }
+        const int item = itemOfRow (row);
+        if (item < 0 || item >= (int) d->savedSelections.size ()) return false;
+        const auto& sel = d->savedSelections[(size_t) item];
+        if (col == 1 && text.trim ().isEmpty ()) return false;   // a name is needed
+        applyNameComment (col == 1 ? text : sel.name, col == 2 ? text : sel.comment);
+        d->metaDirty = true;
+        return true;
+    };
 
     savedLab.setText ("Saved selections", juce::dontSendNotification);
 
@@ -9365,6 +9593,7 @@ void DrawingPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int colum
 void DrawingPanel::Model::cellClicked (int rowNumber, int columnId, const juce::MouseEvent& e)
 {
     if (rowNumber < 0 || rowNumber >= getNumRows ()) return;
+    owner->cellEdit_.cellDoubleClicked ();   // a fold arrow or an eye never renames (#94)
     // A group's fold arrow (left of its name): fold or unfold, nothing else.
     if (columnId == 2 && !e.mods.isRightButtonDown () && owner->groupOfRow (rowNumber) != 0)
     {
@@ -9399,11 +9628,13 @@ void DrawingPanel::Model::cellClicked (int rowNumber, int columnId, const juce::
         }
         return;
     }
+    owner->cellEdit_.cellClicked (rowNumber, columnId, e);   // a slow second click edits (#94)
     owner->onRowClicked (rowNumber, e);
 }
 
 void DrawingPanel::Model::cellDoubleClicked (int rowNumber, int columnId, const juce::MouseEvent&)
 {
+    owner->cellEdit_.cellDoubleClicked ();
     if (rowNumber < 0 || rowNumber >= getNumRows ()) return;
     // A double-click on a group's name renames the group.
     if (columnId == 2)
@@ -9420,6 +9651,7 @@ void DrawingPanel::Model::cellDoubleClicked (int rowNumber, int columnId, const 
 
 void DrawingPanel::Model::selectedRowsChanged (int)
 {
+    owner->cellEdit_.selectionChanged ();
     if (owner->syncingSelection_)
         return;   // the spectrogram picked them: no view fit, no echo
     // The spectrogram shows the selection's box and handles.
@@ -9464,6 +9696,43 @@ DrawingPanel::DrawingPanel (Application& appIn)
     header.addColumn ("Show", 1, 40, 30, -1, fixedFlags);
     header.addColumn ("Type", 2, 95, 60, -1, fixedFlags);
     header.addColumn ("Comment", 3, 120, 40, -1, fixedFlags);
+
+    // Issue #94: a slow second click edits a drawing's Comment, or a group's
+    // name (its row's Type cell), in place.
+    cellEdit_.rowIsTheSelection = [this] (int row) { return groupAwareSoleSelection (*this, row); };
+    cellEdit_.canEdit = [this] (int row, int col)
+    {
+        const auto* d = app.doc ();
+        if (d == nullptr || row < 0 || row >= numListRows ()) return false;
+        if (groupOfRow (row) != 0) return col == 2;
+        const int item = itemOfRow (row);
+        return item >= 0 && item < (int) d->drawings.size () && col == 3;
+    };
+    cellEdit_.textFor = [this] (int row, int) -> juce::String
+    {
+        const auto* d = app.doc ();
+        if (d == nullptr) return {};
+        if (const int g = groupOfRow (row); g != 0) return d->drawingGroups.nameOf (g);
+        const int item = itemOfRow (row);
+        return item >= 0 && item < (int) d->drawings.size () ? d->drawings[(size_t) item].comment : juce::String ();
+    };
+    cellEdit_.onCommit = [this] (int row, int, const juce::String& text)
+    {
+        const auto* d = app.doc ();
+        if (d == nullptr || row < 0 || row >= numListRows ()) return false;
+        if (const int g = groupOfRow (row); g != 0)
+        {
+            if (text.trim ().isEmpty ()) return false;
+            app.renameDrawingGroup (g, text.trim ());
+            return true;
+        }
+        const int item = itemOfRow (row);
+        if (item < 0 || item >= (int) d->drawings.size ()) return false;
+        DrawingItem updated = d->drawings[(size_t) item];
+        updated.comment = text.trim ();
+        app.applyDrawingEdit (item, updated);
+        return true;
+    };
 
     // Defaults for NEW drawings: persisted in the session settings.
     widthSlider.setRange (0.5, 10.0, 0.5);
@@ -10894,6 +11163,13 @@ void TablesPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int column
         g.drawText (name, isTable ? 4 : 20, 0, width - (isTable ? 8 : 24), height,
                     juce::Justification::centredLeft, false);
     }
+    else if (columnId == 4)   // comment (edited in place, issue #94)
+    {
+        g.setFont (juce::FontOptions (11.0f));
+        g.setColour (juce::Colours::lightgrey);
+        g.drawText (owner->commentForRow (rowNumber).replaceCharacters ("\r\n", "  "), 4, 0, width - 8, height,
+                    juce::Justification::centredLeft, false);
+    }
 }
 
 void TablesPanel::Model::cellClicked (int rowNumber, int columnId, const juce::MouseEvent& e)
@@ -10901,6 +11177,12 @@ void TablesPanel::Model::cellClicked (int rowNumber, int columnId, const juce::M
     if (rowNumber < 0 || rowNumber >= getNumRows ()) return;
     auto* d = owner->app.doc ();
     if (d == nullptr) return;
+    // A slow second click on a Name or Comment edits it in place (#94); the
+    // eye and the colour square never do.
+    if (columnId >= 3)
+        owner->cellEdit_.cellClicked (rowNumber, columnId, e);
+    else
+        owner->cellEdit_.cellDoubleClicked ();
 
     // Left clicks on the eye icon / colour square change that property only.
     if (!e.mods.isRightButtonDown() && columnId <= 2)
@@ -10986,6 +11268,46 @@ TablesPanel::TablesPanel (Application& appIn)
             if (saved[c - 1].getIntValue() > 0)
                 header.setColumnWidth (c, saved[c - 1].getIntValue());
     }
+
+    // Issue #94: a slow second click edits a Name or a Comment in place.
+    cellEdit_.canEdit = [this] (int row, int col)
+    {
+        const auto* d = app.doc ();
+        const auto ref = rowRef (row);
+        return d != nullptr && (col == 3 || col == 4) && ref.tableIdx >= 0 && ref.tableIdx < (int) d->tables.size ()
+               && ref.paramIdx < (int) d->tables[(size_t) ref.tableIdx].params.size ();
+    };
+    cellEdit_.textFor = [this] (int row, int col) -> juce::String
+    {
+        const auto* d = app.doc ();
+        const auto ref = rowRef (row);
+        if (d == nullptr || ref.tableIdx < 0 || ref.tableIdx >= (int) d->tables.size ()) return {};
+        if (col == 4) return commentForRow (row);
+        const auto& t = d->tables[(size_t) ref.tableIdx];
+        return ref.paramIdx < 0 ? t.name
+                                : ref.paramIdx < (int) t.params.size () ? t.params[(size_t) ref.paramIdx].name : juce::String ();
+    };
+    cellEdit_.onCommit = [this] (int row, int col, const juce::String& text)
+    {
+        auto* d = app.doc ();
+        const auto ref = rowRef (row);
+        if (d == nullptr || ref.tableIdx < 0 || ref.tableIdx >= (int) d->tables.size ()) return false;
+        if (col == 4)
+        {
+            setCommentForRow (row, text.trim ());
+            return true;
+        }
+        const juce::String name = text.trim ();
+        if (name.isEmpty ()) return false;   // a table or parameter keeps a name
+        auto& t = d->tables[(size_t) ref.tableIdx];
+        if (ref.paramIdx < 0) t.name = name;
+        else if (ref.paramIdx < (int) t.params.size ()) t.params[(size_t) ref.paramIdx].name = name;
+        else return false;
+        d->metaDirty = true;
+        refresh ();
+        if (app.onTablesChanged) app.onTablesChanged ();
+        return true;
+    };
 
     // Item id = display mode + 1; the default mode comes first (issue #25).
     modeCombo.setComponentID ("tables-mode-combo");
@@ -11112,54 +11434,14 @@ void TablesPanel::commentCellClicked (int row, const juce::MouseEvent& e)
     model.cellClicked (row, 4, e);
 }
 
-namespace
+void TablesPanel::Model::cellDoubleClicked (int, int, const juce::MouseEvent&)
 {
-/** The Tables panel's Comment cell: shows the note, double-click edits it,
-    a single click still selects the row like any other cell. */
-class TablesCommentCell : public juce::Label
-{
-public:
-    explicit TablesCommentCell (TablesPanel& p) : panel (p)
-    {
-        setEditable (false, true, false);
-        setFont (juce::Font (juce::FontOptions (11.0f)));
-        setColour (juce::Label::textColourId, juce::Colours::lightgrey);
-        setTooltip ("Comment of this table or parameter - double-click to edit");
-        onTextChange = [this] { panel.setCommentForRow (row, getText ()); };
-    }
-    void setRow (int r)
-    {
-        row = r;
-        setText (panel.commentForRow (r), juce::dontSendNotification);
-    }
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        panel.commentCellClicked (row, e.getEventRelativeTo (&panel.listTable ()));
-        juce::Label::mouseDown (e);
-    }
-
-private:
-    TablesPanel& panel;
-    int row = -1;
-};
+    owner->cellEdit_.cellDoubleClicked ();
 }
 
-juce::Component* TablesPanel::Model::refreshComponentForCell (int rowNumber, int columnId, bool,
-                                                              juce::Component* existing)
+void TablesPanel::Model::selectedRowsChanged (int)
 {
-    if (columnId != 4)
-    {
-        delete existing;
-        return nullptr;
-    }
-    auto* cell = dynamic_cast<TablesCommentCell*> (existing);
-    if (cell == nullptr)
-    {
-        delete existing;
-        cell = new TablesCommentCell (*owner);
-    }
-    cell->setRow (rowNumber);
-    return cell;
+    owner->cellEdit_.selectionChanged ();
 }
 
 void TablesPanel::refresh()
@@ -12334,6 +12616,21 @@ void ActionsPanel::Model::selectedRowsChanged (int)
     owner->syncSelectionFromTable ();
 }
 
+void ActionsPanel::Model::deleteKeyPressed (int)
+{
+    owner->removeSelected ();
+}
+
+void ActionsPanel::removeSelected ()
+{
+    if (selected_.empty ())
+        return;
+    app.actions.removeSelected (selected_);
+    clearSelection ();
+    app.saveActions ();
+    table.updateContent ();
+}
+
 ActionsPanel::ActionsPanel (Application& a) : app (a)
 {
     newBtn.setButtonText ("New");
@@ -12510,10 +12807,7 @@ void ActionsPanel::showContextMenu ()
     switch (m.showMenu (juce::PopupMenu::Options().withMousePosition()))
     {
         case 1:
-            app.actions.removeSelected (selected_);
-            clearSelection();
-            app.saveActions ();
-            table.updateContent ();
+            removeSelected ();
             break;
 
         case 2:

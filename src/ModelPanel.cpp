@@ -89,6 +89,13 @@ public:
                     text << "   (state at " << juce::String (s.param, 2) << ")";
         g.drawText (text, 6, 0, w - 8, h, juce::Justification::centredLeft);
     }
+    // DEL with the list focused removes the selected range (issue #94), as
+    // the button beside it does.
+    void deleteKeyPressed (int) override
+    {
+        if (panel.removeRangeBtn.onClick != nullptr)
+            panel.removeRangeBtn.onClick();
+    }
 private:
     ModelPanel& panel;
 };
@@ -221,35 +228,6 @@ private:
 
 // ---------------------------------------------------------------- panel
 
-// The chevron left of the report: hides or shows the plot and the Analysis
-// settings below it, like the Video panel's button over its tracks (issue #51).
-class ModelPanel::CollapseButton : public juce::Component, public juce::SettableTooltipClient
-{
-public:
-    bool collapsed = false;
-    std::function<void()> onClick;
-
-    void paint (juce::Graphics& g) override
-    {
-        g.setColour (juce::Colour::fromRGB (38, 42, 50));
-        g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.75f));
-        const float cx = getWidth() * 0.5f, cy = getHeight() * 0.5f;
-        // Pointing down while the bottom is shown (a click hides it), up when hidden.
-        g.addTransform (juce::AffineTransform::rotation (collapsed ? -1.5708f : 1.5708f, cx, cy));
-        for (int k = 0; k < 2; ++k)
-        {
-            const float x0 = cx - 4.0f + (float) k * 4.0f;
-            juce::Path p;
-            p.startNewSubPath (x0, cy - 3.5f);
-            p.lineTo (x0 + 3.0f, cy);
-            p.lineTo (x0, cy + 3.5f);
-            g.strokePath (p, juce::PathStrokeType (1.4f));
-        }
-    }
-    void mouseDown (const juce::MouseEvent&) override { if (onClick != nullptr) onClick(); }
-};
-
 ModelPanel::ModelPanel (Application& appIn) : app (appIn)
 {
     struct B { juce::Button* b; const char* id; const char* tip; };
@@ -313,7 +291,7 @@ ModelPanel::ModelPanel (Application& appIn) : app (appIn)
     report.setFont (juce::Font (juce::FontOptions (12.0f)));
     report.setJustificationType (juce::Justification::topLeft);
     report.setTooltip ("What the last analysis found.");
-    collapseBtn = std::make_unique<CollapseButton>();
+    collapseBtn = std::make_unique<sc::ui::CollapseChevron>();
     collapseBtn->setComponentID ("model-collapse");
     collapseBtn->setTooltip ("Hide or show the plot and the analysis settings");
     collapseBtn->onClick = [this] { setBottomCollapsed (! bottomCollapsed_); };

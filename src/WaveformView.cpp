@@ -103,7 +103,7 @@ static void showViewContextMenu (Application& app, int sessionClip, int sessionL
     m.addSeparator();
     m.addItem (CtxCut,   "Cut\tCtrl+X",   hasSel, false);
     m.addItem (CtxCopy,  "Copy\tCtrl+C",  hasSel, false);
-    m.addItem (CtxCopyToNewFile, "Copy to New File",
+    m.addItem (CtxCopyToNewFile, "Copy to New File\tCtrl+Shift+C",
                app.audioEngine().isFileLoaded()
                    && app.audioEngine().numSamples() > 0,
                false);
