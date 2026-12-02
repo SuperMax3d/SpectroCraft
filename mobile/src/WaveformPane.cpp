@@ -212,13 +212,13 @@ void WaveformPane::drawAmplitudeAxis (juce::Graphics& g, juce::Rectangle<float> 
         else
             text = juce::String (juce::roundToInt (20.0f * std::log10 (a)));
         g.setColour (style::axisLabel);
-        g.drawText (text, juce::Rectangle<float> (2.0f, mid - y * half - 7.0f, (float) kAxisW - 6.0f, 14.0f),
-                    juce::Justification::centredRight);
+        g.drawFittedText (text, juce::Rectangle<float> (1.0f, mid - y * half - 7.0f, (float) kAxisW - 4.0f, 14.0f).toNearestInt(),
+                          juce::Justification::centredRight, 1, 0.7f);
     }
     g.setColour (style::textDim);
     g.setFont (style::font (10.0f));
-    g.drawText (pa ? "Pa" : "dBFS", juce::Rectangle<float> (2.0f, plot.getBottom() - 14.0f, (float) kAxisW - 6.0f, 12.0f),
-                juce::Justification::centredRight);
+    g.drawFittedText (pa ? "Pa" : "dBFS", juce::Rectangle<float> (1.0f, plot.getBottom() - 14.0f, (float) kAxisW - 4.0f, 12.0f).toNearestInt(),
+                      juce::Justification::centredRight, 1, 0.7f);
 }
 
 std::vector<float> WaveformPane::tickLevels (float halfHeight) const

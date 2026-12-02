@@ -220,6 +220,14 @@ void VideoPane::resized()
 {
     auto r = getLocalBounds();
     r.removeFromTop (video::kHeaderHeight);
+    // The pane is a panel across the bottom (issue #86): the picture keeps
+    // its shape, centred in it.
+    if (const double aspect = pictureAspect(); aspect > 0.0 && ! r.isEmpty())
+    {
+        const int w = std::min (r.getWidth(), juce::roundToInt (r.getHeight() * aspect));
+        const int h = std::min (r.getHeight(), juce::roundToInt (w / aspect));
+        r = r.withSizeKeepingCentre (w, h);
+    }
     if (live != nullptr) live->setBounds (r);
     if (player != nullptr) player->setBounds (r);
 }

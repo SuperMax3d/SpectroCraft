@@ -11,6 +11,7 @@ LiveAudio::LiveAudio()
     {
         peak[c].store (-200.0f);
         rms[c].store (-200.0f);
+        rmsA[c].store (-200.0f);
     }
     scratchOut.resize (8192);
     shot.assign ((size_t) (10.0 * 96000.0), 0.0f);   // the calibrator's capture: up to 10 s at 96 kHz
@@ -201,9 +202,16 @@ float LiveAudio::inputRmsDb (int ch) const noexcept
     return juce::isPositiveAndBelow (ch, kMaxChannels) ? rms[ch].load() : -200.0f;
 }
 
+float LiveAudio::inputRmsADb (int ch) const noexcept
+{
+    return juce::isPositiveAndBelow (ch, kMaxChannels) ? rmsA[ch].load() : -200.0f;
+}
+
 void LiveAudio::audioDeviceAboutToStart (juce::AudioIODevice* d)
 {
     rate.store (d->getCurrentSampleRate());
+    for (auto& w : weightIn) w.prepare (d->getCurrentSampleRate());
+    weightOut.prepare (d->getCurrentSampleRate());
     blockSize = d->getCurrentBufferSizeSamples();
     inputs.store (juce::jlimit (1, kMaxChannels, d->getActiveInputChannels().countNumberOfSetBits()));
     gen.prepare (d->getCurrentSampleRate());
@@ -249,11 +257,28 @@ void LiveAudio::audioDeviceIOCallbackWithContext (const float* const* in, int nu
         const float prev = rmsDb.load();
         rmsDb.store (prev < -150.0f ? rmsNow : prev + 0.3f * (rmsNow - prev));
     };
+    // The A-weighted RMS (issue #85), smoothed the same way.
+    const auto meterA = [n] (const float* x, AWeighting& w, std::atomic<float>& rmsDb)
+    {
+        double sum = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            const float y = w.process (x[i]);
+            sum += (double) y * y;
+        }
+        const float rmsNow = sum > 0.0 ? 10.0f * (float) std::log10 (sum / n) : -200.0f;
+        const float prev = rmsDb.load();
+        rmsDb.store (prev < -150.0f ? rmsNow : prev + 0.3f * (rmsNow - prev));
+    };
 
     // ---- input: meters, FIFO, one-shot capture
     const int ch = std::min (numIn, kMaxChannels);
     for (int c = 0; c < ch; ++c)
-        if (in[c] != nullptr) meter (in[c], peak[c], rms[c]);
+        if (in[c] != nullptr)
+        {
+            meter (in[c], peak[c], rms[c]);
+            meterA (in[c], weightIn[c], rmsA[c]);
+        }
 
     if (capturing.load() && ch > 0)
     {
@@ -295,7 +320,11 @@ void LiveAudio::audioDeviceIOCallbackWithContext (const float* const* in, int nu
             source->getNextAudioBlock (info);
         }
     }
-    if (numOut > 0 && out[0] != nullptr) meter (out[0], outPeak, outRms);   // the file, not the generator
+    if (numOut > 0 && out[0] != nullptr)   // the file, not the generator
+    {
+        meter (out[0], outPeak, outRms);
+        meterA (out[0], weightOut, outRmsA);
+    }
     gen.addTo (out, numOut, n);
 }
 

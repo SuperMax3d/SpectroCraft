@@ -9,6 +9,7 @@
 // appends them to the document (Recorder). A separate one-shot capture feeds
 // the calibrator. Levels are published for the meters.
 #pragma once
+#include "AWeighting.h"   // the meter's dB-A (issue #85)
 #include <JuceHeader.h>
 #include "SignalSource.h"
 #include <atomic>
@@ -75,6 +76,10 @@ public:
     /** The file playing (first output channel, before the generator). */
     float playbackPeakDb() const noexcept { return outPeak.load(); }
     float playbackRmsDb() const noexcept { return outRms.load(); }
+    /** The same RMS levels through the A weighting (dB-A when calibrated;
+        issue #85). */
+    float inputRmsADb (int ch) const noexcept;
+    float playbackRmsADb() const noexcept { return outRmsA.load(); }
 
     std::function<void()> onDeviceChanged;   // message thread
 
@@ -121,6 +126,9 @@ private:
     std::atomic<float> peak[kMaxChannels];
     std::atomic<float> rms[kMaxChannels];
     std::atomic<float> outPeak { -200.0f }, outRms { -200.0f };
+    std::atomic<float> rmsA[kMaxChannels];
+    std::atomic<float> outRmsA { -200.0f };
+    AWeighting weightIn[kMaxChannels], weightOut;   // audio thread only (prepared before start)
     std::vector<float> scratchOut;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LiveAudio)

@@ -53,7 +53,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void visibilityChanged() override;
 
-    static constexpr int kAxisW = 44;
+    static constexpr int kAxisW = 32;   // issue #86: was 44; the labels shrink to fit
     static constexpr int kRulerH = 22;
 
 private:

@@ -21,6 +21,14 @@ public:
     ~VideoCapture() override;
 
     bool cameraAvailable() const;
+    /** The cameras JUCE lists (the back camera first on iOS / Android) and the
+        one open() uses (issue #86: Menu > Camera). Takes effect at the next
+        open(); switchCamera reopens now. */
+    static juce::StringArray cameraNames();
+    int cameraIndex() const noexcept { return index; }
+    void setCameraIndex (int i) noexcept { index = std::max (0, i); }
+    /** Closes the camera and opens camera `i` (not while filming: false). */
+    bool switchCamera (int i, std::function<void (juce::String)> done);
     /** Opens the back camera (asks for the permission). Every caller's `done`
         gets "" or an error, once. A close() before the camera is up cancels
         it: the callers are then not answered. */
@@ -66,6 +74,7 @@ private:
     std::unique_ptr<juce::Component> viewer;
     std::vector<std::function<void (juce::String)>> openWaiters;   // every caller of open() while it is pending
     bool opening = false, wanted = false;
+    int index = 0;   // the camera open() uses
     bool stillPending = false;
     int stillSerial = 0;
     StillCallback stillDone;

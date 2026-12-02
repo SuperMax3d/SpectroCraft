@@ -19,51 +19,49 @@ public:
     void runTest() override
     {
         // ------------------------------------------------------------ layout
-        beginTest ("a phone held upright: the portrait picture is a column beside the views");
+        beginTest ("a phone held upright: the portrait picture is a panel at the bottom (issue #86)");
         {
             const juce::Rectangle<int> views (0, 100, 390, 330);
             const auto s = split (views, 9.0 / 16.0, false);
-            expect (s.sideColumn);
-            expectEquals (s.pane.getX(), 0);
-            expectEquals (s.pane.getHeight(), views.getHeight());
-            expect (s.pane.getWidth() <= views.getWidth() / 2, "at most half the width");
-            expect (s.pane.getWidth() >= 150, "a picture large enough to see: " + s.pane.toString());
-            expectEquals (s.rest.getRight(), views.getRight());
+            expectEquals (s.pane.getBottom(), views.getBottom());
+            expectEquals (s.pane.getWidth(), views.getWidth());
+            expect (s.pane.getHeight() <= views.getHeight() / 2, "at most half the height");
+            expect (s.pane.getHeight() >= 120, "a picture large enough to see: " + s.pane.toString());
+            expectEquals (s.rest.getY(), views.getY());
             expect (! s.rest.intersects (s.pane));
-            // the picture under the title row keeps its shape (no black bars)
-            const double pictureAspect = (double) s.pane.getWidth() / (double) (s.pane.getHeight() - kHeaderHeight);
-            expect (pictureAspect <= 9.0 / 16.0 + 0.01, juce::String (pictureAspect));
         }
 
-        beginTest ("a landscape movie on an upright phone: a strip on top, as wide as the views");
+        beginTest ("a landscape movie on an upright phone: a panel at the bottom, as wide as the views");
         {
             const juce::Rectangle<int> views (0, 100, 390, 330);
             const auto s = split (views, 16.0 / 9.0, false);
-            expect (! s.sideColumn);
-            expectEquals (s.pane.getY(), views.getY());
+            expectEquals (s.pane.getBottom(), views.getBottom());
             expectEquals (s.pane.getWidth(), views.getWidth());
             expect (s.pane.getHeight() <= views.getHeight() / 2, "at most half the height");
-            expectEquals (s.rest.getBottom(), views.getBottom());
-            expect (s.rest.getY() > s.pane.getBottom() - 1);
+            // the picture under the title row: as wide as the views, unless that
+            // passes half the height (here: 390 x 9 / 16 = 219 > 330 / 2 - 28 = 137)
+            expectEquals (s.pane.getHeight() - kHeaderHeight, std::min (juce::roundToInt (390.0 * 9.0 / 16.0), 330 / 2 - kHeaderHeight));
+            expectEquals (s.rest.getY(), views.getY());
+            expect (s.rest.getBottom() < s.pane.getY());
         }
 
         beginTest ("tall views (tablet portrait): a landscape picture fills the width");
         {
             const juce::Rectangle<int> views (0, 0, 800, 700);
             const auto s = split (views, 16.0 / 9.0, false);
-            expect (! s.sideColumn);
             expectEquals (s.pane.getHeight(), 350);   // half the height
             expect (s.rest.getHeight() >= 340);
         }
 
-        beginTest ("collapsed: only the title row, on top");
+        beginTest ("collapsed: only the title row, at the bottom");
         {
             const juce::Rectangle<int> views (10, 50, 390, 330);
             for (double aspect : { 9.0 / 16.0, 16.0 / 9.0 })
             {
                 const auto s = split (views, aspect, true);
-                expect (s.pane == juce::Rectangle<int> (10, 50, 390, kHeaderHeight), s.pane.toString());
-                expectEquals (s.rest.getY(), 50 + kHeaderHeight + scm::video::kGap);
+                expect (s.pane == juce::Rectangle<int> (10, 50 + 330 - kHeaderHeight, 390, kHeaderHeight), s.pane.toString());
+                expectEquals (s.rest.getY(), 50);
+                expectEquals (s.rest.getBottom(), 50 + 330 - kHeaderHeight - scm::video::kGap);
                 expectEquals (s.rest.getWidth(), 390);
             }
             expect (split ({}, 1.0, false).pane.isEmpty());

@@ -27,13 +27,33 @@ public:
 
     void request (const Request& r)
     {
+        bool sameView = false;
         {
             const juce::ScopedLock sl (reqLock);
             pending = r;
             hasPending = true;
+            sameView = rendering && sameViewAs (r, current);
         }
-        cancel.store (true);   // a newer view supersedes the one being drawn
+        // A newer view supersedes the one being drawn. New content in the
+        // same view does not (issue #86): while a loop take wraps, every
+        // update (~30 a second) used to cancel the render under way, and a
+        // whole re-render of the rewritten view never finished before the
+        // next one, so the picture froze until the take stopped.
+        if (! sameView)
+            cancel.store (true);
         wake.signal();
+    }
+
+    /** Same time window, size and settings: only the audio may differ. */
+    static bool sameViewAs (const Request& a, const Request& b)
+    {
+        const auto& s = a.settings;
+        const auto& t = b.settings;
+        return a.w == b.w && a.h == b.h && a.t0 == b.t0 && a.t1 == b.t1 && a.channel == b.channel
+            && s.fftSize == t.fftSize && s.logFrequency == t.logFrequency
+            && s.minFrequency == t.minFrequency && s.maxFrequency == t.maxFrequency
+            && s.dbMinDb == t.dbMinDb && s.dbMaxDb == t.dbMaxDb && s.gain == t.gain && s.bias == t.bias
+            && s.windowType == t.windowType && s.hopSize == t.hopSize && s.fftMultiRes == t.fftMultiRes;
     }
 
     void pause()
@@ -60,7 +80,14 @@ public:
                 if (! hasPending) continue;
                 r = pending;
                 hasPending = false;
+                current = r;
+                rendering = true;
             }
+            struct Done
+            {
+                Renderer& owner;
+                ~Done() { const juce::ScopedLock sl (owner.reqLock); owner.rendering = false; }
+            } done { *this };
             const juce::ScopedLock rl (renderLock);
             if (paused) continue;
             cancel.store (false);
@@ -97,8 +124,9 @@ private:
     MobileDocument& document;
     juce::WaitableEvent wake;
     juce::CriticalSection reqLock, renderLock;
-    Request pending;
+    Request pending, current;   // current: the request being rendered
     bool hasPending = false;
+    bool rendering = false;
     bool paused = false;
     std::atomic<bool> cancel { false };
 };
@@ -525,13 +553,13 @@ void SpectrogramPane::drawFrequencyAxis (juce::Graphics& g, juce::Rectangle<floa
         if (std::abs (y - lastY) < 14.0f || y > plot.getBottom() - 16.0f) continue;
         lastY = y;
         g.setColour (style::axisLabel);
-        g.drawText (label (f), juce::Rectangle<float> (2.0f, y - 7.0f, (float) kAxisW - 6.0f, 14.0f),
-                    juce::Justification::centredRight);
+        g.drawFittedText (label (f), juce::Rectangle<float> (1.0f, y - 7.0f, (float) kAxisW - 4.0f, 14.0f).toNearestInt(),
+                          juce::Justification::centredRight, 1, 0.7f);
     }
     g.setColour (style::textDim);
     g.setFont (style::font (10.0f));
-    g.drawText ("Hz", juce::Rectangle<float> (2.0f, plot.getBottom() - 14.0f, (float) kAxisW - 6.0f, 12.0f),
-                juce::Justification::centredRight);
+    g.drawFittedText ("Hz", juce::Rectangle<float> (1.0f, plot.getBottom() - 14.0f, (float) kAxisW - 4.0f, 12.0f).toNearestInt(),
+                      juce::Justification::centredRight, 1, 0.7f);
 }
 
 void SpectrogramPane::drawRuler (juce::Graphics& g, juce::Rectangle<float> plot)
