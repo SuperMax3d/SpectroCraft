@@ -1,7 +1,9 @@
 // SpectroCraft Mobile - Frequency Analysis: FFT Linear, FFT Log and 1/3 octave
 // of the selection (the visible range when nothing is selected, the last
-// second while recording), computed by the desktop's sc::measures functions so
-// the numbers match the desktop panel, plus the stored plots.
+// second while recording), and Level vs Time (issue #85: the level over the
+// selection or the visible range, flat or A-weighted; the last 10 s while
+// recording), computed by the desktop's sc::measures functions so the numbers
+// match the desktop panel, plus the stored plots.
 //
 // Levels are dBFS, or dB-SPL when the file is calibrated in Pascal. 1/3 octave
 // uses the desktop's reference (dB-SPL) pipeline for Pascal-calibrated files
@@ -28,8 +30,10 @@ public:
     /** Live mode while recording: analyse the newest second, a few times a second. */
     void setLive (bool live);
     void contentChanged();
-    /** 0 FFT Linear, 1 FFT Log, 2 1/3 octave. */
-    void setMode (int mode) { modeBox.setSelectedId (juce::jlimit (0, 2, mode) + 1, juce::sendNotificationSync); }
+    /** 0 FFT Linear, 1 FFT Log, 2 1/3 octave, 3 Level vs Time. */
+    void setMode (int mode) { modeBox.setSelectedId (juce::jlimit (0, 3, mode) + 1, juce::sendNotificationSync); }
+    /** Level vs Time's weighting: false = flat (dB-SPL), true = A (dB-A). */
+    void setAWeighted (bool a) { weightBox.setSelectedId (a ? 2 : 1, juce::sendNotificationSync); }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -46,6 +50,7 @@ public:
         int fftSize = 0;
         int channel = 0;
         double rmsDb = -300, peakDb = -300;   // in `unit` (peak in dBFS when uncalibrated)
+        double leq = -300, maxDb = -300, minDb = -300;   // Level vs Time (issue #85)
         bool compensated = false;             // the microphone's compensation was added (issue #80)
         int serial = 0;
     };
@@ -72,6 +77,10 @@ private:
     std::unique_ptr<Worker> worker;
 
     juce::ComboBox modeBox, fftBox;
+    juce::ComboBox weightBox;     // Level vs Time: dB-SPL (flat) / dB-A (issue #85)
+    AnalysisMode shownMode() const { return (AnalysisMode) (modeBox.getSelectedId() - 1); }
+    /** Curves that share a plot: 0 the FFTs, 1 the bands, 2 levels over time. */
+    static int family (AnalysisMode m) { return m == AnalysisMode::ThirdOctave ? 1 : m == AnalysisMode::LevelTime ? 2 : 0; }
     juce::TextButton storeButton { "Store" };
     juce::Label summary;
     juce::OwnedArray<juce::TextButton> chips;
@@ -82,6 +91,8 @@ private:
     bool dirty = true;
     double fLo = 20.0, fHi = 20000.0;      // FFT Log's frequency range (a pinch zooms it)
     double linLo = 0.0, linHi = 20000.0;   // FFT Linear's
+    double tLo = 0.0, tHi = 1.0;           // Level vs Time's time axis (s from the range's start)
+    bool zoomedT = false;                  // a pinch set the time range
     /** The log axis' range: fLo..fHi, or in 1/3 octave the span of the bands
         that hold data (the lowest bands are empty for short regions). */
     std::pair<double, double> logRange() const;

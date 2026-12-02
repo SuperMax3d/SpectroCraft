@@ -11,6 +11,7 @@ juce::String analysisModeName (AnalysisMode m)
         case AnalysisMode::FftLinear:   return "FFT Linear";
         case AnalysisMode::FftLog:      return "FFT Log";
         case AnalysisMode::ThirdOctave: return "1/3 Octave";
+        case AnalysisMode::LevelTime:   return "Level vs Time";
     }
     return {};
 }
@@ -60,7 +61,7 @@ bool StoredPlot::fromVar (const juce::var& v, StoredPlot& p)
 {
     if (! v.isObject()) return false;
     p.name = v.getProperty ("name", "Plot").toString();
-    p.mode = (AnalysisMode) juce::jlimit (0, 2, (int) v.getProperty ("mode", 1));
+    p.mode = (AnalysisMode) juce::jlimit (0, 3, (int) v.getProperty ("mode", 1));
     p.t0 = (double) v.getProperty ("t0", 0.0);
     p.t1 = (double) v.getProperty ("t1", 0.0);
     p.channel = std::max (0, (int) v.getProperty ("channel", 0));
@@ -85,7 +86,8 @@ int StoredPlots::nextColour() const
 bool StoredPlots::add (StoredPlot p)
 {
     if (full() || p.freqs.empty() || p.freqs.size() != p.db.size()) return false;
-    reduce (p.freqs, p.db, kMaxPoints);
+    if (p.mode == AnalysisMode::LevelTime) reduceLinear (p.freqs, p.db, kMaxPoints);
+    else reduce (p.freqs, p.db, kMaxPoints);
     p.colourIndex = nextColour();
     if (p.name.isEmpty()) p.name = "Plot " + juce::String ((int) list.size() + 1);
     list.push_back (std::move (p));
@@ -156,6 +158,32 @@ void StoredPlots::reduce (std::vector<double>& freqs, std::vector<double>& db, i
         if (any) { nf.push_back (bestF); nd.push_back (best); }
     }
     freqs = std::move (nf);
+    db = std::move (nd);
+}
+
+void StoredPlots::reduceLinear (std::vector<double>& x, std::vector<double>& db, int maxPoints)
+{
+    const size_t n = std::min (x.size(), db.size());
+    if ((int) n <= maxPoints || maxPoints < 2) return;
+    const double lo = x.front(), hi = x[n - 1];
+    std::vector<double> nx, nd;
+    nx.reserve ((size_t) maxPoints);
+    nd.reserve ((size_t) maxPoints);
+    size_t i = 0;
+    for (int b = 0; b < maxPoints && i < n; ++b)
+    {
+        const double edge = lo + (hi - lo) * (double) (b + 1) / maxPoints;
+        double best = -1e300, bestX = x[i];
+        bool any = false;
+        while (i < n && (x[i] <= edge || b == maxPoints - 1))
+        {
+            if (db[i] > best) { best = db[i]; bestX = x[i]; }
+            any = true;
+            ++i;
+        }
+        if (any) { nx.push_back (bestX); nd.push_back (best); }
+    }
+    x = std::move (nx);
     db = std::move (nd);
 }
 } // namespace scm

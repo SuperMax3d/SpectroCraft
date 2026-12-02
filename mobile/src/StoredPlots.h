@@ -12,7 +12,9 @@
 
 namespace scm
 {
-enum class AnalysisMode { FftLinear = 0, FftLog = 1, ThirdOctave = 2 };
+/** LevelTime (issue #85): the level over time; a stored plot's `freqs` then
+    holds seconds from the start of its range. */
+enum class AnalysisMode { FftLinear = 0, FftLog = 1, ThirdOctave = 2, LevelTime = 3 };
 
 juce::String analysisModeName (AnalysisMode);
 
@@ -23,8 +25,8 @@ struct StoredPlot
     double t0 = 0.0, t1 = 0.0;       // analysed region (s)
     int channel = 0;
     int fftSize = 0;                 // 0 for 1/3 octave (reference pipeline)
-    juce::String unit;               // "dBFS" or "dB-SPL"
-    std::vector<double> freqs;       // Hz (band centres in 1/3 octave)
+    juce::String unit;               // "dBFS", "dB-SPL", "dB-A"...
+    std::vector<double> freqs;       // Hz (band centres in 1/3 octave; seconds in LevelTime)
     std::vector<double> db;          // level per point, in `unit`
     int colourIndex = 0;
     bool visible = true;
@@ -58,6 +60,8 @@ public:
 
     /** Max-hold reduction to at most `maxPoints` log-spaced points. */
     static void reduce (std::vector<double>& freqs, std::vector<double>& db, int maxPoints);
+    /** The same with evenly spaced buckets (a level over time). */
+    static void reduceLinear (std::vector<double>& x, std::vector<double>& db, int maxPoints);
 
 private:
     int nextColour() const;

@@ -9,6 +9,7 @@
 #include "SignalSource.h"
 #include "Calibration.h"
 #include "StoredPlots.h"
+#include "LevelTime.h"
 #include "LoopBuffer.h"
 #include "FileDoc.h"
 #include "FileMeta.h"
@@ -1111,6 +1112,99 @@ static FileRoundTripTests fileRoundTripTests;
 static RecordingPathTests recordingPathTests;
 static TelemetryTests telemetryTests;
 static PlaybackEndTests playbackEndTests;
+// Issue #85: the Analyse tab's Level vs Time - units, Leq, the levels of a
+// known signal (flat and A-weighted, calibrated), and stored level curves.
+class LevelTimeTests : public juce::UnitTest
+{
+public:
+    LevelTimeTests() : juce::UnitTest ("level vs time", "SpectroCraftMobile") {}
+
+    void runTest() override
+    {
+        namespace an = scm::analysis;
+        beginTest ("#85: units");
+        {
+            ScaleCalibration none, pa, volts;
+            pa.unit = ScaleCalibration::Unit::Pascal;    pa.fullScaleValue = 20.0;
+            volts.unit = ScaleCalibration::Unit::Volts;  volts.fullScaleValue = 1.0;
+            expectEquals (an::levelTimeUnit (nullptr, 0, false), juce::String ("dBFS"));
+            expectEquals (an::levelTimeUnit (&none, 0, true), juce::String ("dBFS(A)"));
+            expectEquals (an::levelTimeUnit (&pa, 0, false), juce::String ("dB-SPL"));
+            expectEquals (an::levelTimeUnit (&pa, 0, true), juce::String ("dB-A"));
+            expectEquals (an::levelTimeUnit (&volts, 0, true), juce::String ("dBV(A)"));
+        }
+
+        beginTest ("#85: Leq is the energetic mean");
+        {
+            expectWithinAbsoluteError (an::energeticMean ({ -10.0, -10.0 }), -10.0, 1e-9);
+            expectWithinAbsoluteError (an::energeticMean ({ 0.0, -100.0 }), -3.0103, 1e-3);
+            expect (an::energeticMean ({}) < -200.0);
+        }
+
+        beginTest ("#85: a full-scale 1 kHz then 100 Hz sine, flat and A-weighted, in dB-SPL");
+        {
+            const double rate = 48000.0;
+            std::vector<std::vector<float>> data (1, std::vector<float> ((size_t) rate * 2));
+            for (size_t i = 0; i < data[0].size(); ++i)
+            {
+                const double hz = i < (size_t) rate ? 1000.0 : 100.0;
+                data[0][i] = (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * (double) i / rate);
+            }
+            FileDoc d;
+            expect (d.engine.initNew (1, rate, &data));
+            ScaleCalibration pa;
+            pa.unit = ScaleCalibration::Unit::Pascal;
+            pa.fullScaleValue = 20.0;   // a full-scale sample is 20 Pa: +120 dB re 20 uPa
+            const double offset = 20.0 * std::log10 (20.0 / 20e-6);
+            const auto mean = [] (const an::LevelTimeCurve& c, double a, double b)
+            {
+                double sum = 0.0; int n = 0;
+                for (size_t i = 0; i < c.t.size(); ++i)
+                    if (c.t[i] >= a && c.t[i] <= b) { sum += c.db[i]; ++n; }
+                return n > 0 ? sum / n : -999.0;
+            };
+            const auto z = an::levelOverTime (d.engine, 0, 0.0, 2.0, false, &pa);
+            const auto a = an::levelOverTime (d.engine, 0, 0.0, 2.0, true, &pa);
+            expect (! z.t.empty() && z.t.front() >= 0.0 && z.t.back() <= 2.0, "times from the range's start");
+            expectEquals (z.unit, juce::String ("dB-SPL"));
+            expectEquals (a.unit, juce::String ("dB-A"));
+            expectWithinAbsoluteError (mean (z, 0.2, 0.8), offset - 3.01, 0.1);
+            expectWithinAbsoluteError (mean (z, 1.2, 1.8), offset - 3.01, 0.1);
+            expectWithinAbsoluteError (mean (a, 0.2, 0.8), offset - 3.01, 0.1);
+            expectWithinAbsoluteError (mean (a, 1.2, 1.8), offset - 3.01 - 19.1, 0.3);
+            expect (z.leq > z.minDb - 1e-9 && z.leq < z.maxDb + 1e-9, "Leq between the min and the max");
+            // a range that starts later: its times still start at 0
+            const auto later = an::levelOverTime (d.engine, 0, 1.0, 2.0, false, nullptr);
+            expect (! later.t.empty() && later.t.front() < 0.1, "relative times");
+            expectWithinAbsoluteError (mean (later, 0.2, 0.8), -3.01, 0.1);
+        }
+
+        beginTest ("#85: a stored level curve keeps its mode and is reduced evenly in time");
+        {
+            scm::StoredPlots plots;
+            scm::StoredPlot p;
+            p.mode = scm::AnalysisMode::LevelTime;
+            p.unit = "dB-A";
+            for (int i = 0; i < 3000; ++i)
+            {
+                p.freqs.push_back (i * 0.01);   // 0 .. 30 s
+                p.db.push_back (i == 1500 ? 90.0 : 60.0);
+            }
+            expect (plots.add (p));
+            const auto& stored = plots.plots().front();
+            expect ((int) stored.freqs.size() <= scm::StoredPlots::kMaxPoints);
+            expectWithinAbsoluteError (stored.freqs.front(), 0.0, 1e-9);
+            expect (std::abs (stored.freqs.back() - 29.99) < 0.05, "reaches the end of the range");
+            expect (std::find (stored.db.begin(), stored.db.end(), 90.0) != stored.db.end(), "the peak survives");
+            scm::StoredPlot back;
+            expect (scm::StoredPlot::fromVar (stored.toVar(), back));
+            expect (back.mode == scm::AnalysisMode::LevelTime, "round trip keeps the mode");
+            expectEquals (scm::analysisModeName (back.mode), juce::String ("Level vs Time"));
+        }
+    }
+};
+
+static LevelTimeTests levelTimeTests;
 static CropTests cropTests;
 static ScreenLayoutTests screenLayoutTests;
 
