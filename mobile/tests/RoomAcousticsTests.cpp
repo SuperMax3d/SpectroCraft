@@ -265,6 +265,106 @@ public:
             }
         }
 
+        beginTest ("reflections: delay and level re the direct sound, strongest first");
+        {
+            // 0.1 s of silence, the direct sound, a reflection at 5 ms (-10.5 dB), one at 17.5 ms (-1.9 dB)
+            // and a diffuse decay well under them
+            const size_t lead = (size_t) (0.1 * kFs);
+            auto h = roomResponse (0.5, 1.0, 31, 1.0, 0.004);
+            h[(size_t) (0.005 * kFs)] += 0.3f;
+            h[(size_t) (0.0175 * kFs)] += 0.8f;
+            h.insert (h.begin(), lead, 0.0f);
+            const auto ir = fromImpulse (h.data(), (juce::int64) h.size(), kFs);
+            expect (ir.ok(), ir.problem);
+            const auto r = findReflections (ir);
+            expect (r.ok() && r.found.size() >= 2, juce::String ((int) r.found.size()));
+            if (r.found.size() >= 2)
+            {
+                expectWithinAbsoluteError (r.found[0].delayMs, 17.5, 0.05);
+                expectWithinAbsoluteError (r.found[0].levelDb, 20.0 * std::log10 (0.8), 0.5);
+                expectWithinAbsoluteError (r.found[1].delayMs, 5.0, 0.05);
+                expectWithinAbsoluteError (r.found[1].levelDb, 20.0 * std::log10 (0.3), 0.7);
+                expect (r.strongest() == &r.found.front());
+            }
+            expectEquals (r.directSample, ir.direct);
+            expectWithinAbsoluteError (r.startMs, -5.0, 0.05);
+            const auto at = [&r] (double ms) { return (double) r.etcDb[(size_t) std::lround ((ms - r.startMs) / r.stepMs)]; };
+            expectWithinAbsoluteError (at (0.0), 0.0, 0.01, "the curve is re the direct sound");
+            expect (at (-3.0) < -30.0 && at (10.0) < -20.0, "quiet before the direct sound and between the reflections");
+            expectWithinAbsoluteError (r.startMs + r.stepMs * (double) (r.etcDb.size() - 1), 200.0, 0.2, "drawn to 200 ms");
+            expect (r.noiseDb < -60.0, juce::String (r.noiseDb));
+
+            // fewer when asked, and none outside the range searched
+            ReflectionOptions o;
+            o.maxCount = 1;
+            expectEquals ((int) findReflections (ir, o).found.size(), 1);
+            o = {};
+            o.maxMs = 10.0;
+            o.floorDb = -20.0;   // above the diffuse decay (about -31 dB per ms here)
+            const auto near = findReflections (ir, o);
+            expect (near.found.size() == 1 && std::abs (near.found[0].delayMs - 5.0) < 0.05, "only the 5 ms one within 10 ms");
+        }
+
+        beginTest ("reflections: one stronger than the direct sound (a focusing surface), through a sweep");
+        {
+            SweepSpec spec;
+            spec.seconds = 4.0;
+            auto h = roomResponse (0.6, 2.0, 32, 0.5, 0.004);
+            h[(size_t) (0.012 * kFs)] += 1.0f;   // 12 ms later, 6 dB above the direct sound
+            const auto heard = convolve (makeSweep (spec, kFs), h);
+            std::vector<float> rec ((size_t) (0.4 * kFs), 0.0f);
+            rec.insert (rec.end(), heard.begin(), heard.end());
+            rec.resize ((size_t) ((0.4 + 4.0 + 2.0) * kFs));
+            addNoise (rec, 1.0e-4, 8);
+            const auto ir = fromSweep (rec.data(), (juce::int64) rec.size(), kFs, spec);
+            expect (ir.ok(), ir.problem);
+            expect (ir.peak - ir.direct > (int) (0.011 * kFs), "the peak is the reflection, the direct sound before it");
+            const auto r = findReflections (ir);
+            expect (r.strongest() != nullptr);
+            if (const auto* s = r.strongest())
+            {
+                expectWithinAbsoluteError (s->delayMs, 12.0, 0.05);
+                expectWithinAbsoluteError (s->levelDb, 6.02, 0.7);
+            }
+            expect (r.noiseDb < -40.0, juce::String (r.noiseDb));
+            if (r.found.size() > 1) expect (r.found[1].levelDb < -15.0, "nothing else stands out: " + juce::String (r.found[1].levelDb, 1));
+
+            // in the table's CSV: on the whole response's row only
+            const auto csv = toCsv (analyse (ir), &r);
+            const auto rows = juce::StringArray::fromLines (csv.trim());
+            expect (rows[0].endsWith (",strongest_reflection_ms,strongest_reflection_dB"), rows[0]);
+            expect (rows[1].startsWith ("all,") && rows[1].contains ("," + juce::String (r.strongest()->delayMs, 2) + ","), rows[1]);
+            expect (rows[2].endsWith (",,"), rows[2]);
+            expect (! toCsv (analyse (ir)).contains ("reflection"), "without reflections: the table as before");
+        }
+
+        beginTest ("reflections: none in a plain decay, nothing from an unusable response");
+        {
+            auto h = roomResponse (0.5, 1.0, 33, 1.0, 0.0005);   // its diffuse energy per ms ~49 dB under the direct sound
+            h.insert (h.begin(), (size_t) (0.1 * kFs), 0.0f);
+            const auto ir = fromImpulse (h.data(), (juce::int64) h.size(), kFs);
+            const auto r = findReflections (ir);
+            expect (r.ok() && r.found.empty() && r.strongest() == nullptr, juce::String ((int) r.found.size()));
+            ImpulseResponse bad;
+            bad.problem = "x";
+            expect (! findReflections (bad).ok());
+        }
+
+        beginTest ("reflections: the ripples of a loud diffuse sound are not reflections");
+        {
+            // diffuse sound about 6 dB under the direct sound per ms at first, one reflection at 30 ms (-3.1 dB)
+            auto h = roomResponse (0.6, 1.0, 34, 1.0, 0.05);
+            h[(size_t) (0.030 * kFs)] += 0.7f;
+            h.insert (h.begin(), (size_t) (0.1 * kFs), 0.0f);
+            const auto ir = fromImpulse (h.data(), (juce::int64) h.size(), kFs);
+            const auto r = findReflections (ir);
+            expect (r.found.size() == 1, juce::String ((int) r.found.size()) + " found");
+            if (const auto* s = r.strongest()) expectWithinAbsoluteError (s->delayMs, 30.0, 0.05);
+            ReflectionOptions all;
+            all.aboveLocalDb = -1000.0;   // every top above the floor and the background
+            expect (findReflections (ir, all).found.size() > 3, "without the diffuse sound's median, its ripples would count");
+        }
+
         beginTest ("the bands follow the options and what the measurement covers");
         {
             ImpulseResponse ir;

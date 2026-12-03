@@ -37,6 +37,19 @@ juce::String kindName (PointKind k)
     return kindText (k);
 }
 
+/** A Reverb take's strongest reflection in words (empty for a take measured before reflections were). */
+juce::String reflectionLine (const MapPoint& p)
+{
+    for (const auto& r : p.reverb)
+    {
+        if (r.hz != 0.0 || ! r.reflectionMeasured) continue;
+        if (! r.hasReflection) return "No reflection stands out of the diffuse sound.";
+        return "Strongest reflection: " + juce::String (r.reflectionMs, 1) + " ms after the direct sound, "
+               + (r.reflectionDb >= 0.0 ? "+" : "") + juce::String (r.reflectionDb, 1) + " dB re it";
+    }
+    return {};
+}
+
 /** A Reverb take's bands, one line each (the whole response first). */
 juce::String reverbText (const MapPoint& p)
 {
@@ -46,6 +59,7 @@ juce::String reverbText (const MapPoint& p)
         s << "\n" << (r.hz > 0.0 ? bandLabel (r.hz) + " Hz" : juce::String ("All")) << ": T20 " << time (r.t20, r.t20Ok)
           << " s, EDT " << time (r.edt, r.edtOk) << " s, C50 " << juce::String (r.c50, 1) << " dB";
     if (s.contains ("?")) s << "\n? = not reliable (noise too close, or the band too narrow for so short a decay)";
+    if (const auto line = reflectionLine (p); line.isNotEmpty()) s << "\n" << line;
     return s;
 }
 
@@ -126,10 +140,12 @@ SoundMapPane::SoundMapPane (AppContext& c) : ctx (c)
     {
         using Q = SoundMapView::Quantity;
         const auto next = view.quantity() == Q::Level ? Q::T20 : view.quantity() == Q::T20 ? Q::Edt
-                        : view.quantity() == Q::Edt ? Q::C50 : Q::Level;
+                        : view.quantity() == Q::Edt ? Q::C50 : view.quantity() == Q::C50 ? Q::Reflection : Q::Level;
         view.setQuantity (next);
-        quantityButton.setButtonText (next == Q::Level ? "Level" : next == Q::T20 ? "T20" : next == Q::Edt ? "EDT" : "C50");
+        quantityButton.setButtonText (next == Q::Level ? "Level" : next == Q::T20 ? "T20" : next == Q::Edt ? "EDT"
+                                      : next == Q::C50 ? "C50" : "Refl.");
         showPoint (view.selected());
+        if (next == Q::Reflection) measureMissingReflections();
     };
     projButton.onClick = [this]
     {
@@ -1027,7 +1043,8 @@ void SoundMapPane::analyse()
             if (levels.valid()) s << "\nLZeq " << juce::String (levels.lzeq, 1) << " " << levels.unit << ", LAeq " << juce::String (levels.laeq, 1);
             if (const auto* whole = SoundMapProject::reverbBandFor (*p, 0.0))
                 s << "\nT20 " << (whole->t20 > 0.0 ? juce::String (whole->t20, 2) + " s" : juce::String ("not measured"))
-                  << (whole->t20Ok ? "" : " (not reliable)") << ", EDT " << juce::String (whole->edt, 2) << " s (all bands; tap the point in View)";
+                  << (whole->t20Ok ? "" : " (not reliable)") << ", EDT " << juce::String (whole->edt, 2) << " s (all bands; tap the point in View)"
+                  << "\n" << reflectionLine (*p);
             if (p->note.isNotEmpty()) s << "\n" << p->note;
             self->info.setText (s, juce::dontSendNotification);
             self->status.setText ("Done. Next point: move, aim, Measure.", juce::dontSendNotification);
@@ -1085,6 +1102,51 @@ void SoundMapPane::restampAll()
                 self->info.setText (self->info.getText() + "\n" + juce::String (failed)
                                     + " takes could not get their new position (missing or read-only).",
                                     juce::dontSendNotification);
+        });
+    });
+}
+
+void SoundMapPane::measureMissingReflections()
+{
+    if (! project || reflectionsPending) return;
+    std::vector<std::pair<int, juce::File>> todo;
+    for (const auto& p : project->points)
+        if (! p.pending && SoundMapProject::lacksReflection (p)) todo.push_back ({ p.number, project->file (p.wav) });
+    if (todo.empty()) return;
+    reflectionsPending = true;
+    info.setText ("Finding the reflections of " + juce::String ((int) todo.size()) + " earlier reverberation take"
+                  + (todo.size() > 1 ? "s..." : "..."), juce::dontSendNotification);
+    const auto folder = project->folder;
+    const auto sweep = project->settings.sweep();
+    juce::WeakReference<SoundMapPane> weak (this);
+    worker.addJob ([weak, todo, folder, sweep]
+    {
+        std::vector<std::pair<int, ReverbBand>> found;   // the whole response of each take read again
+        for (const auto& [number, wav] : todo)
+        {
+            juce::String err;
+            for (const auto& b : SoundMapProject::measureReverb (wav, sweep, err))
+                if (b.hz == 0.0) found.push_back ({ number, b });
+        }
+        juce::MessageManager::callAsync ([weak, folder, found]
+        {
+            auto* self = weak.get();
+            if (self == nullptr) return;
+            self->reflectionsPending = false;
+            if (! self->project || self->project->folder != folder) return;
+            for (const auto& [number, whole] : found)   // only the reflection: the take's other results stay as they were
+                if (auto* p = self->project->point (number))
+                    for (auto& r : p->reverb)
+                        if (r.hz == 0.0)
+                        {
+                            r.reflectionMeasured = whole.reflectionMeasured;
+                            r.hasReflection = whole.hasReflection;
+                            r.reflectionMs = whole.reflectionMs;
+                            r.reflectionDb = whole.reflectionDb;
+                        }
+            if (! found.empty()) self->saveProject();
+            self->view.refresh();
+            self->showPoint (self->view.selected());
         });
     });
 }

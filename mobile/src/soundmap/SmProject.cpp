@@ -448,7 +448,9 @@ std::vector<ReverbBand> SoundMapProject::measureReverb (const juce::File& wav, c
     const auto& eng = doc.engine;
     std::vector<float> samples ((size_t) eng.numSamples());
     eng.readSamples (0, 0, eng.numSamples(), samples.data());
-    const auto ir = sc::room::fromSweep (samples.data(), (juce::int64) samples.size(), eng.sampleRate(), spec);
+    auto used = spec;   // the take names the sweep it holds (the map's settings may have changed since)
+    sc::room::SweepSpec::fromVar (doc.soundMapPoint["sweep"], used);
+    const auto ir = sc::room::fromSweep (samples.data(), (juce::int64) samples.size(), eng.sampleRate(), used);
     if (! ir.ok())
     {
         error = ir.problem;
@@ -469,8 +471,28 @@ std::vector<ReverbBand> SoundMapProject::measureReverb (const juce::File& wav, c
         r.t30Ok = b.t30.reliable;
         out.push_back (r);
     }
-    if (out.empty()) error = "No band could be analysed.";
+    if (out.empty()) { error = "No band could be analysed."; return out; }
+    const auto reflections = sc::room::findReflections (ir);
+    for (auto& r : out)
+        if (r.hz == 0.0)
+        {
+            r.reflectionMeasured = true;
+            if (const auto* top = reflections.strongest())
+            {
+                r.hasReflection = true;
+                r.reflectionMs = top->delayMs;
+                r.reflectionDb = top->levelDb;
+            }
+        }
     return out;
+}
+
+bool SoundMapProject::lacksReflection (const MapPoint& p) noexcept
+{
+    if (p.kind != PointKind::Reverb || p.reverb.empty()) return false;
+    for (const auto& r : p.reverb)
+        if (r.hz == 0.0) return ! r.reflectionMeasured;
+    return false;
 }
 
 const ReverbBand* SoundMapProject::reverbBandFor (const MapPoint& p, double band) noexcept
@@ -489,13 +511,14 @@ const ReverbBand* SoundMapProject::reverbBandFor (const MapPoint& p, double band
 
 std::optional<std::pair<double, bool>> SoundMapProject::reverbValue (const MapPoint& p, ReverbValue what, double band) noexcept
 {
-    const auto* r = reverbBandFor (p, band);
+    const auto* r = reverbBandFor (p, what == ReverbValue::Reflection ? 0.0 : band);
     if (r == nullptr) return std::nullopt;
     switch (what)
     {
         case ReverbValue::T20: if (r->t20 > 0.0) return std::make_pair (r->t20, r->t20Ok); break;
         case ReverbValue::Edt: if (r->edt > 0.0) return std::make_pair (r->edt, r->edtOk); break;
         case ReverbValue::C50: if (r->t20 > 0.0 || r->edt > 0.0) return std::make_pair (r->c50, r->edtOk); break;
+        case ReverbValue::Reflection: if (r->hasReflection) return std::make_pair (r->reflectionDb, true); break;
     }
     return std::nullopt;
 }
@@ -510,7 +533,8 @@ bool SoundMapProject::hasReverb() const noexcept
 juce::String SoundMapProject::toReverbCsv() const
 {
     if (! hasReverb()) return {};
-    juce::String s = "point,x_m,y_m,z_m,located,band_hz,EDT_s,T20_s,T30_s,C50_dB,INR_dB,EDT_ok,T20_ok,T30_ok,wav\n";
+    juce::String s = "point,x_m,y_m,z_m,located,band_hz,EDT_s,T20_s,T30_s,C50_dB,INR_dB,EDT_ok,T20_ok,T30_ok,wav,"
+                     "strongest_reflection_ms,strongest_reflection_dB\n";
     const auto time = [] (double v) { return v > 0.0 ? juce::String (v, 3) : juce::String(); };
     for (const auto& p : points)
         for (const auto& r : p.reverb)
@@ -518,7 +542,8 @@ juce::String SoundMapProject::toReverbCsv() const
               << juce::String (p.position.z, 3) << "," << (p.located ? 1 : 0) << ","
               << (r.hz > 0.0 ? bandLabel (r.hz) : juce::String ("all")) << "," << time (r.edt) << "," << time (r.t20) << ","
               << time (r.t30) << "," << juce::String (r.c50, 1) << "," << juce::String (juce::roundToInt (r.inrDb)) << ","
-              << (r.edtOk ? 1 : 0) << "," << (r.t20Ok ? 1 : 0) << "," << (r.t30Ok ? 1 : 0) << "," << p.wav << "\n";
+              << (r.edtOk ? 1 : 0) << "," << (r.t20Ok ? 1 : 0) << "," << (r.t30Ok ? 1 : 0) << "," << p.wav << ","
+              << (r.hasReflection ? juce::String (r.reflectionMs, 2) + "," + juce::String (r.reflectionDb, 2) : juce::String (",")) << "\n";
     return s;
 }
 
@@ -668,7 +693,9 @@ SoundMapProject::ExportPlan SoundMapProject::exportPlan() const
         << "               the checks, LZeq, LAeq and every 1/3-octave band (dB, unit in the \"unit\"\n"
         << "               column), and the take's WAV (the \"wav\" column)\n"
         << "reverb.csv     (with reverberation takes) one row per take and octave: EDT, T20, T30 (s), C50 (dB),\n"
-        << "               the response above the noise (INR, dB) and whether each time is reliable\n"
+        << "               the response above the noise (INR, dB) and whether each time is reliable; on the\n"
+        << "               whole response's row (\"all\"), its strongest reflection: delay after the direct\n"
+        << "               sound (ms) and level re the direct sound (dB)\n"
         << "project.json   everything the app knows: settings, lens, tags, the pictures' detected tags, points\n"
         << "points/        the takes (P001.wav ...); P001a.jpg and P001b.jpg, the pictures before and\n"
         << "               after the take, when they were exported\n"
@@ -859,6 +886,15 @@ juce::var SoundMapProject::toVar() const
                 rb->setProperty ("edtOk", r.edtOk);
                 rb->setProperty ("t20Ok", r.t20Ok);
                 rb->setProperty ("t30Ok", r.t30Ok);
+                if (r.reflectionMeasured)   // the whole response: its strongest reflection, when one stands out
+                {
+                    rb->setProperty ("reflMeasured", true);
+                    if (r.hasReflection)
+                    {
+                        rb->setProperty ("reflMs", r.reflectionMs);
+                        rb->setProperty ("reflDb", r.reflectionDb);
+                    }
+                }
                 bands.add (rb);
             }
             o->setProperty ("reverb", bands);
@@ -959,6 +995,13 @@ std::optional<SoundMapProject> SoundMapProject::fromVar (const juce::var& v, con
                     r.edtOk = (bool) rb["edtOk"];
                     r.t20Ok = (bool) rb["t20Ok"];
                     r.t30Ok = (bool) rb["t30Ok"];
+                    r.reflectionMeasured = (bool) rb["reflMeasured"];
+                    r.hasReflection = r.reflectionMeasured && rb.hasProperty ("reflMs") && rb.hasProperty ("reflDb");
+                    if (r.hasReflection)
+                    {
+                        r.reflectionMs = (double) rb["reflMs"];
+                        r.reflectionDb = (double) rb["reflDb"];
+                    }
                     q.reverb.push_back (r);
                 }
             q.note = e["note"].toString();

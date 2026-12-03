@@ -1235,9 +1235,14 @@ silence after it - give its start and end frequencies and its length; a sound
 map's reverberation take from the mobile app fills them by itself - or an
 impulse (balloon, clapper). A time that cannot be trusted is followed by a `?`
 with the reason in Notes (noise too close, a band too narrow for so short a
-decay, a decay that is not one slope). The plot shows the chosen band's decay
-with the T20 line; **Export CSV...** writes the table. The window reads the file
-and changes nothing. Method, formulas and limits:
+decay, a decay that is not one slope). Two plots: the chosen band's decay with
+the T20 line, and the energy-time curve of the whole response with its
+reflections, the strongest labelled with its delay and its level re the direct
+sound (the extra path, the comb filter it makes, whether it is heard as an echo
+in words above it). **Export CSV...** writes the table, the strongest
+reflection included; **Save response (WAV)...** writes the impulse response
+(mono, 32-bit float, peak at -1 dBFS). The window reads the file and changes
+nothing. Method, formulas and limits:
 [reverberation.md](reverberation.md).
 
 ---

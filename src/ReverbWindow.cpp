@@ -2,6 +2,7 @@
 #include "ReverbWindow.h"
 #include "Application.h"
 #include "FileDialogs.h"
+#include "FileWatch.h"
 
 namespace
 {
@@ -121,6 +122,129 @@ private:
 };
 
 //==============================================================================
+/** The energy-time curve of the whole response, its reflections marked and the strongest labelled. */
+class ReverbView::EchoPlot : public juce::Component
+{
+public:
+    void show (const sc::room::Reflections* r, const juce::String& caption)
+    {
+        has_ = r != nullptr && r->ok();
+        if (has_) refl_ = *r;
+        caption_ = caption;
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (kPanel);
+        auto r = getLocalBounds().toFloat().reduced (6.0f);
+        g.setFont (juce::FontOptions (11.0f));
+        const auto head = r.removeFromTop (28.0f);
+        r.removeFromLeft (30.0f);
+        r.removeFromBottom (16.0f);
+        g.setColour (kLine);
+        g.drawRect (r, 1.0f);
+        if (! has_)
+        {
+            g.setColour (kDim);
+            g.drawText ("The reflections of the whole response", r, juce::Justification::centred);
+            return;
+        }
+        g.setColour (kInk);
+        g.drawFittedText (caption_, head.toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
+
+        // delays to 100 ms, or to the curve's end when a reflection lies past 90 ms
+        const double startMs = refl_.startMs, curveEnd = startMs + refl_.stepMs * (double) (refl_.etcDb.size() - 1);
+        double endMs = 100.0, highest = 0.0;
+        for (const auto& f : refl_.found)
+        {
+            if (f.delayMs > 90.0) endMs = curveEnd;
+            highest = std::max (highest, f.levelDb);
+        }
+        endMs = std::max (startMs + 1.0, std::min (endMs, curveEnd));
+        const double topDb = 10.0 * std::ceil (highest / 10.0) + 5.0, bottomDb = topDb - 65.0;
+        const auto at = [&] (double ms, double db)
+        {
+            return juce::Point<float> (r.getX() + (float) ((ms - startMs) / (endMs - startMs)) * r.getWidth(),
+                                       r.getY() + (float) ((topDb - juce::jlimit (bottomDb, topDb, db)) / (topDb - bottomDb)) * r.getHeight());
+        };
+        for (double db = 10.0 * std::floor (topDb / 10.0); db >= bottomDb; db -= 10.0)
+        {
+            const auto p = at (0.0, db);
+            g.setColour (kLine.withAlpha (std::abs (db) < 1.0e-9 ? 1.0f : 0.6f));
+            g.drawHorizontalLine ((int) p.y, r.getX(), r.getRight());
+            g.setColour (kDim);
+            g.drawText ((db > 0.0 ? "+" : "") + juce::String ((int) db), juce::Rectangle<float> (r.getX() - 30.0f, p.y - 6.0f, 26.0f, 12.0f),
+                        juce::Justification::centredRight);
+        }
+        const double tick = endMs > 120.0 ? 20.0 : 10.0;
+        for (double ms = 0.0; ms <= endMs + 1.0e-9; ms += tick)
+        {
+            const auto p = at (ms, bottomDb);
+            g.setColour (kLine.withAlpha (0.6f));
+            g.drawVerticalLine ((int) p.x, r.getY(), r.getBottom());
+            g.setColour (kDim);
+            auto box = juce::Rectangle<float> (p.x - 20.0f, r.getBottom() + 2.0f, 40.0f, 12.0f);
+            const bool atEdge = box.getRight() > (float) getWidth() - 2.0f;   // the last one stays inside
+            if (atEdge) box.setX ((float) getWidth() - 2.0f - box.getWidth());
+            g.drawText (juce::String ((int) ms), box, atEdge ? juce::Justification::centredRight : juce::Justification::centred);
+        }
+        g.setColour (kDim);
+        g.drawText ("dB re the direct sound, against ms", r.reduced (6.0f, 3.0f), juce::Justification::topRight);
+
+        g.saveState();
+        g.reduceClipRegion (r.toNearestInt());
+        const float dashes[] = { 4.0f, 4.0f };
+        if (endMs > 50.0)   // later than this a strong reflection is heard apart: an echo
+        {
+            g.setColour (kDim.withAlpha (0.7f));
+            g.drawDashedLine ({ at (50.0, topDb), at (50.0, bottomDb) }, dashes, 2, 1.0f);
+        }
+        if (! std::isnan (refl_.noiseDb) && refl_.noiseDb > bottomDb)
+        {
+            g.setColour (kDim);
+            g.drawDashedLine ({ at (startMs, refl_.noiseDb), at (endMs, refl_.noiseDb) }, dashes, 2, 1.0f);
+            g.drawText ("noise", juce::Rectangle<float> (r.getX() + 4.0f, at (0.0, refl_.noiseDb).y - 13.0f, 60.0f, 12.0f),
+                        juce::Justification::centredLeft);
+        }
+        juce::Path curve;
+        for (size_t i = 0; i < refl_.etcDb.size(); ++i)
+        {
+            const double ms = startMs + refl_.stepMs * (double) i;
+            if (ms > endMs) break;
+            const auto p = at (ms, refl_.etcDb[i]);
+            if (i == 0) curve.startNewSubPath (p); else curve.lineTo (p);
+        }
+        g.setColour (kCurve);
+        g.strokePath (curve, juce::PathStrokeType (1.2f));
+        for (size_t i = refl_.found.size(); i-- > 0;)   // the strongest last, on top
+        {
+            const auto& f = refl_.found[i];
+            if (f.delayMs > endMs) continue;
+            const auto p = at (f.delayMs, f.levelDb);
+            g.setColour (kFit);
+            if (i == 0)
+            {
+                g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (p));
+                const auto label = juce::String (f.delayMs, 1) + " ms, " + (f.levelDb >= 0.0 ? "+" : "") + juce::String (f.levelDb, 1) + " dB";
+                auto box = juce::Rectangle<float> (120.0f, 13.0f).withPosition (p.x + 7.0f, p.y - 6.0f);
+                if (box.getRight() > r.getRight()) box.setX (p.x - 7.0f - box.getWidth());
+                box.setY (juce::jlimit (r.getY() + 14.0f, r.getBottom() - 13.0f, box.getY()));
+                g.drawText (label, box, box.getX() > p.x ? juce::Justification::centredLeft : juce::Justification::centredRight);
+            }
+            else
+                g.drawEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre (p), 1.2f);
+        }
+        g.restoreState();
+    }
+
+private:
+    bool has_ = false;
+    sc::room::Reflections refl_;
+    juce::String caption_;
+};
+
+//==============================================================================
 ReverbView::ReverbView (Application& a) : app (a)
 {
     setComponentID ("reverb-view");
@@ -149,12 +273,14 @@ ReverbView::ReverbView (Application& a) : app (a)
     range_.setColour (juce::Label::textColourId, kDim);
     status_.setMinimumHorizontalScale (1.0f);
     status_.setJustificationType (juce::Justification::topLeft);
-    for (auto* c : std::initializer_list<juce::Component*> { &method_, &bandsBox_, &channel_, &analyse_, &export_, &close_, &table_ })
+    for (auto* c : std::initializer_list<juce::Component*> { &method_, &bandsBox_, &channel_, &analyse_, &export_, &saveWav_, &close_, &table_ })
         addAndMakeVisible (*c);
     analyse_.onClick = [this] { analyse(); };
     export_.onClick = [this] { exportCsv(); };
+    saveWav_.onClick = [this] { exportResponse(); };
     close_.onClick = [this] { if (onClose) onClose(); };
     export_.setEnabled (false);
+    saveWav_.setEnabled (false);
 
     table_.setModel (this);
     table_.setColour (juce::ListBox::backgroundColourId, kPanel);
@@ -175,6 +301,8 @@ ReverbView::ReverbView (Application& a) : app (a)
 
     plot_ = std::make_unique<DecayPlot>();
     addAndMakeVisible (*plot_);
+    echo_ = std::make_unique<EchoPlot>();
+    addAndMakeVisible (*echo_);
     refresh();
     updateFields();
 }
@@ -260,14 +388,17 @@ bool ReverbView::analyse()
     refresh();
     bands_.clear();
     response_ = {};
+    reflections_ = {};
     const auto fail = [this] (const juce::String& why)
     {
         status_.setText (why, juce::dontSendNotification);
         status_.setColour (juce::Label::textColourId, kWarn);
         export_.setEnabled (false);
+        saveWav_.setEnabled (false);
         table_.updateContent();
         table_.repaint();
         plot_->show (nullptr);
+        echo_->show (nullptr, {});
         return false;
     };
     const FileDoc* d = app.doc();
@@ -307,6 +438,7 @@ bool ReverbView::analyse()
     o.highestHz = 20000.0;   // what the sample rate and the sweep cover
     bands_ = sc::room::analyse (response_, o);
     if (bands_.empty()) return fail ("No band could be analysed.");
+    reflections_ = sc::room::findReflections (response_);
 
     int reliable = 0;
     for (const auto& b : bands_) if (b.nominalHz > 0.0 && b.t20.reliable) ++reliable;
@@ -317,6 +449,8 @@ bool ReverbView::analyse()
     status_.setText (s, juce::dontSendNotification);
     status_.setColour (juce::Label::textColourId, kInk);
     export_.setEnabled (true);
+    saveWav_.setEnabled (true);
+    echo_->show (&reflections_, reflectionText());
     table_.updateContent();
     table_.repaint();
     // the 1 kHz band to start with (the whole response when it is not there)
@@ -387,6 +521,76 @@ void ReverbView::exportCsv()
     });
 }
 
+juce::String ReverbView::reflectionText() const
+{
+    if (! reflections_.ok()) return {};
+    const auto signedDb = [] (double db) { return (db >= 0.0 ? "+" : "") + juce::String (db, 1) + " dB"; };
+    const auto* s = reflections_.strongest();
+    if (s == nullptr)
+        return "No reflection stands out of the diffuse sound and the noise within " + juce::String (juce::roundToInt (sc::room::ReflectionOptions().maxMs))
+               + " ms of the direct sound.";
+    juce::String t = "Strongest reflection: " + juce::String (s->delayMs, 1) + " ms after the direct sound, " + signedDb (s->levelDb)
+                     + " re it (" + juce::String (s->delayMs * 0.343, 2) + " m more path; comb filter every "
+                     + juce::String (juce::roundToInt (1000.0 / s->delayMs)) + " Hz)";
+    if (s->delayMs >= 50.0 && s->levelDb > -10.0) t << ", late and strong enough to be heard as an echo";
+    t << ".";
+    juce::StringArray next;
+    for (size_t i = 1; i < reflections_.found.size() && next.size() < 4; ++i)
+        next.add (juce::String (reflections_.found[i].delayMs, 1) + " ms " + signedDb (reflections_.found[i].levelDb));
+    if (! next.isEmpty()) t << " Next: " << next.joinIntoString (", ") << ".";
+    return t;
+}
+
+bool ReverbView::saveResponse (const juce::File& wav, juce::String& error) const
+{
+    if (! response_.ok() || response_.sampleRate <= 0.0) { error = "Analyse a recording first."; return false; }
+    const int start = std::max (0, response_.direct - (int) std::lround (0.005 * response_.sampleRate));
+    const int n = (int) response_.h.size() - start;
+    if (n <= 0) { error = "The response is empty."; return false; }
+    float peak = 0.0f;
+    for (int i = 0; i < n; ++i) peak = std::max (peak, std::abs (response_.h[(size_t) (start + i)]));
+    const float gain = peak > 0.0f ? 0.891251f / peak : 1.0f;   // the peak at -1 dBFS
+    juce::AudioBuffer<float> buf (1, n);
+    for (int i = 0; i < n; ++i) buf.setSample (0, i, response_.h[(size_t) (start + i)] * gain);
+
+    const sc::files::ScopedWrite own (wav);
+    wav.deleteFile();   // FileOutputStream appends to an existing file
+    auto fileStream = std::make_unique<juce::FileOutputStream> (wav);
+    if (fileStream->failedToOpen()) { error = "The file could not be written."; return false; }
+    std::unique_ptr<juce::OutputStream> stream (std::move (fileStream));
+    const auto options = juce::AudioFormatWriterOptions {}
+                             .withNumChannels (1)
+                             .withSampleRate (response_.sampleRate)
+                             .withBitsPerSample (32)
+                             .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+    auto writer = juce::WavAudioFormat().createWriterFor (stream, options);
+    if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (buf, 0, n)) { error = "The file could not be written."; return false; }
+    return true;
+}
+
+void ReverbView::exportResponse()
+{
+    if (! response_.ok()) return;
+    const FileDoc* d = app.doc();
+    const auto start = d != nullptr && d->file != juce::File()
+                           ? d->file.getSiblingFile (d->file.getFileNameWithoutExtension() + "-response.wav")
+                           : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("response.wav");
+    chooser_ = std::make_unique<juce::FileChooser> ("Save the impulse response", start, "*.wav", sc::files::useNativeDialogs());
+    juce::Component::SafePointer<ReverbView> safe (this);
+    chooser_->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                           [safe] (const juce::FileChooser& fc)
+    {
+        if (safe == nullptr) return;
+        const auto f = fc.getResult();
+        if (f == juce::File()) return;
+        const auto wav = f.withFileExtension ("wav");
+        juce::String err;
+        const bool ok = safe->saveResponse (wav, err);
+        safe->status_.setText (ok ? "Saved " + wav.getFileName() + ": the response from 5 ms before the direct sound, its peak at -1 dBFS."
+                                  : err, juce::dontSendNotification);
+    });
+}
+
 void ReverbView::paint (juce::Graphics& g)
 {
     g.fillAll (kBg);
@@ -419,11 +623,16 @@ void ReverbView::resized()
     close_.setBounds (buttons.removeFromRight (90));
     buttons.removeFromRight (8);
     export_.setBounds (buttons.removeFromRight (120));
+    buttons.removeFromRight (8);
+    saveWav_.setBounds (buttons.removeFromRight (170));
     analyse_.setBounds (buttons.removeFromLeft (110));
     r.removeFromBottom (6);
     status_.setBounds (r.removeFromBottom (36));
     r.removeFromBottom (4);
-    plot_->setBounds (r.removeFromBottom (juce::jmax (120, r.getHeight() * 2 / 5)));
+    auto plots = r.removeFromBottom (juce::jmax (150, r.getHeight() * 9 / 20));
+    plot_->setBounds (plots.removeFromLeft ((plots.getWidth() - 6) / 2));
+    plots.removeFromLeft (6);
+    echo_->setBounds (plots);
     r.removeFromBottom (6);
     table_.setBounds (r);
 }
@@ -437,7 +646,7 @@ ReverbWindow::ReverbWindow (Application& app)
     setUsingNativeTitleBar (true);
     setContentNonOwned (view_.get(), false);
     setResizable (true, false);
-    centreWithSize (860, 640);
+    centreWithSize (900, 700);
     setVisible (true);
 }
 

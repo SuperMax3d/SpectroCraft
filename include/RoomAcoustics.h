@@ -27,6 +27,11 @@
  * ringing is measured). The fit's r2 and the curvature 100 (T30 / T20 - 1) tell
  * a decay that is not one straight slope (coupled or open spaces).
  *
+ * Reflections (findReflections): the energy-time curve of the whole response
+ * and its strongest distinct arrivals after the direct sound, with their delay
+ * and level re the direct sound (single echoes, focusing by curved surfaces);
+ * an arrival counts when it stands out of the diffuse sound around it.
+ *
  * Times in seconds, levels in dB, energies relative. Formulas: docs/reverberation.md.
  */
 #pragma once
@@ -129,10 +134,53 @@ std::vector<double> bandCentres (const ImpulseResponse&, const Options&);
 /** One result per band (the whole response first when asked). Empty when the response is not usable. */
 std::vector<BandResult> analyse (const ImpulseResponse&, const Options& = {});
 
+/** One reflection: an arrival after the direct sound in the energy-time curve. */
+struct Reflection
+{
+    double delayMs = 0.0;   ///< after the direct sound (peak to peak)
+    double levelDb = 0.0;   ///< re the direct sound, both as energy over the same window (> 0: stronger than it)
+};
+
+struct ReflectionOptions
+{
+    double windowMs = 1.0;        ///< the time resolution (34 cm of path): a Hann window twice as long averages the energy
+    double gapMs = 2.0;           ///< nothing nearer the direct sound is a reflection (the loudspeaker's own response)
+    double maxMs = 200.0;         ///< searched and drawn up to this delay
+    double aboveNoiseDb = 10.0;   ///< a reflection stands at least this far above the background
+    double floorDb = -40.0;       ///< and no lower than this re the direct sound
+    double localMs = 10.0;        ///< the diffuse sound around a reflection: the curve's median this far on each side
+    double aboveLocalDb = 6.0;    ///< a reflection stands at least this far above it (the diffuse sound's own ripples are not reflections)
+    int maxCount = 8;
+};
+
+/** The energy-time curve (ETC) of the whole response and its distinct reflections. */
+struct Reflections
+{
+    std::vector<float> etcDb;     ///< dB re the direct sound, every stepMs from startMs
+    double startMs = 0.0;         ///< delay of etcDb[0] (negative: before the direct sound)
+    double stepMs = 0.1;
+    double noiseDb = std::numeric_limits<double>::quiet_NaN();   ///< the curve's background, re the direct sound
+    int directSample = 0;         ///< the direct sound's peak in the response (h)
+    std::vector<Reflection> found;   ///< strongest first, each the highest point within windowMs around it
+    bool ok() const noexcept { return ! etcDb.empty(); }
+    const Reflection* strongest() const noexcept { return found.empty() ? nullptr : &found.front(); }
+};
+
+/** The energy-time curve: the squared envelope of the unfiltered response (the
+    response and its Hilbert transform), averaged over about windowMs, in dB re the
+    direct sound's peak. A reflection is a top of that curve above the floor, above
+    the background and above the curve's median within localMs on each side (the
+    diffuse sound there). A curved wall or ceiling that focuses sound shows as one
+    reflection as strong as the direct sound, or stronger. Empty when the
+    response is not usable. */
+Reflections findReflections (const ImpulseResponse&, const ReflectionOptions& = {});
+
 /** "1 kHz", "31.5 Hz", or "All" for the whole response. */
 juce::String bandName (const BandResult&);
 
 /** One row per band: band_hz, EDT_s, T20_s, T30_s, C50_dB, C80_dB, D50, Ts_ms, INR_dB,
-    EDT_ok, T20_ok, T30_ok, curvature_pct, filter_limited (empty where not measured). */
-juce::String toCsv (const std::vector<BandResult>&);
+    EDT_ok, T20_ok, T30_ok, curvature_pct, filter_limited (empty where not measured);
+    with reflections, then strongest_reflection_ms, strongest_reflection_dB (on the
+    whole response's row only). */
+juce::String toCsv (const std::vector<BandResult>&, const Reflections* = nullptr);
 } // namespace sc::room

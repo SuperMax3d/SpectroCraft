@@ -107,6 +107,10 @@ private:
         the take is not the open document. */
     bool stampIfOpen (const smap::MapPoint& p, juce::String& error);
     int restampPending = 0;   // restamp jobs queued: no deletion meanwhile
+    /** The strongest reflection of reverberation takes measured before reflections were, from their WAVs
+        on the worker (the first time the map shows reflections). */
+    void measureMissingReflections();
+    bool reflectionsPending = false;
     void measureFailed (const juce::String& why);
 
     /** Saves the picture (JPEG) and finds its tags on the worker thread; `done` runs on the message thread. */

@@ -5,7 +5,9 @@
 // it (the sweep's range and length are asked, or read from a sound map take's
 // metadata) or an impulse (balloon, clapper). Per octave or 1/3 octave: EDT,
 // T20, T30, C50, C80, D50, centre time and the response above the noise, with
-// what is not reliable marked; the decay curve of the chosen band; a CSV.
+// what is not reliable marked; the decay curve of the chosen band; the
+// energy-time curve with its strongest reflections (delay and level re the
+// direct sound); a CSV; the response itself as a WAV.
 // It reads the file and changes nothing. Behaviour: docs/reverberation.md.
 #include <JuceHeader.h>
 #include "RoomAcoustics.h"
@@ -35,11 +37,17 @@ public:
 
     const std::vector<sc::room::BandResult>& results() const noexcept { return bands_; }
     const sc::room::ImpulseResponse& response() const noexcept { return response_; }
+    const sc::room::Reflections& reflections() const noexcept { return reflections_; }
+    /** The strongest reflection in words (delay, level, extra path, comb spacing), or why there is none. */
+    juce::String reflectionText() const;
+    /** Writes the response from 5 ms before the direct sound to its end: mono, 32-bit float,
+        peak at -1 dBFS. False with `error` when there is none or the file cannot be written. */
+    bool saveResponse (const juce::File& wav, juce::String& error) const;
     juce::String statusText() const { return status_.getText(); }
     juce::String rangeText() const { return range_.getText(); }
     /** The table's text for a band and a column (1 Band, 2 EDT, 3 T20, 4 T30, 5 C50, 6 C80, 7 D50, 8 Ts, 9 INR, 10 Notes). */
     juce::String cellText (int row, int column) const;
-    juce::String csv() const { return sc::room::toCsv (bands_); }
+    juce::String csv() const { return sc::room::toCsv (bands_, &reflections_); }
 
     std::function<void()> onClose;
     void resized() override;
@@ -47,12 +55,14 @@ public:
 
 private:
     class DecayPlot;
+    class EchoPlot;
     int getNumRows() override { return (int) bands_.size(); }
     void paintRowBackground (juce::Graphics&, int row, int width, int height, bool selected) override;
     void paintCell (juce::Graphics&, int row, int column, int width, int height, bool selected) override;
     void selectedRowsChanged (int lastRow) override;
     void updateFields();
     void exportCsv();
+    void exportResponse();
 
     Application& app;
     juce::ComboBox method_, bandsBox_, channel_;
@@ -60,13 +70,15 @@ private:
                 sweepLabel_ { {}, "Sweep: from (Hz), to (Hz), length (s)" };
     juce::TextEditor startHz_, endHz_, seconds_;
     juce::Label range_, status_;
-    juce::TextButton analyse_ { "Analyse" }, export_ { "Export CSV..." }, close_ { "Close" };
+    juce::TextButton analyse_ { "Analyse" }, export_ { "Export CSV..." }, saveWav_ { "Save response (WAV)..." }, close_ { "Close" };
     juce::TableListBox table_;
     std::unique_ptr<DecayPlot> plot_;
+    std::unique_ptr<EchoPlot> echo_;
     std::unique_ptr<juce::FileChooser> chooser_;
 
     sc::room::ImpulseResponse response_;
     std::vector<sc::room::BandResult> bands_;
+    sc::room::Reflections reflections_;
 };
 
 class ReverbWindow : public juce::DocumentWindow

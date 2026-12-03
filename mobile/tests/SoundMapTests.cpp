@@ -1139,6 +1139,7 @@ public:
             for (size_t i = 0; i < room.size(); ++i)
                 room[i] = (float) (0.05 * (rng.nextDouble() * 2.0 - 1.0) * std::exp (-6.9078 * (double) i / fs / t60));
             room[0] = 1.0f;
+            room[(size_t) (0.0125 * fs)] += 0.6f;   // one reflection 12.5 ms after the direct sound, -4.4 dB
             int order = 1;
             while (((size_t) 1 << order) < played.size() + room.size()) ++order;
             const size_t m = (size_t) 1 << order;
@@ -1187,6 +1188,26 @@ public:
             const auto shown = SoundMapProject::reverbValue (q, ReverbValue::T20, -1.0);
             expect (shown.has_value() && shown->second, "LAeq on the slider: the whole response");
 
+            // the strongest reflection, on the whole response, whatever band the slider shows
+            if (whole != nullptr)
+            {
+                expect (whole->reflectionMeasured && whole->hasReflection, "a reflection is found");
+                expectWithinAbsoluteError (whole->reflectionMs, 12.5, 0.15);
+                expectWithinAbsoluteError (whole->reflectionDb, 20.0 * std::log10 (0.6), 1.0);
+            }
+            for (const auto& b : q.reverb)
+                if (b.hz > 0.0) expect (! b.reflectionMeasured && ! b.hasReflection, "the octaves carry no reflection");
+            const auto refl = SoundMapProject::reverbValue (q, ReverbValue::Reflection, 1250.0);
+            expect (refl.has_value() && whole != nullptr && refl->first == whole->reflectionDb && refl->second);
+            expect (! SoundMapProject::lacksReflection (q));
+            {
+                auto older = q;   // a take measured before reflections were
+                for (auto& b : older.reverb) b.reflectionMeasured = b.hasReflection = false;
+                expect (SoundMapProject::lacksReflection (older) && ! SoundMapProject::reverbValue (older, ReverbValue::Reflection, 0.0));
+                older.kind = PointKind::Point;
+                expect (! SoundMapProject::lacksReflection (older), "only reverberation takes");
+            }
+
             // a take without the sweep says so
             std::vector<std::vector<float>> quiet (1, std::vector<float> ((size_t) (9.0 * fs), 0.0f));
             for (auto& v : quiet[0]) v = (float) (0.01 * (rng.nextDouble() * 2.0 - 1.0));
@@ -1223,12 +1244,24 @@ public:
                 expectEquals ((int) back->points[0].reverb.size(), 9);
                 expectWithinAbsoluteError (back->points[0].reverb[5].t20, q.reverb[5].t20, 1.0e-9);
                 expect (back->points[0].reverb[5].t20Ok == q.reverb[5].t20Ok);
+                expect (back->points[0].reverb[0].reflectionMeasured && back->points[0].reverb[0].hasReflection);
+                expectWithinAbsoluteError (back->points[0].reverb[0].reflectionMs, q.reverb[0].reflectionMs, 1.0e-9);
+                expectWithinAbsoluteError (back->points[0].reverb[0].reflectionDb, q.reverb[0].reflectionDb, 1.0e-9);
+                expect (! back->points[0].reverb[5].reflectionMeasured);
                 expectEquals (back->settings.sweepSeconds, 2.0);
                 expect (back->points[1].reverb.empty());
             }
             const auto csv = p.toReverbCsv();
             expect (csv.startsWith ("point,x_m,y_m,z_m,located,band_hz,EDT_s,T20_s"), csv);
             expect (csv.contains ("\n1,1.000,2.000,1.200,1,all,") && csv.contains (",1k,"), csv);
+            expect (csv.upToFirstOccurrenceOf ("\n", false, false).endsWith ("wav,strongest_reflection_ms,strongest_reflection_dB"), csv);
+            {
+                const auto rows = juce::StringArray::fromLines (csv.trim());
+                const auto all = juce::StringArray::fromTokens (rows[1], ",", {});
+                expect (all.size() == 17 && std::abs (all[15].getDoubleValue() - q.reverb[0].reflectionMs) < 0.01
+                            && std::abs (all[16].getDoubleValue() - q.reverb[0].reflectionDb) < 0.01, rows[1]);
+                expect (rows[2].endsWith (".wav,,"), "the octaves' rows leave it empty: " + rows[2]);
+            }
             expectEquals (juce::StringArray::fromLines (csv.trim()).size(), 10, "a header and nine bands");
             expect (p.toCsv().contains ("\n1,reverb,"), "the take's kind in export.csv");
             const auto plan = p.exportPlan();
@@ -1521,6 +1554,12 @@ public:
                     b.inrDb = f == 63.0 ? 31.0 : 52.0;
                     b.edtOk = true;
                     b.t20Ok = b.t30Ok = f != 63.0;   // the loudspeaker gives too little at 63 Hz
+                    if (f == 0.0)   // made up: one strong reflection, strongest near the centre
+                    {
+                        b.reflectionMeasured = b.hasReflection = true;
+                        b.reflectionMs = 9.0 + 4.0 * rr;
+                        b.reflectionDb = -1.0 - 4.0 * rr + 0.3 * gauss (rng);
+                    }
                     q.reverb.push_back (b);
                 }
             }
