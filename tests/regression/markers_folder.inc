@@ -127,7 +127,11 @@ static void testMarkersFolderSearch()
         CHECK (scPumpUntil ([&win] { return !win.isScanning (); }, 15000),
               "the background scan finishes");
 
-        // Three files, two with one marker each.
+        // Three files, two with one marker each. Nothing typed: one row per
+        // file (issue #117); any text lists the markers.
+        CHECK (win.numResultRows () == 3 && win.resultRow (0).fileOnly,
+              "an empty search lists the three files: " + juce::String (win.numResultRows ()));
+        win.setQueryText ("Cue || Sidecar");
         CHECK (win.numResultRows () == 2,
               "two markers found in the folder: " + juce::String (win.numResultRows ()));
 
@@ -157,7 +161,7 @@ static void testMarkersFolderSearch()
         // Trimmed WAV export of a selection.
         const juce::File outDir = dir.getChildFile ("trimmed");
         outDir.createDirectory ();
-        win.setQueryText ("");   // both rows back
+        win.setQueryText ("Cue || Sidecar");   // both marker rows back
         juce::SparseSet<int> sel2;
         sel2.addRange (juce::Range<int> (0, 1));
         win.resultsTable ().setSelectedRows (sel2);

@@ -526,6 +526,8 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         app.setSelection (juce::Range<double> (t0, std::max (t0, t1)));
         app.ensureTimeRangeVisible (t0, std::max (t0, t1));
     };
+    // A whole-file row (#117) opens the file as File > Open does.
+    markersFolderPanel->onOpenFile = [this] (const juce::File& f) { openFile (f); };
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     transcriptionPanel = std::make_unique<TranscriptionPanel> (app);
 #endif
@@ -704,15 +706,22 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     dock_->isInterestedInFiles = [this] (const juce::StringArray& f) { return isInterestedInFileDrag (f); };
     dock_->onFilesDropped = [this] (const juce::StringArray& f) { filesDropped (f, 0, 0); };
 
-    // Right-clicking a panel header (a tab, or the ⋯ button) also gets the
-    // document actions: the Editor's folder and its Scale form.
+    // Right-clicking a document's tab header (a tab, or the menu button) also
+    // gets its document actions: its folder, its Scale form and Close (#117).
+    // The ids come back through panelMenuHandler (issue #109: the docking
+    // menu dropped them, so these items did nothing).
     dock_->panelMenuExtender = [this] (juce::PopupMenu& menu, const juce::String& panelId)
     {
-        if (panelId != "editor") return;
-        const bool hasPath = app.doc() != nullptr
-                             && ! app.doc()->file.getFullPathName().isEmpty();
+        const FileDoc* d = docForEditorTab (panelId);
+        if (d == nullptr && panelId != "editor") return;
+        const bool hasPath = d != nullptr && ! d->file.getFullPathName().isEmpty();
         menu.addItem (PanelFolderId, "Open Containing Folder", hasPath, false);
-        menu.addItem (PanelScaleId,  "Scale...", app.doc() != nullptr, false);
+        menu.addItem (PanelScaleId,  "Scale...", d != nullptr, false);
+        menu.addItem (PanelCloseId,  "Close\tCtrl+W", d != nullptr, false);
+    };
+    dock_->panelMenuHandler = [this] (int itemId, const juce::String& panelId)
+    {
+        runPanelMenuItem (itemId, panelId);
     };
     juce::Component::addAndMakeVisible (dock_->mainArea ());
 
@@ -1747,7 +1756,7 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         { "tables",      "Tables",             true  },
         { "controls",    "Spectral Controls",  false },
         { "markers",     "Markers",            false },
-        { "markersfolder","Markers - Folder",   false },
+        { "markersfolder","Media",              false },   // issue #117 (was Markers - Folder)
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
         { "transcription","Transcription",     false },
 #endif
@@ -3169,6 +3178,7 @@ void MainWindow::refreshPanels()
     if (drawingPanel)     drawingPanel->refresh();
     if (modelPanel)       modelPanel->refresh();
     if (fileInfoPanel)    fileInfoPanel->refresh();
+    if (markersFolderPanel) markersFolderPanel->refreshOpenFiles();   // its "(open)" marks (#117)
     if (tablesPanel)      tablesPanel->refresh();
     if (historyPanel)   historyPanel->refresh();
     if (fftPanel)       fftPanel->repaint();
@@ -5421,12 +5431,12 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
             activateDocById (app.docs[(size_t) i]->id);
         return;
     }
-    if (menuItemID == DocScaleForm || menuItemID == PanelScaleId)
+    if (menuItemID == DocScaleForm)
     {
         openScaleForm (ctxScaleKind);
         return;
     }
-    if (menuItemID == DocFolder || menuItemID == PanelFolderId)
+    if (menuItemID == DocFolder)
     {
         openActiveDocFolder();
         return;
@@ -6746,6 +6756,33 @@ void MainWindow::openDiagnosticLog ()
         return;
     }
     sc::files::openInTextEditor (log);
+}
+
+FileDoc* MainWindow::docForEditorTab (const juce::String& panelId) const
+{
+    for (const auto& [docId, pid] : editorTabOfDoc_)
+        if (pid == panelId)
+            for (const auto& d : app.docs)
+                if (d != nullptr && d->id == docId)
+                    return d.get();
+    return nullptr;
+}
+
+void MainWindow::runPanelMenuItem (int itemId, const juce::String& panelId)
+{
+    FileDoc* d = docForEditorTab (panelId);
+    if (d == nullptr)
+        return;
+    if (app.doc() != d)
+        activateDocById (d->id);   // the menu acts on the tab's own file
+    if (app.doc() != d)
+        return;
+    if (itemId == PanelFolderId)
+        openActiveDocFolder();
+    else if (itemId == PanelScaleId)
+        openScaleForm (ctxScaleKind);
+    else if (itemId == PanelCloseId)
+        handleCloseFile();   // as File > Close: asks about unsaved changes
 }
 
 /** Reveal the file the active document came from in the file browser. A
@@ -12158,7 +12195,7 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "cmd+shift+g", "Change Gain" }, { "cmd+shift+n", "Normalize" }, { "cmd+shift+i", "Fade In" },
             { "cmd+shift+o", "Fade Out" }, { "cmd+shift+e", "Filter EQ" }, { "cmd+shift+t", "Time Stretch" },
             { "cmd+shift+r", "Repeat the last effect" }, { "cmd+shift+p", "Run the selected action" },
-            { "cmd+shift+f", "Markers - Folder" }, { "cmd+shift+c", "Copy to New File" },
+            { "cmd+shift+f", "Media" }, { "cmd+shift+c", "Copy to New File" },
             { "alt+shift+=", "FFT size up" }, { "alt+shift++", "FFT size up" }, { "alt+shift+-", "FFT size down" },
             { "=", "Raise the selection by 6 dB" }, { "+", "Raise the selection by 6 dB" },
             { "-", "Lower the selection by 6 dB" }, { "shift+=", "Raise the selection by 1 dB" },

@@ -123,27 +123,35 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   `Title,Begin,End,Comment` table with times in seconds (`-` for point-marker
   ends; fields containing commas/quotes are quoted per RFC 4180; import appends
   the parsed markers and clamps them to the file duration).
-  The **Folder...** button opens the **Markers - Folder** panel, detached into
-  its own floating window like any other panel group (it also appears in the
-  Window menu right under Markers), and searches the markers of every WAV in a
-  folder (optionally including subfolders): the folder is scanned
-  as soon as it is chosen, each file's marker metadata is cached on its
-  modification time, and the results update live while typing. The search field
-  accepts a small expression language - `Keyword1 && !Keyword2` (AND / NOT),
-  `Keyword3 || Keyword4` (OR) - where one extra character of an operator escapes
-  it as literal text (`&&&`, `|||`, `!!`); the options row covers subfolders,
-  titles vs comments, case sensitivity and whole words. Right-clicking the
-  results offers **Copy Selected To Clipboard**, **Export Selected To CSV...**
-  (a `File,Title,Comment,Begin,End,Duration` table) and **Export Selected as
-  Trimmed WAV files...**, which writes each selected marker's range to a new file
-  using a `{file}__{title}` naming pattern; double-clicking a row opens its file
-  and selects the marker there. **Ctrl+Shift+F** opens the panel (or brings it
-  to the front); opening it starts on the open file's folder and puts the
-  keyboard in the search field. The **Transcription** option (between Comments
-  and Case sensitive) also searches the transcription saved with each file (in
-  the WAV or its `.meta.json`): matching segments are listed with their text in
-  the Title column, and double-clicking one opens its file with the segment's
-  time range selected.
+  The **Folder...** button opens the **Media** panel (it was *Markers - Folder*;
+  issue #117), detached into its own floating window like any other panel group
+  (it also appears in the Window menu right under Markers). It lists the WAV
+  files of a folder (optionally including subfolders): the folder is scanned as
+  soon as it is chosen - with **Browse...** or by typing its path, scanned after
+  a short pause (or at once with Enter) - each file's metadata is cached on its
+  modification time, and rows appear while the scan is still running. Two
+  fields filter the list:
+  - **File name**: keeps the files whose name matches (every file when empty);
+  - **Titles / Comments / Transcriptions**, with its three boxes on its right:
+    empty, every file matching the name is listed **once**, markers or not (its
+    Duration column is the file's length); with text, the matching markers of
+    those files are listed instead, and with **Transcriptions** ticked the
+    matching segments of the transcription saved with each file (in the WAV or
+    its `.meta.json`) too, their text in the Title column.
+
+  Both fields accept a small expression language - `Keyword1 && !Keyword2`
+  (AND / NOT), `Keyword3 || Keyword4` (OR) - where one extra character of an
+  operator escapes it as literal text (`&&&`, `|||`, `!!`); the options row
+  covers subfolders, case sensitivity and whole words for both. A file that is
+  already open in SpectroCraft reads **(open)** in the File column.
+  Right-clicking the results offers **Copy Selected To Clipboard**, **Export
+  Selected To CSV...** (a `File,Title,Comment,Begin,End,Duration` table) and
+  **Export Selected as Trimmed WAV files...**, which writes each selected row's
+  range (a whole file for a file row) to a new file using a `{file}__{title}`
+  naming pattern; double-clicking a row opens its file and selects the marker
+  or segment there. **Ctrl+Shift+F** opens the panel (or brings it to the
+  front); opening it starts on the open file's folder and puts the keyboard in
+  the Titles / Comments / Transcriptions field.
   The **double chevron** after the Folder... button folds the Begin / End /
   Length / Title / Comments fields away so the list takes their room (and
   unfolds them again); the choice is remembered.
@@ -594,7 +602,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     - The tab menu (right-click a tab, or **≡**) also has **Close Panel**,
       — for a floating window — **Always on Top** to keep it above every
       other window, **Close Other Panels in Group** and *Panel Group
-      Settings* (**Close / Undock / Maximize Panel Group**). **Double-click a tab** or press **`**
+      Settings* (**Close / Undock / Maximize Panel Group**). A document's tab
+      (its file name) adds **Open Containing Folder**, **Scale...** and
+      **Close** (Ctrl+W: closes the file, as File > Close, not the panel),
+      each acting on that tab's file. **Double-click a tab** or press **`**
       (backquote, shown as *Backquote* in the Window menu) to maximise the group under the mouse, again to restore it.
       When the tabs do not fit, the **>>** button lists the hidden ones.
     - Drag the **gaps** between groups to resize them: the 4 px gap and 4 px
@@ -2438,7 +2449,7 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Time Stretch... (SoundTouch tempo change dialog) | Ctrl+Shift+T |
 | Repeat last effect (re-applies the most recent Effects-menu edit; re-opens its dialog for dialog-based effects like Change Gain / Filter EQ / Time Stretch / Content Aware Time Scale / Envelope) | Ctrl+Shift+R |
 | Copy to New File (the time selection, or the whole file, into a new document) | Ctrl+Shift+C |
-| Markers - Folder (opens the panel on the open file's folder with the search field focused, or raises it) | Ctrl+Shift+F |
+| Media panel (opens it on the open file's folder with the search field focused, or raises it) | Ctrl+Shift+F |
 | Resample... (Edit menu, own section: new sample rate + optional channel remix) | F11 |
 | Run selected action (Actions panel; opens the prompt dialogs for *prompt* steps) | Ctrl+Shift+P |
 | Split Spectral Selection Configuration — per-channel input → destination setup; closing saves without splitting | Shift+F12 |

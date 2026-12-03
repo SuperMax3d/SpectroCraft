@@ -410,6 +410,13 @@ public:
     void openScaleForm (int axisKind);
     /** Reveal the active document's file in the file browser. */
     void openActiveDocFolder();
+    /** The document an Editor tab (dock panel id "editor" or "editor-N")
+        shows; nullptr for any other panel. */
+    FileDoc* docForEditorTab (const juce::String& panelId) const;
+    /** A document tab's header menu item (Open Containing Folder, Scale...,
+        Close; issue #109, #117): acts on that tab's document, which becomes
+        the active one first. */
+    void runPanelMenuItem (int itemId, const juce::String& panelId);
     /** Stores a Resample preset typed after its button's right-click Edit...
         (issue #103): rate = true for the sample-rate buttons, false for the
         channel ones; index 0 or 1. False (nothing stored) when invalid. */
@@ -905,10 +912,10 @@ public:
         // for the active document.
         DocBase = 9100, DocEnd = 9140,
         DocClose = 9141, DocFolder = 9142, DocScaleForm = 9143,
-        // The same two actions from a panel header menu (right-click on the
-        // Editor's tab or its ⋯ button): ids clear of the docking ids, which
-        // are small integers.
-        PanelFolderId = 9200, PanelScaleId = 9201,
+        // The same actions from a document tab's header menu (right-click on
+        // an Editor tab or its menu button): ids clear of the docking ids,
+        // which are small integers (issue #109; Close, issue #117).
+        PanelFolderId = 9200, PanelScaleId = 9201, PanelCloseId = 9202,
         ClearRecent = 9100,    // File > Open Recent > Clear Recent Files
         // Recording Device submenu: RecDeviceBase + pluginIndex*1000 + deviceIndex.
         // Kept above every other ID: with the old base (4500) the second
