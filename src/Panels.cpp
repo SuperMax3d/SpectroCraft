@@ -6146,7 +6146,8 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     // of every WAV in a folder. It is registered like every other panel but
     // starts closed; this button detaches it into a floating window (or brings
     // an existing one to the front).
-    folderBtn.setTooltip ("Search the markers of every file in a folder.");
+    folderBtn.setTooltip ("Open the Media panel: the files of a folder, found by name, and their markers "
+                          "and transcriptions (Ctrl+Shift+F).");
     folderBtn.onClick = [this] { if (app.onShowMarkersFolder) app.onShowMarkersFolder (); };
 
     // The detail editors commit on Return / focus loss (and before the row

@@ -1,11 +1,13 @@
-/* Markers panel - folder-wide marker search (issue #93). */
+/* The Media panel (issue #117; formerly Markers - Folder, issue #93). */
 
 #include "MarkersFolder.h"
+#include "Application.h"   // the open documents (the "(open)" mark)
 #include "AlertGate.h"     // sc::alert (headless-safe message boxes)
 #include "Panels.h"        // formatTimeCode
 #include <JuceHeader.h>
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace sc::markersfolder {
 
@@ -122,6 +124,11 @@ bool queryMatches (const Query& q, const Marker& m, const Options& opts)
     return textMatches (q, hay, opts);
 }
 
+bool fileMatches (const Query& q, const juce::File& f, const Options& opts)
+{
+    return q.empty () || textMatches (q, f.getFileName (), opts);
+}
+
 bool textMatches (const Query& q, const juce::String& hay, const Options& opts)
 {
     if (q.empty ())
@@ -195,21 +202,29 @@ MarkerFolderPanel::MarkerFolderPanel (Application& appIn)
     : app (appIn)
 {
     pathEdit.setMultiLine (false);
-    pathEdit.setReadOnly (true);   // the folder is changed with Browse...
+    pathEdit.setTooltip ("The folder to search: type a path (scanned after a short pause, or at once with Enter) "
+                         "or choose one with Browse....");
     browseBtn.setButtonText ("Browse...");
     browseBtn.onClick = [this] { browseFolder (); };
 
     subfoldersBox.setButtonText ("Include subfolders");
     titlesBox     .setButtonText ("Titles");       titlesBox.setToggleState (true, dontSendNotification);
     commentsBox   .setButtonText ("Comments");     commentsBox.setToggleState (true, dontSendNotification);
-    transcriptBox .setButtonText ("Transcription");
+    transcriptBox .setButtonText ("Transcriptions");
     transcriptBox .setTooltip ("Also search the transcription saved with each file (in the WAV or its .meta.json)"
                                " and list the matching segments.");
     caseBox       .setButtonText ("Case sensitive");
     wholeWordBox  .setButtonText ("Whole word");
 
+    const juce::String operators ("Operators: && (AND), || (OR), ! before a keyword (NOT). Escape an operator by adding "
+                                  "one more character of it: &&& searches for a literal &&, ||| for a literal ||, !! for a literal !.");
+    fileEdit.setMultiLine (false);
+    fileEdit.setTextToShowWhenEmpty ("File name (every file when empty)", juce::Colours::grey);
+    fileEdit.setTooltip ("Keep the files whose name matches. " + operators);
     searchEdit.setMultiLine (false);
-    searchEdit.setTooltip ("Search the markers of every file in the folder. Operators: && (AND), || (OR), ! before a keyword (NOT). Escape an operator by adding one more character of it: &&& searches for a literal &&, ||| for a literal ||, !! for a literal !.");
+    searchEdit.setTextToShowWhenEmpty ("Titles / Comments / Transcriptions (empty: one row per file)", juce::Colours::grey);
+    searchEdit.setTooltip ("Search the markers (and, with Transcriptions, the transcription segments) of the files "
+                           "above. Empty: every file is listed once. " + operators);
 
     table.setMultipleSelectionEnabled (true);
     auto& hdr = table.getHeader ();
@@ -230,10 +245,12 @@ MarkerFolderPanel::MarkerFolderPanel (Application& appIn)
     juce::Component::addAndMakeVisible (&transcriptBox);
     juce::Component::addAndMakeVisible (&caseBox);
     juce::Component::addAndMakeVisible (&wholeWordBox);
+    juce::Component::addAndMakeVisible (&fileEdit);
     juce::Component::addAndMakeVisible (&searchEdit);
     juce::Component::addAndMakeVisible (&table);
     juce::Component::addAndMakeVisible (&statusLine);
     pathEdit.addListener (this);
+    fileEdit.addListener (this);
     searchEdit.addListener (this);
     for (auto* b : { &subfoldersBox, &titlesBox, &commentsBox, &transcriptBox, &caseBox, &wholeWordBox })
         b->addListener (this);
@@ -247,6 +264,7 @@ MarkerFolderPanel::MarkerFolderPanel (Application& appIn)
 
 MarkerFolderPanel::~MarkerFolderPanel ()
 {
+    stopTimer ();
     stopScanThread ();
     *alive_ = false;   // invalidate scan callbacks still queued (message thread)
 }
@@ -261,24 +279,37 @@ void MarkerFolderPanel::resized()
     browseBtn.setBounds (row1.removeFromRight (84));
     pathEdit.setBounds (row1.withRight (row1.getRight () - 8));
 
-    // Row 2: the search options.
-    auto optsRow = area.removeFromTop (24);
     const juce::Font f (13.0f);
+    auto boxWidth = [&f] (juce::Button& b) { return juce::GlyphArrangement::getStringWidthInt (f, b.getButtonText ()) + 26; };
+
+    // Row 2: the options that apply to both fields.
+    auto optsRow = area.removeFromTop (24);
     int x = optsRow.getX ();
     for (auto* b : { static_cast<juce::Button*> (&subfoldersBox),
-                     static_cast<juce::Button*> (&titlesBox),
-                     static_cast<juce::Button*> (&commentsBox),
-                     static_cast<juce::Button*> (&transcriptBox),
                      static_cast<juce::Button*> (&caseBox),
                      static_cast<juce::Button*> (&wholeWordBox) })
     {
-        const int w = juce::GlyphArrangement::getStringWidthInt (f, b->getButtonText ()) + 26;
+        const int w = boxWidth (*b);
         b->setBounds (x, optsRow.getY (), w, optsRow.getHeight ());
         x += w + 8;
     }
 
-    // Row 3: the search field.
-    searchEdit.setBounds (area.removeFromTop (26));
+    // Row 3: the file name field (issue #117).
+    fileEdit.setBounds (area.removeFromTop (26));
+    area.removeFromTop (4);
+
+    // Row 4: the titles / comments / transcriptions field, its three boxes
+    // on its right (issue #117).
+    auto searchRow = area.removeFromTop (26);
+    for (auto* b : { static_cast<juce::Button*> (&transcriptBox),
+                     static_cast<juce::Button*> (&commentsBox),
+                     static_cast<juce::Button*> (&titlesBox) })
+    {
+        b->setBounds (searchRow.removeFromRight (boxWidth (*b)));
+        searchRow.removeFromRight (4);
+    }
+    searchEdit.setBounds (searchRow.withTrimmedRight (4));
+    area.removeFromTop (2);
 
     // Bottom row: the status line; the table takes everything in between.
     statusLine.setBounds (area.removeFromBottom (18));
@@ -352,33 +383,43 @@ void MarkerFolderPanel::stopScanThread ()
 int MarkerFolderPanel::scanWorker (const std::shared_ptr<bool>& alive)
 {
     cancelScan = false;
-    auto files = folder.findChildFiles (juce::File::findFiles,
-                                        opts.includeSubfolders, "*.wav");
-    std::sort (files.begin (), files.end (),
-               [] (const juce::File& a, const juce::File& b) { return a.getFullPathName () < b.getFullPathName (); });
-
-    scanFilesTotal = (int) files.size ();
-    scanFilesDone  = 0;
+    scanFilesDone = 0;
     int readFromDisk = 0;
+    std::set<juce::String> seen;
+    juce::AudioFormatManager formats;   // the files' durations (header only)
+    formats.registerBasicFormats ();
 
-    for (const auto& f : files)
+    // Files are read as the folder is walked, and the rows are rebuilt every
+    // so often meanwhile (issue #117: the list fills in during the scan). The
+    // walk itself checks cancelScan, so a new folder - typed one letter at a
+    // time, possibly a whole disk with subfolders - never waits for the old
+    // one to be enumerated.
+    const bool live = juce::MessageManager::getInstance ()->isThisTheMessageThread () == false;
+    uint32_t lastPost = juce::Time::getMillisecondCounter ();
+    for (const auto& entry : juce::RangedDirectoryIterator (folder, opts.includeSubfolders, "*.wav",
+                                                            juce::File::findFiles, juce::File::FollowSymlinks::noCycles))
     {
         if (cancelScan.load ())
             break;
+        const juce::File f = entry.getFile ();
+        const juce::String path = f.getFullPathName ();
+        seen.insert (path);
         ++scanFilesDone;
 
-        const int64_t mt = f.getLastModificationTime ().toMilliseconds ();
+        const int64_t mt = entry.getModificationTime ().toMilliseconds ();
         bool fromCache = false;
         {
             juce::ScopedLock sl (cs);
-            if (auto it = cache.find (f.getFullPathName ()); it != cache.end () && it->second.mtime == mt)
+            if (auto it = cache.find (path); it != cache.end () && it->second.mtime == mt)
                 fromCache = true;
         }
         if (!fromCache)
         {
             // Slow I/O, outside the lock. The transcription is read with the
-            // markers, so ticking Transcription never needs a rescan (#108).
-            Cached c { mt, sc::readFileMarkers (f), {} };
+            // markers, so ticking Transcriptions never needs a rescan (#108).
+            Cached c;
+            c.mtime = mt;
+            c.markers = sc::readFileMarkers (f);
             for (const auto& seg : sc::readFileTranscription (f).segments)
             {
                 Marker m;
@@ -388,22 +429,47 @@ int MarkerFolderPanel::scanWorker (const std::shared_ptr<bool>& alive)
                 m.end = std::max (seg.startSec, seg.endSec);
                 c.segments.push_back (std::move (m));
             }
+            if (std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (f)); r != nullptr && r->sampleRate > 0.0)
+                c.duration = (double) r->lengthInSamples / r->sampleRate;
             ++readFromDisk;
             juce::ScopedLock sl (cs);
-            cache[f.getFullPathName ()] = std::move (c);
+            cache[path] = std::move (c);
         }
 
-        if ((scanFilesDone & 15) == 0)   // throttled progress to the UI thread
+        // Throttled: the rows and the progress, a few times a second.
+        const uint32_t now = juce::Time::getMillisecondCounter ();
+        if (live && (int) (now - lastPost) >= liveRefreshMs)
         {
-            const int done = scanFilesDone, total = scanFilesTotal;
-            juce::MessageManager::callAsync ([this, alive, done, total] {
-                if (!*alive) return;   // panel destroyed before this ran
-                statusLine.setText ("Scanning " + juce::String (done) + "/" + juce::String (total) + "...",
-                                    dontSendNotification);
+            lastPost = now;
+            const int done = scanFilesDone.load (), gen = scanGeneration.load ();
+            juce::MessageManager::callAsync ([this, alive, done, gen] {
+                if (!*alive || gen != scanGeneration.load () || !scanning) return;   // destroyed, or a newer scan
+                refreshRows ();
+                ++liveRefreshes;
+                statusLine.setText ("Scanning... " + juce::String (done) + " files, "
+                                    + juce::String (rows.size ()) + " rows so far", dontSendNotification);
             });
         }
     }
+
+    // A finished walk drops what is no longer there (deleted files, a
+    // subfolder no longer included).
+    if (!cancelScan.load ())
+    {
+        juce::ScopedLock sl (cs);
+        for (auto it = cache.begin (); it != cache.end ();)
+            it = seen.count (it->first) == 0 ? cache.erase (it) : std::next (it);
+    }
     return readFromDisk;
+}
+
+juce::String MarkerFolderPanel::statusSummary () const
+{
+    const bool filesOnly = query.empty ();
+    return juce::String (scanFilesDone.load ()) + " files scanned ("
+         + juce::String (lastReadFromDisk) + " read from disk), "
+         + juce::String (rows.size ())
+         + (filesOnly ? " files match" : opts.searchTranscription ? " matches" : " markers match");
 }
 
 void MarkerFolderPanel::startScanAsync ()
@@ -414,19 +480,16 @@ void MarkerFolderPanel::startScanAsync ()
     scanning = true;
     statusLine.setText ("Scanning...", dontSendNotification);
     auto alive = alive_;   // keeps queued callbacks safe after destruction
-    scanThread = std::thread ([this, alive] {
+    const int gen = ++scanGeneration;
+    scanThread = std::thread ([this, alive, gen] {
         const int readFromDisk = scanWorker (alive);
-        juce::MessageManager::callAsync ([this, alive, readFromDisk] {
+        juce::MessageManager::callAsync ([this, alive, readFromDisk, gen] {
             if (!*alive) return;      // panel destroyed before this ran
-            if (cancelScan.load ())   // a newer folder took over meanwhile
+            if (gen != scanGeneration.load () || cancelScan.load ())   // a newer scan took over meanwhile
                 return;
             lastReadFromDisk = readFromDisk;
-            refreshRows ();
             scanning = false;
-            statusLine.setText (juce::String (scanFilesDone) + " files scanned ("
-                                + juce::String (readFromDisk) + " read from disk), "
-                                + juce::String (rows.size ()) + (opts.searchTranscription ? " matches" : " markers match"),
-                                dontSendNotification);
+            refreshRows ();   // also writes the status line
         });
     });
 }
@@ -434,26 +497,40 @@ void MarkerFolderPanel::startScanAsync ()
 int MarkerFolderPanel::scanNow ()
 {
     stopScanThread ();
+    ++scanGeneration;   // an async scan's queued callbacks no longer apply
     if (!hasFolder ())
         return 0;
     scanning = true;
     const int readFromDisk = scanWorker (alive_);
     lastReadFromDisk = readFromDisk;
-    refreshRows ();
     scanning = false;
-    statusLine.setText (juce::String (scanFilesDone) + " files scanned ("
-                        + juce::String (readFromDisk) + " read from disk), "
-                        + juce::String (rows.size ()) + (opts.searchTranscription ? " matches" : " markers match"), dontSendNotification);
+    refreshRows ();
     return readFromDisk;
 }
 
 void MarkerFolderPanel::refreshRows ()
 {
     std::vector<MarkerFolderRow> newRows;
+    const bool filesOnly = query.empty ();   // issue #117: one row per file
     {
         juce::ScopedLock sl (cs);
         for (const auto& [path, c] : cache)
         {
+            const juce::File file (path);
+            if (!sc::markersfolder::fileMatches (fileQuery, file, opts))
+                continue;
+            if (filesOnly)
+            {
+                MarkerFolderRow r;
+                r.file = file;
+                r.markerIndex = -1;
+                r.m.id = -1;
+                r.m.start = 0.0;
+                r.m.end = c.duration;
+                r.fileOnly = true;
+                newRows.push_back (std::move (r));
+                continue;
+            }
             for (size_t i = 0; i < c.markers.size (); ++i)
                 if (sc::markersfolder::queryMatches (query, c.markers[i], opts))
                     newRows.push_back ({ juce::File (path), (int) i, c.markers[i] });
@@ -478,10 +555,7 @@ void MarkerFolderPanel::refreshRows ()
 
     // Keep the status line in sync when a filter change re-filters the rows.
     if (!scanning)
-        statusLine.setText (juce::String (scanFilesDone) + " files scanned ("
-                            + juce::String (lastReadFromDisk) + " read from disk), "
-                            + juce::String (rows.size ()) + (opts.searchTranscription ? " matches" : " markers match"),
-                            dontSendNotification);
+        statusLine.setText (statusSummary (), dontSendNotification);
 }
 
 void MarkerFolderPanel::setQueryText (const juce::String& text)
@@ -490,10 +564,78 @@ void MarkerFolderPanel::setQueryText (const juce::String& text)
     refreshRows ();
 }
 
+void MarkerFolderPanel::setFileQueryText (const juce::String& text)
+{
+    fileQuery = sc::markersfolder::parseQuery (text);
+    refreshRows ();
+}
+
 void MarkerFolderPanel::textEditorTextChanged (juce::TextEditor& ed)
 {
     if (&ed == &searchEdit)
         setQueryText (searchEdit.getText ());
+    else if (&ed == &fileEdit)
+        setFileQueryText (fileEdit.getText ());
+    else if (&ed == &pathEdit)
+        startTimer (700);   // scanned once the typing pauses (issue #117)
+}
+
+void MarkerFolderPanel::textEditorReturnKeyPressed (juce::TextEditor& ed)
+{
+    if (&ed == &pathEdit)
+    {
+        stopTimer ();
+        applyTypedFolder ();
+    }
+}
+
+void MarkerFolderPanel::timerCallback ()
+{
+    stopTimer ();
+    applyTypedFolder ();
+}
+
+bool MarkerFolderPanel::applyTypedFolder ()
+{
+    stopTimer ();
+    const juce::String typed = pathEdit.getText ().trim ().unquoted ();
+    if (typed.isEmpty ())
+        return false;
+    // juce::File needs an absolute path ("~" is one on macOS / Linux).
+    const bool absolute = juce::File::isAbsolutePath (typed) || typed.startsWithChar ('~');
+    const juce::File dir = absolute ? juce::File (typed) : juce::File ();
+    if (!absolute || !dir.isDirectory ())
+    {
+        statusLine.setText ("No such folder: " + typed, dontSendNotification);
+        return false;
+    }
+    if (dir == folder)
+        return false;
+    const juce::String asTyped = pathEdit.getText ();
+    const auto caret = pathEdit.getCaretPosition ();
+    setFolder (dir);
+    // Keep what was typed (a trailing separator, say) and the caret: the
+    // user may still be typing.
+    pathEdit.setText (asTyped, dontSendNotification);
+    pathEdit.setCaretPosition (caret);
+    return true;
+}
+
+bool MarkerFolderPanel::isOpenInApp (const juce::File& f) const
+{
+    return openPaths.contains (f.getFullPathName ());
+}
+
+void MarkerFolderPanel::refreshOpenFiles ()
+{
+    juce::StringArray now;
+    for (const auto& d : app.docs)
+        if (d != nullptr && d->file.getFullPathName ().isNotEmpty ())
+            now.add (d->file.getFullPathName ());
+    if (now == openPaths)
+        return;
+    openPaths = now;
+    table.repaint ();
 }
 
 void MarkerFolderPanel::buttonClicked (juce::Button* b)
@@ -554,7 +696,12 @@ void MarkerFolderPanel::openRow (int rowNumber)
     if (rowNumber < 0 || rowNumber >= rows.size ())
         return;
     const auto& r = rows[(size_t) rowNumber];
-    if (r.transcription && onOpenRange)
+    if (r.fileOnly)
+    {
+        if (onOpenFile) onOpenFile (r.file);
+        else            app.openFile (r.file);
+    }
+    else if (r.transcription && onOpenRange)
         onOpenRange (r.file, r.m.start, r.m.end);
     else if (! r.transcription && onOpenMarker)
         onOpenMarker (r.file, r.m.id);
@@ -790,9 +937,17 @@ void MarkerFolderPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int 
         case 5:  text = r.m.end < 0 ? "-" : formatTimeCode (r.m.end); break;
         default: text = r.m.end < 0 ? "point" : formatTimeCode (r.m.end - r.m.start); break;
     }
+    if (r.fileOnly)   // a whole file (issue #117): only its length
+        text = columnId == 1 ? text : columnId == 6 && r.m.end >= 0.0 ? formatTimeCode (r.m.end) : juce::String ();
 
     g.setFont (11.0f);
     g.setColour (juce::Colours::lightgrey);
+    if (columnId == 1 && owner->isOpenInApp (r.file))
+    {
+        // Already open in SpectroCraft (issue #117).
+        text << "  (open)";
+        g.setColour (juce::Colour::fromRGB (0, 212, 170));
+    }
     if (columnId == 3 && r.transcription)
     {
         // A transcription segment (#108): its text is in the Title column.

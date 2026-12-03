@@ -107,8 +107,20 @@ void openFolderInFileBrowser (const juce::File& dir)
    #endif
 }
 
+static juce::File& lastRevealed ()
+{
+    static juce::File f;   // message thread only
+    return f;
+}
+
+juce::File lastRevealedForTests ()
+{
+    return lastRevealed ();
+}
+
 void revealInFileBrowser (const juce::File& f)
 {
+    lastRevealed () = f;
     if (sc::alert::isHeadless ())
         return;
     const juce::String path = f.getFullPathName ();

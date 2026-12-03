@@ -30,6 +30,8 @@ bool useNativeDialogsFor (const juce::String& envValue, bool systemDialogWorks);
     path JUCE resolves against the current folder, where there is no
     explorer.exe, so nothing opened. Does nothing in headless tests. */
 void revealInFileBrowser (const juce::File& f);
+/** The last file revealInFileBrowser() was asked for, headless or not (tests). */
+juce::File lastRevealedForTests ();
 
 /** Opens the folder `dir` in the system's file browser. Headless: nothing. */
 void openFolderInFileBrowser (const juce::File& dir);

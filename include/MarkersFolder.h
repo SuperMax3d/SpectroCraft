@@ -1,14 +1,13 @@
 #pragma once
-// SpectroCraft - Markers panel "Folder..." search (issue #93).
+// SpectroCraft - the Media panel (issue #117; formerly Markers - Folder, issue
+// #93): the WAV files of a folder (optionally including subfolders), filtered
+// by file name, and their markers / transcription segments searched by title,
+// comment or text. The folder is scanned as soon as it is chosen; the metadata
+// of each file is cached (keyed on the file's modification time), so re-opening
+// the window or changing the query does not rescan what has not changed.
+// Results update live while typing and as the scan finds files.
 //
-// Searches the markers of every WAV file in a folder (optionally including
-// subfolders) by title and/or comment. The folder is scanned as soon as it
-// is chosen; the marker metadata of each file is cached (keyed on the file's
-// modification time), so re-opening the window or changing the query does not
-// rescan what has not changed. Results update live while typing and as newly
-// scanned files match.
-//
-// The search field accepts a small expression language:
+// Both search fields accept a small expression language:
 //   Keyword1 && !Keyword2    AND / NOT (a term is excluded when negated)
 //   Keyword3 || Keyword4     OR (any group matching counts)
 // Escaping adds one extra character of the operator: "&&&" searches for a
@@ -76,6 +75,10 @@ bool queryMatches (const Query& q, const Marker& m, const Options& opts);
     an empty query matches all, empty text never matches a query. */
 bool textMatches (const Query& q, const juce::String& text, const Options& opts);
 
+/** The file-name field (issue #117): the same operators on a file's name,
+    case and whole-word options included; an empty query matches every file. */
+bool fileMatches (const Query& q, const juce::File& f, const Options& opts);
+
 
 }}   // namespace sc::markersfolder
 
@@ -88,25 +91,35 @@ struct MarkerFolderRow
     /** A transcription segment (#108): m.name is its text, m.start / m.end its
         times, m.comment is empty. */
     bool transcription = false;
+    /** A whole file (issue #117: the Titles / Comments / Transcriptions field
+        is empty): m.start is 0, m.end the file's duration (-1 unknown). */
+    bool fileOnly = false;
 };
 
-/* The "Markers - Folder" panel (issue #93), opened from the Markers panel's
-   Folder... button or Window > Markers - Folder.
+/* The "Media" panel (issue #117; it was "Markers - Folder", issue #93),
+   opened from the Markers panel's Folder... button, Window > Media or
+   Ctrl+Shift+F.
 
-   It scans the markers of every WAV file in a folder (and its subfolders,
-   optionally) and lists them with their title, comment, start/stop times
-   and duration. The scan is cached per file by modification time; typing in
-   the search field re-filters the cache live.
+   It scans every WAV file in a folder (and its subfolders, optionally). With
+   the Titles / Comments / Transcriptions field empty it lists the files whose
+   name matches the File name field, one row each, markers or not; with text
+   there it lists the matching markers (title, comment, start/stop times and
+   duration) and transcription segments of those files. The scan is cached per
+   file by modification time; typing re-filters the cache live, and rows appear
+   while the scan is still running. A file that is open in SpectroCraft reads
+   "(open)".
 
-   Layout, top to bottom: the folder path + Browse button, the options row
-   (Include subfolders / Titles / Comments / Transcription / Case sensitive /
-   Whole word; Transcription also lists the matching segments of the files'
-   transcriptions, issue #108),
-   the search field, the results table (File | Title | Comment | Start |
-   Stop | Duration) and a status line with the scan progress.
+   Layout, top to bottom: the folder path (typed, or Browse...; a typed path is
+   scanned after a short pause), the options row (Include subfolders / Case
+   sensitive / Whole word), the File name field, the Titles / Comments /
+   Transcriptions field with its three boxes on its right (Transcriptions also
+   lists the matching segments of the files' transcriptions, issue #108), the
+   results table (File | Title | Comment | Start | Stop | Duration) and a
+   status line with the scan progress.
 
    Double-clicking a row opens its file and selects the marker there
-   (onOpenMarker). Right-click shows Copy Selected To Clipboard / Export
+   (onOpenMarker), the segment (onOpenRange) or just opens the file
+   (onOpenFile). Right-click shows Copy Selected To Clipboard / Export
    Selected To CSV... / Export Selected as Trimmed WAV files....
 
    It is registered like every other panel (id "markersfolder") but starts
@@ -116,11 +129,12 @@ struct MarkerFolderRow
    with magnet snap). */
 class MarkerFolderPanel : public juce::Component,
                           private juce::TextEditor::Listener,
-                          private juce::Button::Listener
+                          private juce::Button::Listener,
+                          private juce::Timer
 {
 public:
     explicit MarkerFolderPanel (Application& appIn);
-    ~MarkerFolderPanel();
+    ~MarkerFolderPanel() override;
 
     void resized() override;
 
@@ -134,12 +148,25 @@ public:
     void useActiveFileFolder();
     /** Keyboard focus in the search field, its text selected (issue #108). */
     void focusSearchField();
+    /** What the folder field's typed text does after its short pause (issue
+        #117): an existing folder is scanned, anything else is reported in the
+        status line. Returns true when the folder changed. */
+    bool applyTypedFolder();
 
     // ---- search ---------------------------------------------------------
     const sc::markersfolder::Query& currentQuery() const { return query; }
+    const sc::markersfolder::Query& currentFileQuery() const { return fileQuery; }
     const sc::markersfolder::Options& options() const { return opts; }
-    /** Sets the search text and refilters (what typing does). */
+    /** Sets the Titles / Comments / Transcriptions text and refilters (what
+        typing does). */
     void setQueryText (const juce::String& text);
+    /** Sets the File name text and refilters (issue #117). */
+    void setFileQueryText (const juce::String& text);
+
+    /** Repaints when the set of files open in SpectroCraft changed (the
+        "(open)" mark, issue #117); MainWindow calls it with the other panels. */
+    void refreshOpenFiles();
+    bool isOpenInApp (const juce::File& f) const;
 
     // ---- results --------------------------------------------------------
     int numResultRows() const { return (int) rows.size(); }
@@ -184,7 +211,15 @@ public:
     std::function<void (const juce::File&, int)> onOpenMarker;
     /** Opens the file of a transcription row and selects its time range. */
     std::function<void (const juce::File&, double, double)> onOpenRange;
+    /** Opens the file of a whole-file row (issue #117). */
+    std::function<void (const juce::File&)> onOpenFile;
     juce::ToggleButton& transcriptionToggle() { return transcriptBox; }   // tests
+    juce::TextEditor& fileField() { return fileEdit; }                    // tests
+    juce::TextEditor& pathField() { return pathEdit; }                    // tests
+    /** The number of times the rows were rebuilt while a scan ran (tests:
+        the list fills in as files are found, issue #117). */
+    int liveRefreshCount() const { return liveRefreshes; }
+    void setLiveRefreshIntervalForTests (int ms) { liveRefreshMs = ms; }
 
 private:
     class Model : public juce::TableListBoxModel
@@ -204,7 +239,9 @@ private:
     };
 
     void textEditorTextChanged (juce::TextEditor&) override;
+    void textEditorReturnKeyPressed (juce::TextEditor&) override;
     void buttonClicked (juce::Button*) override;
+    void timerCallback() override;   // the typed folder's pause
     void mouseDown (const juce::MouseEvent&) override;
     void browseFolder();
     void refreshRows();   // refilter the cache with the current query
@@ -218,7 +255,8 @@ private:
     juce::TextEditor pathEdit;
     juce::TextButton browseBtn;
     juce::ToggleButton subfoldersBox, titlesBox, commentsBox, transcriptBox, caseBox, wholeWordBox;
-    juce::TextEditor searchEdit;
+    juce::TextEditor fileEdit;     // file name filter (issue #117)
+    juce::TextEditor searchEdit;   // titles / comments / transcriptions
     Model model { this };
     juce::TableListBox table { "", &model };
     juce::Label statusLine;
@@ -226,18 +264,30 @@ private:
     juce::File folder;
     sc::markersfolder::Options opts;
     sc::markersfolder::Query query;
+    sc::markersfolder::Query fileQuery;
+    juce::StringArray openPaths;   // files open in the app at the last paint check
 
     // The cache: path -> (mtime, markers). Written by the scan thread, read on
     // the message thread - both sides hold cs.
-    struct Cached { int64_t mtime = 0; std::vector<Marker> markers; std::vector<Marker> segments; };
+    struct Cached
+    {
+        int64_t mtime = 0;
+        std::vector<Marker> markers;
+        std::vector<Marker> segments;
+        double duration = -1.0;   // seconds; -1 = unreadable
+    };
     juce::CriticalSection cs;
     std::map<juce::String, Cached> cache;
 
     std::vector<MarkerFolderRow> rows;   // message thread only (filtered view)
     bool scanning = false;
     std::atomic<bool> cancelScan { false };
-    int scanFilesTotal = 0, scanFilesDone = 0;
+    std::atomic<int> scanFilesDone { 0 };
+    std::atomic<int> scanGeneration { 0 };   // the async scan the queued callbacks belong to
     int lastReadFromDisk = 0;   // for the status line after filtering
+    int liveRefreshes = 0;
+    int liveRefreshMs = 150;   // rows rebuilt at most this often during a scan
+    juce::String statusSummary() const;
     std::thread scanThread;
     // Guards the async callbacks posted from the scan worker: set to false
     // in the destructor so a queued callback can never touch a destroyed

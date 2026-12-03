@@ -918,8 +918,10 @@ void GroupComponent::showPanelMenu (int tabIndex, std::optional<juce::Point<int>
         if (! c) allClosable = false;
     }
 
-    enum { kClose = 1, kUndock, kDock, kAlwaysOnTop, kCloseOthers, kCloseGroup,
-           kUndockGroup, kMaximize };
+    using I = DockManager::PanelMenuItem;
+    enum { kClose = I::pmClose, kUndock = I::pmUndock, kDock = I::pmDock, kAlwaysOnTop = I::pmAlwaysOnTop,
+           kCloseOthers = I::pmCloseOthers, kCloseGroup = I::pmCloseGroup, kUndockGroup = I::pmUndockGroup,
+           kMaximize = I::pmMaximize };
     juce::PopupMenu m;
     m.addItem (kClose, "Close Panel", closable);
     m.addItem (kUndock, "Undock Panel", ! (floating && alone));
@@ -953,26 +955,35 @@ void GroupComponent::showPanelMenu (int tabIndex, std::optional<juce::Point<int>
     juce::Component::SafePointer<GroupComponent> safe (this);
     DockManager* mgr = &mgr_;
     const int uid = uid_;
-    FloatingWindow* fl = floating ? mgr_.floaterForGroup (uid) : nullptr;
-    m.showMenuAsync (opts, [safe, mgr, id, uid, fl] (int r)
+    m.showMenuAsync (opts, [safe, mgr, id, uid] (int r)
     {
         if (safe == nullptr || r == 0)
             return;
-        switch (r)
-        {
-            case kClose:       mgr->closePanel (id); break;
-            case kUndock:      mgr->floatPanel (id); break;
-            case kDock:        mgr->dockPanelBack (id); break;
-            case kAlwaysOnTop:
-                if (fl != nullptr) fl->setAlwaysOnTop (! fl->isAlwaysOnTop());
-                break;
-            case kCloseOthers: mgr->closeOthersInGroup (id); break;
-            case kCloseGroup:  mgr->closeGroup (uid); break;
-            case kUndockGroup: mgr->floatGroup (uid); break;
-            case kMaximize:    mgr->toggleMaximize (uid); break;
-            default: break;
-        }
+        mgr->runPanelMenuResult (r, id, uid);
     });
+}
+
+void DockManager::runPanelMenuResult (int r, const juce::String& id, int uid)
+{
+    switch (r)
+    {
+        case PanelMenuItem::pmClose:       closePanel (id); break;
+        case PanelMenuItem::pmUndock:      floatPanel (id); break;
+        case PanelMenuItem::pmDock:        dockPanelBack (id); break;
+        case PanelMenuItem::pmAlwaysOnTop:
+            if (auto* fl = floaterForGroup (uid))
+                fl->setAlwaysOnTop (! fl->isAlwaysOnTop());
+            break;
+        case PanelMenuItem::pmCloseOthers: closeOthersInGroup (id); break;
+        case PanelMenuItem::pmCloseGroup:  closeGroup (uid); break;
+        case PanelMenuItem::pmUndockGroup: floatGroup (uid); break;
+        case PanelMenuItem::pmMaximize:    toggleMaximize (uid); break;
+        default:
+            // The owner's own entries (panelMenuExtender, ids above 1000).
+            if (r > 1000 && panelMenuHandler)
+                panelMenuHandler (r, id);
+            break;
+    }
 }
 
 //==============================================================================

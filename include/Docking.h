@@ -421,10 +421,19 @@ public:
     void unregisterPanel (const juce::String& id);
 
     /* The owner may add its own entries to a panel's header menu (right-click
-       on a tab, or on the ⋯ button): MainWindow adds "Open Containing Folder"
-       and "Scale..." for the Editor. Ids handed out by the callback must be
-       above 1000 so they cannot collide with the docking ids. */
+       on a tab, or on the ⋯ button): MainWindow adds "Open Containing Folder",
+       "Scale..." and "Close" for a document's tab. Ids handed out by the
+       callback must be above 1000 so they cannot collide with the docking
+       ids; the one picked comes back through panelMenuHandler (issue #109:
+       it used to be dropped, so these items did nothing). */
     std::function<void (juce::PopupMenu& menu, const juce::String& panelId)> panelMenuExtender;
+    std::function<void (int itemId, const juce::String& panelId)> panelMenuHandler;
+
+    /** The docking's own header-menu items (the ids it hands out). */
+    enum PanelMenuItem { pmClose = 1, pmUndock, pmDock, pmAlwaysOnTop, pmCloseOthers, pmCloseGroup, pmUndockGroup, pmMaximize };
+    /** What picking item `r` of panel `id`'s header menu (in group `uid`)
+        does: a PanelMenuItem, or an owner's id passed to panelMenuHandler. */
+    void runPanelMenuResult (int r, const juce::String& id, int uid);
 
     DockArea& mainArea() noexcept { return *mainArea_; }
     const DockArea& mainArea() const noexcept { return *mainArea_; }
