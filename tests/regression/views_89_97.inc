@@ -1,5 +1,5 @@
 // Issues #89 (the waveform/spectrogram separator snaps a view shut and brings
-// it back; the waveform is an outline at every zoom, zeros stay visible) and
+// it back; the waveform's min/max band is filled, zeros stay visible) and
 // #97 (stereo pan colour maps). Included by tests/UnitTests.cpp; uses its
 // helpers (CHECK, writeWav, makeTempFile...).
 
@@ -79,12 +79,40 @@ static void testWaveformOutline()
     // Silence: a line on zero, zoomed out too.
     CHECK (v89WavePixels (img, pr.getX () + 10, midX - 10, cy - 3, cy + 4) > (midX - pr.getX () - 20) / 2,
            "#89: silent samples stay visible as a line on zero when zoomed out");
-    // The tone: its two envelope lines, and nothing in between.
+    // The tone: its min/max band is filled again, as in v1.0.136 (Max on #89:
+    // the outline was not what he meant).
+    const int bandW = pr.getRight () - 20 - (midX + 20);
     const int inside = v89WavePixels (img, midX + 20, pr.getRight () - 20, cy - 20, cy + 20);
-    const int edges  = v89WavePixels (img, midX + 20, pr.getRight () - 20, pr.getY (), cy - 30)
-                     + v89WavePixels (img, midX + 20, pr.getRight () - 20, cy + 30, pr.getBottom ());
-    CHECK (inside == 0, "#89: empty under the curve when zoomed out: " + juce::String (inside) + " pixels inside");
-    CHECK (edges > 50, "#89: the envelope's upper and lower lines are drawn: " + juce::String (edges));
+    CHECK (inside > bandW * 40 * 9 / 10, "#89: the envelope is filled when zoomed out: " + juce::String (inside)
+                                             + " of " + juce::String (bandW * 40) + " pixels");
+    // Silence is one crisp row, not a band.
+    const int silentRows = v89WavePixels (img, pr.getX () + 10, midX - 10, pr.getY (), pr.getBottom ());
+    CHECK (silentRows <= (midX - pr.getX () - 20) * 2, "#89: silence is a thin line: " + juce::String (silentRows));
+    wav.deleteFile ();
+}
+
+// The pyramid keeps each block's true min / max (#89): a tone riding on a DC
+// offset is drawn as its own band, not filled down to the zero line.
+static void testWaveformBandNotFilledToZero()
+{
+    const juce::File wav = makeTempFile ("v89_offset.wav");
+    writeWav (wav, 1, 8000.0, 80000, [] (int, int64_t f, double r)
+             { return 0.5f + 0.1f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 400.0 * (double) f / r); });
+    Application app;
+    CHECK (app.openFile (wav), "#89: offset wav opened");
+    WaveformView view (app);
+    view.setSize (600, 240);
+    view.setVisibleChannels ({ 0 });
+    view.setViewRange (0.0, 10.0);
+    const auto img = view.createComponentSnapshot (view.getLocalBounds (), true, 1.0f);
+    const auto pr = view.plotRect ();
+    const int cy = pr.getCentreY ();
+    // Between the zero line and the band (0.0 .. 0.4 of full scale): empty.
+    const int halfH = pr.getHeight () / 2;
+    const int gap = v89WavePixels (img, pr.getX () + 20, pr.getRight () - 20, cy - halfH * 3 / 10, cy - 3);
+    const int band = v89WavePixels (img, pr.getX () + 20, pr.getRight () - 20, pr.getY (), cy - halfH * 4 / 10);
+    CHECK (gap == 0, "#89: nothing between zero and a band on a DC offset: " + juce::String (gap));
+    CHECK (band > 100, "#89: the band itself is filled: " + juce::String (band));
     wav.deleteFile ();
 }
 

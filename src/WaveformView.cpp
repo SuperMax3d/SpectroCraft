@@ -1176,34 +1176,54 @@ void WaveformView::drawTablesOverlay (juce::Graphics& g)
     }
 }
 
-// The min/max envelope of one channel row: for every pixel column the
-// sample min/max. Issue #89: the min/max envelope is drawn as its outline (the upper and the
-// lower edge as two lines), empty under the curve as when zoomed in to the
-// samples; a filled shape also had no height where the samples are all zero,
-// so silence disappeared when zoomed out. Two lines always show it.
-static void strokeEnvelope (juce::Graphics& g, const std::vector<float>& tops,
-                            const std::vector<float>& bots, float rowTop, float rowBottom)
+// Fill the min/max envelope of one channel row: for every pixel column take
+// the sample min/max, then fill between the top edge (left->right) and the
+// bottom edge (right->left). This is the classic DAW min/max envelope waveform.
+// Issue #89: the band is at least one pixel tall, so samples that are all zero
+// (a flat band) stay visible as a line at every zoom; a NaN column has no data
+// (its min/max level is not ready) and splits the shape rather than claim
+// silence there.
+static void fillEnvelope (juce::Graphics& g, const std::vector<float>& tops,
+                          const std::vector<float>& bots, float rowTop, float rowBottom)
 {
     if (tops.empty() || tops.size() != bots.size())
         return;
 
-    // A NaN column has no data (its min/max level is not ready): the lines
-    // stop there rather than claim silence.
-    juce::Path upper, lower;
-    bool open = false;
-    for (size_t x = 0; x < tops.size(); ++x)
+    auto edges = [&] (size_t x)
     {
-        if (std::isnan (tops[x]) || std::isnan (bots[x])) { open = false; continue; }
         float t = std::clamp (tops[x], rowTop, rowBottom);
         float b = std::clamp (bots[x], rowTop, rowBottom);
         if (b < t) std::swap (t, b);
-        const float px = (float) x + 0.5f;
-        if (! open) { upper.startNewSubPath (px, t); lower.startNewSubPath (px, b); open = true; }
-        else        { upper.lineTo (px, t);          lower.lineTo (px, b); }
+        if (b - t < 1.0f)
+        {
+            // One whole pixel row (not two half-covered ones): a crisp line.
+            t = std::clamp (std::floor (0.5f * (t + b)), rowTop, std::max (rowTop, rowBottom - 1.0f));
+            b = t + 1.0f;
+        }
+        return std::make_pair (t, b);
+    };
+
+    juce::Path path;
+    size_t x = 0;
+    while (x < tops.size())
+    {
+        if (std::isnan (tops[x]) || std::isnan (bots[x])) { ++x; continue; }
+        const size_t first = x;
+        while (x < tops.size() && ! std::isnan (tops[x]) && ! std::isnan (bots[x]))
+            ++x;
+        const size_t last = x - 1;
+        // The column's own width (x .. x+1), so a single column is a box too.
+        path.startNewSubPath ((float) first, edges (first).first);
+        for (size_t i = first; i <= last; ++i)
+            path.lineTo ((float) i + 0.5f, edges (i).first);
+        path.lineTo ((float) last + 1.0f, edges (last).first);
+        path.lineTo ((float) last + 1.0f, edges (last).second);
+        for (size_t i = last + 1; i-- > first;)
+            path.lineTo ((float) i + 0.5f, edges (i).second);
+        path.lineTo ((float) first, edges (first).second);
+        path.closeSubPath();
     }
-    const juce::PathStrokeType stroke (1.0f);
-    g.strokePath (upper, stroke);
-    g.strokePath (lower, stroke);
+    g.fillPath (path);
 }
 
 void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH,
@@ -1289,7 +1309,7 @@ void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH
         // Envelope x-coordinates are relative to the plot area: shift by kAxisW.
         g.saveState();
         g.addTransform (juce::AffineTransform::translation ((float) pr.getX(), 0.0f));
-        strokeEnvelope (g, tops, bots, rowTop, rowBottom);
+        fillEnvelope (g, tops, bots, rowTop, rowBottom);
         g.restoreState();
         return;
     }
@@ -1317,7 +1337,7 @@ void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH
     // Envelope x-coordinates are relative to the plot area: shift by kAxisW.
     g.saveState();
     g.addTransform (juce::AffineTransform::translation ((float) pr.getX(), 0.0f));
-    strokeEnvelope (g, tops, bots, rowTop, rowBottom);
+    fillEnvelope (g, tops, bots, rowTop, rowBottom);
     g.restoreState();
 }
 

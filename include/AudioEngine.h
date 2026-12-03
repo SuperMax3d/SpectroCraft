@@ -145,6 +145,10 @@ public:
     /** Gain of each channel folded onto `output`: 1 / the number of channels
         sharing it, so their sum cannot clip (1 when it has a single one). */
     static float playbackFoldGain (int output, int numChannels, int numOutputs) noexcept;
+    /** File samples the playhead moves per output sample: fileRate /
+        deviceRate, 1 when they match or the device rate is unknown (issue
+        #118). */
+    static double playbackStep (double fileRate, double deviceRate) noexcept;
 
     /** "Play Spectral Selection": when a non-null selection is installed,
         playback passes through an STFT mask that zeros every (t,f) bin outside

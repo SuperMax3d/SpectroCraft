@@ -53,6 +53,27 @@ inline bool confirmMissing (const juce::String& feature, const juce::File& root,
     return true;
 }
 
+/** After a download that reported success: "" when the tool and the model
+    `name` (empty = no model was wanted) are now where the window looks for
+    them, else what is still missing. Issue #98: Run then says so instead of
+    asking to download the same files again, forever. */
+inline juce::String missingAfterDownload (const juce::File& root, const std::vector<ModelOption>& options,
+                                          const juce::String& name)
+{
+    if (! hasBinary (root))
+        return "The download finished, but the audio.cpp tool is not in " + root.getFullPathName()
+               + " (antivirus quarantine?). Nothing was run.";
+    if (name.isEmpty())
+        return {};
+    for (const auto& o : options)
+        if (o.name == name)
+            return o.installed() ? juce::String()
+                                 : "The download finished, but " + name + " is not in "
+                                       + o.dest.getParentDirectory().getFullPathName()
+                                       + " (antivirus quarantine?). Nothing was run.";
+    return "The download finished, but " + name + " is not listed. Nothing was run.";
+}
+
 /** Downloads the tool (binaryChoice >= 0: that binaryChoices() build) and/or
     `model` into `root` on a worker thread, with a cancellable progress
     dialog over `parent`. onDone(ok, cancelled, error) runs on the message

@@ -5372,10 +5372,10 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     refreshBtn.setTooltip ("Discard every cached tile and force a complete spectrogram "
                            "recomputation. Shortcut: F5 (works from any focus).");
 
-    colourMapCombo.setTooltip ("Colour map used by the spectrogram. 'Classic (Default)' is the "
+    colourMapCombo.setTooltip ("Color map used by the spectrogram. 'Classic (Default)' is the "
                                 "traditional DAW spectral palette. The Stereo Pan maps draw a stereo "
                                 "file as one spectrogram: brightness = the level of both channels, "
-                                "colour = where the sound sits between left and right (grey when quiet).");
+                                "color = where the sound sits between left and right (grey when quiet).");
     dBRangeSlider.setTooltip ("Spectral dynamic range in dB (1-160): how far below the top of "
                                "the palette the spectrogram displays. Higher values reveal quieter detail.");
     dbRangeEdit.setTooltip ("Type any dB range greater than 1. Values above 160 apply beyond the slider's reach.");
@@ -5392,7 +5392,7 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
                           "f_mouse / N. Move the mouse over a tone's harmonic and set this so the "
                           "circles land on that tone's whole harmonic series.");
     logToggle.setTooltip ("Toggle the spectrogram's frequency axis between logarithmic and linear scaling.");
-    resetFreqBtn.setTooltip ("Reset every Spectral Controls setting to its defaults: colour map, "
+    resetFreqBtn.setTooltip ("Reset every Spectral Controls setting to its defaults: color map, "
                              "dB window, harmonic markers, Auto FFT-size parameters, log/linear axis, "
                              "frequency range and FFT size.");
     refreshBtn.setTooltip ("Force a full recomputation of the spectrogram: discards every cached tile "
@@ -5411,7 +5411,7 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
                              "frequency axis. Higher values force larger FFT sizes for finer frequency "
                              "resolution, which renders more slowly.");
 
-    colourMapLab.setText ("Colour Map:", juce::dontSendNotification);
+    colourMapLab.setText ("Color Map:", juce::dontSendNotification);
     dbRangeLab.setText ("dB Range:", juce::dontSendNotification);
     for (auto* lab : { &colourMapLab, &dbRangeLab })
         lab->setFont (12.0f);
@@ -5606,6 +5606,47 @@ void SpectralControlsPanel::mouseDown (const juce::MouseEvent&)
 void SpectralControlsPanel::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colour::fromRGB (45, 45, 48));
+}
+
+void SpectralControlsPanel::MapPreview::paintPanScales (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    // Two thinner bars with a small gap: the level on top (the brightness:
+    // black = bottom of the dB window, white = its top), the pan below
+    // (left .. right in the selected map's hues, at full level).
+    const int gap = 2;
+    const int topH = std::max (1, (area.getHeight() - gap) / 2);
+    const auto levelBar = area.removeFromTop (topH);
+    area.removeFromTop (gap);
+    const auto panBar = area;
+    const int w = std::max (1, levelBar.getWidth() - 1);
+    for (int x = 0; x < levelBar.getWidth(); ++x)
+    {
+        g.setColour (juce::Colour::greyLevel ((float) x / (float) w));
+        g.fillRect (levelBar.getX() + x, levelBar.getY(), 1, levelBar.getHeight());
+    }
+    const ColourMap map = isStereoPanMap (app.colourMap) ? app.colourMap : ColourMap::PanPalette;
+    for (int x = 0; x < panBar.getWidth(); ++x)
+    {
+        const float pan = -1.0f + 2.0f * (float) x / (float) w;
+        g.setColour (SpectralEngine::panColour (map, 1.0f, pan, 1.0f));
+        g.fillRect (panBar.getX() + x, panBar.getY(), 1, panBar.getHeight());
+    }
+    if (panBar.getHeight() >= 9)
+    {
+        // L / C / R on the pan bar, white with a dark outline so they read on
+        // every hue.
+        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        const auto text = panBar.reduced (4, 0);
+        for (const auto& [label, just] : { std::pair<const char*, juce::Justification> { "L", juce::Justification::centredLeft },
+                                           { "C", juce::Justification::centred },
+                                           { "R", juce::Justification::centredRight } })
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.8f));
+            g.drawText (label, text.translated (1, 1), just, false);
+            g.setColour (juce::Colours::white);
+            g.drawText (label, text, just, false);
+        }
+    }
 }
 
 // ------------------------------------------------- spectral level window helpers

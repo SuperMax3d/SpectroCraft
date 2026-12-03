@@ -97,7 +97,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     the left, green in the centre, red on the right. Near the picture's median
     level (its noise floor) the colour fades to grey, full colour 0.2 of the dB
     window above it, so noise, whose pan is random, stays grey. Mono files, or a
-    stereo file with one channel hidden, are drawn with Classic.
+    stereo file with one channel hidden, are drawn with Classic. With a Stereo
+    Pan map the legend under **Color Map:** in Spectral Controls is two thinner
+    bars: the level from black to white (the dB window) over the pan from left
+    (L) to right (R) in the map's hues.
 - **Markers**: point & region markers with editable **Title and Comments**
   (multi-line box starting on the label row), editable Begin/End times plus an
   editable **Length** field that stays in sync with End (editing Length moves
@@ -2545,17 +2548,17 @@ fall in one pixel column of the plot:
 
 | Zoom | What is drawn |
 |---|---|
-| A pyramid block still fits inside one column | The min/max envelope's outline (its upper and lower edges as two lines, empty under the curve as at every zoom) from the min/max pyramid built when the file is opened |
-| A pyramid block would be **wider** than the column it fills | The same outline, but each column's min/max is computed **from the file itself** |
+| A pyramid block still fits inside one column | The filled min/max envelope (the band between each column's lowest and highest sample) from the min/max pyramid built when the file is opened |
+| A pyramid block would be **wider** than the column it fills | The same band, but each column's min/max is computed **from the file itself** |
 | Up to 4 samples per column | The samples joined as a polyline (the true sample shape) |
 | Fewer than 60 samples in the whole view | The polyline **plus one dot per sample** (see the gesture table above) |
 
-The outline (issue #89) keeps the waveform empty under the curve at every zoom,
-and a run of zero samples stays visible as a line on zero when zoomed out (a
-filled shape had no height there). The pyramid keeps each block's true min and
-max for this (it used to clamp them against zero, which only a filled shape
-could hide); columns whose pyramid data is not ready yet are left blank rather
-than drawn as silence.
+The band is at least one pixel tall, so a run of zero samples stays visible as
+a line on zero at every zoom (issue #89). The pyramid keeps each block's true
+min and max (it used to clamp them against zero, so a signal on a DC offset was
+filled down to the zero line when zoomed out but not when zoomed in); columns
+whose pyramid data is not ready yet are left blank rather than drawn as
+silence.
 
 The second level is what keeps a deep zoom smooth: a pyramid block coarser than
 the column it is drawn into repeats the same min/max across several columns,
