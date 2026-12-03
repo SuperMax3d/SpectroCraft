@@ -185,8 +185,8 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   JUCE iOS camera carries SPECTROCRAFT PATCHes for stills (UI-orientation rotation, largest still size, JPEG
   quality 1). Behaviour, field procedure and precision: `docs/sound-map.md`; tests `mobile/tests/SoundMapTests.cpp`
   (`SC_SOUNDMAP_STUDY=1` prints the precision table, `SC_SOUNDMAP_DEMO=<folder>` writes a demo map).
-- Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse): the maths is the headless
-  `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`),
+- Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
+  `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation
   Analysis, `MainWindow::showReverbWindow`), the mobile side the sound map's Reverberation takes
   (`SoundMapProject::measureReverb`). Method, formulas and limits: `docs/reverberation.md`; tests

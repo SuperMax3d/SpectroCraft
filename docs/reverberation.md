@@ -1,7 +1,8 @@
 # Reverberation: measuring it with the phone, analysing it on both
 
 Goal: the reverberation of a place per frequency band (EDT, T20, T30, clarity),
-from a recording. The mobile app takes the recording, at a known position when
+and its strongest reflections (single echoes, sound focused by a curved wall or
+ceiling), from a recording. The mobile app takes the recording, at a known position when
 it is a sound map take; the same analysis (`sc::room`, `include/RoomAcoustics.h`,
 no UI) runs in the mobile app and in the desktop's Effects > Reverberation
 Analysis.
@@ -77,6 +78,32 @@ than 10 % means the decay is not one slope: coupled spaces, or a place that is
 partly open, where "the" reverberation time means little; read EDT and the
 decay curve instead.
 
+**Reflections** (`findReflections`, the whole response, not per band): the
+energy-time curve
+
+    ETC(t) = 10 log10( w * (h^2 + H{h}^2) )(t)  -  the same at the direct sound
+
+where H{h} is the Hilbert transform of h (so the curve follows the energy, not
+the waveform's zero crossings) and w a Hann window 2 ms long (a 1 ms resolution,
+34 cm of path). A reflection is a top of that curve, 2 to 200 ms after the
+direct sound, that stands:
+
+- above -40 dB re the direct sound;
+- 10 dB above the background (the response's last tenth);
+- 6 dB above the curve's median within 10 ms on each side: the diffuse sound
+  there. Without this the diffuse sound's own ripples count as reflections.
+
+Its level is the curve's, re the direct sound: the diffuse sound in the same
+millisecond lifts it a little (about 1 dB for a reflection 3 dB under the
+direct sound in a diffuse field 10 dB under it). The words beside it:
+
+- the extra path, delay x 343 m/s;
+- the comb filter it makes with the direct sound, a notch every 1 / delay Hz;
+- an echo: 50 ms or later and above -10 dB, heard apart from the direct sound.
+
+A reflection stronger than the direct sound (above 0 dB) is the sign of a
+concave surface focusing the sound toward the microphone.
+
 ## 3. On the phone (Map tab)
 
 1. Menu > Sweep signal for reverberation (WAV): an 8 s sweep and 6 s of silence
@@ -85,16 +112,20 @@ decay curve instead.
 2. Measure with the kind **Reverberation (sweep playing)**: countdown, picture,
    a take of two periods and a second (29 s), picture. The take is analysed at
    once: the whole response and the octaves 63 Hz to 8 kHz.
-3. View: the **Level** button becomes T20, EDT or C50. The reverberation takes
-   are then coloured by their value for the slider's band (the octave that holds
-   it; LAeq or LZeq: the whole response), hollow when the value is not reliable.
-   There is no surface: a time is not an energy to average. In the level map the
-   reverberation takes show as an R. Tap one for its bands (a ? after a value:
-   not reliable).
+3. View: the **Level** button becomes T20, EDT, C50 or Refl. The reverberation
+   takes are then coloured by their value for the slider's band (the octave that
+   holds it; LAeq or LZeq: the whole response), hollow when the value is not
+   reliable. **Refl.** colours them by the strongest reflection of the whole
+   response, in dB re the direct sound, whatever the band; a take with none
+   stays grey. Takes measured with an earlier version are read again for it the
+   first time Refl. is shown. There is no surface: a time is not an energy to
+   average. In the level map the reverberation takes show as an R. Tap one for
+   its bands (a ? after a value: not reliable) and its strongest reflection.
 
 The takes are WAVs like the others (`points/P012.wav`), with their position and
 the sweep they hold in their metadata (`soundMapPoint.sweep`); `reverb.csv`
-joins the ZIP export.
+joins the ZIP export, with the strongest reflection (`strongest_reflection_ms`,
+`strongest_reflection_dB`) on each take's whole-response row.
 
 ## 4. On the desktop
 
@@ -108,9 +139,21 @@ whole file), one channel:
   rate cover.
 
 The table gives EDT, T20, T30, C50, C80, D50, Ts and INR per band, a ? after a
-time that is not reliable and the reason in Notes; the plot shows the chosen
-band's decay curve with the T20 line. Export CSV writes the table. The window
-reads the file and changes nothing.
+time that is not reliable and the reason in Notes. Under it, two plots:
+
+- the chosen band's decay curve with the T20 line;
+- the energy-time curve of the whole response, from 5 ms before the direct sound
+  to 100 ms (to 200 ms when a reflection lies past 90 ms), in dB re the direct
+  sound. The reflections are circled and the strongest labelled. A dashed line
+  marks 50 ms (later than this a strong reflection is heard as an echo) and
+  another the background. Above the plot, the strongest reflection in words and
+  the next ones.
+
+Export CSV writes the table, with the strongest reflection on the whole
+response's row. **Save response (WAV)...** writes the impulse response from 5 ms
+before the direct sound to its end: mono, 32-bit float, its peak at -1 dBFS (for
+a convolution reverb, or another tool). The window reads the file and changes
+nothing.
 
 ## 5. Limits
 
@@ -130,22 +173,29 @@ reads the file and changes nothing.
   is inside EDT and C50 in the lowest bands.
 - One sweep per analysis, 2^23 samples at most (a little under 3 minutes at
   48 kHz).
+- **Reflections**: the direction they come from is not measured (one
+  microphone). Two arrivals less than about 1 ms apart are one. A broad bump
+  wider than about 10 ms (many surfaces at once) is diffuse sound, not a
+  reflection. An ordinary loudspeaker's directivity changes their levels: keep
+  it pointing the same way between takes.
 - Not done: the strength G (it needs a calibrated source), speech indices (STI),
-  an energy-time curve view for single echoes, the mobile app's own screen for a
-  take outside a sound map.
+  the direction of reflections, the mobile app's own screen for a take outside a
+  sound map.
 
 ## 6. Code
 
 | File | Role |
 |---|---|
-| `include/RoomAcoustics.h`, `src/RoomAcoustics.cpp` | the sweep, the deconvolution, the band filters, Lundeby, Schroeder, the fits and their reliability, CSV |
-| `mobile/src/soundmap/SmProject.*` | the Reverberation kind of take, `measureReverb`, the bands in project.json, `reverb.csv` |
-| `mobile/src/SoundMapPane.*`, `SoundMapView.*` | the take, the Level / T20 / EDT / C50 view |
-| `include/ReverbWindow.h`, `src/ReverbWindow.cpp` | the desktop window |
+| `include/RoomAcoustics.h`, `src/RoomAcoustics.cpp` | the sweep, the deconvolution, the band filters, Lundeby, Schroeder, the fits and their reliability, the energy-time curve and its reflections (`findReflections`), CSV |
+| `mobile/src/soundmap/SmProject.*` | the Reverberation kind of take, `measureReverb`, the bands and the strongest reflection in project.json, `reverb.csv` |
+| `mobile/src/SoundMapPane.*`, `SoundMapView.*` | the take, the Level / T20 / EDT / C50 / Refl. view |
+| `include/ReverbWindow.h`, `src/ReverbWindow.cpp` | the desktop window: table, decay curve, energy-time curve, CSV, response as WAV |
 
 Tests: `mobile/tests/RoomAcousticsTests.cpp` (synthetic rooms of known decay:
 impulse, noise, a sweep through a distorting loudspeaker, a looped file, a decay
-too short for its band, two slopes; `SC_ROOM_VERBOSE=1` prints every band),
+too short for its band, two slopes; reflections of known delay and level, one
+stronger than the direct sound, none in a plain or loud diffuse decay;
+`SC_ROOM_VERBOSE=1` prints every band),
 `mobile/tests/SoundMapTests.cpp` (a reverberation take through the project) and
 `tests/regression/reverb.inc` (the desktop window; `SC_REVERB_SNAPSHOT=<png>`
 writes a picture of it).

@@ -21,8 +21,9 @@ public:
     enum class Projection { Top, Side };
     /** What colours the points: the level of the map's takes (with its
         surface), or a value of the reverberation takes (T20, EDT in seconds,
-        C50 in dB; the points only, hollow when the value is not reliable). */
-    enum class Quantity { Level, T20, Edt, C50 };
+        C50 in dB, the strongest reflection in dB re the direct sound whatever
+        the band; the points only, hollow when the value is not reliable). */
+    enum class Quantity { Level, T20, Edt, C50, Reflection };
 
     SoundMapView();
 

@@ -93,10 +93,15 @@ struct ReverbBand
     double c50 = 0.0;                 // dB
     double inrDb = 0.0;               // the response above the noise
     bool edtOk = false, t20Ok = false, t30Ok = false;   // reliable (noise, range, band wide enough)
+    // the whole response only: its strongest reflection (sc::room::findReflections)
+    bool reflectionMeasured = false;  // looked for (false: a take measured before reflections were)
+    bool hasReflection = false;       // one stands above the noise
+    double reflectionMs = 0.0;        // after the direct sound
+    double reflectionDb = 0.0;        // re the direct sound (> 0: stronger than it)
 };
 
-/** What the map can show of the reverberation takes. */
-enum class ReverbValue { T20, Edt, C50 };
+/** What the map can show of the reverberation takes (Reflection: the whole response's strongest reflection, dB re the direct sound). */
+enum class ReverbValue { T20, Edt, C50, Reflection };
 
 struct MapPoint
 {
@@ -205,16 +210,21 @@ public:
 
     // ---- reverberation takes
 
-    /** A Reverb take's bands from its WAV: the sweep found in it, octaves 63 Hz - 8 kHz
-        and the whole response. Empty with `error` when the sweep is not in the take. */
-    static std::vector<ReverbBand> measureReverb (const juce::File& wav, const sc::room::SweepSpec&, juce::String& error);
+    /** A Reverb take's bands from its WAV: the sweep found in it (the one its metadata names, else
+        `sweep`), octaves 63 Hz - 8 kHz and the whole response with its strongest reflection.
+        Empty with `error` when the sweep is not in the take. */
+    static std::vector<ReverbBand> measureReverb (const juce::File& wav, const sc::room::SweepSpec& sweep, juce::String& error);
+    /** A Reverb take measured before reflections were: its bands, but no reflection data. */
+    static bool lacksReflection (const MapPoint&) noexcept;
     /** The band of a Reverb take for the map's band (0 or -1: the whole response;
         a 1/3 octave: the octave that holds it), or nullptr. */
     static const ReverbBand* reverbBandFor (const MapPoint&, double band) noexcept;
-    /** The value and whether it is reliable; nothing when the take has none for that band. */
+    /** The value and whether it is reliable; nothing when the take has none for that band
+        (Reflection: the whole response's, whatever the band). */
     static std::optional<std::pair<double, bool>> reverbValue (const MapPoint&, ReverbValue, double band) noexcept;
     bool hasReverb() const noexcept;
-    /** One row per reverberation take and band: position, EDT, T20, T30, C50, the checks. Empty without any. */
+    /** One row per reverberation take and band: position, EDT, T20, T30, C50, the checks, the WAV,
+        then the strongest reflection (ms, dB re the direct sound) on the whole response's row. Empty without any. */
     juce::String toReverbCsv() const;
 
     // ---- the map as one ZIP (Menu > Export map)

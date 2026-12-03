@@ -449,17 +449,121 @@ juce::String bandName (const BandResult& b)
     return juce::String (b.nominalHz, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " Hz";
 }
 
-juce::String toCsv (const std::vector<BandResult>& bands)
+juce::String toCsv (const std::vector<BandResult>& bands, const Reflections* reflections)
 {
-    juce::String s = "band_hz,EDT_s,T20_s,T30_s,C50_dB,C80_dB,D50,Ts_ms,INR_dB,EDT_ok,T20_ok,T30_ok,curvature_pct,filter_limited\n";
+    juce::String s = "band_hz,EDT_s,T20_s,T30_s,C50_dB,C80_dB,D50,Ts_ms,INR_dB,EDT_ok,T20_ok,T30_ok,curvature_pct,filter_limited";
+    s << (reflections != nullptr ? ",strongest_reflection_ms,strongest_reflection_dB\n" : "\n");
     const auto num = [] (double v, int decimals) { return std::isnan (v) ? juce::String() : juce::String (v, decimals); };
+    const auto* top = reflections != nullptr ? reflections->strongest() : nullptr;
     for (const auto& b : bands)
+    {
         s << (b.nominalHz > 0.0 ? juce::String (b.nominalHz, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") : juce::String ("all"))
           << "," << num (b.edt.seconds, 3) << "," << num (b.t20.seconds, 3) << "," << num (b.t30.seconds, 3)
           << "," << num (b.c50, 2) << "," << num (b.c80, 2) << "," << num (b.d50, 3) << "," << num (b.centreTimeMs, 1)
           << "," << juce::String (b.inrDb, 1) << "," << (b.edt.reliable ? 1 : 0) << "," << (b.t20.reliable ? 1 : 0)
-          << "," << (b.t30.reliable ? 1 : 0) << "," << num (b.curvaturePct, 1) << "," << (b.filterLimited ? 1 : 0) << "\n";
+          << "," << (b.t30.reliable ? 1 : 0) << "," << num (b.curvaturePct, 1) << "," << (b.filterLimited ? 1 : 0);
+        if (reflections != nullptr)
+            s << (top != nullptr && b.nominalHz <= 0.0 ? "," + juce::String (top->delayMs, 2) + "," + juce::String (top->levelDb, 2) : ",,");
+        s << "\n";
+    }
     return s;
+}
+
+Reflections findReflections (const ImpulseResponse& ir, const ReflectionOptions& o)
+{
+    Reflections out;
+    if (! ir.ok() || ir.sampleRate <= 0.0) return out;
+    const double fs = ir.sampleRate;
+    const int len = (int) ir.h.size();
+    const auto samples = [fs] (double ms) { return (int) std::lround (ms * 0.001 * fs); };
+    const int win = std::max (1, samples (o.windowMs));
+    const int gap = std::max (1, samples (o.gapMs)), pre = samples (5.0), reach = std::max (gap + 1, samples (o.maxMs));
+    const int direct = juce::jlimit (0, len - 1, ir.direct);
+
+    // the squared envelope (the response and its Hilbert transform) from a little before the
+    // direct sound to past the last delay searched, padded so that nothing wraps
+    const int from = std::max (0, direct - pre - win), to = std::min (len, direct + gap + reach + win + 1);
+    const int n = to - from;
+    if (n < 4 * win) return out;
+    const int order = orderFor (2 * (juce::int64) n);
+    const size_t m = (size_t) 1 << order;
+    std::vector<float> quad (2 * m, 0.0f);
+    std::copy (ir.h.begin() + from, ir.h.begin() + to, quad.begin());
+    forward (quad, order);
+    quad[0] = quad[1] = quad[m] = quad[m + 1] = 0.0f;   // DC and Nyquist have no quadrature
+    for (size_t k = 1; k < m / 2; ++k)                  // x -j on the positive frequencies
+    {
+        const float re = quad[2 * k], im = quad[2 * k + 1];
+        quad[2 * k] = im;
+        quad[2 * k + 1] = -re;
+    }
+    inverse (quad, order);
+    // its mean weighted by a Hann window twice windowMs long: an impulse gives the same as over a
+    // plain windowMs, and a single top where the impulse is (a plain window has a flat top that
+    // the diffuse sound around it tilts by a few samples)
+    std::vector<double> env ((size_t) n), w ((size_t) (2 * win + 1));
+    for (int i = 0; i < n; ++i)
+    {
+        const double x = ir.h[(size_t) (from + i)], y = quad[(size_t) i];
+        env[(size_t) i] = x * x + y * y;
+    }
+    double wsum = 0.0;
+    for (int k = -win; k <= win; ++k) wsum += (w[(size_t) (k + win)] = 0.5 + 0.5 * std::cos (kPi * k / win));
+    std::vector<double> smooth ((size_t) n, 0.0);
+    for (int j = 0; j < n; ++j)
+    {
+        double acc = 0.0;
+        for (int k = std::max (-win, -j); k <= std::min (win, n - 1 - j); ++k) acc += w[(size_t) (k + win)] * env[(size_t) (j + k)];
+        smooth[(size_t) j] = acc / wsum;   // nothing outside h
+    }
+    const auto energy = [&] (int i) { return i >= from && i < to ? smooth[(size_t) (i - from)] : 0.0; };
+
+    // the direct sound: the curve's top from where it starts to the gap
+    int t0 = direct;
+    for (int i = direct; i <= std::min (to - 1, direct + gap); ++i)
+        if (energy (i) > energy (t0)) t0 = i;
+    const double ref = energy (t0);
+    if (ref <= 0.0) return out;
+    out.directSample = t0;
+
+    // the background: the response's last tenth (the envelope holds twice the response's power)
+    {
+        const int tenth = std::max (1, len / 10);
+        double e = 0.0;
+        for (int i = len - tenth; i < len; ++i) e += (double) ir.h[(size_t) i] * ir.h[(size_t) i];
+        if (len - tenth > t0 + gap) out.noiseDb = toDb (2.0 * e / tenth / ref);
+    }
+
+    // the curve for a plot, every 0.1 ms
+    out.startMs = -1000.0 * std::min (pre, t0 - from) / fs;
+    const int last = std::min (to - 1 - win, t0 + reach);
+    const double step = out.stepMs * 0.001 * fs;
+    for (double s = t0 + out.startMs * 0.001 * fs; s <= last; s += step)
+        out.etcDb.push_back ((float) std::max (-150.0, toDb (energy ((int) std::lround (s)) / ref)));
+
+    // the reflections: the curve's highest point within a window on each side, above the noise
+    // and out of the diffuse sound around it (the curve's median there, the top itself hardly moves it)
+    const double lowest = std::max (o.floorDb, std::isnan (out.noiseDb) ? -1.0e9 : out.noiseDb + o.aboveNoiseDb);
+    const int local = std::max (win, samples (o.localMs));
+    std::vector<double> around;
+    for (int i = t0 + gap; i <= last; ++i)
+    {
+        const double e = energy (i);
+        if (toDb (e / ref) < lowest) continue;
+        bool top = true;
+        for (int k = std::max (t0, i - win); k <= std::min (last, i + win) && top; ++k)
+            if (k < i ? energy (k) >= e : (k > i && energy (k) > e)) top = false;   // a tie: the first one
+        if (! top) continue;
+        around.clear();
+        for (int k = std::max (t0 + gap, i - local); k <= std::min (last, i + local); ++k) around.push_back (energy (k));
+        auto mid = around.begin() + (std::ptrdiff_t) (around.size() / 2);
+        std::nth_element (around.begin(), mid, around.end());
+        if (*mid > 0.0 && toDb (e / *mid) < o.aboveLocalDb) continue;
+        out.found.push_back ({ 1000.0 * (i - t0) / fs, toDb (e / ref) });
+    }
+    std::stable_sort (out.found.begin(), out.found.end(), [] (const Reflection& a, const Reflection& b) { return a.levelDb > b.levelDb; });
+    if ((int) out.found.size() > o.maxCount) out.found.resize ((size_t) std::max (0, o.maxCount));
+    return out;
 }
 
 std::vector<double> bandCentres (const ImpulseResponse& ir, const Options& o)

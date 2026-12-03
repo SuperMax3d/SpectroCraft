@@ -20,7 +20,8 @@ juce::String bandName (double band)
 
 ReverbValue reverbValueOf (SoundMapView::Quantity q)
 {
-    return q == SoundMapView::Quantity::Edt ? ReverbValue::Edt : q == SoundMapView::Quantity::C50 ? ReverbValue::C50 : ReverbValue::T20;
+    using Q = SoundMapView::Quantity;
+    return q == Q::Edt ? ReverbValue::Edt : q == Q::C50 ? ReverbValue::C50 : q == Q::Reflection ? ReverbValue::Reflection : ReverbValue::T20;
 }
 } // namespace
 
@@ -408,9 +409,11 @@ void SoundMapView::drawLegend (juce::Graphics& g, juce::Rectangle<float> area)
     g.setColour (style::text);
     const bool levels = shownQuantity == Quantity::Level;
     const bool seconds = shownQuantity == Quantity::T20 || shownQuantity == Quantity::Edt;
+    const bool reflection = shownQuantity == Quantity::Reflection;   // the whole response's, whatever the band
     const juce::String name = levels ? bandName (currentBand)
-                                     : juce::String (shownQuantity == Quantity::T20 ? "T20 " : shownQuantity == Quantity::Edt ? "EDT " : "C50 ")
-                                           + (currentBand > 0.0 ? bandLabel (currentBand) : juce::String ("all"));
+                            : reflection ? juce::String ("Refl. all")
+                                         : juce::String (shownQuantity == Quantity::T20 ? "T20 " : shownQuantity == Quantity::Edt ? "EDT " : "C50 ")
+                                               + (currentBand > 0.0 ? bandLabel (currentBand) : juce::String ("all"));
     g.drawText (name, area.removeFromTop (16.0f), juce::Justification::centred);
     if (shown.empty()) return;
     auto foot = area.removeFromBottom (44.0f);
@@ -422,14 +425,15 @@ void SoundMapView::drawLegend (juce::Graphics& g, juce::Rectangle<float> area)
     }
     g.setFont (style::font (11.0f));
     g.setColour (style::axisLabel);
-    const auto fmt = [this, levels, seconds] (double v)
+    const auto fmt = [this, levels, seconds, reflection] (double v)
     {
-        return (levels && relative && v > 0.0 ? "+" : "") + juce::String (v, seconds ? 2 : 1);
+        return (((levels && relative) || reflection) && v > 0.0 ? "+" : "") + juce::String (v, seconds ? 2 : 1);
     };
     g.drawText (fmt (hi), juce::Rectangle<float> (area.getX(), bar.getY() - 14.0f, area.getWidth(), 13.0f), juce::Justification::centredLeft);
     g.drawText (fmt (lo), juce::Rectangle<float> (area.getX(), bar.getBottom() + 1.0f, area.getWidth(), 13.0f), juce::Justification::centredLeft);
     g.setColour (style::textDim);
-    g.drawFittedText (seconds ? juce::String ("s") : ! levels ? juce::String ("dB") : relative ? juce::String ("dB re mean") : unit,
+    g.drawFittedText (seconds ? juce::String ("s") : reflection ? juce::String ("dB re direct") : ! levels ? juce::String ("dB")
+                      : relative ? juce::String ("dB re mean") : unit,
                       foot.removeFromTop (16.0f).toNearestInt(), juce::Justification::centred, 1);
     if (levels && resolvedHz > 0.0 && currentBand > resolvedHz)
     {
