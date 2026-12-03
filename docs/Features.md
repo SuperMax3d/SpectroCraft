@@ -3101,8 +3101,14 @@ uses:
 
 Opening a file picks the format automatically: an existing `.meta.json` wins,
 otherwise managed RIFF chunks inside the WAV are detected, and files with
-neither default to **Embedded** for `.wav` and **External** for everything else.
+neither take the **default** for `.wav` and **External** for everything else.
 A file keeps whichever format it already uses — nothing is migrated silently.
+
+The default is chosen in **File → Metadata with no file open** (issue #119):
+**Embedded into Wav** or **External Json file** then applies to every document
+created in SpectroCraft (New, recordings, results in a new file...) and to WAV
+files opened without any metadata. It is remembered; a new installation uses
+**Embedded into Wav**.
 
 **File → Metadata** switches the active file between the two modes on demand:
 switching to External writes the sidecar and surgically removes every managed

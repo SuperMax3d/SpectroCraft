@@ -608,6 +608,14 @@ public:
         chunks (audio bytes are preserved either way). Returns false when the
         switch is impossible (e.g. embedding a non-WAV file) or I/O fails. */
     bool setActiveDocMetaMode (sc::MetaMode mode);
+    /** Issue #119 (File > Metadata with no file open): where new documents,
+        and files opened without any metadata, keep it from now on; saved in
+        the settings. Files that already have metadata keep theirs. */
+    void setDefaultMetaMode (sc::MetaMode mode);
+    sc::MetaMode defaultMetaMode() const
+    {
+        return settings.metaExternalByDefault ? sc::MetaMode::External : sc::MetaMode::Embedded;
+    }
 
     /** Writes the active document's metadata to disk in its CURRENT storage
         mode without touching the audio data: embedded mode surgically patches

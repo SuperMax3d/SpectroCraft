@@ -257,6 +257,8 @@ void Application::loadSettings ()
     settings.acppModelCSS       = recentStore->getValue ("acpp_model_css", juce::String ());
     settings.stemSepOutputMode  = std::clamp ((int) recentStore->getIntValue ("stem_sep_output", 1), 1, 3);
     settings.markersFolder      = recentStore->getValue ("markers_folder", juce::String ());
+    settings.metaExternalByDefault = recentStore->getIntValue ("meta_default_external", 0) != 0;   // issue #119
+    FileDoc::setDefaultMetaMode (settings.metaExternalByDefault ? sc::MetaMode::External : sc::MetaMode::Embedded);
     // Resample presets (issue #103); a bad stored value falls back to the default.
     for (size_t i = 0; i < 2; ++i)
     {
@@ -381,6 +383,7 @@ void Application::saveSettings ()
     recentStore->setValue ("acpp_model_css", settings.acppModelCSS);
     recentStore->setValue ("stem_sep_output", settings.stemSepOutputMode);
     recentStore->setValue ("markers_folder", settings.markersFolder);
+    recentStore->setValue ("meta_default_external", settings.metaExternalByDefault ? 1 : 0);
     for (size_t i = 0; i < 2; ++i)
     {
         recentStore->setValue ("resample_rate_preset_" + juce::String ((int) i + 1), settings.resampleRatePresets[i]);
@@ -940,6 +943,13 @@ void Application::pushActiveDocMeta()
     FileDoc* d = doc();
     if (d != nullptr)
         pushActiveDocMetaTo (*d);
+}
+
+void Application::setDefaultMetaMode (sc::MetaMode mode)
+{
+    settings.metaExternalByDefault = mode == sc::MetaMode::External;
+    FileDoc::setDefaultMetaMode (mode);
+    saveSettings ();
 }
 
 bool Application::setActiveDocMetaMode (sc::MetaMode mode)

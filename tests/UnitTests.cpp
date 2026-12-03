@@ -31826,6 +31826,7 @@ static void testWriteDataToNewChannels()
 #include "regression/stem_98.inc"          // Stem Separation: the simple view's description (issue #98)
 #include "regression/reverb.inc"        // reverberation analysis: the window on a recorded sweep or impulse
 #include "regression/levels_85_90.inc"     // Amp vs Time Z / A levels (#85), calibrated model export (#90)
+#include "regression/meta_default_119.inc" // File > Metadata with no file open: the default storage (#119)
 #include "regression/markers_folder.inc"  // Markers panel folder-wide search (issue #93)
 #include "regression/desktop_103_110.inc" // desktop issues #103-#110 (presets, unsaved question, footer, Markers - Folder)
 #include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
@@ -32077,6 +32078,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("spectral engine", testSpectral);
     SC_RUN_TEST ("amp vs time: Z / A-weighted levels (#85)", testAmpVsTimeLevels);
     SC_RUN_TEST ("model export in calibrated units (#90)", testModelCalibratedExport);
+    SC_RUN_TEST ("metadata default for new and plain files (#119)", testMetaDefault119);
     SC_RUN_TEST ("blind source separation: AuxIVA, ILRMA, cACGMM, FastMNMF2 (#68)", testBlindSeparation);
     SC_RUN_TEST ("blind source separation: the effect window (#68)", testBlindSeparationWindow);
     SC_RUN_TEST ("bench: blind source separation timings (SC_BENCH=1 only)", testBlindSeparationBench);

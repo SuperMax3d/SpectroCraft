@@ -256,8 +256,16 @@ public:
     // ---- Unified metadata storage -----------------------------------------
     // Where this file's metadata bundle lives. Detected on load: an existing
     // .meta.json (or legacy sidecar) means external, embedded RIFF chunks mean
-    // embedded; new files default to embedded for WAV and external otherwise.
-    sc::MetaMode metaMode = sc::MetaMode::Embedded;
+    // embedded; a WAV without any, and a new document, take defaultMetaMode()
+    // (issue #119), any other format is external.
+    sc::MetaMode metaMode = defaultMetaMode();
+
+    /** The mode of new documents and of WAV files opened without metadata:
+        the user's choice in File > Metadata with no file open (issue #119),
+        embedded until then. Process-wide; Application sets it from the
+        settings. */
+    static void setDefaultMetaMode (sc::MetaMode m) noexcept;
+    static sc::MetaMode defaultMetaMode() noexcept;
 
     /** True when this document's non-audio state (markers, saved selections,
         calibrations, analysis settings, transcription) differs from what is

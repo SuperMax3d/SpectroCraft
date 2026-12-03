@@ -14,6 +14,15 @@ static int nextFileDocId ()
     return ++counter;   // documents may be built on worker threads (loadFileAsync)
 }
 
+static std::atomic<int>& defaultMetaModeStore ()
+{
+    static std::atomic<int> m { (int) sc::MetaMode::Embedded };
+    return m;
+}
+
+void FileDoc::setDefaultMetaMode (sc::MetaMode m) noexcept { defaultMetaModeStore ().store ((int) m); }
+sc::MetaMode FileDoc::defaultMetaMode () noexcept { return (sc::MetaMode) defaultMetaModeStore ().load (); }
+
 FileDoc::FileDoc() : FileDoc (nextFileDocId ()) {}
 
 FileDoc::FileDoc (int reuseId) : id (reuseId)
@@ -87,7 +96,7 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
     else if (haveEmbedded)
         metaMode = sc::MetaMode::Embedded;
     else
-        metaMode = isWav ? sc::MetaMode::Embedded : sc::MetaMode::External;
+        metaMode = isWav ? defaultMetaMode() : sc::MetaMode::External;   // issue #119
 
     // ---- Load each category from the best available source ----------------
     sc::MetaBundle unifiedB, scmdB;
