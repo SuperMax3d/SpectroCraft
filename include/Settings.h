@@ -202,6 +202,10 @@ struct Settings
     juce::String acppModelCSS;           // selected GGUF file name in htdemucs-whine-hiss_clicks_speech_v1 mode ("" = none)
     int stemSepOutputMode = 1;           // result handling: 1=new file 2=overwrite current 3=append to current
     juce::String markersFolder;          // last folder used by the Markers panel's Folder... search ("" = none)
+    // Issue #119: where new documents, and files opened without any metadata,
+    // keep their metadata (File > Metadata with no file open): false = embedded
+    // into the WAV (the default of a new installation), true = .meta.json.
+    bool metaExternalByDefault = false;
     // Resample dialog preset buttons (issue #103); right-click one to change it.
     std::array<double, 2> resampleRatePresets { 44100.0, 48000.0 };   // Hz
     std::array<int, 2> resampleChanPresets { 1, 2 };                  // channels
@@ -282,6 +286,7 @@ struct Settings
             && acppModelWHV2 == o.acppModelWHV2 && acppModelCSS == o.acppModelCSS
             && stemSepOutputMode == o.stemSepOutputMode
             && markersFolder == o.markersFolder
+            && metaExternalByDefault == o.metaExternalByDefault
             && resampleRatePresets == o.resampleRatePresets
             && resampleChanPresets == o.resampleChanPresets
             && superResMode == o.superResMode && superResModel == o.superResModel

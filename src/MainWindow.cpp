@@ -5595,11 +5595,15 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case FileSave: handleFileSave(); break;
         case FileSaveAs: handleFileSaveAs(); break;
         case MetaEmbedded:
-            app.setActiveDocMetaMode (sc::MetaMode::Embedded);
-            break;
         case MetaExternal:
-            app.setActiveDocMetaMode (sc::MetaMode::External);
+        {
+            const auto mode = menuItemID == MetaEmbedded ? sc::MetaMode::Embedded : sc::MetaMode::External;
+            if (app.doc() != nullptr && app.doc()->engine.isFileLoaded())
+                app.setActiveDocMetaMode (mode);
+            else
+                app.setDefaultMetaMode (mode);   // no file open: the default (issue #119)
             break;
+        }
         case FileExportSpectral:
             handleExportSpectral ();
             break;
@@ -10767,11 +10771,14 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             const bool canSaveMetaOnly = hasDoc && !d->file.getFullPathName().isEmpty();
             metaMenu.addItem (MetaSaveOnly, "Save Metadata", canSaveMetaOnly);
             metaMenu.addSeparator ();
+            // With no file open the two choices set the default of new files
+            // and of files opened without metadata (issue #119).
+            const auto shown = hasDoc ? d->metaMode : app.defaultMetaMode();
             metaMenu.addItem (MetaEmbedded, "Embedded into Wav",
-                              hasDoc && wavFile,
-                              hasDoc && d->metaMode == sc::MetaMode::Embedded);
-            metaMenu.addItem (MetaExternal, "External Json file", hasDoc,
-                              hasDoc && d->metaMode == sc::MetaMode::External);
+                              ! hasDoc || wavFile,
+                              shown == sc::MetaMode::Embedded);
+            metaMenu.addItem (MetaExternal, "External Json file", true,
+                              shown == sc::MetaMode::External);
             menu.addSubMenu ("Metadata", metaMenu);
         }
 
