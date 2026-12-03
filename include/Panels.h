@@ -1160,15 +1160,20 @@ private:
             const auto grad = juce::Rectangle<int> (b.getX(), b.getY() + labelH,
                                                     b.getWidth(), std::max (1, b.getHeight() - labelH));
 
-            // Colour-map gradient: left end = quietest (bottom of the dB range),
-            // right end = full scale.
-            const auto lut = buildColourLUT (app.colourMap);
-            for (int x = 0; x < grad.getWidth(); ++x)
+            if (isStereoPanMap (app.colourMap))
+                paintPanScales (g, grad);   // issue #97: level (grey) over pan (hues)
+            else
             {
-                const float t = (float) x / std::max (1, grad.getWidth() - 1);
-                const int i = (int) (t * 255.0f + 0.5f);
-                g.setColour (juce::Colour ((int) lut[i * 4], (int) lut[i * 4 + 1], (int) lut[i * 4 + 2]));
-                g.fillRect (grad.getX() + x, grad.getY(), 1, grad.getHeight());
+                // Colour-map gradient: left end = quietest (bottom of the dB range),
+                // right end = full scale.
+                const auto lut = buildColourLUT (app.colourMap);
+                for (int x = 0; x < grad.getWidth(); ++x)
+                {
+                    const float t = (float) x / std::max (1, grad.getWidth() - 1);
+                    const int i = (int) (t * 255.0f + 0.5f);
+                    g.setColour (juce::Colour ((int) lut[i * 4], (int) lut[i * 4 + 1], (int) lut[i * 4 + 2]));
+                    g.fillRect (grad.getX() + x, grad.getY(), 1, grad.getHeight());
+                }
             }
 
             // Level scale above the gradient: absolute values in the active file's
@@ -1188,6 +1193,10 @@ private:
                            juce::Justification::centredLeft);
             }
         }
+        /** The Stereo Pan maps' legend (issue #97): two thinner bars, the
+            level from black to white over the pan from left to right in
+            the map's hues. */
+        void paintPanScales (juce::Graphics& g, juce::Rectangle<int> area);
     private:
         Application& app;
     };

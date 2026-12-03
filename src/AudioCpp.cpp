@@ -108,7 +108,9 @@ std::vector<juce::File> listModels(const juce::File& d)
 std::vector<juce::File> listDemucs6Models(const juce::File& d)
 {
     std::vector<juce::File> out;
-    const juce::File root = (d.getFullPathName().isEmpty() ? dir().getChildFile ("HTDemucs-6stems-GGUF") : d);
+    // `d` is the models root, like listModels (#98: it was taken as the
+    // family folder, so the window listed the root's Sam Audio files here).
+    const juce::File root = (d.getFullPathName().isEmpty() ? dir() : d).getChildFile ("HTDemucs-6stems-GGUF");
     if (!root.isDirectory()) return out;
     for (auto entry : juce::RangedDirectoryIterator (root, false))
         if (entry.getFile().hasFileExtension ("gguf"))
@@ -121,7 +123,9 @@ std::vector<juce::File> listDemucs6Models(const juce::File& d)
 
 juce::File demucsFtModelDir(const juce::File& d)
 {
-    const juce::File root = (d.getFullPathName().isEmpty() ? dir().getChildFile ("htdemucs_ft") : d);
+    // `d` is the models root (#98: taken as the folder itself, any root with
+    // a Sam Audio file passed for an installed htdemucs_ft, which then failed).
+    const juce::File root = (d.getFullPathName().isEmpty() ? dir() : d).getChildFile ("htdemucs_ft");
     if (!root.isDirectory()) return {};
     for (auto entry : juce::RangedDirectoryIterator (root, false))
         if (entry.getFile().hasFileExtension ("gguf"))
@@ -133,7 +137,10 @@ namespace {
 std::vector<juce::File> listGgufIn(const juce::File& d, const juce::String& folder)
 {
     std::vector<juce::File> out;
-    const juce::File root = (d.getFullPathName().isEmpty() ? dir().getChildFile (folder) : d);
+    // `d` is the models root (#98: it was taken as the family folder, so a
+    // downloaded model in <root>/<folder> never showed as installed and Run
+    // downloaded it again, while the root's Sam Audio files were listed).
+    const juce::File root = (d.getFullPathName().isEmpty() ? dir() : d).getChildFile (folder);
     if (!root.isDirectory()) return out;
     for (auto entry : juce::RangedDirectoryIterator (root, false))
         if (entry.getFile().hasFileExtension ("gguf"))

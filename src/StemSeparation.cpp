@@ -873,11 +873,18 @@ void StemSeparationWindow::startRun()
         if (!opt->installed ()) want = *opt;
         statusLabel_.setText ("Downloading...", juce::dontSendNotification);
         sc::acpp::downloadMissing (this, sc::acpp::dir (), binaryChoice, want, alive_,
-            [this] (bool ok, bool cancelled, juce::String err)
+            [this, name = opt->name] (bool ok, bool cancelled, juce::String err)
             {
                 refreshModelList ();
                 if (ok)
-                    startRun ();
+                {
+                    // Never ask for the same download twice (#98).
+                    const auto missing = sc::acpp::missingAfterDownload (sc::acpp::dir (), modelOptions_, name);
+                    if (missing.isEmpty ())
+                        startRun ();
+                    else
+                        statusLabel_.setText (missing, juce::dontSendNotification);
+                }
                 else
                     statusLabel_.setText (cancelled ? juce::String ("Download cancelled - nothing was run.")
                                                     : "Download failed: " + err, juce::dontSendNotification);

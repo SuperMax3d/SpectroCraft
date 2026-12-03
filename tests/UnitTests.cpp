@@ -31830,6 +31830,7 @@ static void testWriteDataToNewChannels()
 #include "regression/desktop_103_110.inc" // desktop issues #103-#110 (presets, unsaved question, footer, Markers - Folder)
 #include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
 #include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
+#include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32070,8 +32071,12 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("file browser helpers (#109)", testFileBrowserHelpers);
     SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);
     SC_RUN_TEST ("view separator snaps a view shut and back (#89)", testViewSeparatorSnap);
-    SC_RUN_TEST ("waveform outline at every zoom, zeros visible (#89)", testWaveformOutline);
+    SC_RUN_TEST ("waveform filled at every zoom, zeros visible (#89)", testWaveformOutline);
+    SC_RUN_TEST ("waveform band follows a DC offset, not filled to zero (#89)", testWaveformBandNotFilledToZero);
     SC_RUN_TEST ("stereo pan colour maps (#97)", testStereoPanColours);
+    SC_RUN_TEST ("stereo pan legend: level and pan bars, Color Map (#97)", testPanLegend);
+    SC_RUN_TEST ("playback at another device rate keeps the pitch (#118)", testPlaybackAtOtherDeviceRate);
+    SC_RUN_TEST ("stem separation model folders, Download and Run (#98)", testStemModelFolders);
     SC_RUN_TEST ("undo/redo", testUndo);
     SC_RUN_TEST ("zero-crossing", testZeroCrossing);
     SC_RUN_TEST ("spectral engine", testSpectral);

@@ -455,6 +455,13 @@ float AudioEngine::playbackFoldGain (int output, int numChannels, int numOutputs
     return k > 1 ? 1.0f / (float) k : 1.0f;
 }
 
+double AudioEngine::playbackStep (double fileRate, double deviceRate) noexcept
+{
+    if (! (fileRate > 0.0) || ! (deviceRate > 0.0) || std::abs (deviceRate - fileRate) <= 1e-3)
+        return 1.0;
+    return fileRate / deviceRate;
+}
+
 void AudioEngine::prepareToPlay (int, double sampleRate)
 {
     // The device tells us its actual output rate. When it differs from the
@@ -486,10 +493,12 @@ void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& bufferT
         return;
     }
 
-    // Advance the fractional playhead by (deviceRate / fileRate) per output
-    // sample; step == 1.0 when the rates match.
-    const double step = (playbackRate > 0.0 && std::abs (playbackRate - rate) > 1e-3)
-                         ? playbackRate / rate : 1.0;
+    // Advance the fractional playhead by the file samples one output sample
+    // lasts: fileRate / deviceRate (step == 1.0 when the rates match). Issue
+    // #118: this was deviceRate / fileRate, so a 40002 Hz file on a 48 kHz
+    // device played 20% fast (high-pitched), a 48 kHz file on a 44.1 kHz
+    // device 8% slow.
+    const double step = playbackStep (rate, playbackRate);
     // Seeks (setPosition/stop) that land while this block renders win over
     // the block's own advance: see the compare-exchange at the end.
     double posAtStart = playheadFrac.load();
