@@ -16,6 +16,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -106,6 +107,21 @@ juce::String audioSRUrl(const juce::String& fileName);
 // Download catalogue (v0.9.2-drama3-base-small release).
 // ---------------------------------------------------------------------------
 
+/** The audio.cpp release the download catalogue pins ("v0.9.7"). */
+juce::String releaseTag();
+
+/** Release recorded when the app installed the CLI (release.txt in d);
+    "" for an install made before the marker existed (v0.9.2) or by hand. */
+juce::String installedRelease(const juce::File& d = {});
+
+/** True when a release tag ("v0.9.7", "v0.9.2-drama3-base-small") is at
+    least major.minor.patch; false for an empty or unreadable tag. */
+bool releaseAtLeast(const juce::String& tag, int major, int minor, int patch);
+
+/** True when the installed CLI can run the Generate AI models (v0.9.5 or
+    later, as recorded by installBinaryFromArchive). */
+bool binaryCanGenerate(const juce::File& d = {});
+
 /** One downloadable binary variant of the CLI (for this platform). */
 struct BinarySpec
 {
@@ -192,6 +208,46 @@ std::string knownSha256ForUrl(const std::string& url);
 int64_t knownSizeForUrl(const std::string& url);
 
 // ---------------------------------------------------------------------------
+// Effects > Generate AI (issue #131): text to sound effects or music.
+// ---------------------------------------------------------------------------
+
+/** One generation model the app can download and run. */
+struct GenModelSpec
+{
+    std::string id;          // "moss-sfx", "magenta-small", "magenta-base" (also modelOptions' family)
+    juce::String label;      // what the window lists ("Small SFX: MOSS-SoundEffect v2")
+    std::string family;      // the CLI's --family
+    std::string file;        // path relative to dir()
+    std::string url;         // Hugging Face download URL
+    int64_t sizeBytes = 0;   // exact download size
+    std::string sha256;      // 64 lowercase hex chars of the file
+    bool music = false;      // false: sound effects
+    double maxSeconds = 30.0;   // the longest request the model takes
+    int channels = 1;        // what it produces (48 kHz)
+    std::string license;     // SPDX id of the weights
+    std::string source;      // the model card
+};
+
+/** The generation models, in the window's order: Small SFX
+    (MOSS-SoundEffect v2, Apache-2.0), Small Music (Magenta RealTime 2 Small,
+    CC-BY-4.0), Medium Music (Magenta RealTime 2 Base, CC-BY-4.0). */
+std::vector<GenModelSpec> generationChoices();
+
+/** The model with that id, if any. */
+std::optional<GenModelSpec> generationSpec(const juce::String& id);
+
+/** Seconds as the CLI gets them: one decimal ("10.0"). */
+juce::String formatGenSeconds(double secs);
+
+/** Full argument vector (exe path excluded) for one generation run:
+    --task gen --family <f> --model <m> --backend <b> --text <prompt>
+    --request-option duration_sec=<s> [--request-option seed=<n>]
+    --out <o> --log   (seed < 0: none, the tool picks one) */
+juce::StringArray buildGenerateCliArgs(const GenModelSpec& spec, const juce::File& model,
+                                       const juce::String& backend, const juce::String& prompt,
+                                       double seconds, int64_t seed, const juce::File& outWav);
+
+// ---------------------------------------------------------------------------
 // Model versions shown in the Stem Separation / Super Resolution windows
 // (issue #38): every version of the family, installed or not.
 // ---------------------------------------------------------------------------
@@ -207,7 +263,7 @@ struct ModelOption
     bool installed() const { return file != juce::File(); }
 };
 
-/** Families: "sam" (Sam Audio), "demucs6" (htdemucs_6stems), "demucsft"
+/** Families: a GenModelSpec id (its one file), "sam" (Sam Audio), "demucs6" (htdemucs_6stems), "demucsft"
     (htdemucs_ft), "whinehiss" (htdemucs-whine-hiss_v1), "whinehissclickbump"
     (htdemucs-whine-hiss-click-bump_v1), "whinehissv2" (htdemucs-whine-hiss_v2),
     "clicksspeech" (htdemucs-whine-hiss_clicks_speech_v1), "flashsr", "audiosr".
@@ -409,6 +465,16 @@ juce::StringArray buildSuperResCliArgs(int mode, const juce::File& model,
 bool runSuperResTask(const juce::File& binary, int mode, const juce::File& model,
                      const juce::String& backend, const juce::File& audioIn,
                      const juce::File& outWav,
+                     const std::function<bool()>& shouldContinue,
+                     const std::function<void(const juce::String&)>& onLogLine,
+                     RunResult* resOut, std::string* errOut);
+
+/** Blocking generation run (call from a worker thread). Same polling/
+    cancellation contract as runStemSeparation; on success outWav holds the
+    generated audio (48 kHz; mono for MOSS-SoundEffect, stereo for Magenta). */
+bool runGenerateTask(const juce::File& binary, const GenModelSpec& spec, const juce::File& model,
+                     const juce::String& backend, const juce::String& prompt, double seconds,
+                     int64_t seed, const juce::File& outWav,
                      const std::function<bool()>& shouldContinue,
                      const std::function<void(const juce::String&)>& onLogLine,
                      RunResult* resOut, std::string* errOut);

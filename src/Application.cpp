@@ -272,6 +272,12 @@ void Application::loadSettings ()
     settings.superResMode       = std::clamp ((int) recentStore->getIntValue ("super_res_mode", 1), 1, 2);
     settings.superResModel      = recentStore->getValue ("super_res_model", juce::String ());
     settings.superResOutputMode = std::clamp ((int) recentStore->getIntValue ("super_res_output", 1), 1, 3);
+    // Generate AI (Effects menu, issue #131).
+    settings.genModel      = recentStore->getValue ("gen_model", juce::String ());
+    settings.genPrompt     = recentStore->getValue ("gen_prompt", juce::String ());
+    settings.genSeconds    = std::clamp (recentStore->getDoubleValue ("gen_seconds", 10.0), 0.5, 600.0);
+    settings.genSeed       = recentStore->getValue ("gen_seed", juce::String ());
+    settings.genOutputMode = std::clamp ((int) recentStore->getIntValue ("gen_output", 1), 1, 3);
     // Filter EQ: remembered curve + user presets.
     settings.eqLastCurve        = recentStore->getValue ("eq_last_curve", juce::String ());
     settings.eqUserPresets      = recentStore->getValue ("eq_user_presets", juce::String ());
@@ -392,6 +398,11 @@ void Application::saveSettings ()
     recentStore->setValue ("super_res_mode", settings.superResMode);
     recentStore->setValue ("super_res_model", settings.superResModel);
     recentStore->setValue ("super_res_output", settings.superResOutputMode);
+    recentStore->setValue ("gen_model", settings.genModel);
+    recentStore->setValue ("gen_prompt", settings.genPrompt);
+    recentStore->setValue ("gen_seconds", settings.genSeconds);
+    recentStore->setValue ("gen_seed", settings.genSeed);
+    recentStore->setValue ("gen_output", settings.genOutputMode);
     recentStore->setValue ("eq_last_curve", settings.eqLastCurve);
     recentStore->setValue ("eq_user_presets", settings.eqUserPresets);
     recentStore->setValue ("env_last_curve", settings.envLastCurve);
@@ -3244,6 +3255,46 @@ bool Application::applyStemSeparationResult (sc::MergeResult& r, int outputMode,
 // 3 = append its track after the existing channels over the extracted range
 // (one undoable step; the caller must have resampled it to the document's
 // rate first).
+bool Application::applyGeneratedAudio (sc::MergeResult& r, int outputMode, const juce::String& suggestedName,
+                                       std::string* errOut)
+{
+    auto fail = [errOut] (const char* m) { if (errOut) *errOut = m; return false; };
+    if (r.data.empty () || r.data[0].empty () || r.rate <= 0.0)
+        return fail ("The generated audio is empty.");
+    if (outputMode != 2 && outputMode != 3)
+        return createDocFromMerged (r, errOut, suggestedName);
+    if (doc () == nullptr || ! audioEngine ().isFileLoaded ())
+        return createDocFromMerged (r, errOut, suggestedName);
+
+    // To the document's rate and channel count.
+    const int inCh = (int) r.data.size ();
+    const int outCh = std::max (1, audioEngine ().numChannels ());
+    const double docRate = audioEngine ().sampleRate ();
+    std::vector<std::vector<double>> weights ((size_t) outCh, std::vector<double> ((size_t) inCh, 0.0));
+    for (int o = 0; o < outCh; ++o)
+        for (int i = 0; i < inCh; ++i)
+            weights[(size_t) o][(size_t) i] = outCh == 1 ? 1.0 : (i == o % inCh ? 1.0 : 0.0);
+    juce::AudioBuffer<float> in (inCh, (int) r.data[0].size ());
+    for (int i = 0; i < inCh; ++i)
+        std::copy (r.data[(size_t) i].begin (), r.data[(size_t) i].begin () + in.getNumSamples (),
+                   in.getWritePointer (i));
+    auto fitted = std::make_unique<juce::AudioBuffer<float>> ();
+    if (! sc::Resampler::resampleAndRemix (in, r.rate, docRate, weights, *fitted) || fitted->getNumSamples () <= 0)
+        return fail ("Could not bring the generated audio to the file's sample rate.");
+
+    // Paste it through the clipboard path (markers, selections and the rest
+    // move with an insertion exactly as for Edit > Paste), then give the
+    // user's clipboard back.
+    FileDoc* d = doc ();
+    const size_t depthBefore = d->undo.depth ();
+    std::swap (clipboard, fitted);
+    const bool ok = outputMode == 2 ? paste (errOut) : pasteMix (errOut);
+    std::swap (clipboard, fitted);
+    if (ok && d->undo.depth () > depthBefore)
+        d->undo.lastRecorded ().description = "Generate AI";
+    return ok;
+}
+
 bool Application::applySuperResolutionResult (sc::MergeResult& r, int outputMode,
                                               double extStartSecs,
                                               const juce::String& suggestedName,

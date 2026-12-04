@@ -24,6 +24,8 @@ Model files are downloaded on demand to `%APPDATA%/SpectroCraft/models/<model-id
 | DeepFilterNet 2 / 3 (OpenVINO IR) | `intel/deepfilternet-openvino` on Hugging Face | See model card in that repo |
 | DenseUNet-LL (FP16, Open Model Zoo 2023.0) | Intel Open Source Model Zoo | Apache-2.0 (see model zoo page) |
 | All Whisper ggml checkpoints, incl. quantized + large-v3-turbo (`ggml-*.bin`) | `ggerganov/whisper.cpp` on Hugging Face | See the whisper.cpp repo / original paper; weights are OpenAI's Whisper checkpoints — check the upstream terms before commercial use |
+| MOSS-SoundEffect v2, Q8_0 GGUF (Effects > Generate AI, Small SFX) | `OpenMOSS-Team/MOSS-SoundEffect-v2.0`, converted in `audio-cpp/audio.cpp-gguf` on Hugging Face | Apache-2.0 |
+| Magenta RealTime 2 Small / Base, Q8_0 GGUF (Effects > Generate AI, Small / Medium Music) | `google/magenta-realtime-2`, converted in `audio-cpp/Magenta-RealTime-2-GGUF` on Hugging Face | CC-BY-4.0 (weights) + Google's usage terms; Google claims no rights in generated outputs |
 
 ## Resulting licence of SpectroCraft
 

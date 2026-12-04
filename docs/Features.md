@@ -1055,6 +1055,9 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   AudioSR GGUF model. The result can open as a new file, replace the current
   file (one undoable step, including any sample-rate change), or be appended as
   a new track aligned to the enhanced range.
+- **Generate AI** (`Effects → Generate AI…`, issue #131, see [below](#generate-ai)): sound
+  effects or instrumental music from a text description, with the same external
+  audio.cpp tool. The result opens as a new file, or is inserted or mixed at the cursor.
 - **Split spectral selection** (`Effects → Split Spectral Selection Configuration`, Shift+F12,
   and `Effects → Split Spectral Selection Execute`, F12): moves the selected band content out of
   chosen source channels into destination channels you pick per channel. The configuration window has one checkbox row per channel plus a destination-channel field for each; an existing destination mixes in place, while a number above the current count creates that channel on first use. Presets: **All Tracks** (every channel extracts into its own new track), **Last channel into new**, and **Second last into last**. Closing the window saves the configuration without performing any split — Execute then applies it as one undoable step; the first time per file open it opens the configuration, and closing that window then executes the split on the current selection. The blend is trapezoidal (25% linear ramp at each band edge, full weight across the middle), and where energy is removed the original channels are refilled with synthetic noise at the per-frame estimated floor level — so *original + destination* reconstructs the pre-edit signal with no hard spectral edge; at both time ends of the selection the extracted content fades in/out smoothly and the originals crossfade back, so there is no spike or hard cut either. One undoable step (content change plus channel-count change); undo/redo keeps track visibility in sync with the file's channel count, so reverting a mono→stereo split returns to a single visible track instead of leaving a phantom silent one.
@@ -2246,6 +2249,54 @@ When a run finishes successfully the Super Resolution window closes itself;
 on failure or cancellation it stays open so you can read the status and retry.
 The mode, model (per mode), backend and output-mode choices persist between
 sessions in `SpectroCraft.recent`.
+
+## Generate AI
+
+**Effects → Generate AI…** (issue #131) makes audio from a description written
+in English, with the same audio.cpp command-line tool as Stem Separation and
+Super Resolution (`--task gen`). The menu item works without an open file.
+
+| Model (window name) | Weights | Makes | Length | Download |
+|---|---|---|---|---|
+| Small SFX | MOSS-SoundEffect v2, Q8_0 (Apache-2.0) | sound effects, mono 48 kHz | 0.5 to 30 s | 4.0 GB |
+| Small Music | Magenta RealTime 2 Small, Q8_0 (CC-BY-4.0) | instrumental music, stereo 48 kHz | 0.5 to 600 s | 1.3 GB |
+| Medium Music | Magenta RealTime 2 Base, Q8_0 (CC-BY-4.0) | instrumental music, stereo 48 kHz | 0.5 to 600 s | 3.7 GB |
+
+The licences of all three allow personal and commercial use; the window shows
+the one of the selected model. Stable Audio 3 is not offered: its Stability AI
+Community License limits free commercial use to organisations under USD 1M of
+yearly revenue and requires registration. The music models make no vocals.
+
+- **Describe**: what to generate. Enter (or Run) starts the run.
+- **Length (s)**: how long the result is.
+- **Seed**: empty gives a new random seed each run, and the status line shows
+  the one used. The same seed, description, length and model give the same
+  result again.
+- **Backend**: the processor, shared with Stem Separation and Super Resolution.
+  A GPU (Metal, Vulkan, CUDA) is much faster than the CPU. On an 8 GB Mac, 4 s of
+  Small Music takes about 40 s on Metal, most of it loading the model.
+- **Output**: *Copy result to new file* (the model's own rate and channels; the
+  only choice without an open file), *Insert at the cursor* or *Mix at the
+  cursor* of the open file (at the selection start, else the playback cursor).
+  Inserting and mixing bring the audio to the file's rate and channel count: a
+  mono result goes to every channel, a one-channel file gets the average of a
+  stereo result, and more channels repeat the result's channels in turn. Both
+  are one undoable step named *Generate AI*; the clipboard is not touched.
+
+Run downloads what is missing first, after asking: the model and, when needed,
+the audio.cpp tool. Generation needs audio.cpp **v0.9.7**: a tool installed by
+an older SpectroCraft (v0.9.2, which has no generation models) is offered for
+replacement, and Stem Separation and Super Resolution then use the new one.
+The app records the installed release in `release.txt` next to the tool. On
+Windows the tool's zip now carries `ggml.dll`, `ggml-base.dll`, the ggml CPU /
+Vulkan / CUDA backends and the C++ runtime: they are installed next to
+`audiocpp_cli.exe` and listed in `runtime-files.txt`, so removing the tool
+removes them too. The CUDA builds also need the CUDA 12 runtime DLLs of an
+installed NVIDIA CUDA Toolkit, which the zips do not include.
+
+The model, description, length, seed and output choices persist between
+sessions in `SpectroCraft.recent`. The window stays open after a run, so the
+next variation is one click away.
 
 ---
 

@@ -357,6 +357,18 @@ public:
     bool applySuperResolutionResult (sc::MergeResult& r, int outputMode, double extStartSecs,
                                      const juce::String& suggestedName, std::string* errOut);
 
+    /** Message-thread only. Puts audio made by Effects > Generate AI (issue
+        #131) where outputMode says: 1 = a new document (also when no file is
+        open), 2 = inserted into the active document at the selection start
+        (or the playhead), 3 = mixed into it there (a tail past the end
+        extends the file). For 2 and 3 the audio is first brought to the
+        document's rate and channel count (mono goes to every channel, a
+        document of one channel gets the average, more channels than the
+        result repeat its channels in turn); one undoable step named "Generate
+        AI". The clipboard is left as it was. */
+    bool applyGeneratedAudio (sc::MergeResult& r, int outputMode, const juce::String& suggestedName,
+                              std::string* errOut);
+
     bool openFile (const juce::File& file);
 
     /** For a freshly loaded doc that carried no stored display state, copy

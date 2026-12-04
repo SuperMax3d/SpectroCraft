@@ -230,6 +230,64 @@ juce::String audioSRUrl(const juce::String& fileName)
     return "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/" + fileName;
 }
 
+std::vector<GenModelSpec> generationChoices()
+{
+    // Effects > Generate AI (issue #131). Only weights whose licence allows
+    // personal and commercial use without conditions beyond attribution:
+    // Stable Audio 3 (Stability AI Community License: commercial use only
+    // under USD 1M of yearly revenue, with registration) is not offered.
+    // SHA-256 = the Git LFS object id Hugging Face publishes; the Magenta
+    // RealTime 2 Small one was confirmed by downloading and hashing the file
+    // (2026-12-04).
+    std::vector<GenModelSpec> v;
+    {
+        GenModelSpec m;
+        m.id = "moss-sfx";
+        m.label = "Small SFX: MOSS-SoundEffect v2";
+        m.family = "moss_soundeffect";
+        m.file = "MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf";
+        m.url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/"
+                "MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf";
+        m.sizeBytes = 4001175520;
+        m.sha256 = "99feab80176e5fdd178aa005fa5e4079f8f6a8c45e576b8c4b48f26981ce63a1";
+        m.music = false;
+        m.maxSeconds = 30.0;   // the model's trained window
+        m.channels = 1;
+        m.license = "Apache-2.0";
+        m.source = "https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0";
+        v.push_back (m);
+    }
+    auto magenta = [&v] (const char* id, const char* label, const char* file, int64_t size, const char* sha)
+    {
+        GenModelSpec m;
+        m.id = id;
+        m.label = label;
+        m.family = "magenta_realtime_2";
+        m.file = std::string ("Magenta-RealTime-2-GGUF/") + file;
+        m.url = std::string ("https://huggingface.co/audio-cpp/Magenta-RealTime-2-GGUF/resolve/main/") + file;
+        m.sizeBytes = size;
+        m.sha256 = sha;
+        m.music = true;
+        m.maxSeconds = 600.0;
+        m.channels = 2;
+        m.license = "CC-BY-4.0";
+        m.source = "https://huggingface.co/google/magenta-realtime-2";
+        v.push_back (m);
+    };
+    magenta ("magenta-small", "Small Music: Magenta RealTime 2 Small", "magenta-rt2-small-q8_0.gguf", 1326277984,
+             "0b09d7a32bbb0e389fc204dd7be996a5c908699db34fbf0b3eb42f27ae2d3d99");
+    magenta ("magenta-base", "Medium Music: Magenta RealTime 2 Base", "magenta-rt2-base-q8_0.gguf", 3665006528,
+             "4b4068b02a2cabd31a3731f3f0730fbdf983f4fc8113f0e23a43ee7efca80db3");
+    return v;
+}
+
+std::optional<GenModelSpec> generationSpec(const juce::String& id)
+{
+    for (const auto& m : generationChoices())
+        if (id == juce::String (m.id)) return m;
+    return std::nullopt;
+}
+
 std::vector<ModelOption> modelOptions(const juce::String& family, const juce::File& d)
 {
     const juce::File root = (d.getFullPathName().isEmpty() ? dir() : d);
@@ -301,6 +359,15 @@ std::vector<ModelOption> modelOptions(const juce::String& family, const juce::Fi
         for (const auto& m : audioSRChoices())
             addCatalogue (m.file, audioSRUrl (m.file), m.sizeBytes);
     }
+    else if (const auto gen = generationSpec (family))
+    {
+        // One version per generation model: the file where the download
+        // puts it, or nothing.
+        const juce::File f = root.getChildFile (juce::String (gen->file));
+        if (f.existsAsFile()) installed.push_back (f);
+        addCatalogue (gen->file, gen->url, gen->sizeBytes);
+        return out;
+    }
     else if (family == "demucs6")
         installed = listDemucs6Models (root);
     else if (family == "demucsft")
@@ -328,68 +395,75 @@ int binaryChoiceForBackend(const juce::String& backendCli)
     return 0;
 }
 
+juce::String releaseTag()
+{
+    return "v0.9.7";
+}
+
 std::vector<BinarySpec> binaryChoices()
 {
-    const char* base = "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.2-drama3-base-small/";
+    // v0.9.7 (2026-11-30): the first release this app pins that runs the
+    // generation models of Effects > Generate AI (MOSS-SoundEffect v2 came in
+    // v0.9.5, Magenta RealTime 2 in v0.9.4). Archive SHA-256 = the "digest"
+    // GitHub publishes for each asset, confirmed by downloading and hashing
+    // every archive (2026-12-04); exeSha256 / exeSizeBytes = the CLI
+    // executable extracted from it.
+    const char* base = "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.7/";
     std::vector<BinarySpec> v;
 #if JUCE_WINDOWS
-    // Windows x64 assets of the v0.9.2-drama3-base-small release. Zip
-    // SHA-256 computed 2026-11-05 from the downloaded assets; they equal the
-    // "digest" GitHub publishes for each asset. exeSha256 = audiocpp_cli.exe
-    // extracted from that zip.
-    // The CUDA executables import ggml.dll / ggml-base.dll shipped next to
-    // them in the zip, but installBinaryFromArchive extracts only
-    // audiocpp_cli.exe from a zip.
+    // Windows x64. Since v0.9.4 the executable imports ggml.dll and
+    // ggml-base.dll and loads the ggml-cpu-*.dll / ggml-vulkan.dll /
+    // ggml-cuda.dll backend next to it: the installer extracts every
+    // top-level DLL of the zip with it. The CUDA builds also need the CUDA
+    // runtime (cudart64_12.dll, cublas64_12.dll, cufft64_11.dll), which the
+    // zips do not ship.
     const std::string cudaBlocker =
-        "the installer extracts audiocpp_cli.exe only, but this variant's executable imports "
-        "ggml.dll and ggml-base.dll from the same zip";
+        "this build also needs the CUDA 12 runtime (cudart64_12.dll, cublas64_12.dll, cufft64_11.dll), "
+        "which its zip does not include: install the NVIDIA CUDA Toolkit, then use the setup dialog";
     BinarySpec e1 { "cpu",      juce::String ("CPU (portable)"),
-                    std::string (base) + "audio-v0.9.2-drama3-base-small-bin-windows-x64-cpu-portable.zip", 28786884,
-                    "9654c8f66f87bda768196d934059be896399b43703b06e5f2b857430775bec3b",
-                    "427875df84983e950103caa78c435e2dd3cef4b99dc0295c4f941e49598fda06", 27326464, {} };
+                    std::string (base) + "audio-v0.9.7-bin-windows-x64-cpu-portable.zip", 38205663,
+                    "d6eb194ad9e009d962ac0274825bb042e12d9db82976ca992d6c27cbc6bd078f",
+                    "8009397cbbda2106832ed67769fa308e8fb1b106fbeb913375bd50a11e6ec913", 33833472, {} };
     BinarySpec e2 { "cuda12.4", juce::String ("CUDA 12.4"),
-                    std::string (base) + "audio-v0.9.2-drama3-base-small-bin-windows-x64-cuda12.4.zip", 464268606,
-                    "48852da40790c40f3285bca6c53ff7829b3963080f0e95b6742f868fc1d7c757",
-                    "ee1ae0b3dce0918f33dd9446e55c21f50120bcf4501a98a9a9a1ef4b7eaa91a9", 26529280, cudaBlocker };
+                    std::string (base) + "audio-v0.9.7-bin-windows-x64-cuda12.4.zip", 473504040,
+                    "441597172ea58ce1ff8d0b78e30e65dbc71897cb8d2abd6df0bc717e64120cce",
+                    "32d6f2185795c5393f8760a054bf228a8938e9121364aacf032d684e4b251e91", 34445824, cudaBlocker };
     BinarySpec e3 { "cuda13.3", juce::String ("CUDA 13.3"),
-                    std::string (base) + "audio-v0.9.2-drama3-base-small-bin-windows-x64-cuda13.3.zip", 275837338,
-                    "b570efa4b17c2aa32c431c653489c009b58f57f60d68782b3b94b6c06304a9e8",
-                    "baf36544d8734099b5fb22c3284f5a0c4d5dba0272f36e8180a16d77bda2e7c9", 26537472, cudaBlocker };
+                    std::string (base) + "audio-v0.9.7-bin-windows-x64-cuda13.3.zip", 284446511,
+                    "151c940ec23a0cfa1b6daba554f086bc4e232762095350c6f519c104b30125c7",
+                    "fe501e2ec99c51cf0fee56e342cd055e4c86655c49e79312e0c36421fd9fd117", 34431488, cudaBlocker };
     BinarySpec e4 { "vulkan",   juce::String ("Vulkan (portable)"),
-                    std::string (base) + "audio-v0.9.2-drama3-base-small-bin-windows-x64-vulkan-portable.zip", 63227361,
-                    "9c943d406af3543cc5005d158ed583210cd7a13371bffcd4b7f262f7a6a5ad16",
-                    "373e76168f317f7b8f63bf0ccdf1f2048c01cc995fdcdd507a17264d3d4e09a4", 84764672, {} };
+                    std::string (base) + "audio-v0.9.7-bin-windows-x64-vulkan-portable.zip", 55515226,
+                    "8adbafdc9156f6ed5b5e2d15c9e4ece773f5b21a532ff3e28f106b5e5222ae36",
+                    "c5a5cde61cf4df6755c66e2c171eb9e656172a118bb936ce8b4af492fa9fbd8e", 33833472, {} };
     v.push_back (e1); v.push_back (e2); v.push_back (e3); v.push_back (e4);
 #elif JUCE_MAC
-    // macOS assets of the same release (.tar.gz). Archive SHA-256 = the
-    // "digest" GitHub publishes, confirmed by hashing the downloads
-    // (2026-11-06); exeSha256 = audiocpp_cli extracted from it. The
-    // executable is self-contained (system frameworks only, ad-hoc signed)
-    // and has the cpu and metal backends.
+    // macOS (.tar.gz). The executable is self-contained (system frameworks
+    // only, ad-hoc signed) and has the cpu and metal backends.
 #  if defined(__aarch64__) || defined(__arm64__)
     v.push_back ({ "metal", juce::String ("Metal (Apple silicon)"),
-                   std::string (base) + "audio-v0.9.2-drama3-base-small-bin-macos-arm64-metal.tar.gz", 32708971,
-                   "1281998c1acd170a7d92139853fe6ce6ab920e211d2ad3359775d43ad9ba616d",
-                   "bb9f60716b78b2e59bd07c24cf3dea6bc90d82f07ac73d8da93b44da90fb46e6", 34348304, {} });
+                   std::string (base) + "audio-v0.9.7-bin-macos-arm64-metal.tar.gz", 42090031,
+                   "10a56675e169c68a3c61fbf87d9243e3cb549352e74babc919cdf93ab86f215f",
+                   "5d3c3d6c5af54d4fd1048110128b9a9bbeaf41aa58d2bcacf1366f914ebb2a48", 44407824, {} });
 #  else
     v.push_back ({ "metal", juce::String ("Metal (Intel Mac)"),
-                   std::string (base) + "audio-v0.9.2-drama3-base-small-bin-macos-x64-metal.tar.gz", 34649590,
-                   "e4f1bca78339092c679bb51b90c895bdef6b2e6658eef467879f89c78a3941f0",
-                   "7344fab599b00b41555dcfd256ac1e0b9ed0c7d93af760772bf2d6832729f861", 38056424, {} });
+                   std::string (base) + "audio-v0.9.7-bin-macos-x64-metal.tar.gz", 44567786,
+                   "0f9a802e43ac100f62704e50858c2d1373b4e7d4803c0f1f7cbdc3485ae3779c",
+                   "e3063a5596eeffa1aa74b280658f7b6c78d91889b4b4b5998b7fb80f0792bed3", 49944584, {} });
 #  endif
 #elif defined(__x86_64__)
-    // Linux x64 assets of the same release (.tar.gz, hashes as for macOS).
-    // audiocpp_cli loads libggml*.so from its own folder (RUNPATH $ORIGIN):
-    // the installer extracts them next to it. It needs libgomp.so.1 (GCC's
-    // OpenMP runtime) and, for vulkan, the system Vulkan loader.
+    // Linux x64 (.tar.gz). audiocpp_cli loads libggml*.so from its own
+    // folder (RUNPATH $ORIGIN): the installer extracts them next to it. It
+    // needs libgomp.so.1 (GCC's OpenMP runtime) and, for vulkan, the system
+    // Vulkan loader.
     v.push_back ({ "cpu", juce::String ("CPU (portable)"),
-                   std::string (base) + "audio-v0.9.2-drama3-base-small-bin-ubuntu-x64-cpu-portable.tar.gz", 61000844,
-                   "d5e6110daae50800429680a277b70557d333d552c4a130a8f1d0e56181fa8697",
-                   "d544d28f39f885aed0e11ff700a0fea7096dfe4e748d53f7b1229fef2d184cd9", 45906616, {} });
+                   std::string (base) + "audio-v0.9.7-bin-ubuntu-x64-cpu-portable.tar.gz", 73750946,
+                   "32b0e038296de3ebc4aff83d8b24d8cea4f620c9a7420cfacf1914895d7027f5",
+                   "2bec35802bfb08ed2e116a40c71ce61710b6c5abdaf1dea87a625bebf0dac6c3", 59875304, {} });
     v.push_back ({ "vulkan", juce::String ("Vulkan (portable)"),
-                   std::string (base) + "audio-v0.9.2-drama3-base-small-bin-ubuntu-x64-vulkan-portable.tar.gz", 74761470,
-                   "dfd0ad832829210eb13a03779bdd90f3e6e68f68edf762bf25b3915067beeb73",
-                   "bac07cd7f28391299580a3177e9c5afa2e111c7ef627bc02667bd156bc26d133", 45906616, {} });
+                   std::string (base) + "audio-v0.9.7-bin-ubuntu-x64-vulkan-portable.tar.gz", 87567326,
+                   "31b238ae41289fd72829fd0bf83c0813eef9e4ba99dcb407baf64161875eb91a",
+                   "49dd1bb57ec24c7f54dbb8362c85faca54b67ddce6147d34c4be0753567e5f6a", 59875304, {} });
 #else
     juce::ignoreUnused (base);   // no CLI build for this platform (e.g. Linux arm64)
 #endif
@@ -526,6 +600,8 @@ std::vector<KnownAsset> knownAssets()
         v.push_back ({ audioSRUrl (m.file).toStdString (), m.sha256, m.sizeBytes });
     for (const auto& m : demucsEngineChoices ())
         v.push_back ({ demucsEngineUrl (m.file).toStdString (), m.sha256, m.sizeBytes });
+    for (const auto& m : generationChoices ())
+        v.push_back ({ m.url, m.sha256, m.sizeBytes });
     return v;
 }
 } // namespace
@@ -559,6 +635,38 @@ juce::String installedVariant(const juce::File& d)
 void setInstalledVariant(const juce::String& variantId, const juce::File& d)
 {
     variantMarkerFile (d).replaceWithText (variantId);
+}
+
+static const juce::File releaseMarkerFile(const juce::File& d)
+{
+    return (d.getFullPathName().isEmpty() ? dir() : d).getChildFile ("release.txt");
+}
+
+juce::String installedRelease(const juce::File& d)
+{
+    const juce::File f = releaseMarkerFile (d);
+    if (!f.existsAsFile()) return {};
+    return f.loadFileAsString().trim();
+}
+
+bool releaseAtLeast(const juce::String& tag, int major, int minor, int patch)
+{
+    // "v0.9.7", "v0.9.2-drama3-base-small": the numbers before any suffix.
+    juce::StringArray parts;
+    parts.addTokens (tag.trim().trimCharactersAtStart ("vV").upToFirstOccurrenceOf ("-", false, false), ".", {});
+    if (parts.size() < 3 || ! parts[0].containsOnly ("0123456789") || parts[0].isEmpty()) return false;
+    const int have[3] = { parts[0].getIntValue(), parts[1].getIntValue(), parts[2].getIntValue() };
+    const int want[3] = { major, minor, patch };
+    for (int i = 0; i < 3; ++i)
+        if (have[i] != want[i]) return have[i] > want[i];
+    return true;
+}
+
+bool binaryCanGenerate(const juce::File& d)
+{
+    // An install without release.txt predates the marker: v0.9.2, which
+    // has none of the generation families.
+    return hasBinary (d) && releaseAtLeast (installedRelease (d), 0, 9, 5);
 }
 
 // ---------------------------------------------------------------------------
@@ -1365,17 +1473,28 @@ bool installBinaryFromArchive(const juce::File& archivePath, const juce::String&
     juce::StringArray names;
     if (isZip)
     {
-        // Windows builds: the executable sits at the archive root.
+        // Windows builds: the executable sits at the archive root, with the
+        // DLLs it imports (ggml.dll, ggml-base.dll, the C++ runtime) and the
+        // ggml backends it loads (ggml-cpu-*.dll, ggml-vulkan.dll, ...).
+        // Extract those too; the tools, model specs and other executables
+        // are skipped.
         juce::ZipFile zip (archivePath);
         const int idx = zip.getIndexOfFileName (exeName);
         if (idx < 0)
             return failClean (exeName + " was not found inside the downloaded archive.");
-        const juce::Result r = zip.uncompressEntry (idx, scratch);
-        if (!r.wasOk () || !scratch.getChildFile (exeName).existsAsFile ())
-            return failClean ("Could not extract " + exeName + ": "
-                              + (r.wasOk () ? juce::String ("the file is missing after extraction")
-                                            : r.getErrorMessage ()));
-        names.add (exeName);
+        for (int i = 0; i < zip.getNumEntries (); ++i)
+        {
+            const juce::String n = zip.getEntry (i)->filename;
+            const bool isExe = (i == idx);
+            if (! isExe && (n.containsAnyOf ("/\\:") || ! n.endsWithIgnoreCase (".dll")))
+                continue;
+            const juce::Result r = zip.uncompressEntry (i, scratch);
+            if (!r.wasOk () || !scratch.getChildFile (n).existsAsFile ())
+                return failClean ("Could not extract " + n + ": "
+                                  + (r.wasOk () ? juce::String ("the file is missing after extraction")
+                                                : r.getErrorMessage ()));
+            names.add (n);
+        }
     }
     else
     {
@@ -1425,6 +1544,7 @@ bool installBinaryFromArchive(const juce::File& archivePath, const juce::String&
 #endif
 
     setInstalledVariant (variantId, root);
+    releaseMarkerFile (root).replaceWithText (releaseTag ());
     archivePath.deleteFile ();   // the archive is only needed once
     return hasBinary (root);
 }
@@ -1437,6 +1557,7 @@ bool removeInstalledBinary(const juce::File& d)
         return false;
     deleteRuntimeFiles (root);
     variantMarkerFile (root).deleteFile ();
+    releaseMarkerFile (root).deleteFile ();
     return true;
 }
 
@@ -1803,6 +1924,45 @@ bool runSuperResTask(const juce::File& binary, int mode, const juce::File& model
     // hand it the existing parent folder as the "directory to ensure".
     return runProcessWithPipes (binary,
                                 buildSuperResCliArgs (mode, model, backend, audioIn, outWav),
+                                outWav.getParentDirectory (), shouldContinue, onLogLine,
+                                resOut, errOut);
+}
+
+juce::String formatGenSeconds(double secs)
+{
+    // One decimal: MOSS-SoundEffect rounds to it, and "10.0" reads plainly.
+    return juce::String (std::round (secs * 10.0) / 10.0, 1);
+}
+
+juce::StringArray buildGenerateCliArgs(const GenModelSpec& spec, const juce::File& model,
+                                       const juce::String& backend, const juce::String& prompt,
+                                       double seconds, int64_t seed, const juce::File& outWav)
+{
+    juce::StringArray args;
+    args.add ("--task");            args.add ("gen");
+    args.add ("--family");          args.add (juce::String (spec.family));
+    args.add ("--model");           args.add (model.getFullPathName());
+    args.add ("--backend");         args.add (backend);
+    args.add ("--text");            args.add (prompt);
+    args.add ("--request-option");  args.add ("duration_sec=" + formatGenSeconds (seconds));
+    if (seed >= 0)
+    {
+        args.add ("--request-option");  args.add ("seed=" + juce::String (seed));
+    }
+    args.add ("--out");             args.add (outWav.getFullPathName());
+    args.add ("--log");
+    return args;
+}
+
+bool runGenerateTask(const juce::File& binary, const GenModelSpec& spec, const juce::File& model,
+                     const juce::String& backend, const juce::String& prompt, double seconds,
+                     int64_t seed, const juce::File& outWav,
+                     const std::function<bool()>& shouldContinue,
+                     const std::function<void(const juce::String&)>& onLogLine,
+                     RunResult* resOut, std::string* errOut)
+{
+    return runProcessWithPipes (binary,
+                                buildGenerateCliArgs (spec, model, backend, prompt, seconds, seed, outWav),
                                 outWav.getParentDirectory (), shouldContinue, onLogLine,
                                 resOut, errOut);
 }

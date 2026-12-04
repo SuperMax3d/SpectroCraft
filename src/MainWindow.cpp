@@ -31,6 +31,7 @@
 #include "AiDownloadPrompt.h"   // "(Download Required)" + the download confirmation (issue #38)
 #include "StemSeparation.h"
 #include "SuperResolution.h"
+#include "GenerateAudio.h"   // Effects > Generate AI (issue #131)
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     #include "AI/ModelManager.h"
     #include "AI/OvRuntime.h"
@@ -5749,6 +5750,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case ToolsBlindSeparation: showBlindSeparationWindow(); break;
         case ToolsReverberation: showReverbWindow(); break;
         case ToolsSuperResolve: showSuperResolutionWindow(); break;
+        case ToolsGenerateAi:   showGenerateWindow(); break;
         case ToolsSplitSpectralSelCfg:
             showSplitConfigDialog ();
             break;
@@ -9398,6 +9400,20 @@ void MainWindow::showSuperResolutionWindow()
     superResWin_->onCloseRequested = [this] { superResWin_.reset (); };
 }
 
+// Effects > Generate AI... (issue #131) - non-modal window driving the
+// audio.cpp CLI's generation models. Same ownership pattern as Super
+// Resolution.
+void MainWindow::showGenerateWindow()
+{
+    if (generateWin_ != nullptr)
+    {
+        generateWin_->toFront (true);
+        return;
+    }
+    generateWin_ = std::make_unique<GenerateAudioWindow> (app);
+    generateWin_->onCloseRequested = [this] { generateWin_.reset (); };
+}
+
 // Effects > Stem Separation... - non-modal window driving the external
 // audio.cpp CLI tool. At most one instance is kept open; re-opening brings
 // it to front.
@@ -11062,6 +11078,10 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addItem (ToolsGenSilence, "Generate Silence...", app.audioEngine().isFileLoaded(), false);
         menu.addItem (ToolsGenNoise,   "Generate Noise...",   app.audioEngine().isFileLoaded(), false);
         menu.addItem (ToolsGenTone,    "Generate Tone...",    app.audioEngine().isFileLoaded(), false);
+        // Issue #131: sound effects or music from a description (audio.cpp
+        // CLI; the first use downloads the tool and the model). Works without
+        // an open file: the result then becomes a new one.
+        menu.addItem (ToolsGenerateAi, "Generate AI...", sc::acpp::platformSupported(), false);
     }
     else if (menuName == "Window")
     {

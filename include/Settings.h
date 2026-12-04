@@ -212,6 +212,12 @@ struct Settings
     int superResMode = 1;                // super-resolution family: 1=FlashSR 2=AudioSR
     juce::String superResModel;          // selected model file name ("" = none)
     int superResOutputMode = 1;          // result handling: 1=new file 2=overwrite current 3=append to current
+    // Effects > Generate AI (issue #131).
+    juce::String genModel;               // sc::acpp::GenModelSpec id ("" = the first one)
+    juce::String genPrompt;              // the last description
+    double genSeconds = 10.0;            // requested length
+    juce::String genSeed;                // "" = a new random seed each run, else the integer
+    int genOutputMode = 1;               // 1=new file 2=insert at the cursor 3=mix at the cursor
 
     // Filter EQ (Effects menu): the curve shown when the dialog opens next time,
     // plus user-defined presets. Both are serialised point lists, see sc::eq.
@@ -291,6 +297,8 @@ struct Settings
             && resampleChanPresets == o.resampleChanPresets
             && superResMode == o.superResMode && superResModel == o.superResModel
             && superResOutputMode == o.superResOutputMode
+            && genModel == o.genModel && genPrompt == o.genPrompt && genSeconds == o.genSeconds
+            && genSeed == o.genSeed && genOutputMode == o.genOutputMode
             && eqLastCurve == o.eqLastCurve
             && eqUserPresets == o.eqUserPresets
             && envLastCurve == o.envLastCurve

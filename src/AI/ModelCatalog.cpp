@@ -288,7 +288,7 @@ std::vector<CatalogEntry> ModelCatalog::builtInEntries()
         e.backends = audioCppBackendsForVariant (b.id);
         e.platforms = { sc::acpp::platformTag () };
         e.license = "no SPDX license declared (see https://github.com/0xShug0/audio.cpp)";
-        e.source = "https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.2-drama3-base-small";
+        e.source = "https://github.com/0xShug0/audio.cpp/releases/tag/" + sc::acpp::releaseTag ().toStdString ();
         e.minFreeDiskBytes = b.sizeBytes + b.exeSizeBytes + 64 * 1024 * 1024;
         finaliseInstallable (e, b.catalogBlocker);
         out.push_back (std::move (e));
@@ -346,7 +346,27 @@ std::vector<CatalogEntry> ModelCatalog::builtInEntries()
         out.push_back (std::move (e));
     }
 
-    // 5. htdemucs families: detected only, the app offers no download.
+    // 5. Generation (Effects > Generate AI, issue #131): MOSS-SoundEffect v2
+    //    and Magenta RealTime 2 Small / Base, licences that allow personal
+    //    and commercial use.
+    for (const auto& m : sc::acpp::generationChoices ())
+    {
+        CatalogEntry e;
+        e.id = stripExtension (m.file);   // "moss-soundeffect-v2-q8_0", "magenta-rt2-small-q8_0", ...
+        e.engine = engine::audiocpp;
+        e.family = family::generate;
+        e.displayName = m.label.toStdString ();
+        e.files = { { m.file, m.url, m.sizeBytes, m.sha256 } };
+        e.backends = { "cpu", "cuda", "vulkan", "metal" };
+        e.platforms = sc::acpp::supportedPlatformTags ();
+        e.license = m.license;
+        e.source = m.source;
+        e.minFreeDiskBytes = m.sizeBytes + 64 * 1024 * 1024;
+        finaliseInstallable (e, {});
+        out.push_back (std::move (e));
+    }
+
+    // 6. htdemucs families: detected only, the app offers no download.
     struct Manual { const char* id; const char* folder; const char* name; };
     for (const Manual& m : { Manual { "htdemucs-6stems", "HTDemucs-6stems-GGUF", "HTDemucs 6 stems (manual install)" },
                              Manual { "htdemucs-ft", "htdemucs_ft", "HTDemucs fine-tuned (manual install)" } })

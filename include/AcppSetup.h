@@ -25,9 +25,12 @@ namespace sc::acpp
     is nothing to download. *binaryChoice receives the build picked (-1 = the
     tool is installed). */
 inline bool confirmMissing (const juce::String& feature, const juce::File& root, const juce::String& backendCli,
-                            const ModelOption* model, juce::Component* parent, int* binaryChoice)
+                            const ModelOption* model, juce::Component* parent, int* binaryChoice,
+                            bool needGenerate = false)
 {
-    const bool needBinary = ! hasBinary (root);
+    // needGenerate (Generate AI, issue #131): an installed tool older than
+    // the generation models is replaced too.
+    const bool needBinary = ! hasBinary (root) || (needGenerate && ! binaryCanGenerate (root));
     const bool needModel = model != nullptr && ! model->installed() && model->url.isNotEmpty();
     *binaryChoice = -1;
     if (! needBinary && ! needModel) return false;
@@ -42,7 +45,9 @@ inline bool confirmMissing (const juce::String& feature, const juce::File& root,
         for (const auto& c : choices)
             variants.add (c.label + "   (" + sc::aidl::sizeText (c.sizeBytes) + ")");
         pick = juce::jlimit (0, (int) choices.size() - 1, pick);
-        items.push_back ({ "the audio.cpp tool (" + choices[(size_t) pick].label + ")", choices[(size_t) pick].sizeBytes });
+        items.push_back ({ juce::String (hasBinary (root) ? "an update of the audio.cpp tool (" : "the audio.cpp tool (")
+                               + choices[(size_t) pick].label + ", " + releaseTag() + ")",
+                           choices[(size_t) pick].sizeBytes });
     }
     if (needModel)
         items.push_back ({ model->name, model->sizeBytes });
@@ -58,11 +63,14 @@ inline bool confirmMissing (const juce::String& feature, const juce::File& root,
     them, else what is still missing. Issue #98: Run then says so instead of
     asking to download the same files again, forever. */
 inline juce::String missingAfterDownload (const juce::File& root, const std::vector<ModelOption>& options,
-                                          const juce::String& name)
+                                          const juce::String& name, bool needGenerate = false)
 {
     if (! hasBinary (root))
         return "The download finished, but the audio.cpp tool is not in " + root.getFullPathName()
                + " (antivirus quarantine?). Nothing was run.";
+    if (needGenerate && ! binaryCanGenerate (root))
+        return "The download finished, but the audio.cpp tool in " + root.getFullPathName()
+               + " is still older than " + releaseTag() + ". Nothing was run.";
     if (name.isEmpty())
         return {};
     for (const auto& o : options)

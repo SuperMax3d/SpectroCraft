@@ -55,6 +55,7 @@ constexpr const char* noiseSuppress = "noiseSuppress";
 constexpr const char* transcribe    = "transcribe";
 constexpr const char* stems         = "stems";
 constexpr const char* superRes      = "superRes";
+constexpr const char* generate      = "generate";  // Effects > Generate AI (issue #131)
 constexpr const char* runtime       = "runtime";   // an engine executable, not weights
 }
 
@@ -71,7 +72,7 @@ struct CatalogEntry
 {
     std::string id;          // stable: "deepfilternet2", "whisper-base", "sam-audio-small-q8_0", "audiocpp-cli-cpu"...
     std::string engine;      // engine::openvino | whisper | audiocpp
-    std::string family;      // family::noiseSuppress | transcribe | stems | superRes | runtime
+    std::string family;      // family::noiseSuppress | transcribe | stems | superRes | generate | runtime
     std::string displayName;
     // Folder of the files, relative to the engine's root: the ModelManager
     // root for openvino / whisper (= the id), sc::acpp::dir() for audiocpp
@@ -138,7 +139,7 @@ public:
     ModelCatalog(ModelManager& mm, const juce::File& audioCppRoot, std::vector<CatalogEntry> entries);
 
     /** Every model the app knows: the 15 ModelManager models, the 4 audio.cpp
-        binaries, 9 SAM-Audio, FlashSR, AudioSR, 2 htdemucs (manual). */
+        binaries, 9 SAM-Audio, FlashSR, AudioSR, 3 generation models, 2 htdemucs (manual). */
     static std::vector<CatalogEntry> builtInEntries();
 
     const std::vector<CatalogEntry>& entries() const { return _entries; }
