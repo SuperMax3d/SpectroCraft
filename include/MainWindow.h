@@ -1105,6 +1105,11 @@ private:
     juce::uint32 toolbarRefreshedAt_ = 0;     // the timer refreshes the toolbar a few times a second
     void refreshToolbar();
     std::unique_ptr<sc::dock::DockManager> dock_;
+    // Set first thing in the destructor. Destroying a top-level window
+    // (floating panel, tool window) makes Windows activate this one while
+    // its members are already gone, and MSVC's unique_ptr keeps the stale
+    // pointer after destruction: activeWindowStatusChanged must not use dock_.
+    bool tearingDown_ = false;
     bool dockLayoutDirty_ = false;            // save pending (debounced in the timer)
     juce::uint32 dockLayoutDirtyAt_ = 0;
     bool dockLoading_ = false;                // applying a layout: no persistence / video side effects

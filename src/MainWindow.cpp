@@ -1257,6 +1257,7 @@ using WorkProgressDialog = sc::WorkProgressDialog;
 
 MainWindow::~MainWindow()
 {
+    tearingDown_ = true;
     diskWatcher_.reset ();   // its thread and pending callbacks first (issue #70)
 
     // A pending arrangement change (saves are debounced by the timer).
@@ -1265,6 +1266,17 @@ MainWindow::~MainWindow()
 
     // The Video window polls this window for the time to show: first to go.
     videoWindow.reset();
+
+    // The other top-level windows next, while every member is still alive:
+    // closing the active one makes the system activate this window, and
+    // members are destroyed in reverse order (dock_, the views and the
+    // scroll bars go before these windows would).
+    generateWin_.reset ();
+    superResWin_.reset ();
+    reverbWin_.reset ();
+    bssWin_.reset ();
+    stemWin_.reset ();
+    scaleForm.reset ();
 
     // The Application outlives this window (tests reuse it; shutdown resets
     // the window first): uninstall every callback that captured `this`.
@@ -1964,8 +1976,9 @@ void MainWindow::activeWindowStatusChanged()
 {
     juce::DocumentWindow::activeWindowStatusChanged ();
     // Floating panel windows behave like tool windows of this one: when it
-    // comes to the front they come back above it.
-    if (dock_ != nullptr && isActiveWindow ())
+    // comes to the front they come back above it. Not while this window is
+    // being destroyed: its floating windows go with dock_.
+    if (! tearingDown_ && dock_ != nullptr && isActiveWindow ())
         dock_->bringFloatingWindowsToFront ();
 }
 
