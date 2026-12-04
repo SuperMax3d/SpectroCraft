@@ -145,15 +145,31 @@ void SpectralEngine::computeFrames (SpectralTile& tile, const AudioEngine& engin
     if (s0 >= totalSamples)
         return; // remaining frames stay at -300 dB (silence)
 
-    const int64_t n = std::min ((int64_t) (frameCount - 1) * hopSize + fftSize,
-                               totalSamples - s0);
+    // Zoomed out, the frames lie further apart than one FFT (hop > size):
+    // each frame uses only its own fftSize samples, so read those windows
+    // alone instead of the whole span (issue #126). The span is every sample
+    // of the visible range: on a file streamed from disk the first picture of
+    // a long file read the whole file once per channel, on the message thread
+    // (the views render in paint). The values are the same either way.
+    const bool sparse = hopSize > fftSize;
+    const int64_t n = sparse ? (int64_t) fftSize
+                             : std::min ((int64_t) (frameCount - 1) * hopSize + fftSize,
+                                         totalSamples - s0);
     if (n <= 0)
         return;
 
+    // [from, from + count) of the channel into dst: zeros before sample 0
+    // and past the end.
+    auto readSpan = [&engine, channel, totalSamples] (int64_t from, int64_t count, float* dst)
+    {
+        std::fill (dst, dst + count, 0.0f);
+        const int64_t a = std::max<int64_t> (0, from), b = std::min (totalSamples, from + count);
+        if (b > a)
+            engine.readSamples (channel, a, b - a, dst + (a - from));
+    };
     std::vector<float> samples ((size_t) n, 0.0f);
-    const int64_t lead = std::min (n, std::max ((int64_t) 0, -s0));   // zeros before sample 0
-    if (n > lead)
-        engine.readSamples (channel, s0 + lead, n - lead, samples.data() + lead);
+    if (! sparse)
+        readSpan (s0, n, samples.data());
 
     const float* win = nullptr;
     if (windowType != 0)
@@ -188,7 +204,12 @@ void SpectralEngine::computeFrames (SpectralTile& tile, const AudioEngine& engin
 
     for (int f = frameStart; f < frameStart + frameCount && f < tile.numFrames; ++f)
     {
-        const int64_t off = (int64_t) (f - frameStart) * hopSize;
+        int64_t off = (int64_t) (f - frameStart) * hopSize;
+        if (sparse)
+        {
+            readSpan (s0 + off, n, samples.data());   // this frame's window only
+            off = 0;
+        }
         if (win != nullptr)
             for (int i = 0; i < fftSize; ++i)
                 buf[i] = (off + i < n) ? samples[(size_t) (off + i)] * win[i] : 0.0f;
