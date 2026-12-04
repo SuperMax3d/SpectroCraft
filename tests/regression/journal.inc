@@ -156,7 +156,8 @@ static void testJournal()
     CHECK (meta.size() == metaBefore + 1 && (int) meta[meta.size() - 1].getProperty ("markers", 0) == 1,
            "journal: marker change journaled as meta");
 
-    // Resample drops the history: "cleared" with reason resample.
+    // A resample is one undo step (issue #127): "recorded", the history kept.
+    const int depthBefore = (int) d.undo.undoSize();
     sc::ActionStep rs;
     rs.type = "resample";
     rs.params = scctl::obj ({ { "rate", 16000.0 } });
@@ -165,8 +166,10 @@ static void testJournal()
     app.control().pollDocuments();
     const auto h2 = jrEntries (app, "history");
     const auto lastH = h2[h2.size() - 1];
-    CHECK (lastH.getProperty ("what", {}).toString() == "cleared" && lastH.getProperty ("reason", {}).toString() == "resample",
-           "journal: history clear with reason resample " + scctl::toLine (lastH));
+    CHECK (lastH.getProperty ("what", {}).toString() == "recorded"
+               && lastH.getProperty ("description", {}).toString().startsWith ("Resampled to 16000 Hz")
+               && (int) lastH.getProperty ("undoDepth", 0) == depthBefore + 1,
+           "journal: the resample is recorded as one more step " + scctl::toLine (lastH));
 
     // Close -> "doc closed".
     ctlCall (app, "doc.close", scctl::obj ({ { "confirm", true } }));

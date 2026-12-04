@@ -96,11 +96,14 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     to its yellow (right); **Stereo Pan (Blue L, Green C, Red R)** is blue on
     the left, green in the centre, red on the right. Near the picture's median
     level (its noise floor) the colour fades to grey, full colour 0.2 of the dB
-    window above it, so noise, whose pan is random, stays grey. Mono files, or a
-    stereo file with one channel hidden, are drawn with Classic. With a Stereo
-    Pan map the legend under **Color Map:** in Spectral Controls is two thinner
-    bars: the level from black to white (the dB window) over the pan from left
-    (L) to right (R) in the map's hues.
+    window above it, so noise, whose pan is random, stays grey. A stereo file
+    with one channel hidden is drawn with Classic. The two Stereo Pan items are
+    greyed out in **Color Map:** for a file that does not have 2 channels (issue
+    #128). A Stereo Pan choice made on a stereo file is kept, but another file
+    is drawn with Classic, and the box and legend then show Classic. With a
+    Stereo Pan map the legend under **Color Map:** in Spectral Controls is two
+    thinner bars: the level from black to white (the dB window) over the pan
+    from left (L) to right (R) in the map's hues.
 - **Markers**: point & region markers with editable **Title and Comments**
   (multi-line box starting on the label row), editable Begin/End times plus an
   editable **Length** field that stays in sync with End (editing Length moves
@@ -802,7 +805,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       centred in a 20 px band on top, in the axis labels' colour, and a 6 px
       border in the axis colour on every side that has no axis, so the plot
       is framed all round).
-- **New files**: File → **New...** creates an empty document with
+- **New files**: File → **New...** (Ctrl+N) creates an empty document with
   the chosen channel count and sample rate (defaults: 2 channels / 44100 Hz,
   or the active file's values). New documents are named *Untitled*,
   *Untitled 2*, ... in creation order, have no path until you Save As, and can
@@ -956,7 +959,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     input, shorter inputs padded with silence at their end.
   - Merging into the current file at an unchanged rate in sequence mode is a
     pure append and **undoable** like any other edit; parallel merges and rate
-    changes replace the whole file and are not undoable (like Resample).
+    changes replace the whole file and are not undoable.
   - The work runs on a worker thread behind a progress dialog with cancel;
     multi-GB files stream through in chunks and never load fully into RAM.
 - **Edits** with up to 64 levels of undo/redo (patch-based: the samples of
@@ -1022,9 +1025,13 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   the two fields: *44100* / *48000* Hz and *1* / *2* channels by default; a
   click puts the value in the field, and a right-click > Edit... changes the
   preset (remembered between sessions). A whole-number rate shows without
-  decimals (`48000`, not `48000.000`). Whole-file operation,
-  requires the file fully in memory, not undoable (the old data is discarded);
-  the footer shows the current sample rate and channel count.
+  decimals (`48000`, not `48000.000`). Whole-file operation that
+  requires the file fully in memory. It is **one undo step** (issue #127):
+  Undo brings back the old rate, channels and samples, and the steps before it
+  stay in the history. The step keeps the old buffer itself, so undo and redo
+  exchange the two versions without copying samples; like any step, it counts
+  against the history's memory budget. The footer shows the current sample
+  rate and channel count.
 - **AI features** (built by default; see [AI features](#ai-features) below):
   - *Noise Suppression* — Effects → Noise Suppression… applies a neural
     speech-enhancement model (DeepFilterNet 2/3 or DenseUNet) to the current
@@ -1776,8 +1783,8 @@ plain counterparts, so JUCE's own click counter sees both presses:
   — marked with a `SPECTROCRAFT PATCH` comment; re-apply if JUCE is updated.
 
 With that in place, double-clicking the waveform or spectrogram selects the
-whole file (and fits it to view); double-clicking inside a marker region still
-selects just that marker's range. Both right-click context menus also gained a
+whole file (and fits it to view); double-clicking a marker in the title band at
+the top of the plot selects just that marker's range (issue #124). Both right-click context menus also gained a
 **Select All** item (same action as Ctrl+A).
 
 ### Camera without sound: `JUCE_CAMERA_RECORD_AUDIO` in vendored JUCE
@@ -2415,7 +2422,7 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Cycle through loaded files (forward / backwards) | Ctrl+Tab / Ctrl+Shift+Tab |
 | Save / Save As | Ctrl+S / Ctrl+Shift+S |
 | Undo / Redo | Ctrl+Z / Ctrl+Y |
-| New file (empty document, choose channels + rate) | File menu |
+| New file (empty document, choose channels + rate) | Ctrl+N (issue #129) |
 | Cut / Copy / Paste | Ctrl+X / Ctrl+C / Ctrl+V |
 | Paste Mix (add the clipboard at the selection start instead of replacing; appends past end-of-file if it extends that far) | Ctrl+Shift+V |
 | Paste to New Channel(s) (appends one new channel per clipboard channel; existing channels untouched, length unchanged) | Edit menu |
@@ -2549,8 +2556,8 @@ Mouse (waveform *and* spectral views):
 | Mouse wheel over the plot / time ruler | Horizontal zoom around the cursor (both views) |
 | Mouse wheel over the amplitude/frequency axis strip (left or right; or Shift + wheel anywhere) | Vertical amplitude zoom (waveform) / frequency-range zoom around the cursor (spectral) — independent per view |
 | Drag the divider between the views | Resize waveform vs spectral area |
-| Double-click a marker (line/region) | Set the selection to that marker's range (both views) |
-| Double-click elsewhere | **Select the whole file** and fit it in both views |
+| Double-click a marker in the title band (the strip at the top of the plot where the titles are, the full height of a title line) | Set the selection to that marker's range: over a region's range, on a point marker's line, or over a title. Only the view that shows the titles has the band (the spectrogram has none while the waveform is shown above it) |
+| Double-click elsewhere, including lower down inside a marker's range | **Select the whole file** and fit it in both views |
 
 Selecting a time range in *either* view applies the selection to **both**
 views at once. A drag-selection remembers the channel row it started on and
@@ -3158,7 +3165,8 @@ metadata. **File → Close** (Ctrl+W) and **Quit** (Ctrl+Q or closing the
 window) ask about each document with unsaved work in turn: "File: <name> has
 unsaved changes. Save changes?" with **Yes** (save it, then go on once it is on
 disk; a new document gets a Save As dialog first), **No** (go on without
-saving it) and **Cancel** (stop: the file, or the app, stays open). **File →
+saving it) and **Cancel** (stop: the file, or the app, stays open). From the
+keyboard (issue #129): **Y** or Return is Yes, **N** is No, Esc is Cancel. **File →
 Close All** offers Close all / Close unmodified only / Cancel when some
 documents are dirty (immediate close-all otherwise).
 

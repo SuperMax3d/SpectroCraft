@@ -1258,24 +1258,22 @@ void SpectralView::mouseDoubleClick (const juce::MouseEvent& e)
     if (juce::Time::getMillisecondCounter () - selGestLastClickMs < 400)
         return;
 
-    // Double-clicking a marker sets the selection to its range.
+    // Double-clicking a marker in the title band at the top of the plot sets
+    // the selection to its range (issue #124). Lower down, inside a marker's
+    // range or not, a double-click selects the whole file. A view that does
+    // not show the titles (the spectrogram under the waveform) has no band.
     const auto pr = plotRect();
-    if (pr.contains ((int) e.x, (int) e.y) && markerList != nullptr)
+    if (showMarkerTitles && markerList != nullptr && pr.contains ((int) e.x, (int) e.y)
+        && e.y < pr.getY() + kMarkerTitleBandH)
     {
-        for (const Marker& m : *markerList)
+        if (const Marker* m = markerAtTitleBand (*markerList, e.x, [this] (double t) { return timeToX (t); }))
         {
-            const double x1 = timeToX (m.start);
-            const double x2 = (m.end >= 0.0 && m.end > m.start) ? timeToX (m.end) : x1;
-            if (std::abs (e.x - x1) <= 3.0
-                || (x2 > x1 && e.x >= x1 - 3.0 && e.x <= x2 + 3.0))
-            {
-                const double end = (m.end > m.start) ? m.end : m.start;
-                app.selectionRow = -1;   // marker selections span all rows
-                app.setSelection ({ m.start, end });
-                setSelection (app.selection); // local copy for immediate repaint
-                if (onChange) onChange (viewStart, viewEnd); // sync both views via MainWindow
-                return;
-            }
+            const double end = (m->end > m->start) ? m->end : m->start;
+            app.selectionRow = -1;   // marker selections span all rows
+            app.setSelection ({ m->start, end });
+            setSelection (app.selection); // local copy for immediate repaint
+            if (onChange) onChange (viewStart, viewEnd); // sync both views via MainWindow
+            return;
         }
     }
 

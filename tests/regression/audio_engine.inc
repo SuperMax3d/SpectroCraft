@@ -250,21 +250,77 @@ static void testAeSwapDuringPlayback()
     CHECK (eng.numSamples () == 48000, "W1: paste/delete pairs kept the length");
 }
 
-// audio-engine#W7: resampleTo drops the undo history (its patches address
-// the old rate's positions).
-static void testAeResampleClearsUndo()
+// audio-engine#W7, issue #127: resampleTo is one undo step. Undo brings back
+// the old rate, channels and samples, after which the steps recorded before
+// it (at the old rate's positions) still apply; redo resamples again.
+static void testAeResampleIsUndoable()
 {
-    progress ("regression audio-engine#W7: resample clears the undo history");
+    progress ("regression audio-engine#W7: resample is one undo step (#127)");
     AudioEngine eng;
     ::UndoManager um;
     eng.setUndoManager (&um);
-    std::vector<std::vector<float>> data (1, std::vector<float> (8000, 0.25f));
-    CHECK (eng.initNew (1, 8000.0, &data), "W7: document");
+    std::vector<std::vector<float>> data (2, std::vector<float> (8000, 0.0f));
+    for (int i = 0; i < 8000; ++i)
+    {
+        data[0][(size_t) i] = 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 200.0 * i / 8000.0);
+        data[1][(size_t) i] = 0.25f;
+    }
+    CHECK (eng.initNew (2, 8000.0, &data), "W7: document");
     CHECK (eng.silenceSamples ({ 100, 200 }), "W7: an undoable edit");
-    CHECK (um.canUndo (), "W7: edit recorded");
+    CHECK (um.canUndo () && um.undoSize () == 1, "W7: edit recorded");
+    auto sampleAt = [&eng] (int ch, int64_t i) { float v = 0.0f; eng.readSamples (ch, i, 1, &v); return v; };
+
+    // 8 kHz stereo -> 16 kHz mono (the two channels averaged).
+    const std::vector<std::vector<double>> toMono { { 1.0, 1.0 } };
     std::string err;
-    CHECK (eng.resampleTo (16000.0, nullptr, nullptr, &err), "W7: resample succeeds");
-    CHECK (!um.canUndo () && !um.canRedo (), "W7: history cleared by the resample");
+    CHECK (eng.resampleTo (16000.0, nullptr, nullptr, &err, &toMono), "W7: resample succeeds");
+    CHECK (eng.numChannels () == 1 && std::abs (eng.sampleRate () - 16000.0) < 1e-9
+           && eng.numSamples () == 16000, "W7: 16 kHz mono");
+    CHECK (um.undoSize () == 2 && ! um.canRedo (), "#127: the resample is a second step, the first one stays");
+    CHECK (um.undoAt (1).description.contains ("16000 Hz") && um.undoAt (1).description.contains ("2 -> 1"),
+           "#127: the step is named after the rate and the channels: " + um.undoAt (1).description);
+    CHECK (um.undoAt (1).audioBytes () == (int64_t) 2 * 8000 * (int64_t) sizeof (float),
+           "#127: the step holds the old buffer only (no copy of the new one)");
+
+    // Undo: the old file exactly, rate and channels included.
+    Patch* u = um.popUndo ();
+    CHECK (u != nullptr && eng.applyPatch (*u, false), "#127: undo of the resample applies");
+    CHECK (eng.numChannels () == 2 && std::abs (eng.sampleRate () - 8000.0) < 1e-9 && eng.numSamples () == 8000,
+           "#127: undo restores 8 kHz stereo, 8000 frames");
+    bool same = true;
+    for (int i = 0; i < 8000 && same; i += 7)
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const float want = (i >= 100 && i < 200) ? 0.0f : data[(size_t) ch][(size_t) i];
+            same = same && sampleAt (ch, i) == want;
+        }
+    CHECK (same, "#127: undo restores every sample as it was");
+
+    // The step recorded before the resample still applies at its positions.
+    Patch* first = um.popUndo ();
+    CHECK (first != nullptr && eng.applyPatch (*first, false), "#127: the earlier step undoes after the resample's undo");
+    CHECK (std::abs (sampleAt (0, 150) - data[0][150]) < 1e-9 && std::abs (sampleAt (1, 150) - 0.25f) < 1e-9,
+           "#127: the silenced samples come back");
+
+    // Redo both: silence again, then 16 kHz mono again.
+    Patch* r1 = um.popRedo ();
+    CHECK (r1 != nullptr && eng.applyPatch (*r1, true) && sampleAt (0, 150) == 0.0f, "#127: redo of the edit");
+    Patch* r2 = um.popRedo ();
+    CHECK (r2 != nullptr && eng.applyPatch (*r2, true), "#127: redo of the resample applies");
+    CHECK (eng.numChannels () == 1 && std::abs (eng.sampleRate () - 16000.0) < 1e-9 && eng.numSamples () == 16000,
+           "#127: redo brings back 16 kHz mono");
+    CHECK (std::abs (sampleAt (0, 2 * 610) - 0.5f * (data[0][610] + 0.25f)) < 0.02f,   // a crest of the sine
+           "#127: redo's samples are the resampled ones");
+    CHECK (! um.canRedo () && um.undoSize () == 2, "#127: the history is whole again");
+
+    // A rate-only resample is a step too, and so is a resample with no undo
+    // manager (nothing to record, no crash).
+    CHECK (eng.resampleTo (8000.0, nullptr, nullptr, &err), "#127: back to 8 kHz");
+    CHECK (um.undoSize () == 3 && um.undoAt (2).description == "Resampled to 8000 Hz", "#127: a rate-only step: "
+           + um.undoAt (2).description);
+    AudioEngine bare;
+    CHECK (bare.initNew (1, 8000.0, &data) && bare.resampleTo (11025.0) && bare.numSamples () == 11025,
+           "#127: no undo manager: the resample still runs");
 }
 
 // audio-engine#W7/W18: applyPatch rejects a patch inconsistent with the
@@ -615,7 +671,7 @@ static void runRegression_audio_engine()
     testAeMonoPlaysOnAllOutputs ();
     testAeRecordingAppendStorage ();
     testAeSwapDuringPlayback ();
-    testAeResampleClearsUndo ();
+    testAeResampleIsUndoable ();
     testAeRejectInconsistentPatches ();
     testAeRf64Save ();
     testAeAtomicSave ();

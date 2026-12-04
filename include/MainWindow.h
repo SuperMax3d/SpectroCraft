@@ -177,6 +177,9 @@ public:
     /** "File: <name> has unsaved changes. Save changes?" Yes / No / Cancel. */
     SaveChoice askSaveChanges (const juce::String& title, const juce::String& name);
     static juce::String unsavedQuestionText (const juce::String& name);
+    /** The "Save changes?" window askSaveChanges runs: Yes (Return or Y,
+        returns 1), No (N, returns 2), Cancel (Esc, returns 0) (issue #129). */
+    std::unique_ptr<juce::AlertWindow> createSaveChangesDialog (const juce::String& title, const juce::String& name);
     /** Tests answer the question instead of the modal dialog (name -> choice). */
     std::function<SaveChoice (const juce::String&)> saveChoiceForTests;
     /** Saves `d` (activating it first). done (true) once it is on disk; done
@@ -1095,6 +1098,11 @@ private:
     std::unique_ptr<CaptionPart> captionIcon_, captionMin_, captionMax_, captionClose_;
     juce::Rectangle<int> menuRowBounds_;      // the menu bar row, window coordinates
     int menuNamesRight_ = 0;                  // x where the menu names end
+    // The document and rate refreshAfterEdit last saw: an undo or redo of a
+    // Resample (issue #127) changes the rate, which the FFT panel and the
+    // title follow.
+    int rateSeenDoc_ = -1;
+    double rateSeen_ = 0.0;
     bool sendingCustomKeys_ = false;          // a custom shortcut sends its keys: no custom dispatch
     juce::uint32 toolbarRefreshedAt_ = 0;     // the timer refreshes the toolbar a few times a second
     void refreshToolbar();

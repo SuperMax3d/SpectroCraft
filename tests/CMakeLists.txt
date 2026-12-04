@@ -24,6 +24,7 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/ScaleForm.cpp     # the Scale form
         ${CMAKE_SOURCE_DIR}/src/MarkerManager.cpp
         ${CMAKE_SOURCE_DIR}/src/MarkersFolder.cpp   # Markers panel folder-wide search (#93)
+        ${CMAKE_SOURCE_DIR}/src/CellEditor.cpp      # edit a list's cell in place (#94)
         ${CMAKE_SOURCE_DIR}/src/PythonScripts.cpp
         ${CMAKE_SOURCE_DIR}/src/Actions.cpp     # recorded actions (record/replay/batch)
         ${CMAKE_SOURCE_DIR}/src/WaveformView.cpp

@@ -1456,6 +1456,21 @@ void MainWindow::refreshAfterEdit()
     if (waveformView) waveformView->repaint();
     app.spectralEngine.clearCache();   // tiles are stale after any data change
     if (spectralView) spectralView->invalidateImage();
+
+    // Undoing or redoing a Resample (issue #127) changes the rate: the FFT
+    // panel's ranges and snapshots and the title follow it, as after the
+    // resample itself.
+    if (const FileDoc* d = app.doc())
+    {
+        const double rate = app.audioEngine().sampleRate();
+        if (d->id == rateSeenDoc_ && std::abs (rate - rateSeen_) > 1e-9 * std::max (rate, rateSeen_))
+        {
+            if (fftPanel) fftPanel->onSampleRateChanged();
+            updateTitle();
+        }
+        rateSeenDoc_ = d->id;
+        rateSeen_ = rate;
+    }
 }
 
 void MainWindow::resized()
@@ -4893,19 +4908,26 @@ juce::String MainWindow::unsavedQuestionText (const juce::String& name)
     return "File: " + name + " has unsaved changes.\n\nSave changes?";
 }
 
+std::unique_ptr<juce::AlertWindow> MainWindow::createSaveChangesDialog (const juce::String& title, const juce::String& name)
+{
+    auto dlg = std::make_unique<juce::AlertWindow> (title, unsavedQuestionText (name), juce::AlertWindow::WarningIcon, this);
+    // Y and N answer from the keyboard (issue #129), Esc cancels.
+    dlg->addButton ("Yes", 1, juce::KeyPress (juce::KeyPress::returnKey), juce::KeyPress ('y'));
+    dlg->addButton ("No", 2, juce::KeyPress ('n'));
+    dlg->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    return dlg;
+}
+
 MainWindow::SaveChoice MainWindow::askSaveChanges (const juce::String& title, const juce::String& name)
 {
     if (saveChoiceForTests)
         return saveChoiceForTests (name);
-    juce::AlertWindow dlg (title, unsavedQuestionText (name), juce::AlertWindow::WarningIcon, this);
-    dlg.addButton ("Yes", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    dlg.addButton ("No", 2);
-    dlg.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    auto dlg = createSaveChangesDialog (title, name);
     // Activate and raise the dialog before its modal loop: when another app
     // held the foreground, the first click on a button only activated the
     // window on Windows and was swallowed (the user had to click twice).
-    dlg.toFront (true);
-    switch (dlg.runModalLoop ())
+    dlg->toFront (true);
+    switch (dlg->runModalLoop ())
     {
         case 1:  return SaveChoice::save;
         case 2:  return SaveChoice::discard;
@@ -9295,7 +9317,7 @@ juce::AlertWindow* MainWindow::createResampleDialog()
     auto* w = new OwningAlertWindow ("Resample",
                                      "Current rate: " + sampleRateText (cur) + " Hz, "
                                      + chansText + "\n"
-                                     "(whole file; cannot be undone)",
+                                     "(whole file; Undo restores it)",
                                      juce::AlertWindow::QuestionIcon, this);
 
     // Captioned input rows: the label sits in front of (left of) its field.
@@ -9926,6 +9948,13 @@ void MainWindow::runResampleAsync (double newRate,
                 // frequency axis moved), which otherwise shows as a shifted /
                 // garbage spectrogram until some setting change happens to
                 // invalidate it. It also clamps the time window + selection.
+                // The new rate is followed just below, not a second time by
+                // refreshAfterEdit.
+                if (const FileDoc* d = app.doc())
+                {
+                    rateSeenDoc_ = d->id;
+                    rateSeen_ = app.audioEngine().sampleRate();
+                }
                 refreshAfterEdit();
                 if (fftPanel) fftPanel->onSampleRateChanged();
                 updateTitle();
@@ -10742,7 +10771,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
 
     if (menuName == "File")
     {
-        menu.addItem (FileNew, "New...", true, false);
+        menu.addItem (FileNew, "New...\tCtrl+N", true, false);
         menu.addItem (FileOpen, "Open...\tCtrl+O", true, false); // always available
 
         // Open Recent: up to 10 most recently opened files, most recent first.
@@ -11256,8 +11285,9 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
         app.cycleActiveDoc (!key.getModifiers().isShiftDown());
         return true;
     }
-    // Ctrl+Shift+N is the Normalize effect shortcut (see below); File > New...
-    // no longer has a keyboard shortcut.
+    // Ctrl+N: File > New... (issue #129). Ctrl+Shift+N is the Normalize
+    // effect shortcut (see below).
+    if (key == juce::KeyPress ('n', juce::ModifierKeys::commandModifier, 0)) { showNewFileDialog(); return true; }
     if (key == juce::KeyPress ('o', juce::ModifierKeys::commandModifier, 0)) { handleFileOpen(); return true; }
     if (key == juce::KeyPress ('s', juce::ModifierKeys::commandModifier, 0)) { handleFileSave(); return true; }
     if (key == juce::KeyPress ('s', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { handleFileSaveAs(); return true; }

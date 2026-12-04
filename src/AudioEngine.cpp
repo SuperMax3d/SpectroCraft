@@ -66,6 +66,32 @@ void AudioEngine::swapInBuffer (std::unique_ptr<juce::AudioBuffer<float>> nb, in
     // The old buffer and storage are freed here, unreachable by any reader.
 }
 
+std::unique_ptr<juce::AudioBuffer<float>> AudioEngine::exchangeBuffer (juce::AudioBuffer<float>&& incoming,
+                                                                       int newChans, int64_t newTotal,
+                                                                       double newRate)
+{
+    // A buffer over recording storage does not own its samples, and that
+    // storage goes with the swap: copy it first (a failure changes nothing).
+    std::unique_ptr<juce::AudioBuffer<float>> ownedOld;
+    if (! recStore.empty () && buffer != nullptr)
+        ownedOld = std::make_unique<juce::AudioBuffer<float>> (*buffer);
+    auto nb = std::make_unique<juce::AudioBuffer<float>> (std::move (incoming));
+    std::vector<std::unique_ptr<float[]>> oldStore;
+    {
+        BufferSwapScope swap (*this);
+        buffer.swap (nb);         // nb now holds the old buffer
+        oldStore.swap (recStore);
+        recCapacity = 0;
+        nchans = newChans;
+        totalSamples = newTotal;
+        rate = newRate;
+        durationSecs = (double) totalSamples / rate;
+    }
+    if (ownedOld != nullptr)
+        return ownedOld;   // nb referred to oldStore, freed here
+    return nb;
+}
+
 // juce::AudioBuffer is int-indexed: in-memory documents are limited to
 // INT_MAX frames per channel.
 static bool fitsAudioBuffer (int64_t frames)
@@ -2100,8 +2126,39 @@ bool AudioEngine::resampleTo (double newRate, std::function<void(float)> onProgr
         // juce::AudioFormatReader::lengthInSamples used in loadFile()).
         const int outChans = out.getNumChannels();
         const int64_t outLen = out.getNumSamples();
-        swapInBuffer (std::make_unique<juce::AudioBuffer<float>> (std::move (out)),
-                      outChans, outLen, newRate);
+        // One undo step (issue #127) that keeps the old buffer itself: undo
+        // exchanges it back, restoring the old rate, channels and length, so
+        // the steps recorded before it (which address the old rate's
+        // positions) apply again as they were. Prepared before the exchange,
+        // so that nothing allocates after it.
+        Patch p;
+        std::shared_ptr<juce::AudioBuffer<float>> keep;
+        if (undo != nullptr)
+        {
+            auto rateText = [] (double r)
+            {
+                return std::abs (r - std::round (r)) < 1e-9 ? juce::String ((juce::int64) std::llround (r))
+                                                            : juce::String (r, 3);
+            };
+            p.description = "Resampled to " + rateText (newRate) + " Hz";
+            if (outChans != nchans)
+                p.description << ", " << nchans << " -> " << outChans << " channels";
+            p.wholeSwap = true;
+            p.swapChans = nchans;
+            p.swapTotal = totalSamples;
+            p.swapRate = rate;
+            p.oldStart = 0;
+            p.oldEnd = totalSamples;
+            p.lengthDelta = outLen - totalSamples;
+            keep = std::make_shared<juce::AudioBuffer<float>>();
+        }
+        auto old = exchangeBuffer (std::move (out), outChans, outLen, newRate);
+        if (keep != nullptr && old != nullptr)
+        {
+            *keep = std::move (*old);
+            p.swapBuffer = std::move (keep);
+            undo->record (std::move (p));
+        }
     }
     catch (const std::bad_alloc&)
     {
@@ -2109,12 +2166,6 @@ bool AudioEngine::resampleTo (double newRate, std::function<void(float)> onProgr
     }
     unsaved = true;
     bumpRewrite();   // edits invalidate content-keyed caches
-
-    // Not undoable: every recorded patch addresses positions and lengths at
-    // the old rate (and possibly the old channel layout), so applying one now
-    // would corrupt the document or splice out of bounds. Drop the history.
-    if (undo != nullptr)
-        undo->clear ();
 
     // (The app-level clipboard is cleared by the caller after a successful
     // resample - its samples belong to the old rate.)
@@ -2327,6 +2378,39 @@ bool AudioEngine::applyPatch (Patch& p, bool forward, bool rebuild)
 {
     if (!buffer)
         return false;
+
+    // A whole-file step (Resample, issue #127): exchange its buffer with the
+    // engine's, rate, channels and length included (the same in both
+    // directions); no sample is copied.
+    if (p.wholeSwap)
+    {
+        if (p.swapBuffer == nullptr || p.swapChans <= 0 || p.swapTotal < 0 || ! (p.swapRate > 0.0)
+            || p.swapBuffer->getNumChannels () < p.swapChans || p.swapBuffer->getNumSamples () < p.swapTotal)
+            return false;
+        const int chans = nchans;
+        const int64_t total = totalSamples;
+        const double r = rate;
+        try
+        {
+            // Allocated before the exchange: nothing can fail after it.
+            auto keep = std::make_shared<juce::AudioBuffer<float>>();
+            auto old = exchangeBuffer (std::move (*p.swapBuffer), p.swapChans, p.swapTotal, p.swapRate);
+            *keep = std::move (*old);
+            p.swapBuffer = std::move (keep);
+        }
+        catch (const std::bad_alloc&)
+        {
+            return false;
+        }
+        p.swapChans = chans;
+        p.swapTotal = total;
+        p.swapRate = r;
+        juce::ignoreUnused (forward);
+        bumpRewrite();   // undo/redo changed the samples
+        if (rebuild)
+            rebuildMipmaps();
+        return true;
+    }
 
     // An in-place step: swap its version with the buffer's (the same in both
     // directions); no buffer is rebuilt and nothing is copied twice.
