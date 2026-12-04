@@ -193,6 +193,17 @@ On the next start the app reads and deletes `update-result.json` (`readUpdateRes
 (*After the install* above), and removes what the updater could not: the `.old` backups (one of
 them is the updater's own running image) and the staging folder. A result file is only read once.
 
+Windows keeps a window started from the background behind the others, so once the report box
+was dismissed the updated app looked closed (issue #125). The app hands the updater the right to
+take the foreground (`AllowSetForegroundWindow`), the updater hands it to the version it starts,
+and the app restores and lifts its window before the report box and again when it is closed
+(`MainWindow::bringToFrontAfterUpdate`). The session started with `--finish-update` also appends
+its own lines to `<temp>/SpectroCraft/update-log.txt`, after the updater's: started, report shown
+and closed (with whether the window is showing and the app in front), window brought to the
+front, quit requested and why, normal exit. A log that stops after "report closed" means the
+process died (a crash, or something killed it); one that ends with "window brought to the front"
+means it was still running.
+
 `update-result.json`:
 
 ```json

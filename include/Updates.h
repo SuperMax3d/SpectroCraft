@@ -260,6 +260,17 @@ struct UpdateResult
     Does nothing elsewhere. */
 void detachFromLaunchConsole();
 
+/** The session the updater started (--finish-update) appends what it does to
+    updaterLogFile(), after the updater's own lines: started, the report shown
+    and closed, the window brought to the front, a quit and its reason, the
+    clean exit. One file then tells whether the new version crashed, was
+    closed, or only sat hidden behind other windows (issue #125).
+    setPostUpdateTrace (true) turns it on for this process; postUpdateTrace()
+    does nothing until then. */
+void setPostUpdateTrace (bool on);
+bool postUpdateTraceOn();
+void postUpdateTrace (const juce::String& what);
+
 /** Read <installDir>/update-result.json (written by the updater). Removes the
     file so a restart never reports the same update twice. */
 bool readUpdateResult (const juce::File& installDir, UpdateResult& out);

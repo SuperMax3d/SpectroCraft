@@ -903,6 +903,10 @@ public:
                 // Leave the updater's console, which JUCE attached us to:
                 // closing that window would end SpectroCraft too (#49).
                 sc::update::detachFromLaunchConsole();
+                // What this session does goes into the updater's log (#125).
+                sc::update::setPostUpdateTrace (true);
+                sc::update::postUpdateTrace (juce::String ("version ") + SC_VERSION_STRING
+                                             + " started by the updater");
             }
 #if defined(SC_ENABLE_CONTROL) && SC_ENABLE_CONTROL
             else if (args[i] == "--control")
@@ -1006,6 +1010,7 @@ public:
 
     void shutdown() override
     {
+        sc::update::postUpdateTrace ("shutting down (a normal exit)");
         // The dispatch loop has ended: no heartbeat any more, so the freeze
         // watchdog would take the teardown for a hang.
         sc::diag::stopFreezeWatchdog ();
@@ -1027,6 +1032,7 @@ public:
 
     void systemRequestedQuit() override
     {
+        sc::update::postUpdateTrace ("quit requested (Quit, the window's close button or Windows)");
         // The macOS application-menu Quit and WM_QUERYENDSESSION land here
         // even while a modal progress dialog is open. A background job's
         // worker still uses the documents and this window (it deletes its

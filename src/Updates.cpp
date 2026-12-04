@@ -11,6 +11,7 @@
 #include "Ed25519.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -1048,6 +1049,10 @@ bool launchUpdater (const juce::File& updater, const juce::File& install,
                + juce::String ((int) GetLastError ()) + ").";
         return false;
     }
+    // This window is in front: hand the right to take the foreground on to
+    // the updater, which hands it to the version it starts. Without it
+    // Windows keeps the new window behind the others (issue #125).
+    AllowSetForegroundWindow (pi.dwProcessId);
     CloseHandle (pi.hProcess);
     CloseHandle (pi.hThread);
     return true;
@@ -1121,6 +1126,36 @@ void detachFromLaunchConsole()
 #if JUCE_WINDOWS
     FreeConsole();
 #endif
+}
+
+namespace {
+std::atomic<bool> traceAfterUpdate { false };
+}
+
+void setPostUpdateTrace (bool on)
+{
+    traceAfterUpdate = on;
+}
+
+bool postUpdateTraceOn()
+{
+    return traceAfterUpdate.load();
+}
+
+void postUpdateTrace (const juce::String& what)
+{
+    if (! traceAfterUpdate.load()) return;
+#if JUCE_WINDOWS
+    const unsigned long pid = (unsigned long) GetCurrentProcessId();
+#else
+    const unsigned long pid = (unsigned long) getpid();
+#endif
+    const juce::File log = updaterLogFile();
+    log.getParentDirectory().createDirectory();
+    log.appendText (juce::Time::getCurrentTime().formatted ("%H:%M:%S") + " SpectroCraft (pid "
+                        + juce::String ((juce::int64) pid) + "): " + what
+                        + "\n",
+                    false, false, "\n");
 }
 
 juce::File updateResultFile (const juce::File& install)
