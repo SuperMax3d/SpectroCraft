@@ -38,7 +38,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   spectrogram update live while recording; see **Recording** below.
 - **Streaming engine**: files larger than ~256 MB of samples stay on disk and are
   read through the `AudioFormatReader` under a mutex; small files are materialized
-  in memory for fast editing. Edits require the in-memory buffer.
+  in memory for fast editing. Edits require the in-memory buffer. Zoomed out,
+  where the spectrogram's frames lie further apart than one FFT, each frame
+  reads only its own window from disk, not every sample in between (issue
+  #126: the first picture of a 2 GB file no longer stalls the window).
 - **Waveform view**: mipmap pyramid overview, own time window + horizontal zoom,
   own vertical amplitude axis with dB gridlines and its own vertical zoom level,
   selection with optional zero-crossing snapping, persistent playhead — a thin

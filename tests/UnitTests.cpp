@@ -31834,6 +31834,7 @@ static void testWriteDataToNewChannels()
 #include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
 #include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
 #include "regression/fixes_124_129.inc"   // marker title band (#124), undoable resample (#127), Stereo Pan for 2 channels (#128), Ctrl+N and Y / N (#129)
+#include "regression/large_file_126.inc"   // large files: sparse spectrogram reads, open bench (#126)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32086,6 +32087,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
+    SC_RUN_TEST ("regression #126: spectrogram frames far apart read only their windows", testSpectrogramSparseReads);
+    SC_RUN_TEST ("bench: open a large file (SC_BENCH_OPEN=<path> only, #126)", benchOpenLargeFile);
     SC_RUN_TEST ("undo/redo", testUndo);
     SC_RUN_TEST ("zero-crossing", testZeroCrossing);
     SC_RUN_TEST ("spectral engine", testSpectral);
