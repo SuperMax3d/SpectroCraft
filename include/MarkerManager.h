@@ -15,6 +15,20 @@ struct Marker
     juce::Colour colour = juce::Colours::yellow;
 };
 
+// The markers' title band (issue #124): the strip at the top of a view's plot
+// that holds the range brackets and the titles, as tall as a title line. The
+// waveform and the spectrogram draw the titles 8 px below the plot's top edge,
+// 14 px high.
+constexpr int kMarkerTitleBandH = 22;
+
+// The marker that a double-click at view x in the title band picks (issue
+// #124), or nullptr: a region marker over its range, a point marker on its
+// line, and either over its title as drawn (a title stops 2 px before the
+// next marker's start). `ms` is sorted by start time; timeToX maps a time to
+// the view's x.
+const Marker* markerAtTitleBand (const std::vector<Marker>& ms, double x,
+                                 const std::function<double (double)>& timeToX);
+
 class MarkerManager
 {
 public:

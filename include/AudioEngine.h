@@ -285,8 +285,11 @@ public:
     // weights[outCh][inCh] gives each input channel's contribution to each
     // output channel (rows are normalised by their sum; a zero row is
     // silence). nullptr keeps the current channels.
-    // NOT undoable; clears the clipboard and mipmap pyramid (the caller is
-    // expected to rebuild mipmaps on its worker thread afterwards).
+    // Undoable (issue #127): ONE step keeps the old buffer as it was, so
+    // undo and redo exchange the two versions without copying samples, and
+    // the steps recorded before it stay valid. Clears the mipmap pyramid
+    // (the caller is expected to rebuild mipmaps on its worker thread
+    // afterwards).
     // If cancel points at an atomic set to true, resampling stops at a chunk
     // boundary and false is returned with the engine state unchanged.
     bool resampleTo (double newRate, std::function<void(float)> onProgress = nullptr,
@@ -554,6 +557,12 @@ private:
     // old buffer and any recording storage are freed after the scope ends.
     void swapInBuffer (std::unique_ptr<juce::AudioBuffer<float>> nb, int newChans,
                        int64_t newTotal, double newRate);
+    // Like swapInBuffer, but `incoming` is moved in (no sample is copied) and
+    // the old buffer is handed back instead of freed: a whole-file undo step
+    // keeps it (Resample, issue #127). An old buffer over recording storage
+    // is copied first, as it does not own its samples.
+    std::unique_ptr<juce::AudioBuffer<float>> exchangeBuffer (juce::AudioBuffer<float>&& incoming, int newChans,
+                                                              int64_t newTotal, double newRate);
 
     /** Records [region) of `channels` as an in-place undo step (one version,
         swapped on undo / redo). Call BEFORE the region changes. */

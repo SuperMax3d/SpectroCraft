@@ -120,7 +120,12 @@ static void testStemModelFolders()
 // #97: with a Stereo Pan map the legend is a grey level bar over a pan bar.
 static void testPanLegend()
 {
+    // The pan legend belongs to a stereo file (issue #128: any other file is
+    // drawn, and its legend shown, with Classic).
+    const juce::File wav = makeTempFile ("pan_legend_stereo.wav");
+    writeWav (wav, 2, 8000.0, 800, [] (int, int64_t, double) { return 0.1f; });
     Application app;
+    CHECK (app.openFile (wav), "#97: a stereo file for the pan legend");
     app.colourMap = ColourMap::PanRGB;
     SpectralControlsPanel panel (app);
     panel.setSize (240, 170);
@@ -157,5 +162,6 @@ static void testPanLegend()
     };
     scan (panel);
     CHECK (found, "#97: the label reads Color Map:");
+    wav.deleteFile ();
 }
 

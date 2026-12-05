@@ -5375,7 +5375,8 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     colourMapCombo.setTooltip ("Color map used by the spectrogram. 'Classic (Default)' is the "
                                 "traditional DAW spectral palette. The Stereo Pan maps draw a stereo "
                                 "file as one spectrogram: brightness = the level of both channels, "
-                                "color = where the sound sits between left and right (grey when quiet).");
+                                "color = where the sound sits between left and right (grey when quiet). "
+                                "They are offered for files of 2 channels only.");
     dBRangeSlider.setTooltip ("Spectral dynamic range in dB (1-160): how far below the top of "
                                "the palette the spectrogram displays. Higher values reveal quieter detail.");
     dbRangeEdit.setTooltip ("Type any dB range greater than 1. Values above 160 apply beyond the slider's reach.");
@@ -5460,7 +5461,16 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
 
 void SpectralControlsPanel::refresh()
 {
-    colourMapCombo.setSelectedId ((int) app.colourMap + 1, juce::dontSendNotification);
+    // The Stereo Pan maps exist for files of 2 channels only (issue #128):
+    // their items are greyed out for any other file. A Stereo Pan choice made
+    // on a stereo file is kept, but another file is drawn with Classic, so
+    // the box and the legend show Classic for it.
+    const bool stereo = app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2;
+    colourMapCombo.setItemEnabled ((int) ColourMap::PanPalette + 1, stereo);
+    colourMapCombo.setItemEnabled ((int) ColourMap::PanRGB + 1, stereo);
+    const ColourMap shown = isStereoPanMap (app.colourMap) && ! stereo ? ColourMap::Classic : app.colourMap;
+    colourMapCombo.setSelectedId ((int) shown + 1, juce::dontSendNotification);
+    preview.repaint();
     fftSizeCombo.setSelectedId (app.settings.fftMultiRes ? kFftMultiResId
                                 : app.settings.fftAuto ? kFftAutoId : app.settings.fftSize,
                                 juce::dontSendNotification);

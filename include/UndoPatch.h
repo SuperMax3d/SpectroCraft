@@ -12,6 +12,7 @@
 #include <vector>
 #include <array>
 #include <cstdint>
+#include <memory>
 
 // Lightweight copy of an FFT snapshot slot's metadata (no curve data): enough
 // to restore a stored frequency analysis after undo/redo, where the curve is
@@ -68,12 +69,27 @@ struct Patch
     bool inPlace = false;
     std::vector<int> swapChannels;
 
+    /** A whole-file step that changes the rate, the channel count or the
+        length (Resample, issue #127), also kept as ONE version: swapBuffer is
+        the whole file that is not in the engine (the old one while the step
+        is done, the new one once it is undone), with its channel count,
+        frames per channel and rate. Undo and redo exchange it with the
+        engine's buffer without copying samples. oldData / newData stay
+        empty. */
+    bool wholeSwap = false;
+    std::shared_ptr<juce::AudioBuffer<float>> swapBuffer;
+    int swapChans = 0;
+    int64_t swapTotal = 0;
+    double swapRate = 0.0;
+
     /** Bytes of audio the step holds (the undo history's memory budget). */
     int64_t audioBytes() const
     {
         int64_t b = 0;
         for (const auto& c : oldData) b += (int64_t) c.size() * (int64_t) sizeof (float);
         for (const auto& c : newData) b += (int64_t) c.size() * (int64_t) sizeof (float);
+        if (swapBuffer != nullptr)
+            b += (int64_t) swapBuffer->getNumChannels() * (int64_t) swapBuffer->getNumSamples() * (int64_t) sizeof (float);
         return b;
     }
     // Channel-count change carried by this patch (both zero => unchanged).

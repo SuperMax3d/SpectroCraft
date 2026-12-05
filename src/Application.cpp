@@ -5873,6 +5873,15 @@ bool Application::finishSessionResample (double fromRate, double toRate,
         for (auto& ch : s.laneChannels) ch = (int) perTrack.size ();
     if (s.totalChannels () != d->engine.numChannels ())
         return fail ("The resampled file no longer matches its tracks; the other files of the session will not be saved.");
+    // The resample is one undo step (issue #127): the tracks' layout goes
+    // back and forth with it.
+    if (d->undo.canUndo () && d->undo.lastRecorded ().wholeSwap)
+    {
+        Patch& p = d->undo.lastRecorded ();
+        p.hasSessionState = true;
+        p.oldSession = d->session;
+        p.newSession = s;
+    }
     d->session = std::move (s);
     d->applySessionSaveRegion ();
     d->metaDirty = true;

@@ -68,7 +68,8 @@ void ControlState::pollDocuments()
         {
             s.clears = d.undo.clearCount();
             auto it = clearReasons.find (d.id);
-            // Resample drops the history (patches address the old rate).
+            // A rate change that drops the history: a merge at another rate
+            // (Resample itself is an undo step since issue #127).
             const juce::String reason = it != clearReasons.end() ? it->second
                                       : d.engine.sampleRate() != s.rate ? juce::String ("resample")
                                                                         : juce::String ("unknown");

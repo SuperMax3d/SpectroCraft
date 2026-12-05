@@ -1125,6 +1125,9 @@ public:
     juce::Slider& freqBalanceSliderRef() { return freqBalanceSlider; }
     juce::Slider& timeBalanceSliderRef() { return timeBalanceSlider; }
 
+    // The colour map box (unit tests, issue #128).
+    juce::ComboBox& colourMapComboRef() { return colourMapCombo; }
+
     // Harmonic marker toggle buttons (unit tests).
     juce::TextButton& showHarmonicsBtnRef() { return showHarmonicsBtn; }
     juce::TextButton& showNumbersBtnRef()   { return showNumbersBtn; }
@@ -1160,13 +1163,16 @@ private:
             const auto grad = juce::Rectangle<int> (b.getX(), b.getY() + labelH,
                                                     b.getWidth(), std::max (1, b.getHeight() - labelH));
 
-            if (isStereoPanMap (app.colourMap))
+            // A Stereo Pan map on a file without 2 channels draws it with
+            // Classic (issue #128): so does the legend.
+            const bool stereo = app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2;
+            if (isStereoPanMap (app.colourMap) && stereo)
                 paintPanScales (g, grad);   // issue #97: level (grey) over pan (hues)
             else
             {
                 // Colour-map gradient: left end = quietest (bottom of the dB range),
                 // right end = full scale.
-                const auto lut = buildColourLUT (app.colourMap);
+                const auto lut = buildColourLUT (isStereoPanMap (app.colourMap) ? ColourMap::Classic : app.colourMap);
                 for (int x = 0; x < grad.getWidth(); ++x)
                 {
                     const float t = (float) x / std::max (1, grad.getWidth() - 1);

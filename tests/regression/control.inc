@@ -186,7 +186,7 @@ static void testControlRegistry()
         // Explicit channels are restored afterwards (the step did not add channels).
         if (app.audioEngine().numChannels() == 2)
             CHECK (app.visibleChannels.size() == 2, "control: " + type + " restored the visible channels");
-        if (type != sc::actionTypes::kTranscribe && type != sc::actionTypes::kResample)
+        if (type != sc::actionTypes::kTranscribe)   // a resample is one step too (#127)
             CHECK ((int) r.getProperty ("undoDepth", 0) == 1, "control: " + type + " recorded one undo step");
     }
     scriptDir.deleteRecursively();
