@@ -32,11 +32,25 @@ stay under their upstream terms:
 
 - AI model weights (DeepFilterNet, DenseUNet, Whisper checkpoints): see the
   "Model weights" table in `third_party/licenses/NOTICE.md`.
-- The audio.cpp command-line tool (`audiocpp_cli.exe`) and its SAM-Audio /
+- The audio.cpp command-line tool (`audiocpp_cli`, release v0.9.7, with the
+  ggml and C++ runtime DLLs of its Windows builds) and its SAM-Audio /
   HTDemucs / FlashSR / AudioSR model files, used by Stem Separation and Super
   Resolution: https://github.com/0xShug0/audio.cpp and the
   `audio-cpp` organisation on Hugging Face. Check those repositories for their
   licences before redistributing them.
+- The Generate AI models (issue #131), chosen because their licences allow
+  personal and commercial use:
+  - MOSS-SoundEffect v2 (Small SFX) by the OpenMOSS team: Apache-2.0,
+    https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0 (GGUF
+    conversion from `audio-cpp/audio.cpp-gguf`).
+  - Magenta RealTime 2 Small and Base (Small Music, Medium Music) by Google
+    DeepMind: weights under CC-BY-4.0, code under Apache-2.0, plus Google's
+    usage terms (no content that infringes the rights of others; Google
+    claims no rights in the outputs), https://huggingface.co/google/magenta-realtime-2
+    (GGUF conversion from `audio-cpp/Magenta-RealTime-2-GGUF`).
+  Stable Audio 3 is not offered: the Stability AI Community License limits
+  free commercial use to organisations under USD 1M of yearly revenue and
+  requires registration.
 
 ## Licence texts
 

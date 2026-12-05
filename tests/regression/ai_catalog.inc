@@ -438,9 +438,10 @@ static void testRegAiCatBuiltIns()
 
     const size_t expected = mm.registry ().size () + sc::acpp::binaryChoices ().size ()
                           + sc::acpp::modelChoices ().size () + sc::acpp::flashSrChoices ().size ()
-                          + sc::acpp::audioSRChoices ().size () + 2;   // + 2 manual htdemucs families
-    // 28 platform-independent entries + this platform's CLI variants (Windows 4, macOS 1, Linux x64 2).
-    CHECK (entries.size () == expected && expected == 28 + sc::acpp::binaryChoices ().size (),
+                          + sc::acpp::audioSRChoices ().size () + sc::acpp::generationChoices ().size ()
+                          + 2;   // + 2 manual htdemucs families
+    // 31 platform-independent entries + this platform's CLI variants (Windows 4, macOS 1, Linux x64 2).
+    CHECK (entries.size () == expected && expected == 31 + sc::acpp::binaryChoices ().size (),
            "catalog: lists all " + juce::String ((int) expected) + " known models");
 
     for (const auto& spec : mm.registry ())
@@ -461,7 +462,7 @@ static void testRegAiCatBuiltIns()
     std::set<std::string> ids;
     bool fieldsOk = true, installableHasHash = true, reasonsOk = true, acppHashed = true;
     const std::set<std::string> engines { "openvino", "whisper", "audiocpp" };
-    const std::set<std::string> families { "noiseSuppress", "transcribe", "stems", "superRes", "runtime" };
+    const std::set<std::string> families { "noiseSuppress", "transcribe", "stems", "superRes", "generate", "runtime" };
     for (const auto& e : entries)
     {
         ids.insert (e.id);
@@ -497,7 +498,7 @@ static void testRegAiCatBuiltIns()
 #if JUCE_WINDOWS
     const auto* cuda = cat.find ("audiocpp-cli-cuda12.4");
     CHECK (cuda != nullptr && !cuda->installable && cuda->reasonCode == "blocked",
-           "catalog: CUDA binaries blocked (their ggml DLLs are not extracted)");
+           "catalog: CUDA binaries blocked (their zips lack the CUDA runtime DLLs)");
 #endif
     const auto* sam = cat.find ("sam-audio-small-q8_0");
     const auto bins = sc::acpp::binaryChoices ();

@@ -29,6 +29,7 @@ class StemSeparationWindow;   // defined in StemSeparation.h
 class VideoWindow;            // defined in VideoWindow.h
 class VideoDockHost;          // defined in VideoWindow.h
 class SuperResolutionWindow;  // defined in SuperResolution.h
+class GenerateAudioWindow;    // defined in GenerateAudio.h
 
 namespace sc { namespace update { struct ReleaseInfo; struct AssetInfo; } }   // docs/updates.md
 
@@ -134,6 +135,7 @@ public:
 
     // The open Super Resolution window, if any (null when closed).
     SuperResolutionWindow* superResWindow() const { return superResWin_.get (); }
+    GenerateAudioWindow* generateWindow() const { return generateWin_.get (); }
 
     void openFile (const juce::File& file);   // routes large files to the async path
     void openFileWithProgress (const juce::File& file);  // background load + progress dialog
@@ -719,6 +721,8 @@ public:
     /** Effects > Super Resolution... - opens (or brings to front) the
         non-modal window that drives the external super-resolution CLI. */
     void showSuperResolutionWindow();
+    /** Effects > Generate AI... (issue #131): at most one window. */
+    void showGenerateWindow();
     /** Background resample (+ optional channel remix) with a progress
         dialog. Empty remixWeights keeps the current channels. */
     /** onDone (optional) is called with the success flag when the resample
@@ -887,6 +891,7 @@ public:
         ToolsGenTone,              // Effects > Generate Tone...
         ToolsBlindSeparation = 5100,   // Effects > Blind Source Separation... (issue #68)
         ToolsReverberation = 5101,     // Effects > Reverberation Analysis...
+        ToolsGenerateAi = 5102,        // Effects > Generate AI... (issue #131, audio.cpp CLI)
         ActionsRunSelected = 6800, // Actions > Run Selected Action (Ctrl+Shift+P)
         ActionsBatch = 6801,       // Actions > Batch...
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
@@ -1012,6 +1017,7 @@ private:
 
     // Effects > Super Resolution window (at most one open at a time).
     std::unique_ptr<SuperResolutionWindow> superResWin_;
+    std::unique_ptr<GenerateAudioWindow> generateWin_;
 
 
     // Zoom/pan scrollbars: time bar at the bottom, one vertical
@@ -1111,6 +1117,11 @@ private:
     juce::uint32 toolbarRefreshedAt_ = 0;     // the timer refreshes the toolbar a few times a second
     void refreshToolbar();
     std::unique_ptr<sc::dock::DockManager> dock_;
+    // Set first thing in the destructor. Destroying a top-level window
+    // (floating panel, tool window) makes Windows activate this one while
+    // its members are already gone, and MSVC's unique_ptr keeps the stale
+    // pointer after destruction: activeWindowStatusChanged must not use dock_.
+    bool tearingDown_ = false;
     bool dockLayoutDirty_ = false;            // save pending (debounced in the timer)
     juce::uint32 dockLayoutDirtyAt_ = 0;
     bool dockLoading_ = false;                // applying a layout: no persistence / video side effects

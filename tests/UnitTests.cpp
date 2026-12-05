@@ -16434,9 +16434,9 @@ static void testSplitSpectralSelectionApp()
         // Menu bar order: File Edit Selection Transport Effects View Window Help.
         const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-        CHECK (fxMenu.getNumItems() == 21, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis
+        CHECK (fxMenu.getNumItems() == 22, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131)
 #else
-        CHECK (fxMenu.getNumItems() == 20, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");
+        CHECK (fxMenu.getNumItems() == 21, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");
 #endif
     }
     app.settings.splitConfig = { { 0, 1 } };   // ch1 -> new ch2 (the old F12 behaviour)
@@ -25953,9 +25953,9 @@ static void testTrackAxisPlacement()
     CHECK (editMenu.getNumItems() == 13, "Edit menu includes the Resample item");
     const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-    CHECK (fxMenu.getNumItems() == 21, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis
+    CHECK (fxMenu.getNumItems() == 22, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131)
 #else
-    CHECK (fxMenu.getNumItems() == 20, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");
+    CHECK (fxMenu.getNumItems() == 21, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");
 #endif
 
     app.settings.trackAxisOnRight = false;
@@ -31835,6 +31835,7 @@ static void testWriteDataToNewChannels()
 #include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
 #include "regression/fixes_124_129.inc"   // marker title band (#124), undoable resample (#127), Stereo Pan for 2 channels (#128), Ctrl+N and Y / N (#129)
 #include "regression/large_file_126.inc"   // large files: sparse spectrogram reads, open bench (#126)
+#include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32083,12 +32084,21 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("stereo pan legend: level and pan bars, Color Map (#97)", testPanLegend);
     SC_RUN_TEST ("playback at another device rate keeps the pitch (#118)", testPlaybackAtOtherDeviceRate);
     SC_RUN_TEST ("stem separation model folders, Download and Run (#98)", testStemModelFolders);
+<<<<<<< HEAD
     SC_RUN_TEST ("marker double-click in the titles' band only (#124)", testMarkerTitleBandDoubleClick);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
     SC_RUN_TEST ("regression #126: spectrogram frames far apart read only their windows", testSpectrogramSparseReads);
     SC_RUN_TEST ("bench: open a large file (SC_BENCH_OPEN=<path> only, #126)", benchOpenLargeFile);
+=======
+    SC_RUN_TEST ("regression #131: generation models", testGen131Models);
+    SC_RUN_TEST ("regression #131: generation command line and the audio.cpp release", testGen131Cli);
+    SC_RUN_TEST ("regression #131: generation request checks", testGen131Validate);
+    SC_RUN_TEST ("regression #131: generated audio into a document", testGen131Apply);
+    SC_RUN_TEST ("regression #131: Generate AI window", testGen131Window);
+    SC_RUN_TEST ("regression #131: a real run (SC_GEN131_DIR=<folder> only)", testGen131RealRun);
+>>>>>>> pr-135
     SC_RUN_TEST ("undo/redo", testUndo);
     SC_RUN_TEST ("zero-crossing", testZeroCrossing);
     SC_RUN_TEST ("spectral engine", testSpectral);

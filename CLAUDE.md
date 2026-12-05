@@ -191,6 +191,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   Analysis, `MainWindow::showReverbWindow`), the mobile side the sound map's Reverberation takes
   (`SoundMapProject::measureReverb`). Method, formulas and limits: `docs/reverberation.md`; tests
   `mobile/tests/RoomAcousticsTests.cpp` (the maths) and `tests/regression/reverb.inc` (the window).
+- Generate AI (issue #131; Effects > Generate AI): sound effects or music from a description through the audio.cpp
+  CLI (`--task gen`). The models (MOSS-SoundEffect v2, Magenta RealTime 2 Small / Base: licences that allow
+  commercial use) are `sc::acpp::generationChoices` (`include/AudioCpp.h`, also the model catalogue's `generate`
+  family); the headless run is `sc::GenerateService` (`include/AI/GenerateService.h`), the window
+  `include/GenerateAudio.h`, the result goes through `Application::applyGeneratedAudio`. Generation needs audio.cpp
+  v0.9.5 or later: `installBinaryFromArchive` writes `release.txt` (`sc::acpp::binaryCanGenerate`). Tests
+  `tests/regression/generate_131.inc` (`SC_GEN131_DIR=<folder>` runs a real Magenta RealTime 2 Small generation).
 - Menu and label text must stay **7-bit ASCII**: `juce::String` treats a plain `const char*`
   literal as `CharPointer_ASCII` and asserts on bytes > 127, so a literal `…` or `×` shows up as
   a garbage glyph. Use `...` in menus, or `juce::String::fromUTF8 (u8"…")` when a real

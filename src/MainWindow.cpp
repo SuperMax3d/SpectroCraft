@@ -31,6 +31,7 @@
 #include "AiDownloadPrompt.h"   // "(Download Required)" + the download confirmation (issue #38)
 #include "StemSeparation.h"
 #include "SuperResolution.h"
+#include "GenerateAudio.h"   // Effects > Generate AI (issue #131)
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     #include "AI/ModelManager.h"
     #include "AI/OvRuntime.h"
@@ -1256,6 +1257,7 @@ using WorkProgressDialog = sc::WorkProgressDialog;
 
 MainWindow::~MainWindow()
 {
+    tearingDown_ = true;
     diskWatcher_.reset ();   // its thread and pending callbacks first (issue #70)
 
     // A pending arrangement change (saves are debounced by the timer).
@@ -1264,6 +1266,17 @@ MainWindow::~MainWindow()
 
     // The Video window polls this window for the time to show: first to go.
     videoWindow.reset();
+
+    // The other top-level windows next, while every member is still alive:
+    // closing the active one makes the system activate this window, and
+    // members are destroyed in reverse order (dock_, the views and the
+    // scroll bars go before these windows would).
+    generateWin_.reset ();
+    superResWin_.reset ();
+    reverbWin_.reset ();
+    bssWin_.reset ();
+    stemWin_.reset ();
+    scaleForm.reset ();
 
     // The Application outlives this window (tests reuse it; shutdown resets
     // the window first): uninstall every callback that captured `this`.
@@ -1978,8 +1991,9 @@ void MainWindow::activeWindowStatusChanged()
 {
     juce::DocumentWindow::activeWindowStatusChanged ();
     // Floating panel windows behave like tool windows of this one: when it
-    // comes to the front they come back above it.
-    if (dock_ != nullptr && isActiveWindow ())
+    // comes to the front they come back above it. Not while this window is
+    // being destroyed: its floating windows go with dock_.
+    if (! tearingDown_ && dock_ != nullptr && isActiveWindow ())
         dock_->bringFloatingWindowsToFront ();
 }
 
@@ -5771,6 +5785,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case ToolsBlindSeparation: showBlindSeparationWindow(); break;
         case ToolsReverberation: showReverbWindow(); break;
         case ToolsSuperResolve: showSuperResolutionWindow(); break;
+        case ToolsGenerateAi:   showGenerateWindow(); break;
         case ToolsSplitSpectralSelCfg:
             showSplitConfigDialog ();
             break;
@@ -9465,6 +9480,20 @@ void MainWindow::showSuperResolutionWindow()
     superResWin_->onCloseRequested = [this] { superResWin_.reset (); };
 }
 
+// Effects > Generate AI... (issue #131) - non-modal window driving the
+// audio.cpp CLI's generation models. Same ownership pattern as Super
+// Resolution.
+void MainWindow::showGenerateWindow()
+{
+    if (generateWin_ != nullptr)
+    {
+        generateWin_->toFront (true);
+        return;
+    }
+    generateWin_ = std::make_unique<GenerateAudioWindow> (app);
+    generateWin_->onCloseRequested = [this] { generateWin_.reset (); };
+}
+
 // Effects > Stem Separation... - non-modal window driving the external
 // audio.cpp CLI tool. At most one instance is kept open; re-opening brings
 // it to front.
@@ -11136,6 +11165,10 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addItem (ToolsGenSilence, "Generate Silence...", app.audioEngine().isFileLoaded(), false);
         menu.addItem (ToolsGenNoise,   "Generate Noise...",   app.audioEngine().isFileLoaded(), false);
         menu.addItem (ToolsGenTone,    "Generate Tone...",    app.audioEngine().isFileLoaded(), false);
+        // Issue #131: sound effects or music from a description (audio.cpp
+        // CLI; the first use downloads the tool and the model). Works without
+        // an open file: the result then becomes a new one.
+        menu.addItem (ToolsGenerateAi, "Generate AI...", sc::acpp::platformSupported(), false);
     }
     else if (menuName == "Window")
     {

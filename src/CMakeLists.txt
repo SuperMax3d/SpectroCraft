@@ -70,6 +70,8 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/SuperResolution.cpp   # audio.cpp super-resolution (FlashSR/AudioSR)
         ${CMAKE_CURRENT_SOURCE_DIR}/AI/StemService.cpp      # headless stem separation (audio.cpp CLI, no UI)
         ${CMAKE_CURRENT_SOURCE_DIR}/AI/SuperResService.cpp  # headless super resolution (audio.cpp CLI, no UI)
+        ${CMAKE_CURRENT_SOURCE_DIR}/GenerateAudio.cpp     # Effects > Generate AI (issue #131)
+        ${CMAKE_CURRENT_SOURCE_DIR}/AI/GenerateService.cpp  # headless generation (audio.cpp CLI, no UI)
         ${CMAKE_CURRENT_SOURCE_DIR}/AI/Sha256.cpp   # standalone SHA-256 (Python script hashes, model checks)
         ${CMAKE_CURRENT_SOURCE_DIR}/Ed25519.cpp     # standalone SHA-512 + Ed25519 (signed update manifest)
         ${CMAKE_CURRENT_SOURCE_DIR}/Updates.cpp     # Help > Check for Updates (GitHub release, verify, stage)
