@@ -6437,18 +6437,48 @@ void MainWindow::reportFinishedUpdate()
         sc::update::updateTempDir().deleteRecursively();
     }).detach();
 
+    // The updater started this process from the background, and Windows
+    // may keep a window started that way behind the others: once the report
+    // box below goes away the app looks closed (issue #125). Bring the window
+    // up before the box and again after it, and trace each step into the
+    // updater's log.
+    juce::Component::SafePointer<MainWindow> self (this);
+    auto windowState = [self]
+    {
+        if (self == nullptr) return juce::String ("window gone");
+        return juce::String ("window ") + (self->isShowing() ? "showing" : "not showing")
+             + (self->isMinimised() ? ", minimised" : "")
+             + (juce::Process::isForegroundProcess() ? ", app in front" : ", app NOT in front");
+    };
+    sc::update::postUpdateTrace ("update result read (" + juce::String (res.success ? "installed" : "failed")
+                                 + "); " + windowState());
+    const bool headless = sc::alert::isHeadless();
+    if (! headless)
+        bringToFrontAfterUpdate();
+    auto reportClosed = [self, windowState] (int)
+    {
+        sc::update::postUpdateTrace ("report closed; " + windowState());
+        if (self != nullptr)
+        {
+            self->bringToFrontAfterUpdate();
+            sc::update::postUpdateTrace ("window brought to the front; " + windowState());
+        }
+    };
+
     if (res.success)
     {
         sc::diag::event ("update", sc::diag::Level::info,
                          { { "result", "installed" }, { "version", res.version },
                            { "files", (int) res.replaced.size() } });
-        if (sc::alert::isHeadless()) return;
+        if (headless) return;
         juce::String msg = "SpectroCraft " + res.version + " is installed.\n\n"
                         + juce::String ((int) res.replaced.size()) + " files were replaced.";
         // Non-empty on success only when the swap worked but the automatic
         // restart did not (the updater recorded it in update-result.json).
         if (res.reason.isNotEmpty()) msg += "\n\n" + res.reason;
-        sc::alert::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Updated", msg, "", this);
+        sc::update::postUpdateTrace ("showing the report");
+        sc::alert::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Updated", msg, "", this,
+                                        juce::ModalCallbackFunction::create (reportClosed));
         return;
     }
 
@@ -6460,9 +6490,24 @@ void MainWindow::reportFinishedUpdate()
     sc::diag::event ("update", sc::diag::Level::warn,
                      { { "result", "install_failed" }, { "version", res.version },
                        { "error", res.reason }, { "file", res.failedFile } });
-    if (sc::alert::isHeadless()) return;
+    if (headless) return;
+    sc::update::postUpdateTrace ("showing the report");
     sc::alert::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Update failed",
-                                    text, "", this);
+                                    text, "", this, juce::ModalCallbackFunction::create (reportClosed));
+}
+
+void MainWindow::bringToFrontAfterUpdate()
+{
+    if (isMinimised()) setMinimised (false);
+    if (! isVisible()) setVisible (true);
+    // A topmost round trip lifts the window over the others even when
+    // Windows refuses to activate it; toFront then asks for the focus.
+    if (! isAlwaysOnTop())
+    {
+        setAlwaysOnTop (true);
+        setAlwaysOnTop (false);
+    }
+    toFront (true);
 }
 
 
@@ -11772,6 +11817,7 @@ void MainWindow::requestQuit (bool discardUnsaved)
         return;
     if (!discardUnsaved && !app.unsavedDocNames().empty())
         return;
+    sc::update::postUpdateTrace ("quit requested by the app (File > Quit, an update or AI control)");
     juce::JUCEApplicationBase::quit();
 }
 

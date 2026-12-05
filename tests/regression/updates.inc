@@ -1100,6 +1100,74 @@ static void updTest_offerDialog()
     win.reset();
 }
 
+// Issue #125: on Windows the updated app "closed" once its report box was
+// dismissed. The window now comes up before the box and again after it, and
+// the session the updater started writes each step into the updater's log,
+// so the next report tells a crash from a window left behind the others.
+static void updTest_postUpdateReport()
+{
+    const juce::File log = scupd::updaterLogFile();
+    const juce::String before = log.existsAsFile() ? log.loadFileAsString() : juce::String();
+    auto added = [&log, &before]
+    {
+        return log.existsAsFile() ? log.loadFileAsString().substring (before.length()) : juce::String();
+    };
+
+    scupd::postUpdateTrace ("TRACE-OFF-125");
+    CHECK (! added().contains ("TRACE-OFF-125"), "post-update trace: nothing is written until it is turned on");
+
+    const juce::File result = scupd::updateResultFile (scupd::installDir());
+    if (result.existsAsFile())
+    {
+        scSkip ("post-update report: an update-result.json already sits next to the test program");
+        return;
+    }
+    result.replaceWithText (R"({"format": "spectrocraft-update-result/1", "success": true, "version": "9.9.9",
+                               "reason": "", "failedFile": "", "replaced": ["a.bin", "lib/b.lib"],
+                               "oldFiles": [], "cleanupDirs": []})");
+
+    Application app;
+    std::unique_ptr<MainWindow> win (new MainWindow (app, "update report"));
+    const bool wasHeadless = sc::alert::isHeadless();
+    scupd::setPostUpdateTrace (true);
+    scupd::postUpdateTrace ("TRACE-ON-125");
+    juce::StringArray alerts;
+    sc::alert::setHeadless (false);   // the real path: the window is moved
+    {
+        // The box is captured instead of shown; its callback runs at once,
+        // as when the user clicks OK.
+        sc::alert::ScopedCapture capture;
+        win->reportFinishedUpdate();
+        alerts = capture.take();
+    }
+    sc::alert::setHeadless (wasHeadless);
+    scupd::setPostUpdateTrace (false);
+
+    CHECK (alerts.size() == 1 && alerts[0].contains ("SpectroCraft 9.9.9 is installed")
+               && alerts[0].contains ("2 files were replaced"),
+           "post-update report: the box says what was installed (" + alerts.joinIntoString (" | ") + ")");
+    CHECK (! result.existsAsFile(), "post-update report: update-result.json is read once");
+    CHECK (win->isVisible() && ! win->isMinimised() && ! win->isAlwaysOnTop(),
+           "post-update report: the window is up afterwards, and not left always on top");
+    const juce::String trace = added();
+    const char* steps[] = { "TRACE-ON-125", "update result read (installed)", "showing the report",
+                            "report closed", "window brought to the front" };
+    int at = 0;
+    bool inOrder = true;
+    for (const char* step : steps)
+    {
+        const int i = trace.indexOf (at, step);
+        if (i < 0) { inOrder = false; break; }
+        at = i;
+    }
+    CHECK (inOrder, "post-update report: each step is in the updater's log, in order:\n" + trace);
+    CHECK (trace.contains ("SpectroCraft (pid "), "post-update report: the lines name the app and its process");
+    win.reset();
+    // Leave the log as it was: it is what a user sends after a real update.
+    if (before.isNotEmpty()) log.replaceWithText (before);
+    else log.deleteFile();
+}
+
 } // namespace scupdtest
 
 static void runRegression_updates()
@@ -1117,4 +1185,5 @@ static void runRegression_updates()
     scupdtest::updTest_updaterProgram();
     scupdtest::updTest_setting();
     scupdtest::updTest_offerDialog();
+    scupdtest::updTest_postUpdateReport();
 }

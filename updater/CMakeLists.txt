@@ -30,6 +30,10 @@ set_target_properties (spectrocraft-updater PROPERTIES
 if (MSVC)
     target_compile_options (spectrocraft-updater PRIVATE /EHsc)
 endif()
+if (WIN32)
+    # AllowSetForegroundWindow: the relaunched app may come to the front (#125).
+    target_link_libraries (spectrocraft-updater PRIVATE user32)
+endif()
 
 # Ship it where the release archive has it (src/Updates.cpp updaterPath(),
 # docs/updates.md), so the CI payload and a local build agree:

@@ -355,6 +355,8 @@ bool endsWith (const std::string& s, const std::string& tail)
     return s.size() >= tail.size() && s.compare (s.size() - tail.size(), tail.size(), tail) == 0;
 }
 
+void logLine (const std::string& text);   // below: the updater's log
+
 // Empty string on success; otherwise what went wrong. A failed auto-start is
 // recorded in update-result.json and the log, never silent (#92).
 std::string relaunch (const std::string& exe, const std::vector<std::string>& args)
@@ -376,6 +378,12 @@ std::string relaunch (const std::string& exe, const std::vector<std::string>& ar
                                     DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
                                     nullptr, nullptr, &si, &pi);
     if (! ok) return "CreateProcessW failed (Windows error " + std::to_string (GetLastError()) + ")";
+    // The app that started us gave us the right to take the foreground: pass
+    // it on, or Windows keeps the new version's window behind the others
+    // and it looks closed once its report box goes away (issue #125).
+    if (! AllowSetForegroundWindow (pi.dwProcessId))
+        logLine ("  note: could not let SpectroCraft come to the front (Windows error "
+                 + std::to_string (GetLastError()) + ")");
     CloseHandle (pi.hProcess);
     CloseHandle (pi.hThread);
     return {};

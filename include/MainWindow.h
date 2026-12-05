@@ -376,6 +376,10 @@ public:
     /** Called after a start the updater asked for (--finish-update): reports
         what it did (update-result.json) and removes the files it left behind. */
     void reportFinishedUpdate();
+    /** Restores, lifts and focuses the window after an update (issue #125:
+        Windows may keep a window started from the background behind the
+        others). */
+    void bringToFrontAfterUpdate();
     /** True while a release lookup or an update job is in flight. */
     std::atomic<bool> updateCheckRunning { false };
 
