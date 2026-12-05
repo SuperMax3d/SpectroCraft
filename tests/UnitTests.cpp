@@ -32084,21 +32084,18 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("stereo pan legend: level and pan bars, Color Map (#97)", testPanLegend);
     SC_RUN_TEST ("playback at another device rate keeps the pitch (#118)", testPlaybackAtOtherDeviceRate);
     SC_RUN_TEST ("stem separation model folders, Download and Run (#98)", testStemModelFolders);
-<<<<<<< HEAD
     SC_RUN_TEST ("marker double-click in the titles' band only (#124)", testMarkerTitleBandDoubleClick);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
     SC_RUN_TEST ("regression #126: spectrogram frames far apart read only their windows", testSpectrogramSparseReads);
     SC_RUN_TEST ("bench: open a large file (SC_BENCH_OPEN=<path> only, #126)", benchOpenLargeFile);
-=======
     SC_RUN_TEST ("regression #131: generation models", testGen131Models);
     SC_RUN_TEST ("regression #131: generation command line and the audio.cpp release", testGen131Cli);
     SC_RUN_TEST ("regression #131: generation request checks", testGen131Validate);
     SC_RUN_TEST ("regression #131: generated audio into a document", testGen131Apply);
     SC_RUN_TEST ("regression #131: Generate AI window", testGen131Window);
     SC_RUN_TEST ("regression #131: a real run (SC_GEN131_DIR=<folder> only)", testGen131RealRun);
->>>>>>> pr-135
     SC_RUN_TEST ("undo/redo", testUndo);
     SC_RUN_TEST ("zero-crossing", testZeroCrossing);
     SC_RUN_TEST ("spectral engine", testSpectral);
