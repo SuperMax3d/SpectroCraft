@@ -310,7 +310,13 @@ static void testHardeningStemServiceValidation()
     juce::String code;
     CHECK (SS::validate (good (), &code).isEmpty () && code.isEmpty (), "hardening stem: valid request accepted");
 
-    { auto r = good (); r.mode = (SS::Mode) 6;               CHECK (codeOf (r) == "invalid_mode",    "hardening stem: bad mode"); }
+    { auto r = good (); r.mode = (SS::Mode) 0;               CHECK (codeOf (r) == "invalid_mode",    "hardening stem: mode 0 refused"); }
+    { auto r = good (); r.mode = (SS::Mode) 8;               CHECK (codeOf (r) == "invalid_mode",    "hardening stem: bad mode"); }
+    // Issue #136: modes 6 and 7 were refused as "Unknown stem separation mode".
+    { auto r = good (); r.mode = SS::Mode::HtWhineHissV2;    CHECK (codeOf (r).isEmpty (),           "hardening stem: whine-hiss v2 mode accepted (#136)"); }
+    { auto r = good (); r.mode = SS::Mode::HtClicksSpeech;   CHECK (codeOf (r).isEmpty (),           "hardening stem: clicks-speech mode accepted (#136)"); }
+    { auto r = good (); r.mode = SS::Mode::HtDemucsFt; r.model = ftDir;
+        CHECK (codeOf (r).isEmpty (), "hardening stem: htdemucs_ft mode accepted with its folder"); }
     { auto r = good (); r.mode = SS::Mode::HtWhineHiss;      CHECK (codeOf (r).isEmpty (),           "hardening stem: whine-hiss mode accepted"); }
     { auto r = good (); r.mode = SS::Mode::HtWhineHissClickBump;
         CHECK (codeOf (r).isEmpty (), "hardening stem: whine-hiss-click-bump mode accepted"); }

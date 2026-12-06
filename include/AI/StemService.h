@@ -39,6 +39,8 @@ struct StemService
         HtClicksSpeech       = 7   // htdemucs-whine-hiss_clicks_speech_v1:
                                    // speech/whines/hiss/click_bump stems
                                    // (single .gguf file)
+        // A new mode goes last: move validate()'s upper bound to it and add
+        // it to testHardeningStemServiceValidation (issue #136).
     };
 
     /** One SAM-Audio description. Anchor times are DOCUMENT seconds; run()
