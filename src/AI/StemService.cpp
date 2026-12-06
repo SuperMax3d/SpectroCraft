@@ -79,8 +79,10 @@ juce::String StemService::validate (const Request& req, juce::String* codeOut)
     };
     if (codeOut != nullptr) codeOut->clear ();
 
+    // Every Mode from SamAudio to the last one (HtClicksSpeech); a new mode
+    // must move this bound (issue #136: modes 6 and 7 were refused).
     const int m = (int) req.mode;
-    if (m < 1 || m > 5)
+    if (m < (int) Mode::SamAudio || m > (int) Mode::HtClicksSpeech)
         return bad ("invalid_mode", "Unknown stem separation mode " + juce::String (m) + ".");
 
     if (req.mode == Mode::SamAudio)
