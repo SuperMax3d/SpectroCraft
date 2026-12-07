@@ -31907,6 +31907,7 @@ static void testWriteDataToNewChannels()
 #include "regression/desktop_103_110.inc" // desktop issues #103-#110 (presets, unsaved question, footer, Markers - Folder)
 #include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
 #include "regression/media_117.inc"        // Media panel (#117), document tab header menu (#109, #117)
+#include "regression/workspace_bar_140.inc" // the workspace bar's separator (#140)
 #include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
 #include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
 #include "regression/fixes_124_129.inc"   // marker title band (#124), undoable resample (#127), Stereo Pan for 2 channels (#128), Ctrl+N and Y / N (#129)
@@ -32152,6 +32153,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("file browser helpers (#109)", testFileBrowserHelpers);
     SC_RUN_TEST ("media panel: file name field, file rows, live scan, typed folder (#117)", testMediaPanel);
     SC_RUN_TEST ("document tab header menu: folder, scale, close (#109, #117)", testDocTabHeaderMenu);
+    SC_RUN_TEST ("workspace bar: the separator shows more or fewer workspaces (#140)", testWorkspaceBarSeparator140);
     SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);
     SC_RUN_TEST ("view separator snaps a view shut and back (#89)", testViewSeparatorSnap);
     SC_RUN_TEST ("waveform filled at every zoom, zeros visible (#89)", testWaveformOutline);

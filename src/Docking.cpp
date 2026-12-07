@@ -3712,16 +3712,61 @@ namespace
 {
 constexpr int kWsPad = 11;
 constexpr int kWsChevW = 22;
+constexpr int kWsGripW = 8;                    // the separator (issue #140)
+constexpr int kWsFirstX = kWsGripW + 2;        // where the first name starts
 juce::Font workspaceFont() { return style::uiFont (style::kTabTextH); }
+}
+
+int WorkspaceBar::itemWidth (const juce::String& name) const
+{
+    return juce::GlyphArrangement::getStringWidthInt (workspaceFont(), name) + 2 * kWsPad;
+}
+
+int WorkspaceBar::widthFor (int count) const
+{
+    int w = kWsFirstX + kWsChevW + 4;
+    if (getItems)
+    {
+        int n = 0;
+        for (const auto& [id, name] : getItems())
+        {
+            if (count >= 0 && n++ >= count)
+                break;
+            w += itemWidth (name);
+        }
+    }
+    return w;
 }
 
 int WorkspaceBar::idealWidth() const
 {
-    int w = kWsChevW + 8;
-    if (getItems)
-        for (const auto& [id, name] : getItems())
-            w += juce::GlyphArrangement::getStringWidthInt (workspaceFont(), name) + 2 * kWsPad;
-    return w;
+    return widthFor (maxVisible_);
+}
+
+int WorkspaceBar::countForWidth (int width) const
+{
+    if (! getItems)
+        return -1;
+    const auto items = getItems();
+    int w = widthFor (0), n = 0;
+    for (const auto& [id, name] : items)
+    {
+        const int iw = itemWidth (name);
+        if (width < w + iw / 2)
+            break;
+        w += iw;
+        ++n;
+    }
+    return n >= (int) items.size() ? -1 : n;
+}
+
+void WorkspaceBar::setMaxVisible (int count)
+{
+    count = count < 0 ? -1 : count;
+    if (count == maxVisible_)
+        return;
+    maxVisible_ = count;
+    repaint();
 }
 
 std::vector<WorkspaceBar::Slot> WorkspaceBar::layoutSlots() const
@@ -3729,11 +3774,13 @@ std::vector<WorkspaceBar::Slot> WorkspaceBar::layoutSlots() const
     std::vector<Slot> out;
     if (! getItems)
         return out;
-    int x = 4;
+    int x = kWsFirstX;
     const int limit = getWidth() - kWsChevW - 4;
     for (const auto& [id, name] : getItems())
     {
-        const int w = juce::GlyphArrangement::getStringWidthInt (workspaceFont(), name) + 2 * kWsPad;
+        if (maxVisible_ >= 0 && (int) out.size() >= maxVisible_)
+            break;
+        const int w = itemWidth (name);
         if (x + w > limit)
             break;
         out.push_back ({ id, { x, 0, w, getHeight() } });
@@ -3747,6 +3794,11 @@ juce::Rectangle<int> WorkspaceBar::chevronBounds() const
     return { getWidth() - kWsChevW - 2, 0, kWsChevW, getHeight() };
 }
 
+juce::Rectangle<int> WorkspaceBar::gripBounds() const
+{
+    return { 0, 0, kWsGripW, getHeight() };
+}
+
 void WorkspaceBar::paint (juce::Graphics& g)
 {
     const auto active = getActive ? getActive() : juce::String();
@@ -3755,6 +3807,15 @@ void WorkspaceBar::paint (juce::Graphics& g)
     if (getItems)
         for (const auto& [id, name] : getItems())
             names[id] = name;
+
+    // The separator (issue #140): the shared splitter grip, lit while hovered
+    // or dragged.
+    if (hoverGrip_ || draggingGrip_)
+    {
+        g.setColour (style::tabTextHover.withAlpha (0.12f));
+        g.fillRect (gripBounds().reduced (1, 3));
+    }
+    sc::ui::drawSplitterDots (g, gripBounds().toFloat(), true);
 
     for (const auto& s : layoutSlots())
     {
@@ -3778,10 +3839,12 @@ void WorkspaceBar::mouseMove (const juce::MouseEvent& e)
     for (const auto& s : layoutSlots())
         if (s.r.contains (e.getPosition())) h = s.id;
     const bool hc = chevronBounds().contains (e.getPosition());
-    if (h != hover_ || hc != hoverChevron_)
+    const bool hg = gripBounds().contains (e.getPosition());
+    if (h != hover_ || hc != hoverChevron_ || hg != hoverGrip_)
     {
         hover_ = h;
         hoverChevron_ = hc;
+        hoverGrip_ = hg;
         repaint();
     }
 }
@@ -3790,11 +3853,21 @@ void WorkspaceBar::mouseExit (const juce::MouseEvent&)
 {
     hover_.clear();
     hoverChevron_ = false;
+    hoverGrip_ = false;
     repaint();
 }
 
 void WorkspaceBar::mouseDown (const juce::MouseEvent& e)
 {
+    if (gripBounds().contains (e.getPosition()) && ! e.mods.isPopupMenu())
+    {
+        // The bar keeps its right edge: dragging the separator left widens it.
+        draggingGrip_ = true;
+        dragStartScreenX_ = e.getScreenX();
+        dragStartWidth_ = getWidth();
+        repaint();
+        return;
+    }
     if (chevronBounds().contains (e.getPosition()))
     {
         showMenu ({});
@@ -3811,9 +3884,41 @@ void WorkspaceBar::mouseDown (const juce::MouseEvent& e)
         }
 }
 
+void WorkspaceBar::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! draggingGrip_)
+        return;
+    // Screen coordinates: the bar moves under the mouse as it is laid out
+    // again at its new width.
+    const int target = dragStartWidth_ + (dragStartScreenX_ - e.getScreenX());
+    const int n = countForWidth (target);
+    if (n == maxVisible_)
+        return;
+    setMaxVisible (n);
+    if (onMaxVisibleChanged)
+        onMaxVisibleChanged (n);
+}
+
+void WorkspaceBar::mouseUp (const juce::MouseEvent&)
+{
+    if (! draggingGrip_)
+        return;
+    draggingGrip_ = false;
+    repaint();
+}
+
+juce::MouseCursor WorkspaceBar::getMouseCursor()
+{
+    if (draggingGrip_ || gripBounds().contains (getMouseXYRelative()))
+        return juce::MouseCursor::LeftRightResizeCursor;
+    return juce::MouseCursor::NormalCursor;
+}
+
 juce::String WorkspaceBar::getTooltip()
 {
     const auto pos = getMouseXYRelative();
+    if (gripBounds().contains (pos))
+        return "Drag left to show more workspaces here, right to show fewer (the others stay in the >> menu).";
     if (chevronBounds().contains (pos))
         return "More workspaces and workspace commands.";
     for (const auto& s : layoutSlots())

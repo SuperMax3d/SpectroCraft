@@ -665,7 +665,10 @@ private:
 
 //==============================================================================
 /** Workspace switcher shown at the right of the menu bar: workspace names as
-    text tabs (the active one in blue, underlined), with a >> overflow menu. */
+    text tabs (the active one in blue, underlined), with a >> overflow menu.
+    A separator at its left edge (issue #140) is dragged to show more or fewer
+    names: left shows more, right fewer, down to the >> chevron alone. The
+    names left out stay in the chevron's menu. */
 class WorkspaceBar : public juce::Component, public juce::TooltipClient
 {
 public:
@@ -677,24 +680,48 @@ public:
     /** Context / overflow menu: the caller fills it (workspace commands). */
     std::function<void (juce::PopupMenu&, const juce::String& clickedId)> buildMenu;
     std::function<void (int)> onMenuResult;
+    /** The separator changed how many names show (issue #140): the caller
+        keeps the count and lays the bar out again at idealWidth(). */
+    std::function<void (int)> onMaxVisibleChanged;
 
-    /** Width the bar wants for all its items. */
+    /** Width the bar wants: the separator, the names it shows (all of them,
+        or the first getMaxVisible()) and the chevron. */
     int idealWidth() const;
+    /** Width needed to show the first `count` names (-1 = all). */
+    int widthFor (int count) const;
+    /** How many names a bar `width` pixels wide shows once the separator is
+        dragged there: a name comes in when half of it fits. -1 = all. */
+    int countForWidth (int width) const;
+
+    /** How many names to show at most (-1 = all, 0 = the chevron alone). */
+    void setMaxVisible (int count);
+    int getMaxVisible() const noexcept { return maxVisible_; }
 
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    juce::MouseCursor getMouseCursor() override;
     juce::String getTooltip() override;
 
     struct Slot { juce::String id; juce::Rectangle<int> r; };
     std::vector<Slot> layoutSlots() const;
     juce::Rectangle<int> chevronBounds() const;
+    /** The draggable separator at the left edge (issue #140). */
+    juce::Rectangle<int> gripBounds() const;
 
 private:
     void showMenu (const juce::String& clickedId);
+    int itemWidth (const juce::String& name) const;
     juce::String hover_;
     bool hoverChevron_ = false;
+    bool hoverGrip_ = false;
+    int maxVisible_ = -1;
+    bool draggingGrip_ = false;
+    int dragStartScreenX_ = 0;
+    int dragStartWidth_ = 0;
 };
 
 } // namespace sc::dock
