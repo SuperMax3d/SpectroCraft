@@ -41,11 +41,12 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/SoundModel.cpp    # Model panel: sound model analysis / rendering (issue #40)
         ${CMAKE_SOURCE_DIR}/src/RoomAcoustics.cpp # reverberation: impulse response from a sweep, decay per band (no UI)
         ${CMAKE_SOURCE_DIR}/src/ReverbWindow.cpp  # Effects > Reverberation Analysis...
-        ${CMAKE_SOURCE_DIR}/src/SoundMapWindow.cpp # File > Open Sound Map...
+        ${CMAKE_SOURCE_DIR}/src/SoundMapPanel.cpp # the Sound Map panel (issue #146)
         ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmPose.cpp
         ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmSurvey.cpp
         ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmLevels.cpp
         ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmProject.cpp
+        ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmInterp.cpp
         ${CMAKE_SOURCE_DIR}/src/ApplicationModel.cpp   # Model panel: actions on the active file (issue #40)
         ${CMAKE_SOURCE_DIR}/src/ModelPanel.cpp    # Model panel UI (issue #40)
         ${CMAKE_SOURCE_DIR}/src/RiffInfo.cpp   # WAV text metadata: LIST/INFO + DISP (issue #67)

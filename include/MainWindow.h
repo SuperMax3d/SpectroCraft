@@ -30,7 +30,7 @@ class VideoWindow;            // defined in VideoWindow.h
 class VideoDockHost;          // defined in VideoWindow.h
 class SuperResolutionWindow;  // defined in SuperResolution.h
 class GenerateAudioWindow;    // defined in GenerateAudio.h
-class SoundMapWindow;         // defined in SoundMapWindow.h
+class SoundMapViewer;         // the Sound Map panel, defined in SoundMapPanel.h
 
 namespace sc { namespace update { struct ReleaseInfo; struct AssetInfo; } }   // docs/updates.md
 
@@ -751,10 +751,11 @@ public:
     /** Effects > Reverberation Analysis...: EDT, T20, T30, clarity per band from a recorded sweep or impulse. */
     void showReverbWindow();
     ReverbWindow* reverbWindow() const noexcept { return reverbWin_.get(); }
-    /** File > Open Sound Map...: shows the window and opens `map` (a ZIP from the phone, a map's
-        folder or its project.json); without one it asks for it unless a map is already shown. */
-    void showSoundMapWindow (const juce::File& map = {});
-    SoundMapWindow* soundMapWindow() const noexcept { return soundMapWin_.get(); }
+    /** File > Open Sound Map..., a dropped map ZIP: opens the Sound Map panel (issue #146; where it
+        was, else floating) and `map` in it (a ZIP from the phone, a map's folder or its project.json);
+        without one it asks for it unless a map is already shown. */
+    void showSoundMapPanel (const juce::File& map = {});
+    SoundMapViewer* soundMapPanel() const noexcept { return soundMapPanel_.get(); }
     /** Effects > Reverberation Analysis on `wav` once it is the active document (opened before; a
         large file loads in the background, so this waits up to attemptsLeft x 250 ms). */
     void analyseReverbTake (const juce::File& wav, int attemptsLeft = 240);
@@ -1045,6 +1046,7 @@ private:
     std::unique_ptr<SelectionPanel> selectionPanel;           // named selections + clone & multiply
     std::unique_ptr<DrawingPanel> drawingPanel;               // spectrogram drawings (bottom group)
     std::unique_ptr<FileInfoPanel> fileInfoPanel;             // WAV text metadata (issue #67); closed by default
+    std::unique_ptr<SoundMapViewer> soundMapPanel_;           // a phone's sound map in 3D (issue #146); closed by default
     std::unique_ptr<ModelPanel> modelPanel;                   // sound model (issue #40); closed by default
     std::unique_ptr<TablesPanel> tablesPanel;                 // imported CSV tables (top group)
     std::unique_ptr<HistoryPanel> historyPanel;
@@ -1055,7 +1057,6 @@ private:
     std::unique_ptr<StemSeparationWindow> stemWin_;
     std::unique_ptr<BlindSeparationWindow> bssWin_;   // Effects > Blind Source Separation (issue #68)
     std::unique_ptr<ReverbWindow> reverbWin_;         // Effects > Reverberation Analysis
-    std::unique_ptr<SoundMapWindow> soundMapWin_;     // File > Open Sound Map
 
     // Effects > Super Resolution window (at most one open at a time).
     std::unique_ptr<SuperResolutionWindow> superResWin_;

@@ -969,6 +969,17 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   above the field (B, I, `, H, -, 1.) wrap the selection or prefix its lines
   (click again to remove); **Preview** shows the text formatted, and a
   double-click on the preview goes back to editing.
+- **Sound Map panel** (issue #146; Window > Sound Map, closed by default):
+  a sound map made with the mobile app, in 3D - its tags, its takes coloured
+  by level or reverberation, and with Display > Surface a plane coloured by
+  the values interpolated between the takes (turned and moved with Tilt, Turn
+  and Offset; Top, Front, Side put it across an axis). File > Open Sound
+  Map... or a map's ZIP dropped on the window opens it; the first time it
+  floats, then it docks like the other panels. The list of takes has a
+  right-click menu (Open Take, Reverberation Analysis..., Open Containing
+  Folder, Show Map Folder) and a separator to resize it against the view;
+  Show, Band and Display explain each choice in a tooltip. Details:
+  docs/sound-map.md ("On the desktop: the map in 3D").
 - **Drag & drop**: drop one or more audio (or video) files onto the window;
   every valid dropped file becomes its own document.
 - **Merge (Shift + drag & drop)**: dropping files while holding Shift shows a

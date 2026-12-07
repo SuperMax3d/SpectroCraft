@@ -1,6 +1,6 @@
 // SpectroCraft Mobile - sound map: where the phone keeps its maps
 // (<recordings>/SoundMaps). Apart from SmProject.cpp, which the desktop also
-// compiles to open a map from a ZIP (File > Open Sound Map..., include/SoundMapWindow.h).
+// compiles to open a map from a ZIP (the Sound Map panel, include/SoundMapPanel.h).
 #include "SmProject.h"
 #include "MobileDocument.h"
 #include <algorithm>

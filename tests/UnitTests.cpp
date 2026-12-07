@@ -29,7 +29,8 @@
 #include "Panels.h"
 #include "ScrollBars.h"
 #include "MainWindow.h"
-#include "SoundMapWindow.h"   // File > Open Sound Map... (tests/regression/soundmap3d.inc)
+#include "SoundMapPanel.h"    // the Sound Map panel (tests/regression/soundmap3d.inc)
+#include "SmInterp.h"         // the phone's map interpolation, also in space (soundmap3d.inc, issue #146)
 #include "FileDialogs.h"   // issue #71
 #include "Markdown.h"   // issue #67
 #include "BlindSeparation.h"   // issue #68
@@ -4287,13 +4288,13 @@ const int kNumPanels = 10;
         juce::PopupMenu wm = win->getMenuForIndex (wIdx, "Window");
         // +2: the "Workspaces" submenu and "Maximize Panel Group" above the
         // panels, +1: "Video" listed with them (after Drawing, issue #10),
-        // +1: "Model" (issue #40), +1: "File Info" (last; issue #67),
-        // +1: "Markers - Folder" (#93, right under Markers),
+        // +1: "Model" (issue #40), +1: "File Info" (issue #67),
+        // +1: "Markers - Folder" (#93, right under Markers), +1: "Sound Map" (last; issue #146),
         // +1 the "Allow multiple instances" toggle,
         // +1 "Allow AI control (localhost)" when the control server is built
         // in (separators are not counted by getNumItems). The Diagnostic Log
         // toggle moved to the Help menu (issue #11).
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");
 
         // The toggle is checked by default; clicking it flips the setting and
         // persists it to the store file immediately.
@@ -4429,7 +4430,7 @@ const int kNumPanels = 10;
 
         const int wIdx = windowMenuIndex (*win);
         juce::PopupMenu wm = win->getMenuForIndex (wIdx, "Window");
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");
 
         // Reopening a closed panel from the Window menu works after restart too.
         win->menuItemSelected (MainWindow::MenuIDs::WindowPanelBase + 4, wIdx);   // tables

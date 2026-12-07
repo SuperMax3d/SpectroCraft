@@ -196,7 +196,7 @@ nothing.
 | `mobile/src/soundmap/SmProject.*` | the Reverberation kind of take, `measureReverb`, the bands and the strongest reflection in project.json, `reverb.csv` |
 | `mobile/src/SoundMapPane.*`, `SoundMapView.*` | the take, the Level / T20 / EDT / C50 / Refl. view |
 | `include/ReverbWindow.h`, `src/ReverbWindow.cpp` | the desktop window: table, decay curve, energy-time curve, CSV, response as WAV |
-| `include/SoundMapWindow.h`, `src/SoundMapWindow.cpp` | File > Open Sound Map...: the takes in 3D, coloured by their reverberation |
+| `include/SoundMapPanel.h`, `src/SoundMapPanel.cpp` | the Sound Map panel (File > Open Sound Map...): the takes in 3D, coloured by their reverberation, the Surface |
 
 Tests: `mobile/tests/RoomAcousticsTests.cpp` (synthetic rooms of known decay:
 impulse, noise, a sweep through a distorting loudspeaker, a looped file, a decay
