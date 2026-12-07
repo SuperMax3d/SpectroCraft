@@ -632,15 +632,28 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       menu). The whole arrangement, floating windows included, is restored at
       the next launch; the first launch after the update keeps the
       arrangement of the former two-group left column.
-    - **Toolbar** (issues #43, #50), in the menu bar row right after the
+    - **Toolbar** (issues #43, #50, #138), in the menu bar row right after the
       menus: **Undo, Redo | Time Range, Marquee, Lasso, Paintbrush, Move |
       Waveform / Spectrogram** (like F9), **Add Marker** (like F8) **| Free
-      Drawing, Text, Arrow, Rectangle, Oval |** your custom buttons, then the
-      **calculator**. Every button's tooltip names its keyboard shortcut; the
+      Drawing, Text, Arrow, Rectangle, Oval | Play, Pause, Stop, Record | Go
+      to Start, Rewind, Fast Forward, Go to End |** your custom buttons, then
+      the **calculator**. Every button's tooltip names its keyboard shortcut; the
       tool in use is lit. The icons are drawn by SpectroCraft itself (vector
       paths in `src/MainToolbar.cpp`, no third-party icon set). Groups that do
       not fit a narrow window are left out, the custom buttons first. **View >
       Toolbar** shows or hides it (remembered).
+    - **Transport buttons** (issue #138): **Play** (Space) is lit while
+      playing; **Pause** (Space) pauses, is lit while paused and resumes;
+      **Stop** (Ctrl+.) stops playback and puts the cursor back at the start,
+      where Play starts next (Transport > Stop and Ctrl+. now move the cursor
+      there too); the button also ends a recording. **Record** (Shift+F10, a
+      red dot, lit while recording) starts or ends a take like Transport >
+      Record. **Go to Start** / **Go to End** do what Home / End do.
+      **Rewind** / **Fast Forward** move the playhead a tenth of the visible
+      span per click (the same distance on the screen at any zoom); held
+      down, they keep going, faster after a few seconds. While playing,
+      playback goes on from the new place; when the playhead leaves the
+      screen, the view turns a page at the same zoom.
     - **Moving the toolbar** (issue #65): drag the grip (the dots at its
       start). A blue outline shows where it goes: on the **menu bar row**, its
       left, centre or right third aligns it after the menus, centred on the

@@ -24776,6 +24776,17 @@ static void testToolbarIssue50()
                "toolbar #50: Show All Buttons restores them");
         // The merged title row (#52): the calculator is not a place to drag the window.
         win->setTitleBarHidden (true);
+        // The row also holds the icon and the window buttons: hide buttons
+        // from the end (the transport, #138, first) until the calculator fits.
+        {
+            juce::StringArray ids;
+            for (const auto& group : tb::Toolbar::groups ())
+                for (const auto& spec : group)
+                    ids.add (spec.id);
+            for (int i = ids.size () - 1; i >= 2 && ! win->calculatorComp ()->isVisible (); --i)
+                win->setToolbarButtonShown (ids[i], false);
+        }
+        CHECK (win->calculatorComp ()->isVisible (), "toolbar #50: the calculator has room with the title bar hidden");
         const auto cc = win->calculatorComp ()->getBounds ().getCentre ().toFloat ();
         CHECK (win->findControlAtPoint (cc) == juce::Component::WindowControlKind::client,
                "toolbar #50: the calculator stays clickable with the title bar hidden");
@@ -25350,7 +25361,7 @@ static void testMainToolbar()
         CHECK (bar->getY () == 0 && win->workspaceBarComp () != nullptr
                    && bar->getRight () <= win->workspaceBarComp ()->getX (),
                "toolbar: in the menu bar row, left of the workspace presets");
-        CHECK (bar->numButtons () == 14 + tb::kNumCustom, "toolbar: 14 tools and 9 shortcuts");
+        CHECK (bar->numButtons () == 22 + tb::kNumCustom, "toolbar: 14 tools, 8 transport buttons (#138) and 9 shortcuts");
         bool allShown = true, allTips = true, emptyHidden = true;
         for (int i = 0; i < bar->numButtons (); ++i)
         {
@@ -25395,6 +25406,71 @@ static void testMainToolbar()
                "toolbar: Waveform / Spectrogram cycles the views (like F9)");
         win->runToolbarCommand ("view.toggle");
         win->runToolbarCommand ("view.toggle");
+
+        // Issue #138: the transport. The engine is driven directly (Play
+        // would wait for an audio device the test machine may not have).
+        {
+            auto& eng = app.audioEngine ();
+            const double dur = eng.duration ();
+           #if ! JUCE_MAC
+            CHECK (bar->button ("transport.play")->getTooltip () == "Play (Space)"
+                       && bar->button ("transport.stop")->getTooltip () == "Stop (Ctrl+.)"
+                       && bar->button ("transport.record")->getTooltip () == "Record (Shift+F10)"
+                       && bar->button ("transport.home")->getTooltip () == "Go to Start (Home)",
+                   "toolbar #138: the transport's tooltips say the keys");
+           #endif
+            CHECK (bar->button ("transport.forward")->getTooltip ().contains ("hold it down")
+                       && bar->button ("transport.forward")->getTriggeredOnMouseDown ()
+                       && bar->button ("transport.rewind")->getTriggeredOnMouseDown ()
+                       && ! bar->button ("transport.play")->getTriggeredOnMouseDown (),
+                   "toolbar #138: Rewind and Fast Forward repeat while held");
+            CHECK (bar->button ("transport.play")->isEnabled () && ! bar->button ("transport.pause")->isEnabled ()
+                       && ! bar->button ("transport.stop")->isEnabled () && bar->button ("transport.record")->isEnabled ()
+                       && ! bar->button ("transport.play")->on,
+                   "toolbar #138: stopped, Pause and Stop are greyed out");
+
+            win->runToolbarCommand ("transport.end");
+            CHECK (std::abs (app.playhead - dur) < 1e-9 && app.viewEnd >= dur - 1e-9, "toolbar #138: Go to End");
+            win->runToolbarCommand ("transport.home");
+            CHECK (app.playhead == 0.0 && app.viewStart == 0.0, "toolbar #138: Go to Start");
+
+            // Rewind / Fast Forward: a tenth of the visible span per click.
+            win->zoomHorizontal (4.0);
+            win->runToolbarCommand ("transport.home");   // the zoomed view back at the start
+            const double span = app.viewEnd - app.viewStart;
+            CHECK (span < dur * 0.5 && app.viewStart == 0.0, "toolbar #138: zoomed in at the start");
+            win->runToolbarCommand ("transport.forward");
+            CHECK (std::abs (app.playhead - span / 10.0) < 1e-6 && std::abs (eng.position () - app.playhead) < 1e-3,
+                   "toolbar #138: Fast Forward moves the playhead (and the engine) a tenth of the view");
+            win->runToolbarCommand ("transport.rewind");
+            win->runToolbarCommand ("transport.rewind");
+            CHECK (app.playhead == 0.0, "toolbar #138: Rewind stops at the start");
+            for (int i = 0; i < 12; ++i)
+                win->runToolbarCommand ("transport.forward");
+            CHECK (app.playhead > span && app.playhead >= app.viewStart && app.playhead <= app.viewEnd
+                       && std::abs ((app.viewEnd - app.viewStart) - span) < 1e-6,
+                   "toolbar #138: the view turns a page to keep the playhead in sight, at the same zoom");
+            const double before = app.playhead;
+            win->runToolbarCommand ("transport.rewind");
+            CHECK (std::abs (app.playhead - (before - span / 10.0)) < 1e-6, "toolbar #138: Rewind moves back a tenth");
+            win->zoomOutFull ();
+
+            // Playing: Play lit, Pause pauses, Stop goes back to the start
+            // (the cursor too).
+            app.setPlayhead (0.5);
+            eng.play ();
+            bar->refresh ();
+            CHECK (bar->button ("transport.play")->on && bar->button ("transport.pause")->isEnabled ()
+                       && bar->button ("transport.stop")->isEnabled (),
+                   "toolbar #138: playing, Play is lit and Pause / Stop are usable");
+            win->runToolbarCommand ("transport.pause");
+            CHECK (! eng.isPlaying () && eng.isPaused () && bar->button ("transport.pause")->on && ! bar->button ("transport.play")->on,
+                   "toolbar #138: Pause pauses, and is lit");
+            win->runToolbarCommand ("transport.stop");
+            CHECK (! eng.isPlaying () && ! eng.isPaused () && app.playhead == 0.0 && eng.position () == 0.0
+                       && ! bar->button ("transport.stop")->isEnabled (),
+                   "toolbar #138: Stop stops, the cursor back at the start where Play starts");
+        }
 
         // Custom shortcuts: a key already in use is refused.
         tb::CustomShortcut keys { tb::CustomShortcut::Kind::keyPress, "s", "TR", "", "cmd+h" };

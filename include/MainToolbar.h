@@ -4,7 +4,12 @@
 //
 //   Undo, Redo | Time Range, Marquee, Lasso, Paintbrush, Move |
 //   Waveform / Spectrogram (F9), Add Marker (F8) |
-//   Free Drawing, Text, Arrow, Rectangle, Oval | custom buttons | calculator
+//   Free Drawing, Text, Arrow, Rectangle, Oval |
+//   Play, Pause, Stop, Record | Go to Start, Rewind, Fast Forward, Go to End |
+//   custom buttons | calculator
+//
+// Issue #138: the transport groups. Rewind and Fast Forward repeat, faster
+// and faster, while they are held down.
 //
 // Issue #50: only the custom buttons that are defined show; a right-click on
 // the toolbar offers Add Custom Button and Manage Visible Buttons (any
@@ -37,6 +42,8 @@ enum class Icon
     none,
     undo, redo, timeRange, marquee, lasso, paintbrush, move, toggleViews, addMarker,
     freehand, text, arrow, rectangle, oval,
+    // The transport (issue #138; Play is the library's play).
+    pause, stop, record, toStart, rewind, fastForward, toEnd,
     // The library offered for the custom shortcuts.
     star, bolt, gear, play, flag, heart, wave, note, check, cross, plus, eye, magnifier, scissors
 };
@@ -256,12 +263,17 @@ class Toolbar : public juce::Component
 public:
     Toolbar();
 
-    struct Spec { juce::String id; Icon icon; juce::String name; };
+    /** A predetermined button. `repeats`: held down, it clicks again and
+        again, faster and faster (Rewind, Fast Forward). */
+    struct Spec { juce::String id; Icon icon; juce::String name; bool repeats = false; };
     /** The fixed groups, in order: "undo", "redo" | "tool.timeRange",
         "tool.marquee", "tool.lasso", "tool.paintbrush", "tool.move" |
         "view.toggle", "marker.add" | "draw.freehand", "draw.text",
-        "draw.arrow", "draw.rectangle", "draw.oval". The custom slots follow
-        as "custom.1" .. "custom.9". */
+        "draw.arrow", "draw.rectangle", "draw.oval" | "transport.play",
+        "transport.pause", "transport.stop", "transport.record" |
+        "transport.home", "transport.rewind", "transport.forward",
+        "transport.end" (issue #138). The custom slots follow as "custom.1"
+        .. "custom.9". */
     static const std::vector<std::vector<Spec>>& groups();
 
     /** A click: the id of the button. */

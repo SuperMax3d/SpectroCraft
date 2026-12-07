@@ -150,6 +150,33 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
         case Icon::oval:
             stroke.addEllipse (1.5f, 3.5f, 13.0f, 9.0f);
             break;
+        // The transport (issue #138): the usual shapes of a player's buttons.
+        case Icon::pause:
+            fill.addRectangle (3.5f, 2.5f, 3.5f, 11.0f);
+            fill.addRectangle (9.0f, 2.5f, 3.5f, 11.0f);
+            break;
+        case Icon::stop:
+            fill.addRectangle (3.0f, 3.0f, 10.0f, 10.0f);
+            break;
+        case Icon::record:
+            fill.addEllipse (2.5f, 2.5f, 11.0f, 11.0f);
+            break;
+        case Icon::toStart:
+        case Icon::toEnd:
+            // A bar at the edge and a triangle pointing at it: |<
+            fill.addRectangle (2.5f, 3.0f, 2.0f, 10.0f);
+            fill.addTriangle (13.5f, 3.0f, 13.5f, 13.0f, 5.0f, 8.0f);
+            if (icon == Icon::toEnd)
+                fill.applyTransform (juce::AffineTransform::scale (-1.0f, 1.0f).translated (16.0f, 0.0f));
+            break;
+        case Icon::rewind:
+        case Icon::fastForward:
+            // Two triangles pointing the same way: <<
+            fill.addTriangle (8.0f, 3.0f, 8.0f, 13.0f, 1.0f, 8.0f);
+            fill.addTriangle (15.0f, 3.0f, 15.0f, 13.0f, 8.0f, 8.0f);
+            if (icon == Icon::fastForward)
+                fill.applyTransform (juce::AffineTransform::scale (-1.0f, 1.0f).translated (16.0f, 0.0f));
+            break;
         case Icon::star:
             fill = star (8.0f, 8.5f, 7.0f, 3.0f, 5);
             break;
@@ -240,6 +267,10 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
         fill.applyTransform (t);
         if (icon == Icon::timeRange)
             g.setColour (c.withMultipliedAlpha (0.35f));
+        // Record is red, as on every recorder; dimmed like the ink when the
+        // button is off.
+        if (icon == Icon::record)
+            g.setColour (juce::Colour (0xffe0483e).withMultipliedAlpha (c.getFloatAlpha()));
         g.fillPath (fill);
         g.setColour (c);
     }
@@ -261,6 +292,9 @@ const std::vector<std::pair<Icon, const char*>>& iconNames()
         { Icon::move, "move" }, { Icon::toggleViews, "toggleViews" }, { Icon::addMarker, "addMarker" },
         { Icon::freehand, "freehand" }, { Icon::text, "text" }, { Icon::arrow, "arrow" },
         { Icon::rectangle, "rectangle" }, { Icon::oval, "oval" },
+        { Icon::pause, "pause" }, { Icon::stop, "stop" }, { Icon::record, "record" },
+        { Icon::toStart, "toStart" }, { Icon::rewind, "rewind" }, { Icon::fastForward, "fastForward" },
+        { Icon::toEnd, "toEnd" },
         { Icon::star, "star" }, { Icon::bolt, "bolt" }, { Icon::gear, "gear" }, { Icon::play, "play" },
         { Icon::flag, "flag" }, { Icon::heart, "heart" }, { Icon::wave, "wave" }, { Icon::note, "note" },
         { Icon::check, "check" }, { Icon::cross, "cross" }, { Icon::plus, "plus" }, { Icon::eye, "eye" },
@@ -627,7 +661,14 @@ const std::vector<std::vector<Toolbar::Spec>>& Toolbar::groups()
         { { "view.toggle", Icon::toggleViews, "Waveform / Spectrogram" }, { "marker.add", Icon::addMarker, "Add Marker" } },
         { { "draw.freehand", Icon::freehand, "Free Drawing" }, { "draw.text", Icon::text, "Text" },
           { "draw.arrow", Icon::arrow, "Arrow" }, { "draw.rectangle", Icon::rectangle, "Rectangle" },
-          { "draw.oval", Icon::oval, "Oval" } } };
+          { "draw.oval", Icon::oval, "Oval" } },
+        // Issue #138: the transport, then the moves along the file.
+        { { "transport.play", Icon::play, "Play" }, { "transport.pause", Icon::pause, "Pause" },
+          { "transport.stop", Icon::stop, "Stop" }, { "transport.record", Icon::record, "Record" } },
+        { { "transport.home", Icon::toStart, "Go to Start" },
+          { "transport.rewind", Icon::rewind, "Rewind", true },
+          { "transport.forward", Icon::fastForward, "Fast Forward", true },
+          { "transport.end", Icon::toEnd, "Go to End" } } };
     return g;
 }
 
@@ -644,6 +685,13 @@ Toolbar::Toolbar()
             const juce::String id = spec.id;
             b->onClick = [this, id] { if (onCommand) onCommand (id); };
             b->onRightClick = [this, id] { if (onContextMenu) onContextMenu (id); };
+            if (spec.repeats)
+            {
+                // A click on the press, then again every 150 ms while held,
+                // down to every 30 ms after a few seconds (issue #138).
+                b->setTriggeredOnMouseDown (true);
+                b->setRepeatSpeed (350, 150, 30);
+            }
             addAndMakeVisible (*b);
             buttons_.push_back (std::move (b));
             groupOf_.push_back (gi);
@@ -762,11 +810,13 @@ void Toolbar::refresh()
         if (on != b->on) { b->on = on; b->repaint(); }
         if (enabled != b->isEnabled()) b->setEnabled (enabled);
         juce::String name;
+        bool repeats = false;
         for (const auto& g : groups())
             for (const auto& spec : g)
-                if (spec.id == id) name = spec.name;
+                if (spec.id == id) { name = spec.name; repeats = spec.repeats; }
         const auto key = shortcutFor ? shortcutFor (id) : juce::String();
-        const auto tip = name + (key.isNotEmpty() ? " (" + key + ")" : juce::String());
+        const auto tip = name + (key.isNotEmpty() ? " (" + key + ")" : juce::String())
+                         + (repeats ? ": hold it down to keep going" : "");
         if (b->getTooltip() != tip) b->setTooltip (tip);
     }
 }
