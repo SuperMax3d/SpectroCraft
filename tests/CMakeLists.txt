@@ -41,6 +41,11 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/SoundModel.cpp    # Model panel: sound model analysis / rendering (issue #40)
         ${CMAKE_SOURCE_DIR}/src/RoomAcoustics.cpp # reverberation: impulse response from a sweep, decay per band (no UI)
         ${CMAKE_SOURCE_DIR}/src/ReverbWindow.cpp  # Effects > Reverberation Analysis...
+        ${CMAKE_SOURCE_DIR}/src/SoundMapWindow.cpp # File > Open Sound Map...
+        ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmPose.cpp
+        ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmSurvey.cpp
+        ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmLevels.cpp
+        ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmProject.cpp
         ${CMAKE_SOURCE_DIR}/src/ApplicationModel.cpp   # Model panel: actions on the active file (issue #40)
         ${CMAKE_SOURCE_DIR}/src/ModelPanel.cpp    # Model panel UI (issue #40)
         ${CMAKE_SOURCE_DIR}/src/RiffInfo.cpp   # WAV text metadata: LIST/INFO + DISP (issue #67)
@@ -122,7 +127,7 @@ endif()
 # MainWindow.cpp includes the auto-generated Version.h, so the tests need the
 # same generated directory and must wait for sc_bump_version to run.
 add_dependencies (SpectroCraftTests sc_bump_version)
-target_include_directories (SpectroCraftTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_BINARY_DIR}/generated)
+target_include_directories (SpectroCraftTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/mobile/src/soundmap ${CMAKE_BINARY_DIR}/generated)
 
 target_link_libraries (SpectroCraftTests
     PRIVATE

@@ -120,6 +120,7 @@ set (SC_SOUNDMAP_SOURCES
     src/soundmap/SmLevels.cpp
     src/soundmap/SmInterp.cpp
     src/soundmap/SmProject.cpp
+    src/soundmap/SmMapsFolder.cpp
     src/soundmap/SmMarkersPdf.cpp)
 
 if (APPLE)

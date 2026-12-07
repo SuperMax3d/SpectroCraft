@@ -36,9 +36,9 @@ static void testMeasureCommands()
         sp = scctl::obj ({ { "ok", true }, { "result", ctlWaitJob (app, ctlResult (sp).getProperty ("job", {}).toString()).getProperty ("result", {}) } });
     CHECK (ctlOk (sp), "measure.spectrum: ok");
     {
-        scm::SpectrumParams p;
-        p.t0 = 0.0; p.t1 = d.engine.duration(); p.channels = { 0 }; p.fftSize = 65536; p.windowType = scm::Hann;
-        const auto ref = scm::spectrum (d.engine, p, &d.scale);
+        scmeas::SpectrumParams p;
+        p.t0 = 0.0; p.t1 = d.engine.duration(); p.channels = { 0 }; p.fftSize = 65536; p.windowType = scmeas::Hann;
+        const auto ref = scmeas::spectrum (d.engine, p, &d.scale);
         const auto rel = ctlResult (sp).getProperty ("channels", {})[0].getProperty ("relDb", {});
         bool same = ref.channels.size() == 1 && rel.size() == (int) ref.channels[0].relDb.size();
         for (int i = 0; same && i < rel.size(); ++i)

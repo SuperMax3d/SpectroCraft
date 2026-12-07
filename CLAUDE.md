@@ -185,6 +185,12 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   JUCE iOS camera carries SPECTROCRAFT PATCHes for stills (UI-orientation rotation, largest still size, JPEG
   quality 1). Behaviour, field procedure and precision: `docs/sound-map.md`; tests `mobile/tests/SoundMapTests.cpp`
   (`SC_SOUNDMAP_STUDY=1` prints the precision table, `SC_SOUNDMAP_DEMO=<folder>` writes a demo map).
+  On the desktop, File > Open Sound Map... (`include/SoundMapWindow.h`, `MainWindow::showSoundMapWindow`; a dropped
+  map ZIP too) shows the phone's exported ZIP or a map folder in 3D: tags, takes coloured by level or reverberation,
+  Open Take / Reverberation Analysis on the chosen one. It reads the map with the phone's own `SmProject.cpp`: the
+  desktop compiles `SmPose`, `SmSurvey`, `SmLevels`, `SmProject` (keep them free of mobile-only code; the phone's maps
+  folder is in `SmMapsFolder.cpp`, mobile only). Tests `tests/regression/soundmap3d.inc`
+  (`SC_SOUNDMAP3D_SNAPSHOT=<folder>` writes pictures of the window).
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation

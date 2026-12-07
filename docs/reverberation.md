@@ -149,6 +149,12 @@ time that is not reliable and the reason in Notes. Under it, two plots:
   another the background. Above the plot, the strongest reflection in words and
   the next ones.
 
+A sound map's reverberation takes can also be seen where they were made: File >
+Open Sound Map... opens the phone's ZIP in 3D, each take coloured by its T20,
+EDT, C50 or strongest reflection (docs/sound-map.md, "On the desktop: the map in
+3D"). Its Reverberation Analysis... button opens the chosen take and runs this
+analysis on it.
+
 Export CSV writes the table, with the strongest reflection on the whole
 response's row. **Save response (WAV)...** writes the impulse response from 5 ms
 before the direct sound to its end: mono, 32-bit float, its peak at -1 dBFS (for
@@ -190,6 +196,7 @@ nothing.
 | `mobile/src/soundmap/SmProject.*` | the Reverberation kind of take, `measureReverb`, the bands and the strongest reflection in project.json, `reverb.csv` |
 | `mobile/src/SoundMapPane.*`, `SoundMapView.*` | the take, the Level / T20 / EDT / C50 / Refl. view |
 | `include/ReverbWindow.h`, `src/ReverbWindow.cpp` | the desktop window: table, decay curve, energy-time curve, CSV, response as WAV |
+| `include/SoundMapWindow.h`, `src/SoundMapWindow.cpp` | File > Open Sound Map...: the takes in 3D, coloured by their reverberation |
 
 Tests: `mobile/tests/RoomAcousticsTests.cpp` (synthetic rooms of known decay:
 impulse, noise, a sweep through a distorting loudspeaker, a looped file, a decay

@@ -30,6 +30,7 @@ class VideoWindow;            // defined in VideoWindow.h
 class VideoDockHost;          // defined in VideoWindow.h
 class SuperResolutionWindow;  // defined in SuperResolution.h
 class GenerateAudioWindow;    // defined in GenerateAudio.h
+class SoundMapWindow;         // defined in SoundMapWindow.h
 
 namespace sc { namespace update { struct ReleaseInfo; struct AssetInfo; } }   // docs/updates.md
 
@@ -730,6 +731,13 @@ public:
     /** Effects > Reverberation Analysis...: EDT, T20, T30, clarity per band from a recorded sweep or impulse. */
     void showReverbWindow();
     ReverbWindow* reverbWindow() const noexcept { return reverbWin_.get(); }
+    /** File > Open Sound Map...: shows the window and opens `map` (a ZIP from the phone, a map's
+        folder or its project.json); without one it asks for it unless a map is already shown. */
+    void showSoundMapWindow (const juce::File& map = {});
+    SoundMapWindow* soundMapWindow() const noexcept { return soundMapWin_.get(); }
+    /** Effects > Reverberation Analysis on `wav` once it is the active document (opened before; a
+        large file loads in the background, so this waits up to attemptsLeft x 250 ms). */
+    void analyseReverbTake (const juce::File& wav, int attemptsLeft = 240);
     /** Effects > Super Resolution... - opens (or brings to front) the
         non-modal window that drives the external super-resolution CLI. */
     void showSuperResolutionWindow();
@@ -854,6 +862,7 @@ public:
         FileExportSpectral, FileSnapshot, ExpAxes, ExpMarkers, ExpSelections, ExpDrawings, FileQuit,
         ExpFilenameHeader,   // after FileQuit: the existing ids keep their values
         FileReload,          // File > Reload File (issue #70)
+        FileOpenSoundMap,    // File > Open Sound Map... (a phone's sound map in 3D)
         EditUndo = 2000, EditRedo, EditCut, EditCopy, EditPaste, EditDelete,
         EditTrimSelection,
         EditSelectAll, EditSnapToZeroCrossings, EditCopyToNewFile, EditPasteMix,
@@ -1026,6 +1035,7 @@ private:
     std::unique_ptr<StemSeparationWindow> stemWin_;
     std::unique_ptr<BlindSeparationWindow> bssWin_;   // Effects > Blind Source Separation (issue #68)
     std::unique_ptr<ReverbWindow> reverbWin_;         // Effects > Reverberation Analysis
+    std::unique_ptr<SoundMapWindow> soundMapWin_;     // File > Open Sound Map
 
     // Effects > Super Resolution window (at most one open at a time).
     std::unique_ptr<SuperResolutionWindow> superResWin_;
