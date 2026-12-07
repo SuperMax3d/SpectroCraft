@@ -20,6 +20,7 @@
 #include <vector>
 #include "FileMeta.h"        // sc::readFileMarkers (shared detection chain)
 #include "MarkerManager.h"   // Marker
+#include "SplitterStyle.h"   // sc::ui::CollapseChevron (the options chevrons, issue #142)
 
 class Application;
 
@@ -49,17 +50,20 @@ struct Query
     operators never produce empty terms. */
 Query parseQuery (const juce::String& raw);
 
-/** The search options row of the window. */
+/** The panel's search options (issue #142: ticked in the menus of the
+    chevrons beside the folder path and the search field, kept in the
+    settings). The defaults are a new user's. */
 struct Options
 {
-    bool includeSubfolders = false;   // scan subdirectories too
+    bool includeSubfolders = true;    // scan subdirectories too
     bool searchTitles      = true;    // match marker titles
     bool searchComments    = true;    // match marker comments
-    bool searchTranscription = false; // also list matching transcription segments (#108)
+    bool searchTranscription = true;  // also list matching transcription segments (#108)
     bool caseSensitive     = false;
     bool wholeWord         = false;   // terms must sit on word boundaries
 
     bool anyField() const { return searchTitles || searchComments; }
+    bool operator== (const Options&) const = default;
 };
 
 /** True when `term` occurs in `haystack` under the given matching rules. */
@@ -110,17 +114,24 @@ struct MarkerFolderRow
    "(open)".
 
    Layout, top to bottom: the folder path (typed, or Browse...; a typed path is
-   scanned after a short pause), the options row (Include subfolders / Case
-   sensitive / Whole word), the File name field, the Titles / Comments /
-   Transcriptions field with its three boxes on its right (Transcriptions also
-   lists the matching segments of the files' transcriptions, issue #108), the
-   results table (File | Title | Comment | Start | Stop | Duration) and a
-   status line with the scan progress.
+   scanned after a short pause) with a chevron before Browse... whose menu
+   ticks Include Subfolders, the File name field, then the Titles / Comments /
+   Transcriptions field with a chevron on its left whose menu ticks Marker
+   Titles, Marker Comments, Transcriptions (also lists the matching segments
+   of the files' transcriptions, issue #108), Case Sensitive and Whole Word
+   (issue #142: they replace the check boxes; Case Sensitive and Whole Word
+   apply to the File name field too), the results table (File | Title |
+   Comment | Start | Stop | Duration) and a status line with the scan
+   progress. The options are kept in the settings.
 
    Double-clicking a row opens its file and selects the marker there
    (onOpenMarker), the segment (onOpenRange) or just opens the file
-   (onOpenFile). Right-click shows Copy Selected To Clipboard / Export
-   Selected To CSV... / Export Selected as Trimmed WAV files....
+   (onOpenFile). Right-click (issue #142) shows Close when a selected file is
+   open in SpectroCraft (onCloseFiles), Open Containing Folder, Run Action
+   (a sub-menu of the recorded actions, run on the selected files in turn:
+   onRunAction), then Copy Selected To Clipboard / Export Selected To CSV... /
+   Export Selected as Trimmed WAV files.... Right-clicking a row outside the
+   selection selects that row alone; inside it, the selection is kept.
 
    It is registered like every other panel (id "markersfolder") but starts
    closed: the Folder... button detaches it into a floating window, so by
@@ -129,7 +140,6 @@ struct MarkerFolderRow
    with magnet snap). */
 class MarkerFolderPanel : public juce::Component,
                           private juce::TextEditor::Listener,
-                          private juce::Button::Listener,
                           private juce::Timer
 {
 public:
@@ -157,6 +167,25 @@ public:
     const sc::markersfolder::Query& currentQuery() const { return query; }
     const sc::markersfolder::Query& currentFileQuery() const { return fileQuery; }
     const sc::markersfolder::Options& options() const { return opts; }
+    /** Applies new options (what ticking them in a chevron's menu does):
+        rescans when Include Subfolders changed, otherwise refilters; keeps
+        them in the settings (issue #142). */
+    void setOptions (const sc::markersfolder::Options& o);
+
+    /** The chevrons' menus (issue #142) and their item ids. */
+    enum OptionItem
+    {
+        optSubfolders = 101, optTitles, optComments, optTranscriptions, optCaseSensitive, optWholeWord
+    };
+    /** Include Subfolders (the chevron between the path and Browse...). */
+    juce::PopupMenu buildFolderOptionsMenu() const;
+    /** Marker Titles / Marker Comments / Transcriptions / Case Sensitive /
+        Whole Word (the chevron left of the search field). */
+    juce::PopupMenu buildSearchOptionsMenu() const;
+    /** Toggles the option of a chevron menu item (an OptionItem). */
+    void toggleOption (int itemId);
+    juce::Component& folderOptionsButton() { return folderOptsBtn; }   // tests
+    juce::Component& searchOptionsButton() { return searchOptsBtn; }   // tests
     /** Sets the Titles / Comments / Transcriptions text and refilters (what
         typing does). */
     void setQueryText (const juce::String& text);
@@ -189,9 +218,21 @@ public:
     juce::TextEditor& searchField() { return searchEdit; }
     juce::TextButton& browseButton() { return browseBtn; }
 
+    /** The distinct files of the selected rows, in table order. */
+    std::vector<juce::File> selectedFiles() const;
+
     // ---- actions (also used by unit tests) ------------------------------
+    /** The right-click menu's item ids (issue #142: Close, Open Containing
+        Folder, Run Action > one item per recorded action). */
+    enum ContextItem
+    {
+        ctxCopy = 1, ctxExportCsv = 2, ctxExportWav = 3, ctxClose = 4, ctxOpenFolder = 5,
+        ctxRunActionBase = 1000   // + the action's index
+    };
     juce::PopupMenu buildContextMenu();
     void showContextMenuAtMousePosition();
+    /** Runs a right-click menu item (a ContextItem). */
+    void runContextMenuItem (int itemId);
     /** The "Export Selected To CSV..." menu action (chooser + write). */
     void exportCsvDialog ();
     /** The "Export Selected as Trimmed WAV files..." menu action
@@ -213,7 +254,11 @@ public:
     std::function<void (const juce::File&, double, double)> onOpenRange;
     /** Opens the file of a whole-file row (issue #117). */
     std::function<void (const juce::File&)> onOpenFile;
-    juce::ToggleButton& transcriptionToggle() { return transcriptBox; }   // tests
+    /** Close (issue #142): closes these files, all open in SpectroCraft. */
+    std::function<void (const std::vector<juce::File>&)> onCloseFiles;
+    /** Run Action (issue #142): runs the recorded action of this index
+        (app.actions) on these files, one after the other. */
+    std::function<void (int, const std::vector<juce::File>&)> onRunAction;
     juce::TextEditor& fileField() { return fileEdit; }                    // tests
     juce::TextEditor& pathField() { return pathEdit; }                    // tests
     /** The number of times the rows were rebuilt while a scan ran (tests:
@@ -240,8 +285,8 @@ private:
 
     void textEditorTextChanged (juce::TextEditor&) override;
     void textEditorReturnKeyPressed (juce::TextEditor&) override;
-    void buttonClicked (juce::Button*) override;
     void timerCallback() override;   // the typed folder's pause
+    void showOptionsMenu (juce::Component& chevron, juce::PopupMenu menu);
     void mouseDown (const juce::MouseEvent&) override;
     void browseFolder();
     void refreshRows();   // refilter the cache with the current query
@@ -254,7 +299,8 @@ private:
 
     juce::TextEditor pathEdit;
     juce::TextButton browseBtn;
-    juce::ToggleButton subfoldersBox, titlesBox, commentsBox, transcriptBox, caseBox, wholeWordBox;
+    sc::ui::CollapseChevron folderOptsBtn;   // Include Subfolders (issue #142)
+    sc::ui::CollapseChevron searchOptsBtn;   // the search field's options (issue #142)
     juce::TextEditor fileEdit;     // file name filter (issue #117)
     juce::TextEditor searchEdit;   // titles / comments / transcriptions
     Model model { this };

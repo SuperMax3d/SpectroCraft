@@ -34,6 +34,14 @@ static void testMediaPanel()
         Application app (store);
         MarkerFolderPanel panel (app);
         panel.setSize (780, 460);
+        // This test was written with the subfolders and the transcriptions
+        // left out (issue #142 made them a new user's defaults).
+        {
+            auto o = panel.options ();
+            o.includeSubfolders = false;
+            o.searchTranscription = false;
+            panel.setOptions (o);
+        }
         panel.setFolder (dir);
         panel.scanNow ();
 
@@ -58,35 +66,27 @@ static void testMediaPanel()
         panel.setFileQueryText ("");
 
         // Text in the second field: the markers (and segments) of those files.
-        CHECK (panel.transcriptionToggle ().getButtonText () == "Transcriptions", "#117: the box reads Transcriptions");
         panel.setQueryText ("door");
         CHECK (panel.numResultRows () == 1 && ! panel.resultRow (0).fileOnly && panel.resultRow (0).m.name == "door slam",
                "#117: a search lists matching markers");
-        panel.transcriptionToggle ().setToggleState (true, juce::sendNotificationSync);
-        CHECK (panel.numResultRows () == 2, "#117: Transcriptions adds the matching segment");
+        panel.toggleOption (MarkerFolderPanel::optTranscriptions);
+        CHECK (panel.options ().searchTranscription && panel.numResultRows () == 2,
+               "#117: Transcriptions adds the matching segment");
         panel.setFileQueryText ("beta");
         CHECK (panel.numResultRows () == 1 && panel.resultRow (0).transcription, "#117: both fields together");
         panel.setFileQueryText ("");
 
-        // The boxes sit to the right of their field.
-        CHECK (panel.transcriptionToggle ().getX () > panel.searchField ().getRight ()
-                   && panel.transcriptionToggle ().getY () == panel.searchField ().getY (),
-               "#117: Titles / Comments / Transcriptions on the search field's right");
         CHECK (panel.fileField ().getBottom () <= panel.searchField ().getY (), "#117: the file name field above it");
 
         // Subfolders on, then off again: the subfolder's file comes and goes.
         panel.setQueryText ("door");
-        for (auto* c : panel.getChildren ())
-            if (auto* b = dynamic_cast<juce::ToggleButton*> (c); b != nullptr && b->getButtonText () == "Include subfolders")
-            {
-                b->setToggleState (true, juce::sendNotificationSync);
-                CHECK (scPumpUntil ([&panel] { return ! panel.isScanning (); }, 15000), "#117: subfolder scan");
-                CHECK (panel.numResultRows () == 3, "#117: the subfolder's marker joins: " + juce::String (panel.numResultRows ()));
-                b->setToggleState (false, juce::sendNotificationSync);
-                CHECK (scPumpUntil ([&panel] { return ! panel.isScanning (); }, 15000), "#117: rescan");
-                CHECK (panel.numResultRows () == 2, "#117: unticked, the subfolder's file leaves the list: "
-                                                        + juce::String (panel.numResultRows ()));
-            }
+        panel.toggleOption (MarkerFolderPanel::optSubfolders);
+        CHECK (scPumpUntil ([&panel] { return ! panel.isScanning (); }, 15000), "#117: subfolder scan");
+        CHECK (panel.numResultRows () == 3, "#117: the subfolder's marker joins: " + juce::String (panel.numResultRows ()));
+        panel.toggleOption (MarkerFolderPanel::optSubfolders);
+        CHECK (scPumpUntil ([&panel] { return ! panel.isScanning (); }, 15000), "#117: rescan");
+        CHECK (panel.numResultRows () == 2, "#117: unticked, the subfolder's file leaves the list: "
+                                                + juce::String (panel.numResultRows ()));
         panel.setQueryText ("");
 
         // Already open in SpectroCraft.

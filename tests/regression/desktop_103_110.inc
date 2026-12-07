@@ -310,13 +310,18 @@ static void testMarkersFolderTranscription()
     {
         Application app (store);
         MarkerFolderPanel panel (app);
+        {
+            auto o = panel.options ();   // #142 ticks Transcriptions for a new user
+            o.searchTranscription = false;
+            panel.setOptions (o);
+        }
         panel.setFolder (dir);
         CHECK (panel.scanNow () >= 0 && ! panel.isScanning (), "#108: scanned");
         panel.setQueryText ("hello");
         CHECK (panel.numResultRows () == 1 && ! panel.resultRow (0).transcription,
                "#108: without Transcription only the marker matches");
-        panel.transcriptionToggle ().setToggleState (true, juce::sendNotificationSync);
-        CHECK (panel.options ().searchTranscription, "#108: the option follows the box");
+        panel.toggleOption (MarkerFolderPanel::optTranscriptions);
+        CHECK (panel.options ().searchTranscription, "#108: the option follows its menu item");
         CHECK (panel.numResultRows () == 2, "#108: the matching segment joins the marker: "
                                                  + juce::String (panel.numResultRows ()));
         bool sawSegment = false;
