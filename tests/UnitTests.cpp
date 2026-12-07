@@ -31910,6 +31910,7 @@ static void testWriteDataToNewChannels()
 #include "regression/desktop_103_110.inc" // desktop issues #103-#110 (presets, unsaved question, footer, Markers - Folder)
 #include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
 #include "regression/media_117.inc"        // Media panel (#117), document tab header menu (#109, #117)
+#include "regression/workspace_bar_140.inc" // the workspace bar's separator (#140)
 #include "regression/media_142.inc"        // Media panel options chevrons, right-click menu (#142)
 #include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
 #include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
@@ -32156,6 +32157,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("file browser helpers (#109)", testFileBrowserHelpers);
     SC_RUN_TEST ("media panel: file name field, file rows, live scan, typed folder (#117)", testMediaPanel);
     SC_RUN_TEST ("document tab header menu: folder, scale, close (#109, #117)", testDocTabHeaderMenu);
+    SC_RUN_TEST ("workspace bar: the separator shows more or fewer workspaces (#140)", testWorkspaceBarSeparator140);
     SC_RUN_TEST ("media panel: options chevrons, defaults, settings (#142)", testMediaPanelOptions142);
     SC_RUN_TEST ("media panel: Close, Open Containing Folder, Run Action (#142)", testMediaPanelContextMenu142);
     SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);

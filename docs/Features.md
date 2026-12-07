@@ -642,7 +642,11 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       Workspace** manage your own (right-click a name in the bar for the same
       menu). The whole arrangement, floating windows included, is restored at
       the next launch; the first launch after the update keeps the
-      arrangement of the former two-group left column.
+      arrangement of the former two-group left column. The separator at the
+      left of the names in the menu bar (issue #140) sets how many show:
+      drag it left to show more, right to show fewer - only the first two,
+      say, or the **>>** chevron alone at the far right. The names left out
+      stay in the chevron's menu, and the count is remembered.
     - **Toolbar** (issues #43, #50, #138), in the menu bar row right after the
       menus: **Undo, Redo | Time Range, Marquee, Lasso, Paintbrush, Move |
       Waveform / Spectrogram** (like F9), **Add Marker** (like F8) **| Free

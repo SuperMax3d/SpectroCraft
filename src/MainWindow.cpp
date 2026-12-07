@@ -794,6 +794,13 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         buildWorkspaceMenu (m, clicked);
     };
     workspaceBar_->onMenuResult = [this] (int id) { handleWorkspaceCommand (id, workspaceMenuTarget_); };
+    // Its separator (issue #140): how many workspace names show, remembered.
+    workspaceBar_->setMaxVisible (app.recentStore->getIntValue ("workspace_bar_count", -1));
+    workspaceBar_->onMaxVisibleChanged = [this] (int count)
+    {
+        app.recentStore->setValue ("workspace_bar_count", count);
+        resized ();
+    };
     juce::Component::addAndMakeVisible (workspaceBar_.get ());
 
     // Toolbar (issues #43, #50): in the menu bar row, right after the menus.
@@ -12267,6 +12274,8 @@ juce::Component::WindowControlKind MainWindow::findControlAtPoint (juce::Point<f
     }
     if (workspaceBar_ != nullptr && workspaceBar_->isVisible () && workspaceBar_->getBounds ().toFloat ().contains (pt))
     {
+        if (overChild (workspaceBar_.get (), workspaceBar_->gripBounds ()))
+            return Kind::client;   // the separator sets how many names show (issue #140)
         for (const auto& slot : workspaceBar_->layoutSlots ())
             if (overChild (workspaceBar_.get (), slot.r))
                 return Kind::client;
