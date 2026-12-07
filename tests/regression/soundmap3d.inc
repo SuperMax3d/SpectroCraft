@@ -684,6 +684,47 @@ static void testSoundMap3D()
         }
         win.reset();
     }
+    // ---- issue #149: a map measured on a grid (no tags' map): its takes are where the grid puts them
+    {
+        using namespace scm::smap;
+        SoundMapProject g;
+        g.folder = root.getChildFile ("grid-map");
+        g.folder.createDirectory();
+        g.name = "grid-map";
+        g.settings.placement = Placement::Grid;
+        g.settings.gridSteps[0] = 2; g.settings.gridSteps[1] = 2; g.settings.gridSteps[2] = 1;
+        g.settings.gridSpacingM = { 1.0, 1.0, 0.5 };
+        g.settings.gridFirstHeightM = 1.5;
+        for (int i = 0; i < 4; ++i)
+        {
+            auto q = g.gridPoint (i + 1, PointKind::Point, i);
+            q.pending = false;
+            q.levels.centresHz = { 1000.0 };
+            q.levels.db = { 60.0 + 2.0 * i };
+            q.levels.unit = "dB-SPL";
+            q.levels.lzeq = q.levels.laeq = 62.0 + 2.0 * i;
+            q.levels.seconds = 10.0;
+            q.levels.sampleRate = 48000.0;
+            g.points.push_back (q);
+        }
+        juce::String err;
+        CHECK (g.save (err), "soundmap3d #149: the grid map is written: " + err);
+        SoundMapViewer gv;
+        gv.setSize (1000, 700);
+        CHECK (gv.openMap (g.folder.getChildFile ("project.json")), "soundmap3d #149: the grid map opens: " + gv.statusText());
+        const auto& gs = gv.view().scene();
+        CHECK (gs.points.size() == 4 && gs.tags.empty() && gs.floorZ == 0.0,
+               "soundmap3d #149: its four takes are drawn without a tags' map, the floor at z = 0 (" + juce::String ((int) gs.points.size()) + ")");
+        CHECK (! gv.statusText().contains ("not built") && gv.statusText().contains ("grid spots"),
+               "soundmap3d #149: the status says where the positions come from: " + gv.statusText());
+        // walking order on 2 x 2: X1 Y1, X2 Y1, then back along Y2: X2 Y2 (P003), X1 Y2 (P004)
+        CHECK (gv.cellText (2, 3) == "0.50" && gv.cellText (2, 4) == "0.50" && gv.cellText (2, 5) == "1.50" && gv.cellText (3, 3) == "-0.50"
+                   && gv.cellText (2, 6) == "-",
+               "soundmap3d #149: a grid spot's position, no uncertainty: " + gv.cellText (2, 3) + " " + gv.cellText (3, 3) + " " + gv.cellText (2, 6));
+        gv.setDisplay (sc::soundmap::Display::Surface);
+        CHECK (gv.surfaceSources() == 4 && gv.view().scene().surface.has_value(), "soundmap3d #149: and its Surface");
+    }
+
     CHECK (scAssertCounter().count.load() == assertsBefore, "soundmap3d: no JUCE assertion");
     if (! scKeepTestArtifacts()) root.deleteRecursively();
 }

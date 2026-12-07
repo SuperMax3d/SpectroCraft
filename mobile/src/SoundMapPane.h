@@ -7,7 +7,10 @@
 //   Measure  countdown, picture, take, picture: a point at a known position
 //            (also Background takes, source off, Reference takes at a fixed
 //            spot for the source's drift, and Reverberation takes while the
-//            sweep file plays in a loop: T20, EDT, C50 per octave)
+//            sweep file plays in a loop: T20, EDT, C50 per octave). Issue #149:
+//            Positions Tags (the pictures) or Grid (X x Y x Z spots walked one
+//            after the other, no camera: "Move the phone to X1, Y1, Z1"), and
+//            Start Auto (a countdown shown, then the take) or the Record button.
 //
 // Survey and Measure use the camera (the preview fills the pane), keep the
 // screen on and hold the UI in landscape (more tags per picture, the same
@@ -19,10 +22,58 @@
 #include "AppContext.h"
 #include "SoundMapView.h"
 #include "StepSlider.h"
+#include "TouchControls.h"
 #include "soundmap/SmProject.h"
 
 namespace scm
 {
+/** Measure with Positions: Grid (issue #149): where to carry the phone next, the countdown, and the
+    grid's current layer seen from above (the spots done, the one to measure). Draws only. */
+class GridGuide : public juce::Component
+{
+public:
+    struct State
+    {
+        bool active = false;          // a series runs
+        smap::GridSpot spot;          // the spot to measure
+        int index = 0, count = 0;     // 0-based, of count
+        int nx = 1, ny = 1;           // the grid's layer
+        std::vector<int> done;        // the current layer's spots with a take (iy * nx + ix)
+        int secondsLeft = -1;         // the countdown (-1: none)
+        juce::String line;            // under it: "Tap Record", "Recording: 7 s left"...
+    };
+    GridGuide() { setInterceptsMouseClicks (false, false); }
+    void setState (State s) { state = std::move (s); repaint(); }
+    const State& getState() const noexcept { return state; }
+    void paint (juce::Graphics&) override;
+
+private:
+    State state;
+};
+
+/** Measure with Positions: Grid, before a series: the grid's spots along X, Y, Z, their spacing,
+    the height of Z1 and the countdown, typed on the app's number pad. */
+class GridSetup : public juce::Component
+{
+public:
+    GridSetup();
+    /** Shows a map's settings. */
+    void show (const smap::MapSettings&);
+    /** Writes the fields into a map's settings. */
+    void apply (smap::MapSettings&) const;
+    std::function<void()> onChange;
+    void resized() override;
+    static constexpr int kHeight = 2 * (16 + 34 + 6);
+
+    NumberField spotsX { "Spots along X", 1.0, 50.0, 0 }, spotsY { "Spots along Y", 1.0, 50.0, 0 }, spotsZ { "Spots along Z", 1.0, 50.0, 0 },
+                spacingX { "Spacing along X", 0.01, 20.0, 2, " m" }, spacingY { "Spacing along Y", 0.01, 20.0, 2, " m" },
+                spacingZ { "Spacing along Z", 0.01, 20.0, 2, " m" }, height { "Height of Z1 above the floor", -10.0, 50.0, 2, " m" },
+                countdown { "Countdown to reach each spot", 0.0, 60.0, 1, " s" };
+
+private:
+    juce::OwnedArray<juce::Label> labels;
+};
+
 class SoundMapPane : public juce::Component, private juce::Timer
 {
 public:
@@ -91,6 +142,19 @@ private:
     void buildMap();
 
     // measure
+    /** Measure's go button: a take (Tags), or the grid series' start / its Record (Grid). */
+    void goPressed();
+    bool gridMethod() const noexcept { return project.has_value() && project->settings.placement == smap::Placement::Grid; }
+    /** Grid: measures the spots one after the other (set in gridSetup), from the first one without a take. */
+    void startGridSeries();
+    /** The series' current spot: told to the operator, then its countdown (Auto) or a wait for Record. */
+    void armSpot();
+    /** The take at the series' current spot. */
+    void recordGridSpot();
+    void endSeries (const juce::String& message);
+    void updateGuide();
+    bool gridSeries = false;              // a grid series runs (spot gridIndex next)
+    int gridIndex = 0;
     void startMeasure();
     void cancelMeasure();
     void photoBefore();
@@ -143,6 +207,10 @@ private:
     juce::TextButton photoButton { "Photo" }, buildButton { "Build map" };
     juce::TextButton goButton { "Measure" }, cancelButton { "Cancel" };
     juce::ComboBox kindBox;
+    juce::ComboBox methodBox, startBox;   // Positions: Tags / Grid; Start: Auto / Record button (issue #149)
+    juce::Label countdownLabel;           // Tags with Auto: the countdown, large
+    GridGuide guide;                      // Grid: where the phone goes next (in the preview's place)
+    GridSetup gridSetup;                  // Grid, before a series: its steps, spacing, height, countdown
     juce::Label info;                     // survey / measure / point details
     SoundMapView view;
     juce::TextButton prevBand { "<" }, nextBand { ">" }, relButton { "Abs" }, projButton { "Top" };

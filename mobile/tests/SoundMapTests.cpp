@@ -15,6 +15,8 @@
 #include "soundmap/SmTagDetector.h"
 #include "FileDoc.h"
 #include <cmath>
+#include <set>
+#include <tuple>
 
 using namespace scm::smap;
 
@@ -1298,6 +1300,102 @@ public:
                     "a 230 mm tag on a 12 x 16 in page");
             expect (! markersPdf ({ 600 }, 160.0, paperFor (160.0), mb), "id out of the family");
             expect (writeMarkersPdf (dir.getChildFile ("tags.pdf"), { 0 }, 160.0));
+        }
+
+        beginTest ("grid (issue #149): the spots in walking order, takes placed on them, kept through saves and rebuilds");
+        {
+            MapSettings st;
+            st.gridSteps[0] = 3; st.gridSteps[1] = 2; st.gridSteps[2] = 2;
+            st.gridSpacingM = { 0.5, 0.4, 0.3 };
+            st.gridFirstHeightM = 1.0;
+            expectEquals (st.gridCount(), 12);
+            const auto first = st.gridSpot (0);
+            expect (first.ix == 0 && first.iy == 0 && first.iz == 0 && first.name() == "X1, Y1, Z1", first.name());
+            expectWithinAbsoluteError (first.position.x, -0.5, 1e-12);
+            expectWithinAbsoluteError (first.position.y, -0.2, 1e-12);
+            expectWithinAbsoluteError (first.position.z, 1.0, 1e-12);
+            std::set<std::tuple<int, int, int>> seen;
+            bool oneStep = true;
+            for (int i = 0; i < st.gridCount(); ++i)
+            {
+                const auto a = st.gridSpot (i);
+                seen.insert ({ a.ix, a.iy, a.iz });
+                if (i + 1 < st.gridCount())
+                {
+                    const auto b = st.gridSpot (i + 1);
+                    oneStep = oneStep && std::abs (a.ix - b.ix) + std::abs (a.iy - b.iy) + std::abs (a.iz - b.iz) == 1;
+                }
+            }
+            expect (seen.size() == 12 && oneStep, "every spot once, each one step from the one before");
+            const auto top = st.gridSpot (6);   // the second layer starts above the first layer's last spot
+            expect (top.iz == 1 && top.ix == st.gridSpot (5).ix && top.iy == st.gridSpot (5).iy, top.name());
+            expectWithinAbsoluteError (top.position.z, 1.3, 1e-12);
+            expect (st.gridSpot (12).name() == "X1, Y1, Z1" && st.gridSpot (4).name() == "X2, Y2, Z1", st.gridSpot (4).name());
+
+            SoundMapProject p;
+            p.folder = dir.getChildFile ("grid");
+            p.folder.createDirectory();
+            p.name = "grid";
+            p.settings = st;
+            p.settings.placement = Placement::Grid;
+            p.settings.autoStart = false;
+            expectEquals (p.nextGridSpot (PointKind::Point), 0);
+            auto a = p.gridPoint (1, PointKind::Point, 0);
+            auto b = p.gridPoint (2, PointKind::Point, 1);
+            auto c = p.gridPoint (3, PointKind::Point, 2);   // still recording
+            auto d = p.gridPoint (4, PointKind::Background, 2);
+            for (auto* q : { &a, &b, &d }) q->pending = false;
+            expect (a.located && a.placement == Placement::Grid && a.checked() && a.good() && ! a.moved(), "a grid spot is a trusted position");
+            expect (p.hasPosition (a) && ! p.map.built, "with no map of the tags");
+            MapPoint tagged;
+            tagged.located = true;
+            expect (! p.hasPosition (tagged), "a take placed by the tags needs their map");
+            p.points = { a, b, c, d };
+            expectEquals (p.nextGridSpot (PointKind::Point), 2);   // spot 3 is pending, the background take is another kind
+            expectEquals (p.nextGridSpot (PointKind::Background), 0);
+            p.relocatePoints();
+            p.points[1].updatePosition();
+            expect (p.points[0].located && p.points[1].located, "rebuilding the map or locating again leaves grid spots where they are");
+            expectWithinAbsoluteError (p.points[1].position.x, st.gridSpot (1).position.x, 1e-12);
+            const auto text = p.positionText (p.points[1]);
+            expect (text.endsWith ("grid X2, Y1, Z1") && ! text.contains ("+/-") && ! text.contains ("not checked"), text);
+            const auto var = p.positionVar (p.points[1]);
+            expect ((int) var["grid"]["x"] == 2 && (int) var["grid"]["z"] == 1 && var["frame"].toString().contains ("grid")
+                        && (bool) var["checked"], juce::JSON::toString (var));
+
+            juce::String err;
+            expect (p.save (err), err);
+            const auto back = SoundMapProject::load (p.folder, err);
+            expect (back.has_value(), err);
+            if (back)
+            {
+                expect (back->settings.placement == Placement::Grid && ! back->settings.autoStart, "the capture settings are kept");
+                expect (back->settings.gridSteps[0] == 3 && back->settings.gridSteps[1] == 2 && back->settings.gridSteps[2] == 2);
+                expectWithinAbsoluteError (back->settings.gridSpacingM.y, 0.4, 1e-12);
+                expectWithinAbsoluteError (back->settings.gridFirstHeightM, 1.0, 1e-12);
+                expect (back->points[1].placement == Placement::Grid && back->points[1].grid[0] == 1 && back->points[1].located
+                            && back->points[0].placement == Placement::Grid,
+                        "and the takes' spots");
+                expectEquals (back->nextGridSpot (PointKind::Point), 2);
+            }
+            // an older map: tags and auto start
+            MapSettings defaults;
+            expect (defaults.placement == Placement::Tags && defaults.autoStart, "a map from before #149 places by the tags, starts by itself");
+            // every spot done: a new pass starts at the first one
+            p.points.clear();
+            for (int i = 0; i < p.settings.gridCount(); ++i)
+            {
+                auto q = p.gridPoint (i + 1, PointKind::Point, i);
+                q.pending = false;
+                p.points.push_back (q);
+            }
+            expectEquals (p.nextGridSpot (PointKind::Point), 0);
+            // the grid changed since: its old takes do not count for the new spots
+            p.settings.gridSpacingM = { 1.0, 1.0, 1.0 };
+            expectEquals (p.nextGridSpot (PointKind::Point), 0);
+            p.settings.gridSpacingM = st.gridSpacingM;
+            p.points.erase (p.points.begin() + 5);   // spot 6's take deleted: the series goes back there
+            expectEquals (p.nextGridSpot (PointKind::Point), 5);
         }
 
         dir.deleteRecursively();

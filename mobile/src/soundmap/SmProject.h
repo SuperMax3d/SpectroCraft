@@ -20,6 +20,20 @@ class FileDoc;
 
 namespace scm::smap
 {
+/** How a map's takes get their position (issue #149): Tags, from pictures of the AprilTags (Survey,
+    Build map, a picture before and after each take); Grid, the spots of a grid of X x Y x Z steps the
+    phone is carried to by hand, one after the other (no camera, no tags). */
+enum class Placement { Tags = 0, Grid = 1 };
+
+/** One spot of a grid: its steps (0-based) and its position (metres). */
+struct GridSpot
+{
+    int ix = 0, iy = 0, iz = 0;
+    Vec3 position;
+    /** "X1, Y2, Z1" (1-based, as told to the operator). */
+    juce::String name() const;
+};
+
 struct MapSettings
 {
     double tagSizeMm = 160.0;
@@ -31,6 +45,19 @@ struct MapSettings
     double lensFRel = 0.75;          // starting focal length / long side
     double sweepSeconds = 8.0;       // the reverberation takes' sweep (20 Hz - 20 kHz) ...
     double sweepSilenceSeconds = 6.0;// ... and the silence after it in the file played in a loop
+    // capturing (issue #149)
+    Placement placement = Placement::Tags;
+    bool autoStart = true;           // a take starts by itself after the countdown; false: on the Record button
+    int gridSteps[3] = { 3, 3, 1 };  // spots along X, Y, Z
+    Vec3 gridSpacingM { 0.5, 0.5, 0.5 };
+    double gridFirstHeightM = 1.2;   // Z1 above z = 0 (the floor)
+
+    /** The grid's number of spots (X x Y x Z). */
+    int gridCount() const noexcept;
+    /** The grid's spot `index` (0-based, wrapped into the grid) in walking order: along X, back and forth on
+        each row, the rows along Y back and forth on each layer, then up the layers; one step from each spot
+        to the next. x and y are centred on the grid's middle (the map's origin), z starts at gridFirstHeightM. */
+    GridSpot gridSpot (int index) const;
 
     sc::room::SweepSpec sweep() const
     {
@@ -122,15 +149,17 @@ struct MapPoint
     BandLevels levels;
     std::vector<ReverbBand> reverb;                   // a Reverb take's result (the whole response first)
     juce::String note;
+    Placement placement = Placement::Tags;            // Grid: its position is a grid spot's (issue #149)
+    int grid[3] = { 0, 0, 0 };                        // that spot's steps (0-based)
 
     static constexpr double kMovedLimitM = 0.05;
     static constexpr double kSigmaLimitM = 0.02;
     bool moved() const noexcept { return movedM > kMovedLimitM; }
-    /** Both pictures gave a position, so the move check ran. */
-    bool checked() const noexcept { return before.ok && after.ok; }
+    /** Both pictures gave a position, so the move check ran (a grid spot has no pictures: nothing to check). */
+    bool checked() const noexcept { return placement == Placement::Grid || (before.ok && after.ok); }
     /** Located, checked, not moved, precise enough. */
     bool good() const noexcept { return located && checked() && ! moved() && sigmaM <= kSigmaLimitM; }
-    /** Combines the two fixes into position, sigma and moved. */
+    /** Combines the two fixes into position, sigma and moved (a grid spot keeps its own). */
     void updatePosition();
 };
 
@@ -173,8 +202,15 @@ public:
 
     /** The phone's position from a picture's tags (needs a built map). */
     Fix locate (const std::vector<TagObservation>& tags, int width, int height, int hold) const;
-    /** Locates every point again from its stored detections (after the map changed). */
+    /** Locates every point again from its stored detections (after the map changed); grid spots stay. */
     void relocatePoints();
+    /** A take has a position to draw: located, and either the tags' map is built or it is a grid spot. */
+    bool hasPosition (const MapPoint& p) const noexcept;
+    /** Where a grid series starts: the first spot (index) without a finished take of this kind at it;
+        0 when every spot has one. */
+    int nextGridSpot (PointKind kind) const;
+    /** A new pending take at grid spot `index`, located there. */
+    MapPoint gridPoint (int number, PointKind kind, int index) const;
 
     /** The points of a kind that hold a level for the band (nominal Hz; 0 = LZeq, -1 = LAeq). */
     static double levelOf (const MapPoint& p, double band) noexcept;
