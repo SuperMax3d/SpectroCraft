@@ -180,8 +180,33 @@ Hold holdFromDisplay (juce::Desktop::DisplayOrientation o) noexcept
     }
 }
 
+juce::String GridSpot::name() const
+{
+    return "X" + juce::String (ix + 1) + ", Y" + juce::String (iy + 1) + ", Z" + juce::String (iz + 1);
+}
+
+int MapSettings::gridCount() const noexcept
+{
+    return juce::jmax (1, gridSteps[0]) * juce::jmax (1, gridSteps[1]) * juce::jmax (1, gridSteps[2]);
+}
+
+GridSpot MapSettings::gridSpot (int index) const
+{
+    const int nx = juce::jmax (1, gridSteps[0]), ny = juce::jmax (1, gridSteps[1]);
+    const int n = ((index % gridCount()) + gridCount()) % gridCount();
+    GridSpot g;
+    g.iz = n / (nx * ny);
+    const int inLayer = n % (nx * ny), row = inLayer / nx, along = inLayer % nx;
+    g.iy = g.iz % 2 == 0 ? row : ny - 1 - row;                       // the rows back and forth on each layer
+    g.ix = (g.iz * ny + row) % 2 == 0 ? along : nx - 1 - along;      // and each row back and forth
+    g.position = { (g.ix - 0.5 * (nx - 1)) * gridSpacingM.x, (g.iy - 0.5 * (ny - 1)) * gridSpacingM.y,
+                   gridFirstHeightM + g.iz * gridSpacingM.z };
+    return g;
+}
+
 void MapPoint::updatePosition()
 {
+    if (placement == Placement::Grid) return;   // a grid spot: its position was given, not measured
     Vec3 sum;
     double wSum = 0.0;
     for (const Fix* f : { &before, &after })
@@ -303,10 +328,48 @@ void SoundMapProject::relocatePoints()
 {
     for (auto& p : points)
     {
+        if (p.placement == Placement::Grid) continue;   // no pictures: it stays at its spot
         p.before = p.tagsBefore.empty() ? Fix {} : locate (p.tagsBefore, p.width, p.height, p.hold);
         p.after = p.tagsAfter.empty() ? Fix {} : locate (p.tagsAfter, p.width, p.height, p.hold);
         p.updatePosition();
     }
+}
+
+bool SoundMapProject::hasPosition (const MapPoint& p) const noexcept
+{
+    return p.located && (map.built || p.placement == Placement::Grid);
+}
+
+int SoundMapProject::nextGridSpot (PointKind kind) const
+{
+    for (int i = 0; i < settings.gridCount(); ++i)
+    {
+        const auto spot = settings.gridSpot (i);
+        bool taken = false;
+        for (const auto& p : points)
+            taken = taken || (p.placement == Placement::Grid && ! p.pending && p.kind == kind && p.grid[0] == spot.ix
+                              && p.grid[1] == spot.iy && p.grid[2] == spot.iz && (p.position - spot.position).norm() < 1e-6);
+        if (! taken) return i;
+    }
+    return 0;
+}
+
+MapPoint SoundMapProject::gridPoint (int number, PointKind kind, int index) const
+{
+    const auto spot = settings.gridSpot (index);
+    MapPoint p;
+    p.number = number;
+    p.kind = kind;
+    p.pending = true;
+    p.placement = Placement::Grid;
+    p.grid[0] = spot.ix;
+    p.grid[1] = spot.iy;
+    p.grid[2] = spot.iz;
+    p.position = spot.position;
+    p.located = true;
+    p.sigmaM = 0.0;
+    p.time = juce::Time::getCurrentTime();
+    return p;
 }
 
 double SoundMapProject::levelOf (const MapPoint& p, double band) noexcept
@@ -524,9 +587,23 @@ juce::var SoundMapProject::positionVar (const MapPoint& p) const
         o->setProperty ("moved", p.movedM);
     }
     o->setProperty ("unit", "m");
-    juce::String frame = map.radius > 0.0 ? "origin at the centre of the tags' circle" : "origin at the centroid of the tags";
-    frame << ", z up (z = 0 the set tag height below the tag centres)";
-    if (! map.tags.empty()) frame << ", x toward tag " << map.tags.begin()->first;
+    juce::String frame;
+    if (p.placement == Placement::Grid)
+    {
+        frame << "a grid placed by hand (" << GridSpot { p.grid[0], p.grid[1], p.grid[2], p.position }.name()
+              << "): origin at the grid's middle, z up from the floor";
+        auto* g = new juce::DynamicObject();
+        g->setProperty ("x", p.grid[0] + 1);
+        g->setProperty ("y", p.grid[1] + 1);
+        g->setProperty ("z", p.grid[2] + 1);
+        o->setProperty ("grid", g);
+    }
+    else
+    {
+        frame << (map.radius > 0.0 ? "origin at the centre of the tags' circle" : "origin at the centroid of the tags");
+        frame << ", z up (z = 0 the set tag height below the tag centres)";
+        if (! map.tags.empty()) frame << ", x toward tag " << map.tags.begin()->first;
+    }
     o->setProperty ("frame", frame);
     o->setProperty ("updated", juce::Time::getCurrentTime().toISO8601 (true));
     return o;
@@ -538,7 +615,9 @@ juce::String SoundMapProject::positionText (const MapPoint& p) const
                      + kindText (p.kind) + "): ";
     if (! p.located) return s + "no position";
     s << "x " << juce::String (p.position.x, 3) << " m, y " << juce::String (p.position.y, 3) << " m, z "
-      << juce::String (p.position.z, 3) << " m, +/- " << juce::roundToInt (p.sigmaM * 1000.0) << " mm";
+      << juce::String (p.position.z, 3) << " m";
+    if (p.placement == Placement::Grid) return s + ", grid " + GridSpot { p.grid[0], p.grid[1], p.grid[2], p.position }.name();
+    s << ", +/- " << juce::roundToInt (p.sigmaM * 1000.0) << " mm";
     if (! p.checked()) s << ", not checked";
     else if (p.moved()) s << ", moved " << juce::String (p.movedM * 100.0, 1) << " cm";
     return s;
@@ -766,6 +845,11 @@ juce::var SoundMapProject::toVar() const
     st->setProperty ("lensFRel", settings.lensFRel);
     st->setProperty ("sweepSeconds", settings.sweepSeconds);
     st->setProperty ("sweepSilenceSeconds", settings.sweepSilenceSeconds);
+    st->setProperty ("placement", settings.placement == Placement::Grid ? "grid" : "tags");
+    st->setProperty ("autoStart", settings.autoStart);
+    st->setProperty ("gridSteps", arr ({ (double) settings.gridSteps[0], (double) settings.gridSteps[1], (double) settings.gridSteps[2] }));
+    st->setProperty ("gridSpacingM", vecVar (settings.gridSpacingM));
+    st->setProperty ("gridFirstHeightM", settings.gridFirstHeightM);
     root->setProperty ("settings", st);
 
     juce::Array<juce::var> sv;
@@ -828,6 +912,11 @@ juce::var SoundMapProject::toVar() const
         o->setProperty ("located", p.located);
         o->setProperty ("sigmaM", p.sigmaM);
         o->setProperty ("movedM", p.movedM);
+        if (p.placement == Placement::Grid)
+        {
+            o->setProperty ("placement", "grid");
+            o->setProperty ("grid", arr ({ (double) p.grid[0], (double) p.grid[1], (double) p.grid[2] }));
+        }
         if (p.input.isNotEmpty()) o->setProperty ("input", p.input);
         o->setProperty ("levels", levelsVar (p.levels));
         if (! p.reverb.empty())
@@ -887,6 +976,12 @@ std::optional<SoundMapProject> SoundMapProject::fromVar (const juce::var& v, con
     p.settings.lensFRel = num (st, "lensFRel", 0.75);
     p.settings.sweepSeconds = juce::jlimit (1.0, 60.0, num (st, "sweepSeconds", 8.0));
     p.settings.sweepSilenceSeconds = juce::jlimit (1.0, 60.0, num (st, "sweepSilenceSeconds", 6.0));
+    p.settings.placement = st["placement"].toString() == "grid" ? Placement::Grid : Placement::Tags;
+    p.settings.autoStart = st.hasProperty ("autoStart") ? (bool) st["autoStart"] : true;
+    if (const auto steps = st["gridSteps"]; steps.isArray() && steps.size() >= 3)
+        for (int i = 0; i < 3; ++i) p.settings.gridSteps[i] = juce::jlimit (1, 50, (int) steps[i]);
+    if (st.hasProperty ("gridSpacingM")) p.settings.gridSpacingM = varVec (st["gridSpacingM"]);
+    p.settings.gridFirstHeightM = num (st, "gridFirstHeightM", 1.2);
 
     if (auto* a = v["survey"].getArray())
         for (const auto& e : *a)
@@ -939,6 +1034,12 @@ std::optional<SoundMapProject> SoundMapProject::fromVar (const juce::var& v, con
             q.located = (bool) e["located"];
             q.sigmaM = (double) e["sigmaM"];
             q.movedM = (double) e["movedM"];
+            if (e["placement"].toString() == "grid")
+            {
+                q.placement = Placement::Grid;
+                if (const auto g = e["grid"]; g.isArray() && g.size() >= 3)
+                    for (int i = 0; i < 3; ++i) q.grid[i] = (int) g[i];
+            }
             q.input = e["input"].toString();
             q.levels = varLevels (e["levels"]);
             if (auto* bands = e["reverb"].getArray())

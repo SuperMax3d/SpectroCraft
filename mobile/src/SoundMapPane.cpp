@@ -110,7 +110,7 @@ SoundMapPane::SoundMapPane (AppContext& c) : ctx (c)
 
     photoButton.onClick = [this] { takeSurveyPicture(); };
     buildButton.onClick = [this] { buildMap(); };
-    goButton.onClick = [this] { startMeasure(); };
+    goButton.onClick = [this] { goPressed(); };
     goButton.setColour (juce::TextButton::buttonColourId, style::record.darker (0.4f));
     cancelButton.onClick = [this] { cancelMeasure(); };
     kindBox.addItem ("Point", 1);
@@ -118,6 +118,46 @@ SoundMapPane::SoundMapPane (AppContext& c) : ctx (c)
     kindBox.addItem ("Reference (fixed spot)", 3);
     kindBox.addItem ("Reverberation (sweep playing)", 4);
     kindBox.setSelectedId (1, juce::dontSendNotification);
+    kindBox.onChange = [this] { updateGuide(); };
+    // issue #149: where the takes are (the tags' pictures or a grid walked by hand), how they start
+    methodBox.addItem ("Positions: tags (pictures)", 1);
+    methodBox.addItem ("Positions: grid (X, Y, Z steps)", 2);
+    methodBox.setSelectedId (1, juce::dontSendNotification);
+    methodBox.onChange = [this]
+    {
+        if (! project || step != Step::Idle || gridSeries) return;
+        project->settings.placement = methodBox.getSelectedId() == 2 ? Placement::Grid : Placement::Tags;
+        saveProject();
+        cameraWanted = mode == Mode::Survey || (mode == Mode::Measure && ! gridMethod());
+        updateCamera();
+        if (mode == Mode::Measure && gridMethod())
+            status.setText ("Grid: Start grid, then carry the phone to each spot it names.", juce::dontSendNotification);
+        view.refresh();
+        updateGuide();
+        updateControls();
+        resized();
+        repaint();
+    };
+    startBox.addItem ("Start: auto after the countdown", 1);
+    startBox.addItem ("Start: Record button", 2);
+    startBox.setSelectedId (1, juce::dontSendNotification);
+    startBox.onChange = [this]
+    {
+        if (! project || step != Step::Idle || gridSeries) return;
+        project->settings.autoStart = startBox.getSelectedId() == 1;
+        saveProject();
+        updateControls();
+    };
+    gridSetup.onChange = [this]
+    {
+        if (! project || gridSeries) return;
+        gridSetup.apply (project->settings);
+        saveProject();
+        updateGuide();
+    };
+    countdownLabel.setFont (style::font (44.0f, true));
+    countdownLabel.setJustificationType (juce::Justification::centred);
+    countdownLabel.setColour (juce::Label::textColourId, style::warning);
 
     view.onPointTapped = [this] (int n) { showPoint (n); };
     bandSlider.setTitle ("Band");
@@ -186,7 +226,8 @@ SoundMapPane::SoundMapPane (AppContext& c) : ctx (c)
 
     for (auto* comp : std::initializer_list<juce::Component*> { &mapBox, &viewButton, &surveyButton, &measureButton, &menuButton,
                                                                 &status, &photoButton, &buildButton, &goButton, &cancelButton,
-                                                                &kindBox, &info, &view, &prevBand, &nextBand, &bandSlider,
+                                                                &kindBox, &methodBox, &startBox, &countdownLabel, &guide, &gridSetup,
+                                                                &info, &view, &prevBand, &nextBand, &bandSlider,
                                                                 &relButton, &projButton, &quantityButton, &openTakeButton, &deletePointButton })
         addChildComponent (comp);
     for (auto* comp : std::initializer_list<juce::Component*> { &mapBox, &viewButton, &surveyButton, &measureButton, &menuButton, &view })
@@ -233,6 +274,13 @@ void SoundMapPane::loadMap (const juce::File& folder)
     if (! p) { info.setText (err, juce::dontSendNotification); return; }
     project = std::move (p);
     ctx.props.setValue ("soundMap", project->folder.getFileName());
+    gridSeries = false;
+    gridSetup.show (project->settings);
+    methodBox.setSelectedId (project->settings.placement == Placement::Grid ? 2 : 1, juce::dontSendNotification);
+    startBox.setSelectedId (project->settings.autoStart ? 1 : 2, juce::dontSendNotification);
+    cameraWanted = mode == Mode::Survey || (mode == Mode::Measure && ! gridMethod());
+    updateCamera();
+    updateGuide();
     view.setProject (&*project);
     updateBands();
     showPoint (-1);
@@ -259,11 +307,128 @@ void SoundMapPane::saveProject()
     if (! project->save (err)) info.setText (err, juce::dontSendNotification);
 }
 
+GridSetup::GridSetup()
+{
+    const char* names[] = { "Spots X", "Spots Y", "Spots Z", "Countdown", "Spacing X", "Spacing Y", "Spacing Z", "Height of Z1" };
+    for (auto* name : names)
+    {
+        auto* l = labels.add (new juce::Label ({}, name));
+        l->setFont (style::font (12.0f));
+        l->setColour (juce::Label::textColourId, style::textDim);
+        addAndMakeVisible (l);
+    }
+    for (auto* f : { &spotsX, &spotsY, &spotsZ, &countdown, &spacingX, &spacingY, &spacingZ, &height })
+    {
+        f->onChange = [this] { if (onChange) onChange(); };
+        addAndMakeVisible (f);
+    }
+}
+
+void GridSetup::show (const MapSettings& st)
+{
+    spotsX.setValue ((double) st.gridSteps[0]);
+    spotsY.setValue ((double) st.gridSteps[1]);
+    spotsZ.setValue ((double) st.gridSteps[2]);
+    spacingX.setValue (st.gridSpacingM.x);
+    spacingY.setValue (st.gridSpacingM.y);
+    spacingZ.setValue (st.gridSpacingM.z);
+    height.setValue (st.gridFirstHeightM);
+    countdown.setValue (st.countdownSeconds);
+}
+
+void GridSetup::apply (MapSettings& st) const
+{
+    const auto get = [] (const NumberField& f, double fallback) { return f.getValue().value_or (fallback); };
+    st.gridSteps[0] = juce::roundToInt (get (spotsX, st.gridSteps[0]));
+    st.gridSteps[1] = juce::roundToInt (get (spotsY, st.gridSteps[1]));
+    st.gridSteps[2] = juce::roundToInt (get (spotsZ, st.gridSteps[2]));
+    st.gridSpacingM = { get (spacingX, st.gridSpacingM.x), get (spacingY, st.gridSpacingM.y), get (spacingZ, st.gridSpacingM.z) };
+    st.gridFirstHeightM = get (height, st.gridFirstHeightM);
+    st.countdownSeconds = get (countdown, st.countdownSeconds);
+}
+
+void GridSetup::resized()
+{
+    // two rows of four: the spots and the countdown, then the spacing and the height
+    auto r = getLocalBounds();
+    juce::Component* fields[] = { &spotsX, &spotsY, &spotsZ, &countdown, &spacingX, &spacingY, &spacingZ, &height };
+    for (int row = 0; row < 2; ++row)
+    {
+        auto line = r.removeFromTop (16 + 34);
+        r.removeFromTop (6);
+        const int w = line.getWidth() / 4;
+        for (int c = 0; c < 4; ++c)
+        {
+            auto cell = (c == 3 ? line : line.removeFromLeft (w)).reduced (3, 0);
+            labels[row * 4 + c]->setBounds (cell.removeFromTop (16));
+            fields[row * 4 + c]->setBounds (cell);
+        }
+    }
+}
+
+void GridGuide::paint (juce::Graphics& g)
+{
+    g.fillAll (style::plotBackground);
+    auto r = getLocalBounds().reduced (12);
+    const auto& st = state;
+    g.setColour (style::textDim);
+    g.setFont (style::font (14.0f));
+    g.drawText (st.active ? "Spot " + juce::String (st.index + 1) + " of " + juce::String (st.count)
+                          : "Grid of " + juce::String (st.count) + " spots: Start grid, then carry the phone to each spot",
+                r.removeFromTop (20), juce::Justification::centredLeft);
+    g.setColour (style::text);
+    g.setFont (style::font (juce::jmin (34.0f, (float) getWidth() / 9.0f), true));
+    g.drawText ((st.active ? "Move the phone to " : "First: ") + st.spot.name(), r.removeFromTop (44), juce::Justification::centredLeft);
+    g.setFont (style::font (15.0f));
+    g.drawText ("x " + juce::String (st.spot.position.x, 2) + " m, y " + juce::String (st.spot.position.y, 2) + " m, z "
+                    + juce::String (st.spot.position.z, 2) + " m",
+                r.removeFromTop (22), juce::Justification::centredLeft);
+    if (st.secondsLeft >= 0)
+    {
+        g.setColour (style::warning);
+        g.setFont (style::font (juce::jmin (72.0f, (float) r.getHeight() * 0.4f), true));
+        g.drawText (juce::String (st.secondsLeft), r.removeFromTop (juce::jmin (80, r.getHeight() / 2)), juce::Justification::centred);
+    }
+    g.setColour (style::text);
+    g.setFont (style::font (14.0f));
+    g.drawFittedText (st.line, r.removeFromTop (38), juce::Justification::centredLeft, 2);
+
+    // the layer seen from above: x to the right, y up; done filled, the next one ringed
+    r.removeFromTop (4);
+    if (r.getHeight() < 30 || st.count <= 0) return;
+    g.setColour (style::textDim);
+    g.setFont (style::font (12.0f));
+    g.drawText ("Layer Z" + juce::String (st.spot.iz + 1) + " from above (x right, y up)", r.removeFromBottom (16), juce::Justification::centred);
+    const int nx = juce::jmax (1, st.nx), ny = juce::jmax (1, st.ny);
+    const float cell = juce::jmin ((float) r.getWidth() / (float) nx, (float) r.getHeight() / (float) ny, 40.0f);
+    const auto box = juce::Rectangle<float> (cell * (float) nx, cell * (float) ny).withCentre (r.toFloat().getCentre());
+    const float dot = juce::jmax (4.0f, cell * 0.45f);
+    for (int iy = 0; iy < ny; ++iy)
+        for (int ix = 0; ix < nx; ++ix)
+        {
+            const auto c = juce::Point<float> (box.getX() + cell * ((float) ix + 0.5f), box.getBottom() - cell * ((float) iy + 0.5f));
+            const auto d = juce::Rectangle<float> (dot, dot).withCentre (c);
+            const bool done = std::find (st.done.begin(), st.done.end(), iy * nx + ix) != st.done.end();
+            g.setColour (done ? style::ok : style::textDim);
+            if (done) g.fillEllipse (d);
+            else g.drawEllipse (d, 1.2f);
+            if (ix == st.spot.ix && iy == st.spot.iy)
+            {
+                g.setColour (style::record);
+                g.drawEllipse (d.expanded (4.0f), 2.5f);
+            }
+        }
+}
+
 juce::String SoundMapPane::mapSummary() const
 {
     if (! project) return "No sound map: New map in the menu (...).";
     juce::String s = project->name + ": ";
-    if (project->map.built)
+    const auto& st = project->settings;
+    if (st.placement == Placement::Grid)
+        s << "grid " << st.gridSteps[0] << " x " << st.gridSteps[1] << " x " << st.gridSteps[2] << " ("
+          << metres (st.gridSpacingM.x) << ", " << metres (st.gridSpacingM.y) << ", " << metres (st.gridSpacingM.z) << " m)";
+    else if (project->map.built)
         s << (int) project->map.tags.size() << " tags mapped (" << juce::String (project->map.rmsPx, 2) << " px)";
     else
         s << (int) project->survey.size() << " survey pictures, no map yet";
@@ -370,8 +535,11 @@ void SoundMapPane::setMode (Mode m)
     viewButton.setToggleState (m == Mode::View, juce::dontSendNotification);
     surveyButton.setToggleState (m == Mode::Survey, juce::dontSendNotification);
     measureButton.setToggleState (m == Mode::Measure, juce::dontSendNotification);
-    cameraWanted = m != Mode::View;
+    cameraWanted = m == Mode::Survey || (m == Mode::Measure && ! gridMethod());   // a grid needs no camera
     updateCamera();
+    if (m == Mode::Measure && gridMethod())
+        status.setText ("Grid: Start grid, then carry the phone to each spot it names.", juce::dontSendNotification);
+    updateGuide();
     view.setSelected (-1);
     showPoint (-1);
     updateControls();
@@ -454,6 +622,7 @@ void SoundMapPane::leaving()
 {
     if (step == Step::Countdown || step == Step::Recording) cancelMeasure();
     else if (step == Step::PhotoBefore) measureFailed ("Cancelled.");
+    else if (gridSeries && step == Step::Idle) endSeries ("Grid stopped (the tab was left).");
     if (cameraRequested) releaseCamera();
 }
 
@@ -474,25 +643,41 @@ void SoundMapPane::resumed()
 void SoundMapPane::timerCallback()
 {
     const auto now = juce::Time::getCurrentTime();
+    const bool grid = gridSeries && project.has_value();
+    const auto spotName = grid ? project->settings.gridSpot (gridIndex).name() : juce::String();
     if (step == Step::Countdown)
     {
         const double left = (stepUntil - now).inSeconds();
-        if (left <= 0.0) photoBefore();
+        countdownLabel.setText (juce::String ((int) std::ceil (juce::jmax (0.0, left))), juce::dontSendNotification);
+        if (left <= 0.0)
+        {
+            if (grid) recordGridSpot();
+            else photoBefore();
+        }
+        else if (grid)
+            status.setText ("Move the phone to " + spotName + ": the take starts in " + juce::String ((int) std::ceil (left)) + " s",
+                            juce::dontSendNotification);
         else status.setText ("Step away, hold still: picture in " + juce::String ((int) std::ceil (left)) + " s",
                              juce::dontSendNotification);
     }
+    else if (step == Step::Idle && grid)
+        status.setText ("Move the phone to " + spotName + ", then tap Record.", juce::dontSendNotification);
     else if (step == Step::Recording)
     {
         const double left = (stepUntil - now).inSeconds();
         if (left <= 0.0) finishTake();
+        else if (grid)
+            status.setText ("Recording " + spotName + " (P" + juce::String (currentPoint) + "): " + juce::String ((int) std::ceil (left))
+                            + " s left. Keep still and quiet.", juce::dontSendNotification);
         else if (nextKind == PointKind::Reverb)
             status.setText ("Reverberation P" + juce::String (currentPoint) + ": " + juce::String ((int) std::ceil (left))
                             + " s left. The sweep file must be playing in a loop. Keep still and quiet.", juce::dontSendNotification);
         else status.setText ("Recording P" + juce::String (currentPoint) + ": " + juce::String ((int) std::ceil (left))
                              + " s left. Keep still and quiet.", juce::dontSendNotification);
     }
+    updateGuide();
     updateControls();
-    if (step == Step::Idle && ! cameraOn) stopTimer();
+    if (step == Step::Idle && ! cameraOn && ! gridSeries) stopTimer();
 }
 
 void SoundMapPane::updateControls()
@@ -507,6 +692,18 @@ void SoundMapPane::updateControls()
     kindBox.setVisible (mode == Mode::Measure);
     goButton.setVisible (mode == Mode::Measure);
     cancelButton.setVisible (mode == Mode::Measure);
+    const bool grid = mode == Mode::Measure && gridMethod();
+    methodBox.setVisible (mode == Mode::Measure);
+    startBox.setVisible (mode == Mode::Measure);
+    guide.setVisible (grid);
+    if (gridSetup.isVisible() != (grid && ! gridSeries))
+    {
+        gridSetup.setVisible (grid && ! gridSeries);
+        resized();
+    }
+    countdownLabel.setVisible (mode == Mode::Measure && ! grid && step == Step::Countdown);
+    const bool autoStart = ! project || project->settings.autoStart;
+    goButton.setButtonText (grid ? (gridSeries ? "Record" : "Start grid") : (autoStart ? "Measure" : "Record"));
     for (auto* c : std::initializer_list<juce::Component*> { &prevBand, &nextBand, &bandSlider, &relButton, &projButton })
         c->setVisible (mode == Mode::View);
     // the reverberation values: once the map has a reverberation take
@@ -521,13 +718,18 @@ void SoundMapPane::updateControls()
         quantityButton.setVisible (mode == Mode::View && reverb);
         resized();
     }
-    info.setVisible (true);
+    info.setVisible (! countdownLabel.isVisible());   // the countdown takes its place
 
     photoButton.setEnabled (project.has_value() && settled && idle && ! exporting);
     buildButton.setEnabled (project.has_value() && ! project->survey.empty() && idle && ! exporting);
-    goButton.setEnabled (project.has_value() && settled && idle && project->map.built && ! exporting);
-    cancelButton.setEnabled (step == Step::Countdown || step == Step::Recording);
-    kindBox.setEnabled (idle);
+    if (grid)   // no camera, no tags' map: the spots are given
+        goButton.setEnabled (project.has_value() && ! exporting && (idle || (gridSeries && step == Step::Countdown)));
+    else
+        goButton.setEnabled (project.has_value() && settled && idle && project->map.built && ! exporting);
+    cancelButton.setEnabled (step == Step::Countdown || step == Step::Recording || (gridSeries && idle));
+    kindBox.setEnabled (idle && ! gridSeries);
+    methodBox.setEnabled (idle && ! gridSeries && ! exporting);
+    startBox.setEnabled (idle && ! gridSeries && ! exporting);
     mapBox.setEnabled (idle && ! exporting);
     menuButton.setEnabled (idle && ! exporting);
     deletePointButton.setEnabled (idle && restampPending == 0 && ! exporting);
@@ -641,6 +843,15 @@ void SoundMapPane::resized()
         side = r;
     }
     if (preview != nullptr) preview->setBounds (previewArea);
+    // Grid: no camera; its settings above the guide before a series, the guide alone during one
+    if (gridSetup.isVisible())
+    {
+        auto top = previewArea;
+        gridSetup.setBounds (top.removeFromTop (GridSetup::kHeight));
+        guide.setBounds (top);
+    }
+    else
+        guide.setBounds (previewArea);
 
     status.setBounds (side.removeFromTop (40));
     side.removeFromTop (4);
@@ -656,9 +867,14 @@ void SoundMapPane::resized()
         goButton.setBounds (row.reduced (2, 0));
         side.removeFromTop (4);
         kindBox.setBounds (side.removeFromTop (style::kTouch - 8));
+        side.removeFromTop (4);
+        auto boxes = side.removeFromTop (style::kTouch - 8);
+        methodBox.setBounds (boxes.removeFromLeft (boxes.getWidth() / 2).reduced (0, 0).withTrimmedRight (2));
+        startBox.setBounds (boxes.withTrimmedLeft (2));
     }
     side.removeFromTop (4);
     info.setBounds (side.removeFromTop (juce::jmin (90, side.getHeight() / 2)));
+    countdownLabel.setBounds (info.getBounds());
     side.removeFromTop (4);
     view.setBounds (side);
 }
@@ -807,10 +1023,131 @@ void SoundMapPane::startMeasure()
     ctx.audio.generator().setEnabled (false);
     currentPoint = project->nextPointNumber();
     afterPictureMissing = false;
+    startTimerHz (10);
+    if (! project->settings.autoStart)   // the Record button: the picture and the take at once (issue #149)
+    {
+        photoBefore();
+        return;
+    }
     step = Step::Countdown;
     stepUntil = juce::Time::getCurrentTime() + juce::RelativeTime::seconds (project->settings.countdownSeconds);
+    timerCallback();
+}
+
+void SoundMapPane::goPressed()
+{
+    if (! project) return;
+    if (! gridMethod()) { startMeasure(); return; }
+    if (! gridSeries)
+    {
+        if (step == Step::Idle) startGridSeries();
+        return;
+    }
+    if (step == Step::Idle || step == Step::Countdown) recordGridSpot();   // Record: this spot now
+}
+
+void SoundMapPane::startGridSeries()
+{
+    if (! project || step != Step::Idle || gridSeries) return;
+    if (ctx.recorder.isRecording())
+    {
+        info.setText ("A recording is running: stop it first.", juce::dontSendNotification);
+        return;
+    }
+    gridSetup.apply (project->settings);
+    saveProject();
+    nextKind = (PointKind) juce::jlimit (0, 3, kindBox.getSelectedId() - 1);
+    gridSeries = true;
+    gridIndex = project->nextGridSpot (nextKind);   // a series stopped before goes on where it was
+    info.setText (gridIndex > 0 ? "Spots 1 to " + juce::String (gridIndex) + " have a take: going on at spot " + juce::String (gridIndex + 1) + "."
+                                : "Grid of " + juce::String (project->settings.gridCount()) + " spots.",
+                  juce::dontSendNotification);
+    resized();   // the guide takes the setup's place
+    armSpot();
+}
+
+void SoundMapPane::armSpot()
+{
+    if (! project || ! gridSeries) return;
+    if (ctx.recorder.isRecording()) { endSeries ("A recording is running: stop it first."); return; }
+    ctx.audio.generator().setEnabled (false);   // the phone must not play anything into its own takes
+    if (project->settings.autoStart)
+    {
+        step = Step::Countdown;
+        stepUntil = juce::Time::getCurrentTime() + juce::RelativeTime::seconds (project->settings.countdownSeconds);
+    }
+    else
+        step = Step::Idle;   // waits for Record
     startTimerHz (10);
     timerCallback();
+}
+
+void SoundMapPane::recordGridSpot()
+{
+    if (! project || ! gridSeries) return;
+    if (ctx.recorder.isRecording()) { endSeries ("A recording is running: stop it first."); return; }
+    currentPoint = project->nextPointNumber();
+    afterPictureMissing = false;
+    auto p = project->gridPoint (currentPoint, nextKind, gridIndex);
+    const auto wav = project->pointFile (currentPoint, {}, "wav");
+    p.wav = project->relative (wav);
+    p.input = ctx.audio.inputName();
+    project->points.push_back (p);
+    view.refresh();
+    saveProject();    // a lost take leaves a pending point, not an unknown file
+    if (! startTake || ! startTake (wav))
+    {
+        project->points.pop_back();
+        view.refresh();
+        saveProject();
+        step = Step::Idle;
+        endSeries ("The take did not start (a recording is running?).");
+        return;
+    }
+    step = Step::Recording;
+    stepUntil = juce::Time::getCurrentTime()
+                + juce::RelativeTime::seconds (nextKind == PointKind::Reverb ? project->settings.reverbTakeSeconds()
+                                                                             : project->settings.takeSeconds);
+    timerCallback();
+}
+
+void SoundMapPane::endSeries (const juce::String& message)
+{
+    gridSeries = false;
+    if (step == Step::Countdown) step = Step::Idle;
+    status.setText (message, juce::dontSendNotification);
+    updateGuide();
+    updateControls();
+}
+
+void SoundMapPane::updateGuide()
+{
+    if (! project) return;
+    const auto& st = project->settings;
+    GridGuide::State g;
+    g.active = gridSeries;
+    const auto kind = gridSeries ? nextKind : (PointKind) juce::jlimit (0, 3, kindBox.getSelectedId() - 1);
+    g.index = gridSeries ? gridIndex : project->nextGridSpot (kind);
+    g.count = st.gridCount();
+    g.spot = st.gridSpot (g.index);
+    g.nx = juce::jmax (1, st.gridSteps[0]);
+    g.ny = juce::jmax (1, st.gridSteps[1]);
+    for (const auto& p : project->points)
+        if (p.placement == Placement::Grid && ! p.pending && p.kind == kind && p.grid[2] == g.spot.iz)
+            g.done.push_back (p.grid[1] * g.nx + p.grid[0]);
+    if (gridSeries && step == Step::Countdown)
+        g.secondsLeft = juce::jmax (0, (int) std::ceil ((stepUntil - juce::Time::getCurrentTime()).inSeconds()));
+    if (! gridSeries)
+        g.line = "Start grid names each spot in turn. Start: " + juce::String (st.autoStart ? "auto after the countdown."
+                                                                                                             : "the Record button.");
+    else if (step == Step::Countdown) g.line = "The take starts by itself (Record: now).";
+    else if (step == Step::Idle) g.line = "Tap Record when the phone is there.";
+    else if (step == Step::Recording) g.line = "Recording: keep still and quiet.";
+    else g.line = "Levels...";
+    const auto& old = guide.getState();
+    if (old.active != g.active || old.index != g.index || old.count != g.count || old.secondsLeft != g.secondsLeft || old.line != g.line
+        || old.done != g.done || old.nx != g.nx || old.ny != g.ny || (old.spot.position - g.spot.position).norm() > 1e-9)
+        guide.setState (std::move (g));
 }
 
 void SoundMapPane::cancelMeasure()
@@ -837,12 +1174,15 @@ void SoundMapPane::cancelMeasure()
         step = Step::Idle;
         status.setText ("Cancelled.", juce::dontSendNotification);
     }
+    if (gridSeries && project)
+        endSeries ("Grid stopped: " + project->settings.gridSpot (gridIndex).name() + " has no take yet. Start grid goes on from there.");
     updateControls();
 }
 
 void SoundMapPane::measureFailed (const juce::String& why)
 {
     step = Step::Idle;
+    if (gridSeries) endSeries (why);
     status.setText (why, juce::dontSendNotification);
     updateControls();
 }
@@ -948,7 +1288,8 @@ void SoundMapPane::finishTake()
     if (saved != project->file (p->wav)) p->note = "Take saved as " + saved.getFileName() + " (the map folder was not writable).";
     p->wav = saved.isAChildOf (project->folder) ? project->relative (saved) : saved.getFullPathName();
     saveProject();
-    photoAfter();
+    if (p->placement == Placement::Grid) analyse();   // a grid spot: no picture after the take
+    else photoAfter();
 }
 
 void SoundMapPane::photoAfter()
@@ -1036,7 +1377,10 @@ void SoundMapPane::analyse()
             self->updateControls();   // the quantity button comes with the first reverberation take
 
             juce::String s = "P" + juce::String (number) + " (" + kindName (p->kind) + ")";
-            if (p->located)
+            if (p->placement == Placement::Grid)
+                s << ": " << GridSpot { p->grid[0], p->grid[1], p->grid[2], p->position }.name() << ", x " << metres (p->position.x)
+                  << ", y " << metres (p->position.y) << ", z " << metres (p->position.z) << " m";
+            else if (p->located)
                 s << ": x " << metres (p->position.x) << ", y " << metres (p->position.y) << ", z " << metres (p->position.z)
                   << " m, +/- " << juce::String (juce::roundToInt (p->sigmaM * 1000.0)) << " mm, " << p->before.tags << " tags";
             if (p->moved()) s << "\nMOVED " << juce::String (p->movedM * 100.0, 1) << " cm between the pictures: measure again.";
@@ -1048,8 +1392,21 @@ void SoundMapPane::analyse()
             if (p->note.isNotEmpty()) s << "\n" << p->note;
             self->info.setText (s, juce::dontSendNotification);
             self->status.setText ("Done. Next point: move, aim, Measure.", juce::dontSendNotification);
+
             telemetry::capture ("soundmap_point", { { "kind", kindName (p->kind) }, { "located", p->located },
-                                                   { "tags", p->before.tags }, { "moved", p->moved() } });
+                                                   { "tags", p->before.tags }, { "moved", p->moved() },
+                                                   { "grid", p->placement == Placement::Grid } });
+            // the series: the next spot (its take may start at once and add a point: p is not used after this), or the end
+            if (self->gridSeries && p->placement == Placement::Grid)
+            {
+                if (self->gridIndex + 1 >= self->project->settings.gridCount())
+                    self->endSeries ("Grid done: the last spot (" + self->project->settings.gridSpot (self->gridIndex).name() + ") is measured.");
+                else
+                {
+                    ++self->gridIndex;
+                    self->armSpot();
+                }
+            }
             self->updateControls();
         });
     });
@@ -1366,7 +1723,8 @@ void SoundMapPane::showSettings()
     settingsWindow->addTextEditor ("tag", juce::String (st.tagSizeMm, 1), "Tag size: black square (mm)");
     settingsWindow->addTextEditor ("count", juce::String (st.tagCount), "Number of tags (ids 0 to N-1)");
     settingsWindow->addTextEditor ("take", juce::String (st.takeSeconds, 1), "Take length (s)");
-    settingsWindow->addTextEditor ("countdown", juce::String (st.countdownSeconds, 1), "Countdown before the picture (s)");
+    settingsWindow->addTextEditor ("countdown", juce::String (st.countdownSeconds, 1),
+                                   "Countdown before a take (s): to step away (tags) or to reach the next spot (grid)");
     settingsWindow->addTextEditor ("mic", juce::String (st.micOffsetCm.x, 1) + ", " + juce::String (st.micOffsetCm.y, 1) + ", "
                                               + juce::String (st.micOffsetCm.z, 1),
                                    "Microphone from the back camera, cm: x, y, z (screen view: x right, y up, z out)");
@@ -1387,7 +1745,7 @@ void SoundMapPane::showSettings()
             s.tagSizeMm = juce::jlimit (20.0, 600.0, num ("tag"));
             s.tagCount = juce::jlimit (3, TagDetector::numIds(), (int) num ("count"));
             s.takeSeconds = juce::jlimit (3.0, 120.0, num ("take"));   // one period of the source after the trimmed ends
-            s.countdownSeconds = juce::jlimit (0.0, 10.0, num ("countdown"));
+            s.countdownSeconds = juce::jlimit (0.0, 60.0, num ("countdown"));
             const auto parts = juce::StringArray::fromTokens (w.getTextEditorContents ("mic"), ", ;", {});
             juce::StringArray v;
             for (const auto& t : parts) if (t.trim().isNotEmpty()) v.add (t.trim());

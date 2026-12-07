@@ -144,6 +144,33 @@ ends):
 The pictures are taken before and after the take, never during it (the
 shutter sound).
 
+Start (issue #149, under the kind of take): **auto after the countdown** (the
+countdown above, shown large in place of the details, then the picture and the
+take) or **Record button** (the button reads Record: the picture and the take
+start at once, no countdown). Both are kept with the map.
+
+### Measuring on a grid (no tags)
+
+Positions (issue #149, beside Start): **tags** (the pictures above) or **grid**:
+the takes sit on the spots of a grid the phone is carried to by hand, one after
+the other. A grid needs no tags, no Survey and no camera. In the camera
+preview's place, the grid's fields (typed on the number pad): the number of
+spots along X, Y and Z, their spacing (m), the height of Z1 above the floor and
+the countdown to reach each spot with the auto start (up to 60 s); they are kept
+with the map. X and Y are centred on the grid's middle (the map's origin), z is
+up from the floor. Start grid then names each spot in turn - "Move the phone to X1, Y1, Z1",
+its x, y, z, the countdown, and the current layer seen from above with the spots
+done - and the take starts by itself when the countdown ends, or on Record. The
+walk is one step at a time: along X back and forth on each row, the rows along Y
+back and forth on each layer, then up the layers. Cancel stops the series; Start
+grid goes on at the first spot without a take of that kind (a deleted take's
+spot is measured again; once every spot has one, a new pass starts at X1, Y1,
+Z1). A grid take is a trusted position (no picture to check it): it joins the
+surface like a checked point; its WAV says "grid X2, Y1, Z1" in the INFO comment
+and `soundMapPoint` has `grid` {x, y, z} (1-based). Build map and Locate the
+points again leave grid takes where they are. How exact the spots are is up to
+the operator (a tape, marks on the floor, a tripod).
+
 Kinds of take:
 
 | Kind | Use |
@@ -280,15 +307,18 @@ The Map tab (after Edit) takes the screen below the top bar:
   map (ZIP), Locate the points again, Delete this map;
 - Survey and Measure show the camera preview (Android needs it on screen to
   take a picture), keep the screen on and hold the UI in landscape; the
-  regular REC never films while the Map tab uses the camera.
+  regular REC never films while the Map tab uses the camera. Measure on a grid
+  uses no camera: the preview's place shows where to carry the phone next.
 
 ### Files
 
 ```
 <recordings>/SoundMaps/<map name>/
-    project.json        settings, lens, tags (pose in the map's frame), survey
-                        pictures and point pictures (their detected tags), points
-                        (kind, position, uncertainty, checks, input, levels)
+    project.json        settings (with placement, autoStart and the grid),
+                        lens, tags (pose in the map's frame), survey pictures and
+                        point pictures (their detected tags), points (kind,
+                        position, uncertainty, checks, input, levels; a grid
+                        take: placement "grid" and its spot)
     survey/S001.jpg ... the survey pictures
     points/P001.wav     the takes (calibration in their metadata, like any take)
     points/P001a.jpg    picture before the take, P001b.jpg after
@@ -446,6 +476,9 @@ detector, the maps folder or the PDF) for the Sound Map panel: `include/SoundMap
 phone's code (`SC_SOUNDMAP3D_SNAPSHOT=<folder>` writes pictures of the panel, the Surface's too).
 
 ## 8. Not done yet
+
+- Positions from the phone's own tracking (ARKit / ARCore, issue #149): not
+  started; the questions are on the issue.
 
 - Not tried on a phone: the iOS camera patch and the Android picture path are
   only compiled (CI). First check on a device: a picture of a tag at 7 m, the

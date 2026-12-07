@@ -253,7 +253,7 @@ void SoundMapView::paint (juce::Graphics& g)
     auto legend = getLocalBounds().toFloat().reduced (8.0f).removeFromRight (56.0f);
     drawLegend (g, legend);
 
-    if (! project->map.built)
+    if (! project->map.built && project->settings.placement == smap::Placement::Tags)   // a grid map needs no tags (issue #149)
     {
         g.setColour (style::warning);
         g.drawFittedText ("No marker map yet: Survey, then Build map.", getLocalBounds().reduced (12).removeFromTop (40),

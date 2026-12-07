@@ -181,7 +181,10 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   geometry / survey / levels / files in `mobile/src/soundmap/` (`Sm*`, namespace `scm::smap`; the detector is the
   vendored `extern/apriltag`, library `sc_apriltag`), the tab in `mobile/src/SoundMapPane.*` and `SoundMapView.*` (the band is chosen on `StepSlider`, a slider over named steps
   whose finger logic - a held finger makes it 4x finer - is the headless `StepDrag.h`);
-  MainScreen owns the camera and the takes (`setMapCamera`, `startRecording (saveTo, withVideo)`). The vendored
+  MainScreen owns the camera and the takes (`setMapCamera`, `startRecording (saveTo, withVideo)`). Positions come from the
+  tags' pictures or, issue #149, from a grid walked by hand (`MapSettings::placement`, `gridSpot`, `MapPoint::placement`,
+  `SoundMapProject::hasPosition` / `nextGridSpot` / `gridPoint`; the pane's `GridGuide`); a take starts after the countdown
+  or on the Record button (`MapSettings::autoStart`). The vendored
   JUCE iOS camera carries SPECTROCRAFT PATCHes for stills (UI-orientation rotation, largest still size, JPEG
   quality 1). Behaviour, field procedure and precision: `docs/sound-map.md`; tests `mobile/tests/SoundMapTests.cpp`
   (`SC_SOUNDMAP_STUDY=1` prints the precision table, `SC_SOUNDMAP_DEMO=<folder>` writes a demo map).

@@ -1164,12 +1164,14 @@ bool SoundMapViewer::load (const juce::File& folder, const juce::String& from)
     updateTips();
     centrePlane();
 
-    int counts[4] = {}, unlocated = 0, missing = 0;
+    int counts[4] = {}, unlocated = 0, missing = 0, grid = 0, placed = 0;
     for (const auto& q : project_->points)
     {
         if (q.pending) continue;
         ++counts[kindIndex (q.kind)];
         if (! q.located) ++unlocated;
+        if (q.placement == Placement::Grid) ++grid;
+        if (project_->hasPosition (q)) ++placed;
         if (sc::soundmap::takeFile (*project_, q) == juce::File()) ++missing;
     }
     juce::String s;
@@ -1178,7 +1180,8 @@ bool SoundMapViewer::load (const juce::File& folder, const juce::String& from)
     if (counts[1] > 0) s << ", " << counts[1] << " background";
     if (counts[2] > 0) s << ", " << counts[2] << " reference";
     s << ".";
-    if (! project_->map.built) s << " The map was not built on the phone: nothing has a position.";
+    if (grid > 0) s << " " << grid << (grid == 1 ? " take is on a grid spot." : " takes are on grid spots.");
+    if (! project_->map.built && placed == 0) s << " The map was not built on the phone: nothing has a position.";
     else if (unlocated > 0) s << " " << unlocated << (unlocated == 1 ? " take has" : " takes have") << " no position.";
     if (missing > 0) s << " " << missing << (missing == 1 ? " WAV is" : " WAVs are") << " not in the map.";
     if (! project_->map.warnings.isEmpty()) s << " " << project_->map.warnings[0];
@@ -1282,11 +1285,11 @@ void SoundMapViewer::centrePlane()
         lo = { juce::jmin (lo.x, v.x), juce::jmin (lo.y, v.y), juce::jmin (lo.z, v.z) };
         hi = { juce::jmax (hi.x, v.x), juce::jmax (hi.y, v.y), juce::jmax (hi.z, v.z) };
     };
-    if (project_ && project_->map.built)
+    if (project_)
     {
         for (const auto& p : project_->points)
-            if (! p.pending && p.located) grow (p.position);
-        if (lo.x > hi.x)
+            if (! p.pending && project_->hasPosition (p)) grow (p.position);
+        if (lo.x > hi.x && project_->map.built)
             for (const auto& [id, pose] : project_->map.tags) grow (pose.t);
     }
     if (lo.x > hi.x) lo = hi = {};
@@ -1348,7 +1351,7 @@ void SoundMapViewer::rebuild (bool frame)
         {
             if (p.pending) continue;
             rows_.push_back (p.number);
-            if (! p.located || ! pr.map.built) continue;
+            if (! pr.hasPosition (p)) continue;   // the tags' map, or a grid spot (issue #149)
             lowest = juce::jmin (lowest, p.position.z);
             if (! kindShown_[kindIndex (p.kind)]) continue;
             SoundMap3DView::Point q;
@@ -1362,7 +1365,8 @@ void SoundMapViewer::rebuild (bool frame)
             }
             s.points.push_back (q);
         }
-        s.floorZ = pr.settings.tagCentreHeightCm > 0.0 ? 0.0 : (lowest < 1e300 ? lowest - 0.1 : 0.0);
+        // (a grid's heights are from the floor: z = 0 there)
+        s.floorZ = pr.settings.tagCentreHeightCm > 0.0 || pr.settings.placement == Placement::Grid ? 0.0 : (lowest < 1e300 ? lowest - 0.1 : 0.0);
         std::sort (rows_.begin(), rows_.end());
 
         // the colour scale: the map points' values when there are some (the background's levels
@@ -1412,9 +1416,11 @@ void SoundMapViewer::computeSurface (SoundMap3DView::Scene& s)
     if (display_ != sc::soundmap::Display::Surface || ! project_) return;
     const auto& pr = *project_;
     const bool levels = quantity_ == Quantity::Level;
-    if (! pr.map.built)
+    bool anyPlaced = false;
+    for (const auto& p : pr.points) anyPlaced = anyPlaced || (! p.pending && pr.hasPosition (p));
+    if (! anyPlaced)
     {
-        s.note = "No surface: the map was not built on the phone, so no take has a position.";
+        s.note = "No surface: no take has a position (the map was not built on the phone).";
         return;
     }
     // the values it is interpolated from: the phone's map takes only (levels: the map points with a
@@ -1425,7 +1431,7 @@ void SoundMapViewer::computeSurface (SoundMap3DView::Scene& s)
     std::vector<double> values;
     for (const auto& p : pr.points)
     {
-        if (p.pending || ! p.located) continue;
+        if (p.pending || ! pr.hasPosition (p)) continue;
         const auto v = sc::soundmap::valueOf (p, quantity_, band_);
         if (! v) continue;
         if (levels ? (p.kind != PointKind::Point || ! p.good() || p.levels.unit != unit || pr.snrDb (p, band_) < 3.0)
@@ -1448,7 +1454,7 @@ void SoundMapViewer::computeSurface (SoundMap3DView::Scene& s)
     sf.origin = plane_.origin();
     sf.halfU = sf.halfV = 0.5;
     for (const auto& p : pr.points)
-        if (! p.pending && p.located)
+        if (! p.pending && pr.hasPosition (p))
         {
             const auto d = p.position - sf.origin;
             sf.halfU = juce::jmax (sf.halfU, std::abs (d.dot (sf.u)) + 0.4);
@@ -1558,7 +1564,7 @@ juce::String SoundMapViewer::cellText (int row, int column) const
     if (! juce::isPositiveAndBelow (row, (int) rows_.size())) return {};
     const auto* p = point (rows_[(size_t) row]);
     if (p == nullptr) return {};
-    const bool at = p->located && project_->map.built;
+    const bool at = project_->hasPosition (*p);
     switch (column)
     {
         case 1: return "P" + juce::String (p->number).paddedLeft ('0', 3);
@@ -1566,7 +1572,7 @@ juce::String SoundMapViewer::cellText (int row, int column) const
         case 3: return at ? juce::String (p->position.x, 2) : juce::String ("-");
         case 4: return at ? juce::String (p->position.y, 2) : juce::String ("-");
         case 5: return at ? juce::String (p->position.z, 2) : juce::String ("-");
-        case 6: return at ? juce::String (juce::roundToInt (p->sigmaM * 1000.0)) : juce::String ("-");
+        case 6: return at && p->placement != Placement::Grid ? juce::String (juce::roundToInt (p->sigmaM * 1000.0)) : juce::String ("-");
         case 7:
         {
             const auto v = sc::soundmap::valueOf (*p, quantity_, band_);
