@@ -39,6 +39,14 @@ public:
     void close (bool immediately = false);
     bool isOpen() const noexcept { return camera != nullptr; }
 
+    /** A failure of the open camera (JUCE's CameraDevice::onErrorOccurred, e.g.
+        Android could not configure the preview's capture session): "" while it
+        works. Cleared by open() and close(). Issue #145: such a failure left the
+        preview black without a word. */
+    const juce::String& cameraError() const noexcept { return lastError; }
+    /** Called on the message thread with each failure of the open camera. */
+    std::function<void (const juce::String&)> onCameraError;
+
     /** The live preview (owned here); nullptr while closed. */
     juce::Component* preview() noexcept { return viewer.get(); }
 
@@ -69,8 +77,10 @@ private:
     void answerWaiters (const juce::String& error);
     void requestStill (int timeoutMs, bool retry);
     void finishStill (int serial, const juce::Image& image, const juce::String& error);
+    void reportCameraError (const juce::CameraDevice* from, const juce::String& text);
 
     std::unique_ptr<juce::CameraDevice> camera, closing;
+    juce::String lastError;   // cameraError()
     std::unique_ptr<juce::Component> viewer;
     std::vector<std::function<void (juce::String)>> openWaiters;   // every caller of open() while it is pending
     bool opening = false, wanted = false;

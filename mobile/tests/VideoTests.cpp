@@ -160,6 +160,30 @@ public:
             unlimited.written = 1000000;
             expectEquals (unlimited.droppedAtStop(), (int64_t) 0);
         }
+
+        // ------------------------------------------------------------ Android camera
+        beginTest ("Android: the app's window is hardware accelerated, or the camera preview stays black (issue #145)");
+        {
+            // JUCE's Android camera preview is a TextureView: in a software-rendered
+            // window it draws nothing and never gets its surface, so the preview,
+            // the stills and the filming never start.
+            const auto manifest = juce::File (SC_MOBILE_SOURCE_DIR).getChildFile ("android/app/src/main/AndroidManifest.xml");
+            expect (manifest.existsAsFile(), manifest.getFullPathName());
+            const auto xml = juce::XmlDocument::parse (manifest);
+            expect (xml != nullptr, "the manifest parses");
+            if (xml != nullptr)
+            {
+                const auto* app = xml->getChildByName ("application");
+                expect (app != nullptr, "an <application> element");
+                if (app != nullptr)
+                {
+                    expectEquals (app->getStringAttribute ("android:hardwareAccelerated", "true"), juce::String ("true"));
+                    for (const auto* activity : app->getChildWithTagNameIterator ("activity"))
+                        expectEquals (activity->getStringAttribute ("android:hardwareAccelerated", "true"), juce::String ("true"),
+                                      activity->getStringAttribute ("android:name"));
+                }
+            }
+        }
     }
 };
 
