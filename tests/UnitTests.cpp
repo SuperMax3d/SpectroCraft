@@ -29,6 +29,7 @@
 #include "Panels.h"
 #include "ScrollBars.h"
 #include "MainWindow.h"
+#include "SoundMapWindow.h"   // File > Open Sound Map... (tests/regression/soundmap3d.inc)
 #include "FileDialogs.h"   // issue #71
 #include "Markdown.h"   // issue #67
 #include "BlindSeparation.h"   // issue #68
@@ -31901,6 +31902,7 @@ static void testWriteDataToNewChannels()
 #include "regression/bss.inc"           // blind source separation (issue #68)
 #include "regression/stem_98.inc"          // Stem Separation: the simple view's description (issue #98)
 #include "regression/reverb.inc"        // reverberation analysis: the window on a recorded sweep or impulse
+#include "regression/soundmap3d.inc"    // File > Open Sound Map...: a phone's sound map in 3D
 #include "regression/levels_85_90.inc"     // Amp vs Time Z / A levels (#85), calibrated model export (#90)
 #include "regression/meta_default_119.inc" // File > Metadata with no file open: the default storage (#119)
 #include "regression/markers_folder.inc"  // Markers panel folder-wide search (issue #93)
@@ -32182,6 +32184,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("blind source separation: the effect window (#68)", testBlindSeparationWindow);
     SC_RUN_TEST ("bench: blind source separation timings (SC_BENCH=1 only)", testBlindSeparationBench);
     SC_RUN_TEST ("reverberation: the analysis window on a recorded sweep and an impulse", testReverbWindow);
+    SC_RUN_TEST ("sound map in 3D: the phone's ZIP, the view, a take opened and analysed", testSoundMap3D);
     SC_RUN_TEST ("playhead line full height", testPlayheadLineFullHeight);
     SC_RUN_TEST ("playhead line bottom ruler", testPlayheadLineBottomRuler);
     SC_RUN_TEST ("spectral view paint", testSpectralViewPaint);

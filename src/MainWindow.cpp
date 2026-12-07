@@ -32,6 +32,7 @@
 #include "StemSeparation.h"
 #include "SuperResolution.h"
 #include "GenerateAudio.h"   // Effects > Generate AI (issue #131)
+#include "SoundMapWindow.h"   // File > Open Sound Map...
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     #include "AI/ModelManager.h"
     #include "AI/OvRuntime.h"
@@ -1283,6 +1284,7 @@ MainWindow::~MainWindow()
     // closing the active one makes the system activate this window, and
     // members are destroyed in reverse order (dock_, the views and the
     // scroll bars go before these windows would).
+    soundMapWin_.reset ();
     generateWin_.reset ();
     superResWin_.reset ();
     reverbWin_.reset ();
@@ -2509,6 +2511,9 @@ bool MainWindow::isInterestedInFileDrag (const juce::StringArray& files)
         const auto ext = juce::File (f).getFileExtension().toLowerCase();
         if (ext == ".csv" || (ext.isNotEmpty() && supported.contains (ext)))
             return true;
+        // a phone's sound map (its exported ZIP) opens in File > Open Sound Map's window
+        if (ext == ".zip" && sc::soundmap::isSoundMapZip (juce::File (f)))
+            return true;
     }
     return false;
 }
@@ -2524,6 +2529,15 @@ void MainWindow::filesDropped (const juce::StringArray& files, int x, int y)
         if (juce::File (f).existsAsFile ())
             valid.push_back (juce::File (f));
     if (valid.empty ()) return;
+
+    // A sound map's ZIP (the phone's Export map) opens in 3D; the rest goes on as usual.
+    const auto mapZip = std::find_if (valid.begin (), valid.end (), [] (const juce::File& f) { return sc::soundmap::isSoundMapZip (f); });
+    if (mapZip != valid.end ())
+    {
+        showSoundMapWindow (*mapZip);
+        valid.erase (std::remove_if (valid.begin (), valid.end (), [] (const juce::File& f) { return f.hasFileExtension ("zip"); }), valid.end ());
+        if (valid.empty ()) return;
+    }
 
     // Shift + drop: choose how to merge the dropped files. JUCE does not pass
     // modifier keys to FileDragAndDropTarget, so read them at drop time.
@@ -5691,6 +5705,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
             handleCloseFile();   // asks first when the file has unsaved changes
             break;
         case FileReload: handleReloadFile(); break;
+        case FileOpenSoundMap: showSoundMapWindow(); break;
         case FileSave: handleFileSave(); break;
         case FileSaveAs: handleFileSaveAs(); break;
         case MetaEmbedded:
@@ -9591,6 +9606,48 @@ void MainWindow::showReverbWindow()
     reverbWin_->onCloseRequested = [this] { reverbWin_.reset(); };
 }
 
+void MainWindow::showSoundMapWindow (const juce::File& map)
+{
+    const bool created = soundMapWin_ == nullptr;
+    if (created)
+    {
+        soundMapWin_ = std::make_unique<SoundMapWindow>();
+        soundMapWin_->onCloseRequested = [this] { soundMapWin_.reset(); };
+        auto& v = soundMapWin_->viewer();
+        v.onOpenTake = [this] (const juce::File& f)
+        {
+            openFile (f);
+            toFront (true);
+        };
+        v.onAnalyseReverb = [this] (const juce::File& f)
+        {
+            openFile (f);
+            toFront (true);
+            analyseReverbTake (f);
+        };
+    }
+    else
+        soundMapWin_->toFront (true);
+    auto& v = soundMapWin_->viewer();
+    if (map != juce::File()) v.openMapAsync (map);
+    else if (v.project() == nullptr && ! v.isUnpacking()) v.chooseMap();
+}
+
+void MainWindow::analyseReverbTake (const juce::File& wav, int attemptsLeft)
+{
+    // a large file loads in the background: try again until it is the active document
+    const FileDoc* d = app.doc();
+    if (d != nullptr && d->file == wav && app.audioEngine().isFileLoaded())
+    {
+        showReverbWindow();   // reads the sweep from the take's metadata
+        if (reverbWin_ != nullptr) reverbWin_->view().analyse();
+        return;
+    }
+    if (attemptsLeft <= 0) return;
+    juce::Component::SafePointer<MainWindow> safe (this);
+    juce::Timer::callAfterDelay (250, [safe, wav, attemptsLeft] { if (safe != nullptr) safe->analyseReverbTake (wav, attemptsLeft - 1); });
+}
+
 // Show every channel in both views (View > All Channels, and the solo-off
 // half of the Ctrl/Shift+click / Ctrl+Shift+N toggle).
 void MainWindow::zoomSessionRows (int steps)
@@ -10915,6 +10972,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             recentMenu.addItem (ClearRecent, "Clear Recent Files", true, false);
         }
         menu.addSubMenu ("Open Recent", recentMenu);
+        menu.addItem (FileOpenSoundMap, "Open Sound Map...", true, false);   // a phone's sound map in 3D
 
         // Loaded Files: the documents open in this session. This replaces the
         // Files panel: pick one to make it active, close it, open its folder,

@@ -12,7 +12,7 @@
 #include "Measures.h"
 #include <thread>
 
-namespace scm = sc::measures;
+namespace scmeas = sc::measures;   // not "scm": that is the sound map code (scm::smap)
 
 // In-memory document (no file, no I/O); one vector per channel.
 static bool measInitEngine (AudioEngine& eng, double rate, const std::vector<std::vector<float>>& data)
@@ -28,7 +28,7 @@ static std::vector<float> measSine (double rate, int64_t frames, double f, doubl
     return v;
 }
 
-static bool measSameCurves (const std::vector<scm::CurveData>& a, const std::vector<scm::CurveData>& b)
+static bool measSameCurves (const std::vector<scmeas::CurveData>& a, const std::vector<scmeas::CurveData>& b)
 {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i)
@@ -82,13 +82,13 @@ static void testMeasSpectrumMatchesPanel()
         view.setFftSize (c.n);
         view.setWindowType (c.wt);
 
-        scm::SpectrumParams p;
+        scmeas::SpectrumParams p;
         p.t0 = point ? app.playhead : app.selection.getStart();
         p.t1 = point ? app.playhead : app.selection.getEnd();
         p.channels = { 0, 1 };
         p.fftSize = c.n;
         p.windowType = c.wt;
-        const auto res = scm::spectrum (app.audioEngine(), p, &app.scale());
+        const auto res = scmeas::spectrum (app.audioEngine(), p, &app.scale());
         const juce::String tag = " (win " + juce::String (c.wt) + ", N " + juce::String (c.n)
                                + ", " + juce::String (c.t0, 2) + ".." + juce::String (c.t1, 2) + ")";
         CHECK (res.channels.size() == 2 && !res.cancelled && res.channels[0].norm.size() == (size_t) (c.n / 2 + 1),
@@ -134,11 +134,11 @@ static void testMeasThirdOctaveMatchesPanel()
             view.setAxisMode (2);
             CHECK (!view.pascalThirdOct(), "measures 1/3 oct: IEC pipeline for an uncalibrated file");
 
-            scm::ThirdOctaveParams p;
+            scmeas::ThirdOctaveParams p;
             p.t0 = 0.1; p.t1 = 1.9; p.channels = { 0, 1 };
-            p.mode = scm::ThirdOctaveParams::Mode::Iec;
+            p.mode = scmeas::ThirdOctaveParams::Mode::Iec;
             p.fftSize = n; p.windowType = wt;
-            const auto res = scm::thirdOctave (app.audioEngine(), p, &app.scale());
+            const auto res = scmeas::thirdOctave (app.audioEngine(), p, &app.scale());
             CHECK (res.channels.size() == 2 && res.centresHz.size() == res.channels[0].relDb.size()
                    && res.centresHz.size() == 26,
                    "measures 1/3 oct: 26 IEC bands for both channels");
@@ -164,11 +164,11 @@ static void testMeasThirdOctaveMatchesPanel()
         view.setAxisMode (2);
         CHECK (view.pascalThirdOct(), "measures 1/3 oct: dB-SPL pipeline for a Pascal file");
 
-        scm::ThirdOctaveParams p;
+        scmeas::ThirdOctaveParams p;
         p.t0 = 0.1; p.t1 = 1.9; p.channels = { 0, 1 };
-        p.mode = scm::ThirdOctaveParams::Mode::Reference;
+        p.mode = scmeas::ThirdOctaveParams::Mode::Reference;
         p.order = order;
-        const auto res = scm::thirdOctave (app.audioEngine(), p, &app.scale());
+        const auto res = scmeas::thirdOctave (app.audioEngine(), p, &app.scale());
         CHECK (res.channels.size() == 2 && res.channels[0].relDb.size() == 27 && res.centresHz.size() == 27
                && res.fftSize == 65536 && res.framesUsed >= 1 && res.absUnit == "dB-SPL",
                "measures 1/3 oct: 27 reference bands with metadata");
@@ -200,9 +200,9 @@ static void testMeasThirdOctaveDbSpl()
     ScaleCalibration sc;
     sc.unit = ScaleCalibration::Unit::Pascal;
     sc.fullScaleValue = 1.0;
-    scm::ThirdOctaveParams p;
+    scmeas::ThirdOctaveParams p;
     p.t0 = 0.0; p.t1 = 2.0; p.channels = { 0 };
-    const auto res = scm::thirdOctave (eng, p, &sc);
+    const auto res = scmeas::thirdOctave (eng, p, &sc);
     int k1k = -1;
     for (int b = 0; b < (int) res.centresHz.size(); ++b)
         if (std::abs (res.centresHz[(size_t) b] - 1000.0) < 1e-9) k1k = b;
@@ -215,9 +215,9 @@ static void testMeasThirdOctaveDbSpl()
     }
 
     // Spectrum convention: the full-scale tone reads -3.01 dB = 90.97 dB-SPL on its bin.
-    scm::SpectrumParams sp;
-    sp.t0 = 0.0; sp.t1 = 2.0; sp.channels = { 0 }; sp.fftSize = 65536; sp.windowType = scm::Hann;
-    const auto spec = scm::spectrum (eng, sp, &sc);
+    scmeas::SpectrumParams sp;
+    sp.t0 = 0.0; sp.t1 = 2.0; sp.channels = { 0 }; sp.fftSize = 65536; sp.windowType = scmeas::Hann;
+    const auto spec = scmeas::spectrum (eng, sp, &sc);
     CHECK (spec.channels.size() == 1 && spec.absUnit == "dB-SPL", "measures dB-SPL: spectrum computed");
     if (spec.channels.size() == 1)
     {
@@ -248,11 +248,11 @@ static void testMeasCurvesMatchPanel()
             view.trackComboRef().setSelectedId (track + 1, juce::sendNotificationSync);
             CHECK (view.trackMode() == track && view.smoothingWindow() == 0, "measures curves: options set");
 
-            std::vector<scm::CurveData> out;
+            std::vector<scmeas::CurveData> out;
             const bool ok = (mode == 5)
-                ? scm::spectrumCurve (app.audioEngine(), chans, 0.25, 1.75, scm::kTimeModeFFT, scm::Hann,
+                ? scmeas::spectrumCurve (app.audioEngine(), chans, 0.25, 1.75, scmeas::kTimeModeFFT, scmeas::Hann,
                                       track, nullptr, out)
-                : scm::timeCurve (app.audioEngine(), chans, 0.25, 1.75, track, nullptr, out);
+                : scmeas::timeCurve (app.audioEngine(), chans, 0.25, 1.75, track, nullptr, out);
             CHECK (ok && out.size() == 2 && !out[0].x.empty(), "measures curves: module computed");
             const bool same = scRecomputeUntil (view, [&]
             {
@@ -264,7 +264,7 @@ static void testMeasCurvesMatchPanel()
 
     // Smoothing goes through the same helper.
     std::vector<float> a { 0, 0, 3, 0, 0, 6, 0 }, b = a;
-    scm::smoothSeries (a, 3);
+    scmeas::smoothSeries (a, 3);
     FFTAnalysisView::smoothSeries (b, 3);
     CHECK (a == b && std::abs (a[2] - 1.0f) < 1e-6f, "measures curves: smoothSeries shared");
     wav.deleteFile();
@@ -326,9 +326,9 @@ static void testMeasLevels()
     ScaleCalibration sc;
     sc.unit = ScaleCalibration::Unit::Pascal;
     sc.channelFullScale = { 1.0, 2.0, 1.0 };   // per-channel ("bkdk") full scales
-    scm::LevelsParams p;
+    scmeas::LevelsParams p;
     p.t0 = 0.0; p.t1 = 1.0;
-    const auto r = scm::levels (eng, p, &sc);
+    const auto r = scmeas::levels (eng, p, &sc);
     CHECK (r.channels.size() == 3 && r.s0 == 0 && r.s1 == 48000 && r.unit == "dBFS" && r.absUnit == "dB-SPL"
            && r.physicalUnit == "Pa", "measures levels: three channels, units");
     if (r.channels.size() == 3)
@@ -360,9 +360,9 @@ static void testMeasLevels()
     }
 
     // Sub-range, explicit channel list, uncalibrated.
-    scm::LevelsParams q;
+    scmeas::LevelsParams q;
     q.t0 = 0.25; q.t1 = 0.5; q.channels = { 1, 7 };
-    const auto r2 = scm::levels (eng, q, nullptr);
+    const auto r2 = scmeas::levels (eng, q, nullptr);
     CHECK (r2.channels.size() == 1 && r2.channels[0].ch == 1 && r2.s0 == 12000 && r2.s1 == 24000
            && r2.absUnit.empty() && !r2.channels[0].cal.calibrated && r2.channels[0].rmsAbsDb == -300.0,
            "measures levels: sub-range, invalid channel skipped, uncalibrated");
@@ -372,15 +372,15 @@ static void testMeasLevels()
     auto step = measSine (rate, 48000, 1000.0, 0.5);
     for (size_t i = 24000; i < step.size(); ++i) step[i] *= 0.2f;
     CHECK (measInitEngine (eng2, rate, { step }), "measures level curve: engine");
-    const auto lc = scm::levelCurve (eng2, 0, 0.0, 1.0, 0.05, 0.01, scm::LevelKind::Rms);
+    const auto lc = scmeas::levelCurve (eng2, 0, 0.0, 1.0, 0.05, 0.01, scmeas::LevelKind::Rms);
     CHECK (lc.valuesDb.size() == 96 && std::abs (lc.hopSec - 0.01) < 1e-12 && std::abs (lc.t0 - 0.025) < 1e-12,
            "measures level curve: 96 points, hop 10 ms, first centre 25 ms (" + juce::String ((int) lc.valuesDb.size()) + ")");
     if (lc.valuesDb.size() == 96)
         CHECK (std::abs (lc.valuesDb[5] - (-9.0309)) < 0.02 && std::abs (lc.valuesDb[90] - (-23.0103)) < 0.02,
                "measures level curve: RMS follows the step (-9.03 then -23.01 dBFS)");
-    CHECK (scm::levelCurve (eng2, 0, 0.5, 0.5, 0.05, 0.01, scm::LevelKind::Rms).valuesDb.empty(),
+    CHECK (scmeas::levelCurve (eng2, 0, 0.5, 0.5, 0.05, 0.01, scmeas::LevelKind::Rms).valuesDb.empty(),
            "measures level curve: empty region gives no values");
-    const auto whole = scm::levelCurve (eng2, 0, 0.0, 1.0, 10.0, 0.01, scm::LevelKind::Rms);
+    const auto whole = scmeas::levelCurve (eng2, 0, 0.0, 1.0, 10.0, 0.01, scmeas::LevelKind::Rms);
     CHECK (whole.valuesDb.size() == 1 && std::abs (whole.windowSec - 1.0) < 1e-12
            && std::abs (whole.valuesDb[0] - 10.0 * std::log10 (0.5 * (0.125 + 0.005))) < 0.01,
            "measures level curve: window longer than the region = one value over the region");
@@ -392,14 +392,14 @@ static void testMeasLevels()
     {
         AudioEngine e;
         if (!measInitEngine (e, rate, { std::vector<float> ((size_t) len, 0.25f) })) { endOk = false; break; }
-        scm::LevelsParams lp;
+        scmeas::LevelsParams lp;
         lp.t0 = 0.0; lp.t1 = e.duration();
-        const auto lr = scm::levels (e, lp, nullptr);
+        const auto lr = scmeas::levels (e, lp, nullptr);
         if (lr.s1 != len || lr.channels.empty() || lr.channels[0].samples != len) endOk = false;
     }
     CHECK (endOk, "measures levels: t1 = duration includes the last sample");
 
-    const auto pc = scm::levelCurve (eng2, 0, 0.0, 1.0, 0.05, 0.01, scm::LevelKind::Peak);
+    const auto pc = scmeas::levelCurve (eng2, 0, 0.0, 1.0, 0.05, 0.01, scmeas::LevelKind::Peak);
     CHECK (pc.valuesDb.size() == 96 && std::abs (pc.valuesDb[5] - 20.0 * std::log10 (0.5)) < 0.01,
            "measures level curve: peak kind");
 }
@@ -417,13 +417,13 @@ static void testMeasPeaks()
     AudioEngine eng;
     CHECK (measInitEngine (eng, rate, { x }), "measures peaks: engine");
 
-    scm::SpectrumParams sp;
-    sp.t0 = 0.0; sp.t1 = 1.0; sp.channels = { 0 }; sp.fftSize = 4096; sp.windowType = scm::Hann;
-    const auto spec = scm::spectrum (eng, sp);
-    scm::PeakParams pp;
+    scmeas::SpectrumParams sp;
+    sp.t0 = 0.0; sp.t1 = 1.0; sp.channels = { 0 }; sp.fftSize = 4096; sp.windowType = scmeas::Hann;
+    const auto spec = scmeas::spectrum (eng, sp);
+    scmeas::PeakParams pp;
     pp.maxCount = 5;
     pp.minProminenceDb = 10.0;
-    const auto all = scm::peaks (spec, pp);
+    const auto all = scmeas::peaks (spec, pp);
     CHECK (all.size() == 1 && all[0].peaks.size() >= 2, "measures peaks: two tones found");
     if (all.size() == 1 && all[0].peaks.size() >= 2)
     {
@@ -442,15 +442,15 @@ static void testMeasPeaks()
 
     // Frequency window and maxCount.
     pp.minFreqHz = 2000.0; pp.maxCount = 1;
-    const auto win = scm::peaks (spec, pp);
+    const auto win = scmeas::peaks (spec, pp);
     CHECK (win.size() == 1 && win[0].peaks.size() == 1 && std::abs (win[0].peaks[0].freqHz - fB) < spec.binHz,
            "measures peaks: minFreqHz / maxCount respected");
 
     // Pure helper on a hand-made spectrum: plateau and prominence.
     const std::vector<double> v { -100, -50, -80, -60, -60, -90, -10, -100, -100 };
-    scm::PeakParams all0;
+    scmeas::PeakParams all0;
     all0.minProminenceDb = 0.0; all0.maxCount = 0;
-    const auto hp = scm::findPeaks (v, 16.0, 16, all0);
+    const auto hp = scmeas::findPeaks (v, 16.0, 16, all0);
     CHECK (hp.size() == 3 && hp[0].bin == 6 && std::abs (hp[0].prominenceDb - 90.0) < 1e-9
            && hp[1].bin == 1 && std::abs (hp[1].prominenceDb - 40.0) < 1e-9
            && hp[2].bin == 3 && std::abs (hp[2].prominenceDb - 20.0) < 1e-9,
@@ -473,14 +473,14 @@ static void testMeasHarmonics()
     ScaleCalibration sc;
     sc.unit = ScaleCalibration::Unit::Volts;
     sc.fullScaleValue = 10.0;
-    scm::SpectrumParams sp;
-    sp.t0 = 0.0; sp.t1 = 1.0; sp.channels = { 0 }; sp.fftSize = 8192; sp.windowType = scm::Hann;
-    const auto spec = scm::spectrum (eng, sp, &sc);
+    scmeas::SpectrumParams sp;
+    sp.t0 = 0.0; sp.t1 = 1.0; sp.channels = { 0 }; sp.fftSize = 8192; sp.windowType = scmeas::Hann;
+    const auto spec = scmeas::spectrum (eng, sp, &sc);
     const double halfBin = 0.5 * spec.binHz;
 
-    scm::HarmonicsParams hp;
+    scmeas::HarmonicsParams hp;
     hp.maxK = 8;
-    const auto r = scm::harmonics (spec, 0, hp);
+    const auto r = scmeas::harmonics (spec, 0, hp);
     CHECK (r.autoDetected && std::abs (r.fundamentalHz - f0) < halfBin,
            "measures harmonics: fundamental auto-detected at " + juce::String (r.fundamentalHz, 2) + " Hz");
     CHECK (r.harmonics.size() == 8, "measures harmonics: 8 harmonics reported");
@@ -501,9 +501,9 @@ static void testMeasHarmonics()
            + " %, got " + juce::String (r.thdPercent, 1));
 
     // Anchor form (the panel's "anchor is harmonic #N") and above-Nyquist handling.
-    scm::HarmonicsParams ha;
+    scmeas::HarmonicsParams ha;
     ha.anchorHz = 3.0 * f0; ha.anchorN = 3; ha.maxK = 60;
-    const auto ra = scm::harmonics (spec, 0, ha);
+    const auto ra = scmeas::harmonics (spec, 0, ha);
     CHECK (!ra.autoDetected && std::abs (ra.fundamentalHz - f0) < 1e-9 && ra.harmonics.size() == 60
            && ra.harmonics[53].valid && !ra.harmonics[54].valid,
            "measures harmonics: anchor/N fundamental, harmonics above Nyquist flagged invalid");
@@ -516,9 +516,9 @@ static void testMeasHarmonics()
         for (size_t i = 0; i < xs.size(); ++i) xs[i] += sub[i];
         AudioEngine es;
         CHECK (measInitEngine (es, rate, { xs }), "measures harmonics: sub-harmonic engine");
-        const auto specS = scm::spectrum (es, sp);
-        scm::HarmonicsParams hs;
-        const auto rs = scm::harmonics (specS, 0, hs);
+        const auto specS = scmeas::spectrum (es, sp);
+        scmeas::HarmonicsParams hs;
+        const auto rs = scmeas::harmonics (specS, 0, hs);
         CHECK (std::abs (rs.fundamentalHz - f0) < halfBin,
                "measures harmonics: f0 detected despite a peak at f0/2, got " + juce::String (rs.fundamentalHz, 2));
     }
@@ -527,19 +527,19 @@ static void testMeasHarmonics()
     {
         AudioEngine e0;
         CHECK (measInitEngine (e0, rate, { std::vector<float> (48000, 0.0f) }), "measures harmonics: silent engine");
-        const auto spec0 = scm::spectrum (e0, sp);
-        scm::HarmonicsParams h0;
+        const auto spec0 = scmeas::spectrum (e0, sp);
+        scmeas::HarmonicsParams h0;
         h0.fundamentalHz = 1000.0;
-        const auto r0 = scm::harmonics (spec0, 0, h0);
+        const auto r0 = scmeas::harmonics (spec0, 0, h0);
         CHECK (r0.harmonics.size() == 10 && r0.thdPercent < 0.0, "measures harmonics: no THD on silence");
-        CHECK (scm::detectFundamental (spec0.channels.empty() ? std::vector<double>() : spec0.channels[0].relDb,
+        CHECK (scmeas::detectFundamental (spec0.channels.empty() ? std::vector<double>() : spec0.channels[0].relDb,
                                        rate, 8192, h0) == 0.0, "measures harmonics: no fundamental in silence");
     }
 
     // NearestBin: the bin nearest to k * f0, level of that bin.
-    scm::HarmonicsParams hn;
-    hn.fundamentalHz = f0; hn.maxK = 2; hn.search = scm::HarmonicsParams::Search::NearestBin;
-    const auto rn = scm::harmonics (spec, 0, hn);
+    scmeas::HarmonicsParams hn;
+    hn.fundamentalHz = f0; hn.maxK = 2; hn.search = scmeas::HarmonicsParams::Search::NearestBin;
+    const auto rn = scmeas::harmonics (spec, 0, hn);
     const int nb = (int) std::lround (2.0 * f0 * 8192 / rate);
     CHECK (rn.harmonics.size() == 2 && rn.harmonics[1].bin == nb
            && rn.harmonics[1].relDb == spec.channels[0].relDb[(size_t) nb] && rn.harmonics[1].freqHz == 2.0 * f0,
@@ -557,9 +557,9 @@ static void testMeasCancelAndThreads()
     int calls = 0;
     double last = -1.0;
     bool monotonic = true;
-    scm::SpectrumParams sp;
+    scmeas::SpectrumParams sp;
     sp.t0 = 0.0; sp.t1 = 10.0; sp.channels = { 0, 1 }; sp.fftSize = 128;   // 3750 windows > cap
-    const auto full = scm::spectrum (eng, sp, nullptr, [&] (double f)
+    const auto full = scmeas::spectrum (eng, sp, nullptr, [&] (double f)
     {
         if (f < last) monotonic = false;
         last = f; ++calls;
@@ -570,38 +570,38 @@ static void testMeasCancelAndThreads()
     CHECK (full.framesAveraged == 2048 && full.framesCapped, "measures cancel: window cap reported");
 
     int n = 0;
-    const auto cancelled = scm::spectrum (eng, sp, nullptr, [&n] (double) { return ++n < 5; });
+    const auto cancelled = scmeas::spectrum (eng, sp, nullptr, [&n] (double) { return ++n < 5; });
     CHECK (cancelled.cancelled && cancelled.channels.empty(), "measures cancel: spectrum cancelled");
 
-    scm::LevelsParams lp;
-    const auto lc = scm::levels (eng, lp, nullptr, [] (double f) { return f < 0.3; });
+    scmeas::LevelsParams lp;
+    const auto lc = scmeas::levels (eng, lp, nullptr, [] (double f) { return f < 0.3; });
     CHECK (lc.cancelled && lc.channels.empty(), "measures cancel: levels cancelled");
 
-    CHECK (scm::thirdOctaveRefBands (eng, 0, 0.0, 10.0, 40, [] (double f) { return f < 0.5; }).empty(),
+    CHECK (scmeas::thirdOctaveRefBands (eng, 0, 0.0, 10.0, 40, [] (double f) { return f < 0.5; }).empty(),
            "measures cancel: reference bands cancelled");
-    scm::ThirdOctaveParams tp;
+    scmeas::ThirdOctaveParams tp;
     tp.t0 = 0.0; tp.t1 = 10.0; tp.channels = { 0, 1 };
     int m = 0;
-    const auto tc = scm::thirdOctave (eng, tp, nullptr, [&m] (double) { return ++m < 3; });
+    const auto tc = scmeas::thirdOctave (eng, tp, nullptr, [&m] (double) { return ++m < 3; });
     CHECK (tc.cancelled && tc.channels.empty(), "measures cancel: third octave cancelled");
-    std::vector<scm::CurveData> curves;
-    CHECK (!scm::timeCurve (eng, { 0 }, 0.0, 10.0, 0, nullptr, curves, [] (double f) { return f < 0.5; })
+    std::vector<scmeas::CurveData> curves;
+    CHECK (!scmeas::timeCurve (eng, { 0 }, 0.0, 10.0, 0, nullptr, curves, [] (double f) { return f < 0.5; })
            && curves.empty(), "measures cancel: time curve cancelled");
 
     // Same numbers from worker threads (readSamples + scfft are thread-safe).
     sp.t1 = 2.0;
-    const auto ref = scm::spectrum (eng, sp);
-    scm::SpectrumResult a, b;
-    std::thread ta ([&] { a = scm::spectrum (eng, sp); });
-    std::thread tb ([&] { b = scm::spectrum (eng, sp); });
+    const auto ref = scmeas::spectrum (eng, sp);
+    scmeas::SpectrumResult a, b;
+    std::thread ta ([&] { a = scmeas::spectrum (eng, sp); });
+    std::thread tb ([&] { b = scmeas::spectrum (eng, sp); });
     ta.join(); tb.join();
     CHECK (a.channels.size() == 2 && b.channels.size() == 2 && a.channels[0].norm == ref.channels[0].norm
            && b.channels[1].norm == ref.channels[1].norm, "measures threads: worker results identical");
 
     // Fixed-overlap placement.
-    scm::SpectrumParams so;
+    scmeas::SpectrumParams so;
     so.t0 = 0.0; so.t1 = 1.0; so.channels = { 0 }; so.fftSize = 1024; so.overlap = 0.5;
-    const auto ov = scm::spectrum (eng, so);
+    const auto ov = scmeas::spectrum (eng, so);
     CHECK (ov.framesAveraged == 1 + (48000 - 1024) / 512 && !ov.framesCapped,
            "measures overlap: 50% overlap gives " + juce::String (ov.framesAveraged) + " windows");
     if (ov.channels.size() == 1)
@@ -613,22 +613,22 @@ static void testMeasCancelAndThreads()
     }
 
     // Invalid parameters give no channels instead of silently clamping.
-    scm::SpectrumParams bad = so;
+    scmeas::SpectrumParams bad = so;
     bad.windowType = -1;
-    CHECK (scm::spectrum (eng, bad).channels.empty(), "measures: invalid window type rejected");
-    bad.windowType = scm::Hann; bad.fftSize = 1000;
-    CHECK (scm::spectrum (eng, bad).channels.empty(), "measures: non power-of-two FFT size rejected");
+    CHECK (scmeas::spectrum (eng, bad).channels.empty(), "measures: invalid window type rejected");
+    bad.windowType = scmeas::Hann; bad.fftSize = 1000;
+    CHECK (scmeas::spectrum (eng, bad).channels.empty(), "measures: non power-of-two FFT size rejected");
     bad.fftSize = 1024; bad.overlap = std::numeric_limits<double>::quiet_NaN();
-    CHECK (scm::spectrum (eng, bad).channels.size() == 1, "measures: NaN overlap = panel placement");
-    scm::ThirdOctaveParams badT;
+    CHECK (scmeas::spectrum (eng, bad).channels.size() == 1, "measures: NaN overlap = panel placement");
+    scmeas::ThirdOctaveParams badT;
     badT.t1 = 1.0; badT.channels = { 0 }; badT.order = 7;
-    CHECK (scm::thirdOctave (eng, badT).channels.empty(), "measures: invalid octave order rejected");
+    CHECK (scmeas::thirdOctave (eng, badT).channels.empty(), "measures: invalid octave order rejected");
 
-    CHECK (scm::windowTypeFromName ("Hanning") == scm::Hann && scm::windowTypeFromName ("rect") == scm::Rectangular
-           && scm::windowTypeFromName ("hamming") == scm::Hamming && scm::windowTypeFromName ("kaiser") == -1
-           && juce::String (scm::windowName (scm::Hamming)) == "hamming",
+    CHECK (scmeas::windowTypeFromName ("Hanning") == scmeas::Hann && scmeas::windowTypeFromName ("rect") == scmeas::Rectangular
+           && scmeas::windowTypeFromName ("hamming") == scmeas::Hamming && scmeas::windowTypeFromName ("kaiser") == -1
+           && juce::String (scmeas::windowName (scmeas::Hamming)) == "hamming",
            "measures: window names");
-    CHECK (std::abs (scm::enbwBins (scm::Hann, 4096) - 1.5) < 1e-3 && std::abs (scm::enbwBins (scm::Rectangular, 64) - 1.0) < 1e-12,
+    CHECK (std::abs (scmeas::enbwBins (scmeas::Hann, 4096) - 1.5) < 1e-3 && std::abs (scmeas::enbwBins (scmeas::Rectangular, 64) - 1.0) < 1e-12,
            "measures: ENBW helper");
 }
 

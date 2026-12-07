@@ -137,6 +137,9 @@ struct MapPoint
 class SoundMapProject
 {
 public:
+    // The phone's maps folder: these three are in SmMapsFolder.cpp, which only the
+    // mobile app compiles (the desktop opens a map from its ZIP or its folder).
+
     /** <recordings>/SoundMaps */
     static juce::File rootFolder();
     /** The maps' folders, newest first. */

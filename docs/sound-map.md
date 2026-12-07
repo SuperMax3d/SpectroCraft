@@ -183,6 +183,8 @@ The pictures are options, each with its size in the menu: the points' pictures
 are stored as they are, so the ZIP is about the size shown. It is written to
 the app's temporary folder (the previous export is deleted then) and needs that
 much free space; JUCE's ZIP writer has no ZIP64, so one ZIP stops at about 4 GB.
+On a computer, File > Open Sound Map... opens the ZIP in 3D (section 6, "On the
+desktop: the map in 3D").
 
 The surface averages mean-square pressure (energy) with Gaussian weights, each
 point with its own width (the distance to its third nearest neighbour), and
@@ -317,6 +319,62 @@ the points again or a new microphone offset moves the points. The take open in
 the app gets it at once in memory too; if it has unsaved edits, its next save
 writes the position with them.
 
+### On the desktop: the map in 3D
+
+File > Open Sound Map... opens a map on the computer (macOS, Windows, Linux): the
+ZIP from Menu > Export map (sent by AirDrop, Mail, Files...), or a map's folder
+through its project.json. A map's ZIP can also be dropped on the main window.
+The ZIP is unpacked beside it, into a folder named after it. Opening the same ZIP
+again uses that folder: what it lacks is unpacked again, and a file already there
+is kept as it is. A different map under the same name goes into "<name> (2)". A
+ZIP in a folder that cannot be written is unpacked under Documents/SpectroCraft/Sound
+Maps. The map is read by the phone's own code (`SmProject.cpp`): nothing is
+converted.
+
+The window shows:
+
+- the floor (z = 0 once the height of the tag centres is set, else just under
+  the lowest tag or point), its 1 m grid (0.5 m on a small map), the tags'
+  circle and the axes at the origin (x red, y green, z blue, 1 m long);
+- every tag where the survey put it: its printed face white (grey seen from
+  behind), T<id> above it and a line down to the floor;
+- every take with a position, with a line down to the floor: a disc for a map
+  point or a reverberation take (ringed), a square for a background take, a
+  diamond for a reference take.
+
+Show chooses the colour, the values of the phone's View: Level (the band: LAeq,
+LZeq or a 1/3 octave), T20, EDT or C50 (the octave that holds the band, or the
+whole response), or the strongest reflection (dB re the direct sound, whatever
+the band). The palette is the phone's (viridis). Hollow: the value is not
+reliable. Grey: this take has none (a map point has no T20, a reverberation take
+no level of the map). The level scale spans the map points: the background's
+levels would squeeze it. A map with reverberation takes opens on their T20 at
+1 kHz, any other map on LAeq.
+
+Drag to turn the view, Shift+drag or the right button to move it, the wheel or
+a pinch to zoom, double-click to fit the map. 3D, Top, Front and Side turn it:
+Top looks straight down (x right, y up, as the phone's top view), Front along +y,
+Side along -x. Without Perspective, distances on screen are true at any depth.
+Map points, Reverberation, Background and Reference show or hide the kinds (the
+list keeps them all); Labels shows the P and T labels.
+
+The list holds every finished take: its position, its uncertainty and the value
+shown (a ? when it is not reliable, - when there is none). Pick a take in the
+view or the list for its position, its levels or its reverberation (T20, EDT and
+C50 in the chosen octave; the strongest reflection, its delay, its level and the
+extra path it travelled, delay x 343 m/s) and its WAV. A take the phone kept
+outside the map's folder is in points/ in the ZIP, and is found there.
+
+- Open Take opens the WAV in the main window.
+- Reverberation Analysis... (a reverberation take) opens it and runs Effects >
+  Reverberation Analysis with the sweep its metadata names
+  (docs/reverberation.md).
+- Show Folder shows the unpacked map in the file browser.
+
+The window changes nothing in the map. It does not show the loudspeaker (its
+position is not in the map), the room's walls (only the tags) or the phone's
+interpolated surface.
+
 ## 7. Code
 
 Headless parts (no UI, unit tested) in `mobile/src/soundmap/`:
@@ -331,6 +389,7 @@ Headless parts (no UI, unit tested) in `mobile/src/soundmap/`:
 | `SmLevels` | band levels of a take, A weighting, the periodic pink source |
 | `SmInterp` | energy-domain interpolation with per-point widths and a mask |
 | `SmProject` | the map's files (JSON, CSV), localisation, background margin, drift |
+| `SmMapsFolder.cpp` | the phone's maps folder (`rootFolder`, `listMaps`, `create`): the mobile app only |
 | `SmMarkersPdf` | printable tag sheets (PDF, exact scale) |
 
 UI: `mobile/src/SoundMapPane.*` (the tab), `mobile/src/SoundMapView.*` (the
@@ -340,6 +399,13 @@ drawing), `mobile/src/StepSlider.*` (the band slider; its finger logic in
 `SC_SOUNDMAP_STUDY=1` / `SC_SOUNDMAP_DEMO=<folder>`). Desktop development hooks:
 `SC_MOBILE_SOUNDMAP=<map folder>` and `SC_MOBILE_SOUNDMAP_MODE`; `SC_MOBILE_BAND=<step>[,<ms>]` leaves
 a finger on the band slider (for screenshots of its bubble).
+
+Desktop: the desktop compiles `SmPose`, `SmSurvey`, `SmLevels` and `SmProject` (not the detector, the
+maps folder or the PDF) for File > Open Sound Map...: `include/SoundMapWindow.h` and
+`src/SoundMapWindow.cpp` (the ZIP, the orbit camera `sc::soundmap::Camera`, the drawing
+`SoundMap3DView`, the window's content `SoundMapViewer`), opened by `MainWindow::showSoundMapWindow`.
+Tests: `tests/regression/soundmap3d.inc`, on a map written and exported by the phone's code
+(`SC_SOUNDMAP3D_SNAPSHOT=<folder>` writes pictures of the window).
 
 ## 8. Not done yet
 
@@ -353,5 +419,4 @@ a finger on the band slider (for screenshots of its bubble).
   preset, not Unprocessed; bands above 4 kHz are device-specific.
 - A per-band comparison calibration against a sound level meter.
 - Continuous scans with ARKit / ARCore anchored on the same tags; an echo map
-  (the phone plays a sweep at every point); a desktop Sound Map panel with a 3D
-  view; several phones recording at once.
+  (the phone plays a sweep at every point); several phones recording at once.

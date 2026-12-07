@@ -49,6 +49,12 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/SoundModel.cpp    # Model panel: sound model analysis / rendering (issue #40)
         ${CMAKE_CURRENT_SOURCE_DIR}/RoomAcoustics.cpp # reverberation: impulse response from a sweep, decay per band (no UI)
         ${CMAKE_CURRENT_SOURCE_DIR}/ReverbWindow.cpp  # Effects > Reverberation Analysis...
+        ${CMAKE_CURRENT_SOURCE_DIR}/SoundMapWindow.cpp # File > Open Sound Map...: a phone's sound map in 3D
+        # the phone's sound map files, read by the same code (no camera, no tag detector)
+        ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmPose.cpp
+        ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmSurvey.cpp
+        ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmLevels.cpp
+        ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmProject.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ApplicationModel.cpp   # Model panel: actions on the active file (issue #40)
         ${CMAKE_CURRENT_SOURCE_DIR}/ModelPanel.cpp    # Model panel UI (issue #40)
         ${CMAKE_CURRENT_SOURCE_DIR}/RiffInfo.cpp   # WAV text metadata: LIST/INFO + DISP (issue #67)
@@ -178,7 +184,7 @@ if (MSVC AND TARGET sc_openvino)
 endif()
 
 juce_generate_juce_header (SpectroCraft)
-target_include_directories (SpectroCraft PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_include_directories (SpectroCraft PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/mobile/src/soundmap)
 
 target_link_libraries (SpectroCraft
     PRIVATE
