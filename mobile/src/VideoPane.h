@@ -31,6 +31,9 @@ public:
     void setPreferMovie (bool);
     /** The title row says REC while the camera films. */
     void setFilming (bool);
+    /** The camera's failure (VideoCapture::cameraError), "" = none: the title
+        row says it over the live picture (issue #145). */
+    void setCameraError (const juce::String&);
 
     /** Something to show: the live picture, or a movie. */
     bool hasContent() const noexcept { return live != nullptr || movieFile != juce::File(); }
@@ -66,6 +69,7 @@ private:
     int loadAttempts = 0, loadGeneration = 0;
     juce::Rectangle<int> movieSize;          // the movie's picture, once known
     bool preferMovie = false, collapsed = false, filming = false;
+    juce::String cameraError;
     double lastSeek = -1.0;
     juce::uint32 lastCorrectionMs = 0;
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);

@@ -335,7 +335,8 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_SYSTEM_NAME STREQUAL "And
         juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
     target_compile_definitions (SpectroCraftMobileTests PRIVATE
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 SC_MOBILE=1 SC_ENABLE_CONTROL=0
-        JUCE_MODAL_LOOPS_PERMITTED=0 JUCE_APPLICATION_VERSION_STRING="0.1.0")
+        JUCE_MODAL_LOOPS_PERMITTED=0 JUCE_APPLICATION_VERSION_STRING="0.1.0"
+        SC_MOBILE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")   # the Android manifest's check (VideoTests)
     if (APPLE)
         target_link_libraries (SpectroCraftMobileTests PRIVATE
             "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")

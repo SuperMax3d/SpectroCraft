@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SpectroCraft Mobile (issue #73). JUCE's bootstrap: the application class
      com.rmsl.juce.JuceApp loads libjuce_jni.so, MainActivity hosts the JUCE
-     window, the provider serves files to the share sheet. -->
+     window, the provider serves files to the share sheet.
+
+     hardwareAccelerated must stay "true" (issue #145): JUCE's camera preview is
+     an android.view.TextureView, which draws nothing and never gets its surface
+     in a software-rendered window. With "false" (the Projucer's default, copied
+     at first) the Video panel and the sound map's camera stayed black, no
+     picture could be taken and no movie was filmed. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -21,7 +27,7 @@
         android:label="SpectroCraft"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="true"
-        android:hardwareAccelerated="false"
+        android:hardwareAccelerated="true"
         android:requestLegacyExternalStorage="false">
 
         <!-- Our own activity: JuceActivity needs natives JUCE registers only for

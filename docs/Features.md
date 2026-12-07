@@ -1832,6 +1832,32 @@ records the picture alone; the default keeps JUCE's behaviour:
 
 Both are marked with a `SPECTROCRAFT PATCH` comment; re-apply if JUCE is updated.
 
+### Android camera preview (issue #145)
+
+The video panel and the sound map's camera stayed black on Android. JUCE's
+Android preview is a `TextureView`, which draws nothing and never gets its
+surface in a software-rendered window, and the app's manifest had kept the
+Projucer's `android:hardwareAccelerated="false"`: no preview session ever
+started, so no still could be taken and no movie was filmed either. The manifest
+(`mobile/android/app/src/main/AndroidManifest.xml`) now sets it to `true`; a
+mobile unit test (`VideoTests`) checks it. JUCE's own drawing is unchanged (a
+software image drawn into the view), but a hardware-accelerated view redraws
+whole, so every JUCE repaint now renders the full window.
+
+Two `SPECTROCRAFT PATCH`es in `juce_CameraDevice_android.h` go with it:
+
+- the preview buffer is the largest preview size within the limits given to
+  `openDeviceAsync` (the app asks for 640x360 to 1920x1080), not the largest
+  size the camera lists (a full-sensor 4000x3000 on recent phones). Camera2
+  guarantees the preview + JPEG and preview + recorder pairs JUCE configures only
+  with a preview up to 1080p;
+- the viewer takes its shape from that buffer (JUCE used the smallest preview
+  size's shape, which can differ and stretch the picture).
+
+A camera failure after it opened (`CameraDevice::onErrorOccurred`, e.g. a capture
+session that could not be configured) is shown in the video panel's title row
+(`VideoCapture::cameraError`) instead of a silent black picture.
+
 ### Snapshot overlays: dangling-else fix in `FFTAnalysisView::paint`
 
 Stored snapshot curves were silently not drawn in **FFT Linear** and
