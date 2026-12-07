@@ -280,13 +280,12 @@ MainScreen::MainScreen (AppContext& c)
     refreshVideo();
     startTimerHz (30);
 
-    // A take left unsaved when the app was closed comes back (issue #79).
+    // A take left unsaved when the app was closed comes back (issue #79), quietly: it is
+    // open again with its unsaved mark, no message box about it (issue #148).
     juce::Component::SafePointer<MainScreen> safe (this);
     juce::MessageManager::callAsync ([safe]
     {
-        if (safe == nullptr || safe->ctx.document.hasAudio() || ! safe->ctx.document.recoverTake()) return;
-        showMessage ("Recording", safe->ctx.document.displayName()
-                                    + " was not saved when the app closed: it is open again. Save it to keep it.");
+        if (safe != nullptr && ! safe->ctx.document.hasAudio()) safe->ctx.document.recoverTake();
     });
 }
 
