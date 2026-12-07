@@ -65,6 +65,19 @@ void VideoCapture::open (std::function<void (juce::String)> done)
             return;
         }
         camera = std::move (device);
+        lastError = {};
+        // A failure after the open (Android: the preview's session could not be
+        // configured; iOS: a capture session runtime error) is said, not left
+        // as a black picture (issue #145).
+        juce::WeakReference<VideoCapture> weak (this);
+        camera->onErrorOccurred = [weak, from = camera.get()] (const juce::String& text)
+        {
+            juce::MessageManager::callAsync ([weak, from, text]
+            {
+                if (auto* self = weak.get())
+                    self->reportCameraError (from, text);
+            });
+        };
         viewer.reset (camera->createViewerComponent());
         answerWaiters ({});
     }, 640, 360, 1920, 1080, true);
@@ -84,9 +97,18 @@ bool VideoCapture::switchCamera (int i, std::function<void (juce::String)> done)
     return true;
 }
 
+void VideoCapture::reportCameraError (const juce::CameraDevice* from, const juce::String& text)
+{
+    // only the camera open now: a closed one's late error is not this camera's
+    if (from == nullptr || from != camera.get()) return;
+    lastError = text.isNotEmpty() ? text : juce::String ("The camera stopped working.");
+    if (onCameraError) onCameraError (lastError);
+}
+
 void VideoCapture::close (bool immediately)
 {
     wanted = false;
+    lastError = {};
     openWaiters.clear();   // a pending open is dropped when it lands
     if (recording) stop();
     viewer.reset();   // the preview goes now

@@ -135,6 +135,13 @@ void VideoPane::setFilming (bool b)
     repaint();
 }
 
+void VideoPane::setCameraError (const juce::String& e)
+{
+    if (e == cameraError) return;
+    cameraError = e;
+    repaint();
+}
+
 void VideoPane::setCollapsed (bool c)
 {
     if (c == collapsed) return;
@@ -199,6 +206,8 @@ juce::String VideoPane::titleText() const
         if (load == Load::Failed) t << " - could not be read";
         else if (load != Load::Ready) t << " - opening...";
     }
+    else if (cameraError.isNotEmpty())
+        t = "Camera - " + cameraError;
     else
         t = filming ? "Camera - REC" : "Camera";
     t << (collapsed ? "   (tap to show)" : "   (tap to hide)");
@@ -211,7 +220,8 @@ void VideoPane::paint (juce::Graphics& g)
     auto header = getLocalBounds().removeFromTop (video::kHeaderHeight);
     g.setColour (style::barBackground);
     g.fillRect (header);
-    g.setColour (filming && ! showingMovie() ? style::record.brighter (0.3f) : style::text);
+    const bool showsCamera = ! showingMovie();
+    g.setColour (showsCamera && (filming || cameraError.isNotEmpty()) ? style::record.brighter (0.3f) : style::text);
     g.setFont (style::font (13.0f, true));
     g.drawFittedText (titleText(), header.reduced (style::kGap, 0), juce::Justification::centredLeft, 1);
 }

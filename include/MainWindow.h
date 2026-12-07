@@ -30,6 +30,7 @@ class VideoWindow;            // defined in VideoWindow.h
 class VideoDockHost;          // defined in VideoWindow.h
 class SuperResolutionWindow;  // defined in SuperResolution.h
 class GenerateAudioWindow;    // defined in GenerateAudio.h
+class SoundMapWindow;         // defined in SoundMapWindow.h
 
 namespace sc { namespace update { struct ReleaseInfo; struct AssetInfo; } }   // docs/updates.md
 
@@ -137,8 +138,11 @@ public:
     SuperResolutionWindow* superResWindow() const { return superResWin_.get (); }
     GenerateAudioWindow* generateWindow() const { return generateWin_.get (); }
 
-    void openFile (const juce::File& file);   // routes large files to the async path
-    void openFileWithProgress (const juce::File& file);  // background load + progress dialog
+    /** Opens (or activates) a file; large files go to the async path. `done`,
+        when set, hears whether the file ended up open and active. */
+    void openFile (const juce::File& file, std::function<void (bool)> done = nullptr);
+    void openFileWithProgress (const juce::File& file,   // background load + progress dialog
+                               std::function<void (bool)> done = nullptr);
     /** CSV files dropped on the window become tables of the active document,
         one after the other. A large one (kCsvProgressBytes and up) is read
         and parsed on a worker thread behind a progress dialog with Cancel
@@ -610,6 +614,13 @@ public:
         document. Steps run in order; prompt steps open their normal dialog,
         non-prompt steps apply the recorded values directly. */
     void runAction (int index);
+    /** The Media panel's Run Action (issue #142): opens each file in turn (or
+        activates it) and replays the action on it as runAction does. One
+        message at the end; a step that fails or is cancelled stops there. */
+    void runActionOnFiles (int index, std::vector<juce::File> files);
+    /** The Media panel's Close (issue #142): closes these open files, asking
+        about unsaved changes first as File > Close does. */
+    void closeFiles (const std::vector<juce::File>& files);
     void continueReplay();                       // advance to the next step
     /** When set, action replay reports its end here (ok, message) instead of
         the modal "finished" / "stopped" message boxes. */
@@ -622,6 +633,16 @@ public:
     std::vector<sc::ActionStep> replaySteps_;   // active replay queue
     int replayPos_ = 0;
     juce::String replayName_;
+    // runActionOnFiles (issue #142): the files still to do, the action, how
+    // many are done, and the caller's own end-of-replay hook (restored after).
+    std::vector<juce::File> fileActionQueue_;
+    int fileActionIndex_ = -1;
+    int fileActionDone_ = 0;
+    juce::String fileActionName_;
+    bool fileActionRunning_ = false;
+    std::function<void (bool, const juce::String&)> fileActionOuterHook_;
+    void runNextFileAction();
+    void finishFileActions (bool ok, const juce::String& message);
 
     /** Alt+Shift+= / '+' and Alt+Shift+-: step the spectrogram's FFT size one
         power of two along the 256..65536 ladder. Auto mode switches to manual
@@ -730,6 +751,13 @@ public:
     /** Effects > Reverberation Analysis...: EDT, T20, T30, clarity per band from a recorded sweep or impulse. */
     void showReverbWindow();
     ReverbWindow* reverbWindow() const noexcept { return reverbWin_.get(); }
+    /** File > Open Sound Map...: shows the window and opens `map` (a ZIP from the phone, a map's
+        folder or its project.json); without one it asks for it unless a map is already shown. */
+    void showSoundMapWindow (const juce::File& map = {});
+    SoundMapWindow* soundMapWindow() const noexcept { return soundMapWin_.get(); }
+    /** Effects > Reverberation Analysis on `wav` once it is the active document (opened before; a
+        large file loads in the background, so this waits up to attemptsLeft x 250 ms). */
+    void analyseReverbTake (const juce::File& wav, int attemptsLeft = 240);
     /** Effects > Super Resolution... - opens (or brings to front) the
         non-modal window that drives the external super-resolution CLI. */
     void showSuperResolutionWindow();
@@ -854,6 +882,7 @@ public:
         FileExportSpectral, FileSnapshot, ExpAxes, ExpMarkers, ExpSelections, ExpDrawings, FileQuit,
         ExpFilenameHeader,   // after FileQuit: the existing ids keep their values
         FileReload,          // File > Reload File (issue #70)
+        FileOpenSoundMap,    // File > Open Sound Map... (a phone's sound map in 3D)
         EditUndo = 2000, EditRedo, EditCut, EditCopy, EditPaste, EditDelete,
         EditTrimSelection,
         EditSelectAll, EditSnapToZeroCrossings, EditCopyToNewFile, EditPasteMix,
@@ -1026,6 +1055,7 @@ private:
     std::unique_ptr<StemSeparationWindow> stemWin_;
     std::unique_ptr<BlindSeparationWindow> bssWin_;   // Effects > Blind Source Separation (issue #68)
     std::unique_ptr<ReverbWindow> reverbWin_;         // Effects > Reverberation Analysis
+    std::unique_ptr<SoundMapWindow> soundMapWin_;     // File > Open Sound Map
 
     // Effects > Super Resolution window (at most one open at a time).
     std::unique_ptr<SuperResolutionWindow> superResWin_;

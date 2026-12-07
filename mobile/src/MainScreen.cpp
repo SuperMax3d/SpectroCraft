@@ -178,6 +178,13 @@ MainScreen::MainScreen (AppContext& c)
     videoPane.setCollapsed (ctx.props.getBoolValue ("videoCollapsed", false));
     videoPane.onCollapsedChanged = [this] (bool hidden) { ctx.props.setValue ("videoCollapsed", hidden); };
     videoPane.onLayoutChanged = [this] { resized(); };
+    // A camera that fails after opening says so in the Video panel's title row
+    // (issue #145: the preview stayed black without a word).
+    ctx.video.onCameraError = [this] (const juce::String&)
+    {
+        telemetry::reportError ("video: the camera failed after opening");   // not JUCE's text: no device names
+        refreshVideo();
+    };
 
     filesPane = std::make_unique<FilesPane> (ctx);
     analysisPane = std::make_unique<AnalysisPane> (ctx.document, ctx.view);
@@ -285,6 +292,7 @@ MainScreen::MainScreen (AppContext& c)
 
 MainScreen::~MainScreen()
 {
+    ctx.video.onCameraError = nullptr;
     // the pane first, while the rest of the screen is whole (it releases its camera through us)
     if (soundMapPane != nullptr)
     {
@@ -578,6 +586,7 @@ void MainScreen::refreshVideo()
     videoPane.setLive (liveWanted ? ctx.video.preview() : nullptr);
     videoPane.setPreferMovie (reviewMovie);
     videoPane.setFilming (ctx.video.isRecording());
+    videoPane.setCameraError (liveWanted ? ctx.video.cameraError() : juce::String());
     const bool show = videoPane.hasContent() && ! mapFullScreen();
     if (show != videoPane.isVisible())
     {

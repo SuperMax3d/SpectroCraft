@@ -29,6 +29,7 @@
 #include "Panels.h"
 #include "ScrollBars.h"
 #include "MainWindow.h"
+#include "SoundMapWindow.h"   // File > Open Sound Map... (tests/regression/soundmap3d.inc)
 #include "FileDialogs.h"   // issue #71
 #include "Markdown.h"   // issue #67
 #include "BlindSeparation.h"   // issue #68
@@ -31901,6 +31902,7 @@ static void testWriteDataToNewChannels()
 #include "regression/bss.inc"           // blind source separation (issue #68)
 #include "regression/stem_98.inc"          // Stem Separation: the simple view's description (issue #98)
 #include "regression/reverb.inc"        // reverberation analysis: the window on a recorded sweep or impulse
+#include "regression/soundmap3d.inc"    // File > Open Sound Map...: a phone's sound map in 3D
 #include "regression/levels_85_90.inc"     // Amp vs Time Z / A levels (#85), calibrated model export (#90)
 #include "regression/meta_default_119.inc" // File > Metadata with no file open: the default storage (#119)
 #include "regression/markers_folder.inc"  // Markers panel folder-wide search (issue #93)
@@ -31908,6 +31910,7 @@ static void testWriteDataToNewChannels()
 #include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
 #include "regression/media_117.inc"        // Media panel (#117), document tab header menu (#109, #117)
 #include "regression/workspace_bar_140.inc" // the workspace bar's separator (#140)
+#include "regression/media_142.inc"        // Media panel options chevrons, right-click menu (#142)
 #include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
 #include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
 #include "regression/fixes_124_129.inc"   // marker title band (#124), undoable resample (#127), Stereo Pan for 2 channels (#128), Ctrl+N and Y / N (#129)
@@ -32154,6 +32157,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("media panel: file name field, file rows, live scan, typed folder (#117)", testMediaPanel);
     SC_RUN_TEST ("document tab header menu: folder, scale, close (#109, #117)", testDocTabHeaderMenu);
     SC_RUN_TEST ("workspace bar: the separator shows more or fewer workspaces (#140)", testWorkspaceBarSeparator140);
+    SC_RUN_TEST ("media panel: options chevrons, defaults, settings (#142)", testMediaPanelOptions142);
+    SC_RUN_TEST ("media panel: Close, Open Containing Folder, Run Action (#142)", testMediaPanelContextMenu142);
     SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);
     SC_RUN_TEST ("view separator snaps a view shut and back (#89)", testViewSeparatorSnap);
     SC_RUN_TEST ("waveform filled at every zoom, zeros visible (#89)", testWaveformOutline);
@@ -32184,6 +32189,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("blind source separation: the effect window (#68)", testBlindSeparationWindow);
     SC_RUN_TEST ("bench: blind source separation timings (SC_BENCH=1 only)", testBlindSeparationBench);
     SC_RUN_TEST ("reverberation: the analysis window on a recorded sweep and an impulse", testReverbWindow);
+    SC_RUN_TEST ("sound map in 3D: the phone's ZIP, the view, a take opened and analysed", testSoundMap3D);
     SC_RUN_TEST ("playhead line full height", testPlayheadLineFullHeight);
     SC_RUN_TEST ("playhead line bottom ruler", testPlayheadLineBottomRuler);
     SC_RUN_TEST ("spectral view paint", testSpectralViewPaint);

@@ -506,7 +506,8 @@ struct CameraDevice::Pimpl : private ActivityLifecycleCallbacks
           cameraManager (initialiseCameraManager()),
           cameraCharacteristics (initialiseCameraCharacteristics (cameraManager, cameraId)),
           streamConfigurationMap (cameraCharacteristics),
-          previewDisplay (streamConfigurationMap.getPreviewBufferSize()),
+          previewDisplay (choosePreviewBufferSize (minWidthToUse, minHeightToUse, maxWidthToUse, maxHeightToUse,
+                                                   streamConfigurationMap)),
           deviceOrientationChangeListener (previewDisplay)
     {
         startBackgroundThread();
@@ -1038,6 +1039,9 @@ private:
         }
 
         const GlobalRef& getNativeView() { return textureView; }
+
+        // SPECTROCRAFT PATCH (issue #145): the viewer takes its shape from the buffer.
+        Rectangle<int> getBufferSize() const noexcept { return { bufferWidth, bufferHeight }; }
 
         void updateSurfaceTransform()
         {
@@ -2975,6 +2979,34 @@ private:
                                             getCameraSensorOrientation()));
     }
 
+    // SPECTROCRAFT PATCH (issue #145): the preview's buffer is the largest preview size
+    // within the limits given to openDeviceAsync, not the largest size the camera lists
+    // (on recent phones a full-sensor size such as 4000x3000). The capture sessions pair
+    // the preview with a JPEG reader (stills) or a MediaRecorder (filming); Camera2 only
+    // guarantees those pairs with a preview up to 1080p ("PREVIEW" in the stream
+    // combination tables), so a full-sensor preview could fail to configure on some
+    // phones and leave the preview black. The viewer also takes its shape from this
+    // buffer (it took the smallest size's shape, which can differ and stretch the picture).
+    // No size within the limits: JUCE's choice.
+    static Rectangle<int> choosePreviewBufferSize (int minW, int minH, int maxW, int maxH,
+                                                   const StreamConfigurationMap& map)
+    {
+        Rectangle<int> best;
+
+        for (auto& size : map.getSupportedPreviewOutputSizes())
+        {
+            const auto w = size.getWidth(), h = size.getHeight();
+
+            if (w < minW || h < minH || w > maxW || h > maxH)
+                continue;
+
+            if ((int64) w * h > (int64) best.getWidth() * best.getHeight())
+                best = size;
+        }
+
+        return best.isEmpty() ? map.getPreviewBufferSize() : best;
+    }
+
     static Rectangle<int> chooseBestSize (int minWidth, int minHeight, int maxWidth, int maxHeight,
                                           Array<Rectangle<int>> supportedSizes)
     {
@@ -3120,7 +3152,14 @@ struct CameraDevice::ViewerComponent  : public Component,
     {
         auto previewSize = device.pimpl->streamConfigurationMap.getDefaultPreviewSize();
 
-        targetAspectRatio = (float) previewSize.getWidth() / (float) previewSize.getHeight();
+        // SPECTROCRAFT PATCH (issue #145): the shape of the buffer the camera fills
+        // (JUCE used the smallest preview size's, which can differ: a stretched picture).
+        auto bufferSize = device.pimpl->previewDisplay.getBufferSize();
+
+        if (bufferSize.isEmpty())
+            bufferSize = previewSize;
+
+        targetAspectRatio = (float) bufferSize.getWidth() / (float) bufferSize.getHeight();
 
         if (isOrientationLandscape())
             setBounds (previewSize);

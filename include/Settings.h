@@ -202,6 +202,13 @@ struct Settings
     juce::String acppModelCSS;           // selected GGUF file name in htdemucs-whine-hiss_clicks_speech_v1 mode ("" = none)
     int stemSepOutputMode = 1;           // result handling: 1=new file 2=overwrite current 3=append to current
     juce::String markersFolder;          // last folder used by the Markers panel's Folder... search ("" = none)
+    // The Media panel's options (issue #142; ticked in its chevrons' menus).
+    bool mediaSubfolders = true;         // Include Subfolders
+    bool mediaTitles = true;             // Marker Titles
+    bool mediaComments = true;           // Marker Comments
+    bool mediaTranscriptions = true;     // Transcriptions
+    bool mediaCaseSensitive = false;     // Case Sensitive
+    bool mediaWholeWord = false;         // Whole Word
     // Issue #119: where new documents, and files opened without any metadata,
     // keep their metadata (File > Metadata with no file open): false = embedded
     // into the WAV (the default of a new installation), true = .meta.json.
@@ -292,6 +299,9 @@ struct Settings
             && acppModelWHV2 == o.acppModelWHV2 && acppModelCSS == o.acppModelCSS
             && stemSepOutputMode == o.stemSepOutputMode
             && markersFolder == o.markersFolder
+            && mediaSubfolders == o.mediaSubfolders && mediaTitles == o.mediaTitles
+            && mediaComments == o.mediaComments && mediaTranscriptions == o.mediaTranscriptions
+            && mediaCaseSensitive == o.mediaCaseSensitive && mediaWholeWord == o.mediaWholeWord
             && metaExternalByDefault == o.metaExternalByDefault
             && resampleRatePresets == o.resampleRatePresets
             && resampleChanPresets == o.resampleChanPresets
