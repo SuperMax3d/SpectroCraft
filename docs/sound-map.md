@@ -333,8 +333,9 @@ converted.
 
 The window shows:
 
-- the floor (z = 0 once the height of the tag centres is set, else just under
-  the lowest tag or point), its 1 m grid (0.5 m on a small map), the tags'
+- the floor (z = 0 once the height of the tag centres is set, and when every tag
+  lies face up: the tags are then on the floor, as in the phone's Side view; else
+  just under the lowest tag or point), its 1 m grid (0.5 m on a small map), the tags'
   circle and the axes at the origin (x red, y green, z blue, 1 m long);
 - every tag where the survey put it: its printed face white (grey seen from
   behind), T<id> above it and a line down to the floor;

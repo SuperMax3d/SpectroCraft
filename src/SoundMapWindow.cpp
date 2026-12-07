@@ -956,9 +956,17 @@ void SoundMapViewer::rebuild (bool frame)
         if (pr.map.built)
             for (const auto& [id, pose] : pr.map.tags) s.tags.push_back ({ id, pose });
 
-        // the floor: z = 0 once the tag centres' height is set, else just under the lowest tag or point
+        // the floor: z = 0 once the tag centres' height is set, and when every tag lies face up
+        // (on the floor: z = 0 is the plane of their centres then, as on the phone); else just
+        // under the lowest tag (its board's lowest corner) or point
+        const bool tagsLieFlat = ! s.tags.empty()
+            && std::all_of (s.tags.begin(), s.tags.end(), [] (const SoundMap3DView::Tag& t)
+                            { return t.mapFromTag.R (2, 2) > 0.87; });   // the printed face within 30 degrees of up
         double lowest = std::numeric_limits<double>::max();
-        for (const auto& t : s.tags) lowest = juce::jmin (lowest, t.mapFromTag.t.z - 0.75 * s.tagSizeM);
+        const double boardHalf = 0.625 * s.tagSizeM;   // the board drawn around the tag
+        for (const auto& t : s.tags)
+            lowest = juce::jmin (lowest, t.mapFromTag.t.z
+                                             - boardHalf * (std::abs (t.mapFromTag.R (2, 0)) + std::abs (t.mapFromTag.R (2, 1))));
         for (const auto& p : pr.points)
         {
             if (p.pending) continue;
@@ -977,7 +985,7 @@ void SoundMapViewer::rebuild (bool frame)
             }
             s.points.push_back (q);
         }
-        s.floorZ = pr.settings.tagCentreHeightCm > 0.0 ? 0.0 : (lowest < 1e300 ? lowest - 0.1 : 0.0);
+        s.floorZ = pr.settings.tagCentreHeightCm > 0.0 || tagsLieFlat ? 0.0 : (lowest < 1e300 ? lowest - 0.1 : 0.0);
         std::sort (rows_.begin(), rows_.end());
 
         // the colour scale: the map points' values when there are some (the background's levels
