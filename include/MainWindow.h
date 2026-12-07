@@ -310,6 +310,17 @@ public:
     // Play request that first guarantees the lazy audio device init has
     // completed; shows a short progress dialog if it still needs to run.
     void playWithAudioInit();
+    /** Transport > Stop, Ctrl+. and the toolbar's Stop: playback stops and
+        the cursor shows where the engine went back to (the start), which is
+        where Play starts next. */
+    void stopPlayback();
+    /** Home / End and the toolbar's Go to Start / Go to End: the playhead
+        to the file's start or end, the view panned there at the same zoom. */
+    void goToFileEdge (bool start);
+    /** The toolbar's Rewind / Fast Forward (issue #138): the playhead a tenth
+        of the visible span back or ahead (one sample at least), playing on
+        from there; the view turns a page when it leaves the screen. */
+    void stepPlayhead (bool forward);
     void refreshPanels();
     void zoomHorizontal (double factor);   // both views
     void updateScrollBars();               // keep scrollbars in sync with the views
@@ -457,6 +468,7 @@ public:
     sc::toolbar::Calculator* calculatorComp() const noexcept { return calculator_.get(); }
     /** A toolbar button: "undo", "redo", "tool.timeRange" ... "tool.move",
         "view.toggle", "marker.add", "draw.freehand" ... "draw.oval",
+        "transport.play" ... "transport.end" (issue #138),
         "custom.1" .. "custom.9" (an empty one asks what it should do). */
     void runToolbarCommand (const juce::String& id);
     /** Runs custom shortcut `slot` (0-based); false when it is not defined

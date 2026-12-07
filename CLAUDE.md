@@ -143,7 +143,7 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip
   in a new splitter.
-- Toolbar (issues #43, #50, #65; menu bar row after the menus by default, movable by its grip): buttons, vector icons, the calculator (`sc::toolbar::calc`), key
+- Toolbar (issues #43, #50, #65, #138 transport buttons; menu bar row after the menus by default, movable by its grip): buttons, vector icons, the calculator (`sc::toolbar::calc`), key
   helpers, the placement model (`sc::toolbar::Placement`, `placementAt`; laid out by `MainWindow::toolbarLayoutFor`)
   and the custom shortcuts' model in `include/MainToolbar.h` + `src/MainToolbar.cpp`;
   wired in `MainWindow` (`runToolbarCommand`, `runCustomShortcut`, `setCustomShortcut`,

@@ -779,6 +779,10 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         if (id == "tool.lasso")      return ! moving && app.selMode == SpectralSelMode::Lasso;
         if (id == "tool.paintbrush") return ! moving && app.selMode == SpectralSelMode::Paintbrush;
         if (id == "tool.move")       return moving;
+        // Issue #138: the transport lights what it is doing.
+        if (id == "transport.play")   return app.audioEngine ().isPlaying ();
+        if (id == "transport.pause")  return app.audioEngine ().isPaused ();
+        if (id == "transport.record") return app.recording.active;
         if (id.startsWith ("draw.") && spectralView != nullptr && spectralView->isPendingDraw ())
         {
             const auto k = spectralView->pendingDrawKind ();
@@ -794,6 +798,12 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         if (id == "undo") return app.undo ().canUndo ();
         if (id == "redo") return app.undo ().canRedo ();
         if (id == "tool.timeRange" || id == "view.toggle") return true;
+        // Issue #138: Record makes its own file (Transport > Record); Pause
+        // resumes a paused playback; Stop also ends a take.
+        const auto& eng = app.audioEngine ();
+        if (id == "transport.record") return true;
+        if (id == "transport.pause")  return eng.isPlaying () || eng.isPaused ();
+        if (id == "transport.stop")   return eng.isPlaying () || eng.isPaused () || app.recording.active;
         return hasFile;
     };
     toolbar_->shortcutFor = [] (const juce::String& id) -> juce::String
@@ -802,7 +812,9 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
             { "undo", "cmd+z" }, { "redo", "cmd+y" }, { "tool.timeRange", "s" }, { "tool.marquee", "m" },
             { "tool.lasso", "l" }, { "tool.paintbrush", "p" }, { "tool.move", "v" }, { "view.toggle", "f9" },
             { "marker.add", "f8" }, { "draw.freehand", "d" }, { "draw.text", "t" }, { "draw.arrow", "a" },
-            { "draw.rectangle", "r" }, { "draw.oval", "o" } };
+            { "draw.rectangle", "r" }, { "draw.oval", "o" }, { "transport.play", "space" },
+            { "transport.pause", "space" }, { "transport.stop", "cmd+." }, { "transport.record", "shift+f10" },
+            { "transport.home", "home" }, { "transport.end", "end" } };
         const auto it = keys.find (id);
         return it != keys.end () ? sc::toolbar::displayText (it->second) : juce::String ();
     };
@@ -3274,6 +3286,47 @@ void MainWindow::playWithAudioInit()
     audioInitDialog->beginModal();
 }
 
+void MainWindow::stopPlayback()
+{
+    app.stop();
+    // AudioEngine::stop goes back to the start: show the cursor there, where
+    // Play starts next (it used to stay where playback stopped).
+    if (app.audioEngine().isFileLoaded())
+        app.setPlayhead (app.audioEngine().position());
+}
+
+void MainWindow::goToFileEdge (bool start)
+{
+    // Move the playhead AND pan both views to the very start/end of the
+    // file, keeping the current zoom span.
+    const double dur  = app.audioEngine().duration();
+    const double span = std::max (1e-6, app.viewEnd - app.viewStart);
+
+    if (dur > 0.0)
+        applyTimeWindow (start ? 0.0 : std::max (0.0, dur - span),
+                         start ? std::min (span, dur) : dur);
+    app.setPlayhead (start ? 0.0 : dur);
+    syncSharedState();
+}
+
+void MainWindow::stepPlayhead (bool forward)
+{
+    if (!app.audioEngine().isFileLoaded()) return;
+    const double dur  = app.audioEngine().duration();
+    const double span = std::max (1e-6, app.viewEnd - app.viewStart);
+    // Ten arrow-key steps: the same distance on the screen at any zoom.
+    const double step = std::max (1.0 / app.audioEngine().sampleRate(), span / 10.0);
+    app.setPlayhead (app.playhead + (forward ? step : -step));
+    if (app.playhead < app.viewStart || app.playhead > app.viewEnd)
+    {
+        // Off the screen: turn the page, the cursor near the side it comes
+        // from, so what lies ahead of it shows.
+        const double t0 = app.playhead - span * (forward ? 0.1 : 0.9);
+        const double from = std::clamp (t0, 0.0, std::max (0.0, dur - span));
+        applyTimeWindow (from, std::min (dur, from + span));
+    }
+}
+
 void MainWindow::showEditError (const std::string& err)
 {
     sc::alert::showMessageBox (juce::AlertWindow::WarningIcon,
@@ -5724,7 +5777,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case ViewVerticalZoomOut: zoomVerticalBoth (1.0 / 1.5); break;
 
         case TransportPlay: playWithAudioInit(); break;
-        case TransportStop: app.stop(); break;
+        case TransportStop: stopPlayback(); break;
         case TransportPause: app.pause(); break;
         case TransportLoop: app.toggleLoop(); break;
         case TransportPlaySpectralSel:
@@ -11474,7 +11527,7 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     if (key == juce::KeyPress ('w', juce::ModifierKeys::commandModifier, 0)) { handleCloseFile(); return true; }
     // Shortcuts announced by the File / Transport menus.
     if (key == juce::KeyPress ('q', juce::ModifierKeys::commandModifier, 0)) { closeButtonPressed(); return true; }
-    if (key == juce::KeyPress ('.', juce::ModifierKeys::commandModifier, 0)) { app.stop(); return true; }
+    if (key == juce::KeyPress ('.', juce::ModifierKeys::commandModifier, 0)) { stopPlayback(); return true; }
     // Ctrl+F4 also closes the active file (browser-style tab close).
     if (key == juce::KeyPress (juce::KeyPress::F4Key, juce::ModifierKeys::commandModifier, 0)) { handleCloseFile(); return true; }
     if (key == juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 0)) { app.undoStep(); refreshAfterEdit(); return true; }
@@ -11629,17 +11682,7 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     }
     if (key == juce::KeyPress::homeKey || key == juce::KeyPress::endKey)
     {
-        // Move the playhead AND pan both views to the very start/end of the
-        // file, keeping the current zoom span.
-        const bool home = (key == juce::KeyPress::homeKey);
-        const double dur  = app.audioEngine().duration();
-        const double span = std::max (1e-6, app.viewEnd - app.viewStart);
-
-        if (dur > 0.0)
-            applyTimeWindow (home ? 0.0 : std::max (0.0, dur - span),
-                             home ? std::min (span, dur) : dur);
-        app.setPlayhead (home ? 0.0 : dur);
-        syncSharedState();
+        goToFileEdge (key == juce::KeyPress::homeKey);
         return true;
     }
     // Horizontal zoom: Ctrl+= / Ctrl+-   (Shift+ = produces '>', Shift+ - still '-')
@@ -12230,6 +12273,30 @@ void MainWindow::runToolbarCommand (const juce::String& id)
     else if (id == "draw.arrow")      startDraw (DrawingItem::Kind::Arrow);
     else if (id == "draw.rectangle")  startDraw (DrawingItem::Kind::Rectangle);
     else if (id == "draw.oval")       startDraw (DrawingItem::Kind::Ellipse);
+    // Issue #138: the transport.
+    else if (id == "transport.play")
+    {
+        if (app.audioEngine ().isFileLoaded () && ! app.audioEngine ().isPlaying ())
+            playWithAudioInit ();
+    }
+    else if (id == "transport.pause")
+    {
+        // Pauses, or resumes a paused playback (like Space).
+        if (app.audioEngine ().isPlaying ()) app.pause ();
+        else if (app.audioEngine ().isPaused ()) playWithAudioInit ();
+    }
+    else if (id == "transport.stop")
+    {
+        if (app.recording.active)
+            handleStartStopRecording ();   // ends the take
+        if (app.audioEngine ().isPlaying () || app.audioEngine ().isPaused ())
+            stopPlayback ();
+    }
+    else if (id == "transport.record")  handleStartStopRecording ();
+    else if (id == "transport.home")    goToFileEdge (true);
+    else if (id == "transport.end")     goToFileEdge (false);
+    else if (id == "transport.rewind")  stepPlayhead (false);
+    else if (id == "transport.forward") stepPlayhead (true);
     else if (id.startsWith ("custom."))
     {
         const int slot = id.fromFirstOccurrenceOf (".", false, false).getIntValue () - 1;
