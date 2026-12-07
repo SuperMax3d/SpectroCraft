@@ -72,6 +72,7 @@ static void testMarkersFolderSearch()
 
     // --- Reading markers from files ---------------------------------------
     const juce::File dir = scTestTempDir ().getChildFile ("sc_test_markers_folder");
+    dir.deleteRecursively ();   // subfolders are scanned by default (#142): no leftovers
     dir.createDirectory ();
 
     // A WAV whose only metadata is RIFF cue/adtl: 8 kHz mono, one cue at

@@ -530,6 +530,12 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     };
     // A whole-file row (#117) opens the file as File > Open does.
     markersFolderPanel->onOpenFile = [this] (const juce::File& f) { openFile (f); };
+    // Its right-click menu (issue #142): Close, Run Action.
+    markersFolderPanel->onCloseFiles = [this] (const std::vector<juce::File>& files) { closeFiles (files); };
+    markersFolderPanel->onRunAction = [this] (int index, const std::vector<juce::File>& files)
+    {
+        runActionOnFiles (index, files);
+    };
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     transcriptionPanel = std::make_unique<TranscriptionPanel> (app);
 #endif
@@ -3244,7 +3250,7 @@ void MainWindow::refreshPanels()
 // dialog so the UI stays responsive during I/O + mipmap construction.
 static const int64_t kLargeFileBytes = 200ll * 1024 * 1024;
 
-void MainWindow::openFile (const juce::File& file)
+void MainWindow::openFile (const juce::File& file, std::function<void (bool)> done)
 {
     // A worker still uses the active document (e.g. a file handed over by a
     // second instance during a long edit): activating another one now would
@@ -3252,25 +3258,31 @@ void MainWindow::openFile (const juce::File& file)
     if (isBackgroundJobRunning ())
     {
         juce::Component::SafePointer<MainWindow> safe (this);
-        juce::Timer::callAfterDelay (250, [safe, file] { if (safe != nullptr) safe->openFile (file); });
+        juce::Timer::callAfterDelay (250, [safe, file, done] { if (safe != nullptr) safe->openFile (file, done); });
         return;
     }
 
     // Already loaded? Just make it active again (fast, no progress needed).
     for (int i = 0; i < app.numDocs(); ++i)
         if (app.docs[(size_t) i]->file == file)
-        { app.activate (i); return; }
+        {
+            app.activate (i);
+            if (done) done (true);
+            return;
+        }
 
     if (file.getSize() > kLargeFileBytes)
     {
-        openFileWithProgress (file);
+        openFileWithProgress (file, std::move (done));
         return;
     }
 
     // app.openFile() activates the new document and fires onActiveDocChanged,
     // which resets both views to this file and syncs every panel.
-    if (!app.openFile (file))
+    const bool ok = app.openFile (file);
+    if (! ok)
         showOpenFailed (file);
+    if (done) done (ok);
 }
 
 void MainWindow::showOpenFailed (const juce::File& file)
@@ -3421,6 +3433,115 @@ void MainWindow::runAction (int index)
     replayPos_ = 0;
     replayName_ = act->name;
     continueReplay ();
+}
+
+void MainWindow::runActionOnFiles (int index, std::vector<juce::File> files)
+{
+    const auto* act = app.actions.get (index);
+    if (act == nullptr || files.empty ())
+        return;
+    auto tell = [this] (const juce::String& text)
+    {
+        sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Run Action", text, "", this);
+    };
+    if (act->steps.empty ())
+        return tell ("Action \"" + act->name + "\" has no recorded steps.");
+    if (fileActionRunning_ || isReplaying () || isBackgroundJobRunning ())
+        return tell ("Wait for the running action or job to finish first.");
+
+    fileActionQueue_ = std::move (files);
+    fileActionIndex_ = index;
+    fileActionDone_ = 0;
+    fileActionName_ = act->name;
+    fileActionRunning_ = true;
+    fileActionOuterHook_ = onReplayFinished;   // a caller that reports itself (tests)
+    runNextFileAction ();
+}
+
+void MainWindow::runNextFileAction ()
+{
+    if (fileActionQueue_.empty ())
+    {
+        finishFileActions (true, "Action \"" + fileActionName_ + "\" finished on "
+                                     + juce::String (fileActionDone_) + (fileActionDone_ == 1 ? " file." : " files."));
+        return;
+    }
+    const juce::File f = fileActionQueue_.front ();
+    fileActionQueue_.erase (fileActionQueue_.begin ());
+    juce::Component::SafePointer<MainWindow> safe (this);
+    openFile (f, [safe, f] (bool opened)
+    {
+        if (safe == nullptr)
+            return;
+        auto& w = *safe;
+        if (! opened || w.app.doc () == nullptr || w.app.doc ()->file != f)
+        {
+            w.finishFileActions (false, "Action \"" + w.fileActionName_ + "\" stopped: " + f.getFileName ()
+                                            + " could not be opened.");
+            return;
+        }
+        // Each file's replay reports here instead of its own message box.
+        auto reported = std::make_shared<bool> (false);
+        w.onReplayFinished = [safe, f, reported] (bool ok, const juce::String& message)
+        {
+            *reported = true;
+            if (safe == nullptr)
+                return;
+            safe->onReplayFinished = safe->fileActionOuterHook_;
+            if (! ok)
+            {
+                safe->finishFileActions (false, message + " (" + f.getFileName () + ")");
+                return;
+            }
+            ++safe->fileActionDone_;
+            // Out of the replay's own call stack.
+            juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->runNextFileAction (); });
+        };
+        w.runAction (w.fileActionIndex_);
+        if (! *reported && ! w.isReplaying ())   // runAction refused to start
+            w.finishFileActions (false, "Action \"" + w.fileActionName_ + "\" could not run on "
+                                            + f.getFileName () + ".");
+    });
+}
+
+void MainWindow::finishFileActions (bool ok, const juce::String& message)
+{
+    fileActionQueue_.clear ();
+    fileActionRunning_ = false;
+    onReplayFinished = fileActionOuterHook_;
+    fileActionOuterHook_ = nullptr;
+    if (onReplayFinished)
+    {
+        auto cb = onReplayFinished;
+        cb (ok, message);
+        return;
+    }
+    sc::alert::showMessageBox (ok ? juce::AlertWindow::InfoIcon : juce::AlertWindow::WarningIcon,
+                               "Run Action", message, "", this);
+}
+
+void MainWindow::closeFiles (const std::vector<juce::File>& files)
+{
+    if (isBackgroundJobRunning () || resolvingUnsaved_)
+        return;
+    std::vector<FileDoc*> docs;
+    for (const auto& f : files)
+        for (const auto& d : app.docs)
+            if (d != nullptr && d->file == f && std::find (docs.begin (), docs.end (), d.get ()) == docs.end ())
+                docs.push_back (d.get ());
+    if (docs.empty ())
+        return;
+    // Unsaved: "Save changes?" per file, as File > Close (issue #105).
+    resolveUnsavedThen (docs, "Close File", [this, docs]
+    {
+        for (auto* d : docs)
+            for (int i = 0; i < app.numDocs (); ++i)
+                if (app.docs[(size_t) i].get () == d)
+                {
+                    app.closeDoc (i);
+                    break;
+                }
+    });
 }
 
 void MainWindow::stopReplay (const juce::String& why)
@@ -3575,7 +3696,7 @@ void MainWindow::showActionBatchWindow (int index)
     w->setVisible (true);
 }
 
-void MainWindow::openFileWithProgress (const juce::File& file)
+void MainWindow::openFileWithProgress (const juce::File& file, std::function<void (bool)> done)
 {
     auto* dlg = new WorkProgressDialog ("Loading", "Opening " + file.getFileName() + " ...",
                                         true, this);
@@ -3590,10 +3711,11 @@ void MainWindow::openFileWithProgress (const juce::File& file)
             juce::MessageManager::callAsync ([dlg, frac]
             { dlg->setProgress ((double) frac); });
         },
-        [this, dlg, file] (bool ok) {
+        [this, dlg, file, done] (bool ok) {
             const bool wasCancelled = dlg->cancelled.load ();
             delete dlg;
             if (!ok && !wasCancelled) showOpenFailed (file);   // a cancel is not an error
+            if (done) done (ok && ! wasCancelled);
         },
         &dlg->cancelled);
 }

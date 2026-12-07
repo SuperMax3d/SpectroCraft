@@ -135,32 +135,43 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   The **Folder...** button opens the **Media** panel (it was *Markers - Folder*;
   issue #117), detached into its own floating window like any other panel group
   (it also appears in the Window menu right under Markers). It lists the WAV
-  files of a folder (optionally including subfolders): the folder is scanned as
-  soon as it is chosen - with **Browse...** or by typing its path, scanned after
-  a short pause (or at once with Enter) - each file's metadata is cached on its
-  modification time, and rows appear while the scan is still running. Two
-  fields filter the list:
+  files of a folder (and of its subfolders, unless **Include Subfolders** is
+  unticked in the menu of the chevron between the folder path and
+  **Browse...**; issue #142): the folder is scanned as soon as it is chosen -
+  with **Browse...** or by typing its path, scanned after a short pause (or at
+  once with Enter) - each file's metadata is cached on its modification time,
+  and rows appear while the scan is still running. Two fields filter the list:
   - **File name**: keeps the files whose name matches (every file when empty);
-  - **Titles / Comments / Transcriptions**, with its three boxes on its right:
-    empty, every file matching the name is listed **once**, markers or not (its
-    Duration column is the file's length); with text, the matching markers of
-    those files are listed instead, and with **Transcriptions** ticked the
-    matching segments of the transcription saved with each file (in the WAV or
-    its `.meta.json`) too, their text in the Title column.
+  - **Titles / Comments / Transcriptions**, with a chevron on its left whose
+    menu ticks **Marker Titles**, **Marker Comments**, **Transcriptions**,
+    **Case Sensitive** and **Whole Word** (issue #142): empty, every file
+    matching the name is listed **once**, markers or not (its Duration column
+    is the file's length); with text, the matching markers of those files are
+    listed instead, and with **Transcriptions** ticked the matching segments of
+    the transcription saved with each file (in the WAV or its `.meta.json`)
+    too, their text in the Title column.
 
   Both fields accept a small expression language - `Keyword1 && !Keyword2`
   (AND / NOT), `Keyword3 || Keyword4` (OR) - where one extra character of an
-  operator escapes it as literal text (`&&&`, `|||`, `!!`); the options row
-  covers subfolders, case sensitivity and whole words for both. A file that is
-  already open in SpectroCraft reads **(open)** in the File column.
-  Right-clicking the results offers **Copy Selected To Clipboard**, **Export
-  Selected To CSV...** (a `File,Title,Comment,Begin,End,Duration` table) and
-  **Export Selected as Trimmed WAV files...**, which writes each selected row's
-  range (a whole file for a file row) to a new file using a `{file}__{title}`
-  naming pattern; double-clicking a row opens its file and selects the marker
-  or segment there. **Ctrl+Shift+F** opens the panel (or brings it to the
-  front); opening it starts on the open file's folder and puts the keyboard in
-  the Titles / Comments / Transcriptions field.
+  operator escapes it as literal text (`&&&`, `|||`, `!!`); **Case Sensitive**
+  and **Whole Word** apply to both. A new installation starts with Include
+  Subfolders, Marker Titles, Marker Comments and Transcriptions ticked; the
+  options are remembered. A file that is already open in SpectroCraft reads
+  **(open)** in the File column.
+  Right-clicking the results (a row outside the selection is selected alone
+  first) offers **Close** when a selected file is open in SpectroCraft (as
+  File > Close: unsaved changes are asked about), **Open Containing Folder**,
+  **Run Action** (a sub-menu of the actions recorded in the Actions panel: each
+  selected file is opened in turn and the action replayed on it as the Actions
+  panel's Run does; the results are left open, unsaved), **Copy Selected To
+  Clipboard**, **Export Selected To CSV...** (a
+  `File,Title,Comment,Begin,End,Duration` table) and **Export Selected as
+  Trimmed WAV files...**, which writes each selected row's range (a whole file
+  for a file row) to a new file using a `{file}__{title}` naming pattern;
+  double-clicking a row opens its file and selects the marker or segment there.
+  **Ctrl+Shift+F** opens the panel (or brings it to the front); opening it
+  starts on the open file's folder and puts the keyboard in the Titles /
+  Comments / Transcriptions field.
   The **double chevron** after the Folder... button folds the Begin / End /
   Length / Title / Comments fields away so the list takes their room (and
   unfolds them again); the choice is remembered.

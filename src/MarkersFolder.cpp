@@ -3,6 +3,7 @@
 #include "MarkersFolder.h"
 #include "Application.h"   // the open documents (the "(open)" mark)
 #include "AlertGate.h"     // sc::alert (headless-safe message boxes)
+#include "FileDialogs.h"   // sc::files::revealInFileBrowser (Open Containing Folder)
 #include "Panels.h"        // formatTimeCode
 #include <JuceHeader.h>
 #include <algorithm>
@@ -207,14 +208,18 @@ MarkerFolderPanel::MarkerFolderPanel (Application& appIn)
     browseBtn.setButtonText ("Browse...");
     browseBtn.onClick = [this] { browseFolder (); };
 
-    subfoldersBox.setButtonText ("Include subfolders");
-    titlesBox     .setButtonText ("Titles");       titlesBox.setToggleState (true, dontSendNotification);
-    commentsBox   .setButtonText ("Comments");     commentsBox.setToggleState (true, dontSendNotification);
-    transcriptBox .setButtonText ("Transcriptions");
-    transcriptBox .setTooltip ("Also search the transcription saved with each file (in the WAV or its .meta.json)"
-                               " and list the matching segments.");
-    caseBox       .setButtonText ("Case sensitive");
-    wholeWordBox  .setButtonText ("Whole word");
+    // The options (issue #142): ticked in the chevrons' menus, kept in the settings.
+    opts.includeSubfolders   = app.settings.mediaSubfolders;
+    opts.searchTitles        = app.settings.mediaTitles;
+    opts.searchComments      = app.settings.mediaComments;
+    opts.searchTranscription = app.settings.mediaTranscriptions;
+    opts.caseSensitive       = app.settings.mediaCaseSensitive;
+    opts.wholeWord           = app.settings.mediaWholeWord;
+    folderOptsBtn.setTooltip ("Folder options: Include Subfolders.");
+    folderOptsBtn.onClick = [this] { showOptionsMenu (folderOptsBtn, buildFolderOptionsMenu ()); };
+    searchOptsBtn.setTooltip ("Search options: Marker Titles, Marker Comments, Transcriptions, Case Sensitive, "
+                              "Whole Word (these two apply to the File name field too).");
+    searchOptsBtn.onClick = [this] { showOptionsMenu (searchOptsBtn, buildSearchOptionsMenu ()); };
 
     const juce::String operators ("Operators: && (AND), || (OR), ! before a keyword (NOT). Escape an operator by adding "
                                   "one more character of it: &&& searches for a literal &&, ||| for a literal ||, !! for a literal !.");
@@ -239,12 +244,8 @@ MarkerFolderPanel::MarkerFolderPanel (Application& appIn)
 
     addAndMakeVisible (&pathEdit);
     juce::Component::addAndMakeVisible (&browseBtn);
-    juce::Component::addAndMakeVisible (&subfoldersBox);
-    juce::Component::addAndMakeVisible (&titlesBox);
-    juce::Component::addAndMakeVisible (&commentsBox);
-    juce::Component::addAndMakeVisible (&transcriptBox);
-    juce::Component::addAndMakeVisible (&caseBox);
-    juce::Component::addAndMakeVisible (&wholeWordBox);
+    juce::Component::addAndMakeVisible (&folderOptsBtn);
+    juce::Component::addAndMakeVisible (&searchOptsBtn);
     juce::Component::addAndMakeVisible (&fileEdit);
     juce::Component::addAndMakeVisible (&searchEdit);
     juce::Component::addAndMakeVisible (&table);
@@ -252,8 +253,6 @@ MarkerFolderPanel::MarkerFolderPanel (Application& appIn)
     pathEdit.addListener (this);
     fileEdit.addListener (this);
     searchEdit.addListener (this);
-    for (auto* b : { &subfoldersBox, &titlesBox, &commentsBox, &transcriptBox, &caseBox, &wholeWordBox })
-        b->addListener (this);
     table.addMouseListener (this, true);
 
     // Default folder: the currently open file's folder, otherwise the last one used.
@@ -274,41 +273,26 @@ void MarkerFolderPanel::resized()
     const int m = 10;
     auto area = getLocalBounds ().reduced (m, m);
 
-    // Row 1: the folder path and Browse....
+    // Row 1: the folder path, the folder options' chevron and Browse...
+    // (issue #142).
+    constexpr int chevronW = 20;
     auto row1 = area.removeFromTop (26);
     browseBtn.setBounds (row1.removeFromRight (84));
-    pathEdit.setBounds (row1.withRight (row1.getRight () - 8));
+    row1.removeFromRight (4);
+    folderOptsBtn.setBounds (row1.removeFromRight (chevronW).reduced (0, 3));
+    pathEdit.setBounds (row1.withTrimmedRight (4));
+    area.removeFromTop (4);
 
-    const juce::Font f (13.0f);
-    auto boxWidth = [&f] (juce::Button& b) { return juce::GlyphArrangement::getStringWidthInt (f, b.getButtonText ()) + 26; };
-
-    // Row 2: the options that apply to both fields.
-    auto optsRow = area.removeFromTop (24);
-    int x = optsRow.getX ();
-    for (auto* b : { static_cast<juce::Button*> (&subfoldersBox),
-                     static_cast<juce::Button*> (&caseBox),
-                     static_cast<juce::Button*> (&wholeWordBox) })
-    {
-        const int w = boxWidth (*b);
-        b->setBounds (x, optsRow.getY (), w, optsRow.getHeight ());
-        x += w + 8;
-    }
-
-    // Row 3: the file name field (issue #117).
+    // Row 2: the file name field (issue #117).
     fileEdit.setBounds (area.removeFromTop (26));
     area.removeFromTop (4);
 
-    // Row 4: the titles / comments / transcriptions field, its three boxes
-    // on its right (issue #117).
+    // Row 3: the search options' chevron, then the titles / comments /
+    // transcriptions field (issue #142).
     auto searchRow = area.removeFromTop (26);
-    for (auto* b : { static_cast<juce::Button*> (&transcriptBox),
-                     static_cast<juce::Button*> (&commentsBox),
-                     static_cast<juce::Button*> (&titlesBox) })
-    {
-        b->setBounds (searchRow.removeFromRight (boxWidth (*b)));
-        searchRow.removeFromRight (4);
-    }
-    searchEdit.setBounds (searchRow.withTrimmedRight (4));
+    searchOptsBtn.setBounds (searchRow.removeFromLeft (chevronW).reduced (0, 3));
+    searchRow.removeFromLeft (4);
+    searchEdit.setBounds (searchRow);
     area.removeFromTop (2);
 
     // Bottom row: the status line; the table takes everything in between.
@@ -638,20 +622,69 @@ void MarkerFolderPanel::refreshOpenFiles ()
     table.repaint ();
 }
 
-void MarkerFolderPanel::buttonClicked (juce::Button* b)
+void MarkerFolderPanel::setOptions (const sc::markersfolder::Options& o)
 {
-    const bool subfoldersWas = opts.includeSubfolders;
-    opts.includeSubfolders = subfoldersBox.getToggleState ();
-    opts.searchTitles      = titlesBox.getToggleState ();
-    opts.searchComments    = commentsBox.getToggleState ();
-    opts.searchTranscription = transcriptBox.getToggleState ();
-    opts.caseSensitive     = caseBox.getToggleState ();
-    opts.wholeWord         = wholeWordBox.getToggleState ();
-
-    if (b == &subfoldersBox && subfoldersWas != opts.includeSubfolders)
+    if (o == opts)
+        return;
+    const bool rescan = o.includeSubfolders != opts.includeSubfolders;
+    opts = o;
+    app.settings.mediaSubfolders     = opts.includeSubfolders;
+    app.settings.mediaTitles         = opts.searchTitles;
+    app.settings.mediaComments       = opts.searchComments;
+    app.settings.mediaTranscriptions = opts.searchTranscription;
+    app.settings.mediaCaseSensitive  = opts.caseSensitive;
+    app.settings.mediaWholeWord      = opts.wholeWord;
+    app.saveSettings ();
+    if (rescan)
         startScanAsync ();   // the file set itself changed
     else
         refreshRows ();
+}
+
+juce::PopupMenu MarkerFolderPanel::buildFolderOptionsMenu () const
+{
+    juce::PopupMenu m;
+    m.addItem (optSubfolders, "Include Subfolders", true, opts.includeSubfolders);
+    return m;
+}
+
+juce::PopupMenu MarkerFolderPanel::buildSearchOptionsMenu () const
+{
+    juce::PopupMenu m;
+    m.addItem (optTitles, "Marker Titles", true, opts.searchTitles);
+    m.addItem (optComments, "Marker Comments", true, opts.searchComments);
+    m.addItem (optTranscriptions, "Transcriptions", true, opts.searchTranscription);
+    m.addSeparator ();
+    m.addItem (optCaseSensitive, "Case Sensitive", true, opts.caseSensitive);
+    m.addItem (optWholeWord, "Whole Word", true, opts.wholeWord);
+    return m;
+}
+
+void MarkerFolderPanel::toggleOption (int itemId)
+{
+    auto o = opts;
+    switch (itemId)
+    {
+        case optSubfolders:     o.includeSubfolders   = ! o.includeSubfolders; break;
+        case optTitles:         o.searchTitles        = ! o.searchTitles; break;
+        case optComments:       o.searchComments      = ! o.searchComments; break;
+        case optTranscriptions: o.searchTranscription = ! o.searchTranscription; break;
+        case optCaseSensitive:  o.caseSensitive       = ! o.caseSensitive; break;
+        case optWholeWord:      o.wholeWord           = ! o.wholeWord; break;
+        default: return;
+    }
+    setOptions (o);
+}
+
+void MarkerFolderPanel::showOptionsMenu (juce::Component& chevron, juce::PopupMenu menu)
+{
+    juce::Component::SafePointer<MarkerFolderPanel> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options ().withTargetComponent (&chevron),
+                        [safe] (int r)
+                        {
+                            if (safe != nullptr && r != 0)
+                                safe->toggleOption (r);
+                        });
 }
 
 void MarkerFolderPanel::mouseDown (const juce::MouseEvent& e)
@@ -679,9 +712,10 @@ void MarkerFolderPanel::mouseDown (const juce::MouseEvent& e)
         if (table.getCellPosition (1, r, true).contains ((int) pInTable.x, (int) pInTable.y))
             { row = r; break; }
 
-    // Right-clicking a row selects it only when nothing is selected yet - an
-    // existing multi-selection is left alone so the menu can act on all of it.
-    if (row >= 0 && table.getNumSelectedRows () == 0)
+    // Right-clicking a row outside the selection selects that row alone (the
+    // menu acts on the file under the mouse, issue #142); a row inside the
+    // selection keeps it, so the menu can act on all of it.
+    if (row >= 0 && ! table.isRowSelected (row))
     {
         juce::SparseSet<int> sel;
         sel.addRange ({ row, row + 1 });
@@ -709,25 +743,79 @@ void MarkerFolderPanel::openRow (int rowNumber)
         app.openFile (r.file);
 }
 
+std::vector<juce::File> MarkerFolderPanel::selectedFiles () const
+{
+    std::vector<juce::File> out;
+    for (int r : selectedRowIndices ())
+        if (std::find (out.begin (), out.end (), rows[(size_t) r].file) == out.end ())
+            out.push_back (rows[(size_t) r].file);
+    return out;
+}
+
 juce::PopupMenu MarkerFolderPanel::buildContextMenu ()
 {
+    refreshOpenFiles ();   // the "(open)" marks as they are now
     juce::PopupMenu m;
     const int sel = (int) selectedRowIndices ().size ();
-    m.addItem (1, "Copy Selected To Clipboard", sel > 0);
-    m.addItem (2, "Export Selected To CSV...", sel > 0);
-    m.addItem (3, "Export Selected as Trimmed WAV files...", sel > 0);
+    const auto files = selectedFiles ();
+    // Issue #142: Close for a file open in SpectroCraft, then the items for
+    // every file.
+    if (std::any_of (files.begin (), files.end (), [this] (const juce::File& f) { return isOpenInApp (f); }))
+        m.addItem (ctxClose, "Close", true);
+    m.addItem (ctxOpenFolder, "Open Containing Folder", ! files.empty ());
+    juce::PopupMenu actionsMenu;
+    for (int i = 0; i < app.actions.size (); ++i)
+        if (const auto* a = app.actions.get (i))
+            actionsMenu.addItem (ctxRunActionBase + i, a->name, ! files.empty () && ! a->steps.empty ());
+    if (app.actions.empty ())
+        actionsMenu.addItem (-1, "(no recorded actions: see the Actions panel)", false);
+    m.addSubMenu ("Run Action", actionsMenu, ! files.empty ());
+    m.addSeparator ();
+    m.addItem (ctxCopy, "Copy Selected To Clipboard", sel > 0);
+    m.addItem (ctxExportCsv, "Export Selected To CSV...", sel > 0);
+    m.addItem (ctxExportWav, "Export Selected as Trimmed WAV files...", sel > 0);
     return m;
 }
 
 void MarkerFolderPanel::showContextMenuAtMousePosition ()
 {
-    const int id = buildContextMenu ().showMenu (juce::PopupMenu::Options().withMousePosition());
-    if (id == 1)
+    juce::Component::SafePointer<MarkerFolderPanel> safe (this);
+    buildContextMenu ().showMenuAsync (juce::PopupMenu::Options ().withMousePosition (),
+                                       [safe] (int id)
+                                       {
+                                           if (safe != nullptr && id > 0)
+                                               safe->runContextMenuItem (id);
+                                       });
+}
+
+void MarkerFolderPanel::runContextMenuItem (int id)
+{
+    const auto files = selectedFiles ();
+    if (id == ctxCopy)
         copySelectedToClipboard ();
-    else if (id == 2)
+    else if (id == ctxExportCsv)
         exportCsvDialog ();
-    else if (id == 3)
+    else if (id == ctxExportWav)
         exportWavDialog ();
+    else if (id == ctxClose)
+    {
+        std::vector<juce::File> open;
+        for (const auto& f : files)
+            if (isOpenInApp (f))
+                open.push_back (f);
+        if (! open.empty () && onCloseFiles)
+            onCloseFiles (open);
+    }
+    else if (id == ctxOpenFolder)
+    {
+        if (! files.empty ())
+            sc::files::revealInFileBrowser (files.front ());   // issue #109
+    }
+    else if (id >= ctxRunActionBase && id < ctxRunActionBase + app.actions.size ())
+    {
+        if (! files.empty () && onRunAction)
+            onRunAction (id - ctxRunActionBase, files);
+    }
 }
 
 void MarkerFolderPanel::exportCsvDialog ()

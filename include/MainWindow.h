@@ -138,8 +138,11 @@ public:
     SuperResolutionWindow* superResWindow() const { return superResWin_.get (); }
     GenerateAudioWindow* generateWindow() const { return generateWin_.get (); }
 
-    void openFile (const juce::File& file);   // routes large files to the async path
-    void openFileWithProgress (const juce::File& file);  // background load + progress dialog
+    /** Opens (or activates) a file; large files go to the async path. `done`,
+        when set, hears whether the file ended up open and active. */
+    void openFile (const juce::File& file, std::function<void (bool)> done = nullptr);
+    void openFileWithProgress (const juce::File& file,   // background load + progress dialog
+                               std::function<void (bool)> done = nullptr);
     /** CSV files dropped on the window become tables of the active document,
         one after the other. A large one (kCsvProgressBytes and up) is read
         and parsed on a worker thread behind a progress dialog with Cancel
@@ -611,6 +614,13 @@ public:
         document. Steps run in order; prompt steps open their normal dialog,
         non-prompt steps apply the recorded values directly. */
     void runAction (int index);
+    /** The Media panel's Run Action (issue #142): opens each file in turn (or
+        activates it) and replays the action on it as runAction does. One
+        message at the end; a step that fails or is cancelled stops there. */
+    void runActionOnFiles (int index, std::vector<juce::File> files);
+    /** The Media panel's Close (issue #142): closes these open files, asking
+        about unsaved changes first as File > Close does. */
+    void closeFiles (const std::vector<juce::File>& files);
     void continueReplay();                       // advance to the next step
     /** When set, action replay reports its end here (ok, message) instead of
         the modal "finished" / "stopped" message boxes. */
@@ -623,6 +633,16 @@ public:
     std::vector<sc::ActionStep> replaySteps_;   // active replay queue
     int replayPos_ = 0;
     juce::String replayName_;
+    // runActionOnFiles (issue #142): the files still to do, the action, how
+    // many are done, and the caller's own end-of-replay hook (restored after).
+    std::vector<juce::File> fileActionQueue_;
+    int fileActionIndex_ = -1;
+    int fileActionDone_ = 0;
+    juce::String fileActionName_;
+    bool fileActionRunning_ = false;
+    std::function<void (bool, const juce::String&)> fileActionOuterHook_;
+    void runNextFileAction();
+    void finishFileActions (bool ok, const juce::String& message);
 
     /** Alt+Shift+= / '+' and Alt+Shift+-: step the spectrogram's FFT size one
         power of two along the 256..65536 ladder. Auto mode switches to manual

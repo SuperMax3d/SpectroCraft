@@ -257,6 +257,13 @@ void Application::loadSettings ()
     settings.acppModelCSS       = recentStore->getValue ("acpp_model_css", juce::String ());
     settings.stemSepOutputMode  = std::clamp ((int) recentStore->getIntValue ("stem_sep_output", 1), 1, 3);
     settings.markersFolder      = recentStore->getValue ("markers_folder", juce::String ());
+    // The Media panel's options (issue #142); a new user gets the defaults.
+    settings.mediaSubfolders     = recentStore->getBoolValue ("media_subfolders", true);
+    settings.mediaTitles         = recentStore->getBoolValue ("media_titles", true);
+    settings.mediaComments       = recentStore->getBoolValue ("media_comments", true);
+    settings.mediaTranscriptions = recentStore->getBoolValue ("media_transcriptions", true);
+    settings.mediaCaseSensitive  = recentStore->getBoolValue ("media_case_sensitive", false);
+    settings.mediaWholeWord      = recentStore->getBoolValue ("media_whole_word", false);
     settings.metaExternalByDefault = recentStore->getIntValue ("meta_default_external", 0) != 0;   // issue #119
     FileDoc::setDefaultMetaMode (settings.metaExternalByDefault ? sc::MetaMode::External : sc::MetaMode::Embedded);
     // Resample presets (issue #103); a bad stored value falls back to the default.
@@ -389,6 +396,12 @@ void Application::saveSettings ()
     recentStore->setValue ("acpp_model_css", settings.acppModelCSS);
     recentStore->setValue ("stem_sep_output", settings.stemSepOutputMode);
     recentStore->setValue ("markers_folder", settings.markersFolder);
+    recentStore->setValue ("media_subfolders", settings.mediaSubfolders);
+    recentStore->setValue ("media_titles", settings.mediaTitles);
+    recentStore->setValue ("media_comments", settings.mediaComments);
+    recentStore->setValue ("media_transcriptions", settings.mediaTranscriptions);
+    recentStore->setValue ("media_case_sensitive", settings.mediaCaseSensitive);
+    recentStore->setValue ("media_whole_word", settings.mediaWholeWord);
     recentStore->setValue ("meta_default_external", settings.metaExternalByDefault ? 1 : 0);
     for (size_t i = 0; i < 2; ++i)
     {
