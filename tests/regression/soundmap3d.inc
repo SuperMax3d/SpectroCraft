@@ -231,6 +231,48 @@ static void testSoundMap3D()
                "soundmap3d: a map's project.json or folder opens it too");
     }
 
+    // ---- the floor when the tag centres' height is not set (z = 0 at their centres then)
+    {
+        using namespace scm::smap;
+        juce::String err;
+        auto bare = SoundMapProject::load (root.getChildFile ("phone").getChildFile ("hall-map"), err);
+        CHECK (bare.has_value(), "soundmap3d: the phone's map reads back for the floor: " + err);
+        if (! bare) return;
+        bare->settings.tagCentreHeightCm = 0.0;
+        const auto upright = bare->map.tags;
+        const double boardHalf = 0.625 * bare->settings.tagSizeMm / 1000.0;
+        const auto floorOf = [&root, &bare] (const juce::String& name)
+        {
+            bare->folder = root.getChildFile ("floors").getChildFile (name);
+            bare->folder.createDirectory();
+            juce::String e;
+            bare->save (e);
+            SoundMapViewer f;
+            f.setSize (800, 600);
+            return f.openMap (bare->folder) ? f.view().scene().floorZ : 1e9;
+        };
+        // every tag face up on the floor, on the 3 m circle (the takes stay 1.2-1.6 m above them)
+        const auto lay = [&bare] (int id)
+        {
+            const double a = juce::MathConstants<double>::twoPi * id / 8.0;
+            bare->map.tags[id] = Pose { Mat3::fromColumns ({ std::cos (a), std::sin (a), 0.0 }, { -std::sin (a), std::cos (a), 0.0 }, { 0.0, 0.0, 1.0 }),
+                                        Vec3 { 3.0 * std::cos (a), 3.0 * std::sin (a), 0.0 } };
+        };
+        for (int id = 0; id < 8; ++id) lay (id);
+        const double flat = floorOf ("flat");
+        CHECK (flat == 0.0, "soundmap3d: tags lying face up are on the grid, as in the phone's Side view (floor " + juce::String (flat, 3) + ")");
+        // one of them upright, its centre on the circle at the same height: the floor is not known
+        bare->map.tags[3] = Pose { Mat3::fromColumns ({ 0.0, 1.0, 0.0 }, { 0.0, 0.0, 1.0 }, { 1.0, 0.0, 0.0 }), bare->map.tags[3].t };
+        const double mixed = floorOf ("mixed");
+        CHECK (std::abs (mixed - (-boardHalf - 0.1)) < 1e-9,
+               "soundmap3d: with an upright tag the grid goes 10 cm under its board's lowest corner (" + juce::String (mixed, 3) + ")");
+        // all upright (the test map's tags, their centres at z = 0): the same
+        for (const auto& [id, pose] : upright) bare->map.tags[id] = Pose { pose.R, Vec3 { pose.t.x, pose.t.y, 0.0 } };
+        const double standing = floorOf ("upright");
+        CHECK (std::abs (standing - (-boardHalf - 0.1)) < 1e-9,
+               "soundmap3d: upright tags: the grid 10 cm under their boards (" + juce::String (standing, 3) + ")");
+    }
+
     // ---- what colours the points
     CHECK (v.quantity() == Q::T20 && v.band() == 1000.0, "soundmap3d: a map with reverberation takes opens on their T20 at 1 kHz");
     CHECK (v.bands() == std::vector<double> ({ 0.0, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0 })
