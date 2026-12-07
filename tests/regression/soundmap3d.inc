@@ -605,8 +605,8 @@ static void testSoundMap3D()
         CHECK (same == cells, "soundmap3d #146: in a plane at the takes' height, the phone's map values (" + juce::String (same) + "/" + juce::String (cells) + ")");
         // a value that is not an energy: a plain weighted mean (halfway between two takes: their mean)
         const scm::smap::SpaceInterpolator times ({ { 0.0, 0.0, 1.0 }, { 2.0, 0.0, 1.0 } }, { 0.4, 0.8 }, false, 1, 0.15, 1.5);
-        double mid = 0.0, far = 0.0;
-        CHECK (times.valueAt ({ 1.0, 0.0, 1.0 }, mid) && std::abs (mid - 0.6) < 1e-9 && ! times.valueAt ({ 1.0, 0.0, 5.0 }, far),
+        double mid = 0.0, away = 0.0;   // (not "far": a macro on Windows)
+        CHECK (times.valueAt ({ 1.0, 0.0, 1.0 }, mid) && std::abs (mid - 0.6) < 1e-9 && ! times.valueAt ({ 1.0, 0.0, 5.0 }, away),
                "soundmap3d #146: times are averaged as such, and nothing far from the takes");
     }
 
