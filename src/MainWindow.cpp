@@ -32,7 +32,7 @@
 #include "StemSeparation.h"
 #include "SuperResolution.h"
 #include "GenerateAudio.h"   // Effects > Generate AI (issue #131)
-#include "SoundMapWindow.h"   // File > Open Sound Map...
+#include "SoundMapPanel.h"    // the Sound Map panel (File > Open Sound Map..., Window > Sound Map)
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     #include "AI/ModelManager.h"
     #include "AI/OvRuntime.h"
@@ -545,6 +545,24 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     fileInfoPanel  = std::make_unique<FileInfoPanel> (app);   // issue #67
     fileInfoPanel->onEdited = [this] { updateTitle (); };
     fileInfoPanel->onCloseRequested = [this] { setPanelVisible ("fileinfo", false); };
+    // The Sound Map panel (issue #146; was a window): a take opens in the main window.
+    soundMapPanel_ = std::make_unique<SoundMapViewer>();
+    soundMapPanel_->onOpenTake = [this] (const juce::File& f)
+    {
+        openFile (f);
+        toFront (true);   // the panel may float over another window
+    };
+    soundMapPanel_->onAnalyseReverb = [this] (const juce::File& f)
+    {
+        openFile (f);
+        toFront (true);
+        analyseReverbTake (f);
+    };
+    soundMapPanel_->onMapChanged = [this] (const juce::String& name)
+    {
+        if (dock_ != nullptr)
+            dock_->setPanelTitle ("soundmap", name.isEmpty () ? juce::String ("Sound Map") : "Sound Map - " + name);
+    };
     historyPanel  = std::make_unique<HistoryPanel> (app);
     actionsPanel  = std::make_unique<ActionsPanel> (app);
     pythonPanel   = std::make_unique<PythonPanel> (app);
@@ -689,15 +707,19 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
             // The folder-wide marker search wants a wider default than the
             // other panels: its table has six columns.
             const bool wide = (juce::String (e.id) == "markersfolder");
-            dock_->registerPanel ({ e.id, e.name, c, true, wide ? 780 : 340, wide ? 480 : 300 });
+            const bool map = (juce::String (e.id) == "soundmap");   // a 3D view and a list: room
+            dock_->registerPanel ({ e.id, e.name, c, true, map ? 900 : wide ? 780 : 340, map ? 700 : wide ? 480 : 300 });
         }
     dock_->setClosedByDefault ("fileinfo");   // issue #67: also in layouts saved before it existed
     dock_->setClosedByDefault ("markersfolder");   // #93: floats on demand from the Folder... button
+    dock_->setClosedByDefault ("soundmap");   // #146: opened from the Window menu or by a map's ZIP
     // A panel with no remembered place joins its default group (the one of
     // Frequency Analysis or Spectral Controls).
     for (const auto& e : leftPanelEntries ())
     {
         const juce::String id (e.id);
+        if (id == "soundmap")
+            continue;   // no buddy: the first time it floats, centred on the main window (#146)
         dock_->setDefaultBuddy (id, e.defaultTop ? (id == "fft" ? "history" : "fft")
                                                  : (id == "controls" ? "markers" : "controls"));
     }
@@ -1290,7 +1312,6 @@ MainWindow::~MainWindow()
     // closing the active one makes the system activate this window, and
     // members are destroyed in reverse order (dock_, the views and the
     // scroll bars go before these windows would).
-    soundMapWin_.reset ();
     generateWin_.reset ();
     superResWin_.reset ();
     reverbWin_.reset ();
@@ -1786,6 +1807,7 @@ const char* MainWindow::panelIdFor (juce::Component* c) const
     if (c == videoDockHost.get())       return "video";
     if (c == modelPanel.get())          return "model";
     if (c == fileInfoPanel.get())       return "fileinfo";
+    if (c == soundMapPanel_.get())      return "soundmap";
     return nullptr;
 }
 
@@ -1817,6 +1839,9 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         // File Info (issue #67): closed everywhere until opened from the
         // Window menu.
         { "fileinfo",    "File Info",          true  },
+        // Sound Map (issue #146): closed everywhere until opened from the
+        // Window menu, File > Open Sound Map... or a dropped map ZIP.
+        { "soundmap",    "Sound Map",          true  },
     };
 }
 
@@ -1839,6 +1864,7 @@ juce::Component* MainWindow::panelForId (const juce::String& id) const
     if (id == "video")       return videoDockHost.get ();
     if (id == "model")       return modelPanel.get ();
     if (id == "fileinfo")    return fileInfoPanel.get ();
+    if (id == "soundmap")    return soundMapPanel_.get ();
     return nullptr;
 }
 
@@ -2080,7 +2106,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockGroup ({ "tables", "video" }), 0.26 } }), 0.57 },
             { dockSplit (false, {
                   { dockGroup ({ "controls", "drawing" }), 0.55 },
-                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder" });
+                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap" });
 
     if (id == "analysis")
         // A wide Frequency Analysis beside the Editor, three groups below.
@@ -2091,7 +2117,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
             { dockSplit (true, {
                   { dockGroup ({ "controls", "selection", "drawing" }), 0.34 },
                   { dockGroup ({ "markers", "transcription", "history" }), 0.33 },
-                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder" });
+                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap" });
 
     if (id == "video")
         // The picture large above the Editor.
@@ -2103,7 +2129,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockSplit (true, {
                         { dockGroup ({ "video" }), 0.55 },
                         { dockGroup ({ "controls", "fft" }), 0.45 } }), 0.46 },
-                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder" });
+                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap" });
 
     // "default": the classic arrangement - a left column with two groups
     // beside the Editor. Frequency Analysis is the selected tab, Model sits
@@ -2113,7 +2139,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
         { dockSplit (false, {
               { dockGroup ({ "fft", "python", "tables", "model", "video" }, "fft"), 0.52 },
               { dockGroup ({ "controls", "markers", "transcription", "selection", "drawing" }), 0.48 } }), 0.245 },
-        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder" });
+        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap" });
 }
 
 std::vector<sc::dock::Workspaces::Entry> MainWindow::builtInWorkspaces() const
@@ -2150,6 +2176,7 @@ juce::var MainWindow::legacyLeftLayout() const
     juce::StringArray closed = ids (app.recentStore->getValue ("left_panels_closed"));
     closed.addIfNotAlreadyThere ("model");   // newer than the old column: closed, like in the workspaces
     closed.addIfNotAlreadyThere ("fileinfo");
+    closed.addIfNotAlreadyThere ("soundmap");
     juce::StringArray top = ids (sep < 0 ? saved : saved.substring (0, sep));
     juce::StringArray bottom = ids (sep < 0 ? juce::String () : saved.substring (sep + 1));
     for (const auto& id : closed)
@@ -2540,7 +2567,7 @@ void MainWindow::filesDropped (const juce::StringArray& files, int x, int y)
     const auto mapZip = std::find_if (valid.begin (), valid.end (), [] (const juce::File& f) { return sc::soundmap::isSoundMapZip (f); });
     if (mapZip != valid.end ())
     {
-        showSoundMapWindow (*mapZip);
+        showSoundMapPanel (*mapZip);
         valid.erase (std::remove_if (valid.begin (), valid.end (), [] (const juce::File& f) { return f.hasFileExtension ("zip"); }), valid.end ());
         if (valid.empty ()) return;
     }
@@ -5827,7 +5854,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
             handleCloseFile();   // asks first when the file has unsaved changes
             break;
         case FileReload: handleReloadFile(); break;
-        case FileOpenSoundMap: showSoundMapWindow(); break;
+        case FileOpenSoundMap: showSoundMapPanel(); break;
         case FileSave: handleFileSave(); break;
         case FileSaveAs: handleFileSaveAs(); break;
         case MetaEmbedded:
@@ -9728,31 +9755,17 @@ void MainWindow::showReverbWindow()
     reverbWin_->onCloseRequested = [this] { reverbWin_.reset(); };
 }
 
-void MainWindow::showSoundMapWindow (const juce::File& map)
+void MainWindow::showSoundMapPanel (const juce::File& map)
 {
-    const bool created = soundMapWin_ == nullptr;
-    if (created)
-    {
-        soundMapWin_ = std::make_unique<SoundMapWindow>();
-        soundMapWin_->onCloseRequested = [this] { soundMapWin_.reset(); };
-        auto& v = soundMapWin_->viewer();
-        v.onOpenTake = [this] (const juce::File& f)
-        {
-            openFile (f);
-            toFront (true);
-        };
-        v.onAnalyseReverb = [this] (const juce::File& f)
-        {
-            openFile (f);
-            toFront (true);
-            analyseReverbTake (f);
-        };
-    }
-    else
-        soundMapWin_->toFront (true);
-    auto& v = soundMapWin_->viewer();
-    if (map != juce::File()) v.openMapAsync (map);
-    else if (v.project() == nullptr && ! v.isUnpacking()) v.chooseMap();
+    if (soundMapPanel_ == nullptr || dock_ == nullptr)
+        return;
+    // where it was last, else floating centred on this window (it has no default group)
+    if (! isPanelOpen ("soundmap"))
+        setPanelVisible ("soundmap", true);
+    dock_->showPanel ("soundmap");   // its tab active, its window in front
+    auto& v = *soundMapPanel_;
+    if (map != juce::File ()) v.openMapAsync (map);
+    else if (v.project () == nullptr && ! v.isUnpacking ()) v.chooseMap ();
 }
 
 void MainWindow::analyseReverbTake (const juce::File& wav, int attemptsLeft)

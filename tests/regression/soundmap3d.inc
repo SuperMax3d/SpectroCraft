@@ -1,8 +1,10 @@
-// File > Open Sound Map...: a phone's sound map in 3D (include/SoundMapWindow.h).
+// The Sound Map panel: a phone's sound map in 3D (include/SoundMapPanel.h).
 // The map is written here by the phone's own code (scm::smap::SoundMapProject: save,
-// stampDocument, exportPlan, writeExportZip), so the window opens what the phone
+// stampDocument, exportPlan, writeExportZip), so the panel opens what the phone
 // exports: the ZIP and what it holds, the views' geometry, the values and the
-// colours, picking a take, opening it, and analysing a reverberation take.
+// colours, picking a take, opening it, and analysing a reverberation take; then
+// issue #146: a dock panel, the list's menu, its separator, the Surface and the
+// choices' tooltips.
 
 namespace soundmap3d_tests
 {
@@ -53,6 +55,8 @@ static scm::smap::SoundMapProject makeProject (const juce::File& dir, const juce
         q.wav = "points/P" + juce::String (n).paddedLeft ('0', 3) + ".wav";
         q.located = located;
         q.position = located ? at : Vec3 {};
+        q.before.ok = q.after.ok = located;   // both pictures gave its position: checked
+        q.before.mic = q.after.mic = q.position;
         q.sigmaM = 0.004;
         q.time = juce::Time (2026, 11, 7, 10, n, 0);
         p.points.push_back (q);
@@ -321,6 +325,25 @@ static void testSoundMap3D()
             juce::FileOutputStream os (juce::File (out).getChildFile (preset == SoundMap3DView::Preset::Top ? "top.png" : "perspective.png"));
             if (os.openedOk()) { os.setPosition (0); os.truncate(); png.writeImageToStream (v.createComponentSnapshot (v.getLocalBounds()), os); }
         }
+        // the Surface (issue #146): levels, horizontal from above and in perspective, then tilted
+        v.setQuantity (Q::Level);
+        v.setDisplay (sc::soundmap::Display::Surface);
+        const auto write = [&v, &out] (const char* name)
+        {
+            juce::PNGImageFormat png;
+            juce::FileOutputStream os (juce::File (out).getChildFile (name));
+            if (os.openedOk()) { os.setPosition (0); os.truncate(); png.writeImageToStream (v.createComponentSnapshot (v.getLocalBounds()), os); }
+        };
+        v.showPreset (SoundMap3DView::Preset::Top);
+        write ("surface-top.png");
+        v.showPreset (SoundMap3DView::Preset::Perspective);
+        write ("surface-perspective.png");
+        v.setPlane ({ v.plane().centre, 60.0, 30.0, 0.3 });
+        write ("surface-tilted.png");
+        v.setPlane ({ v.plane().centre });   // horizontal and centred again
+        v.setDisplay (sc::soundmap::Display::Points);
+        v.setQuantity (Q::T20);
+        view.showPreset (SoundMap3DView::Preset::Perspective);
     }
 
     // ---- drawn: the reverberation take in its colour (alone with a value: the middle of the scale)
@@ -337,7 +360,257 @@ static void testSoundMap3D()
         CHECK (! closeColour (c1, SoundMap3DView::colourFor (0.5), 30), "soundmap3d: a point without a T20 is not");
     }
 
-    // ---- in the app: the menu, the window, a dropped ZIP, the take opened and analysed
+
+    // ---- issue #146: the list's right-click menu (Open Take and Show Folder are no buttons now)
+    {
+        using M = SoundMapViewer::TakeMenuItem;
+        juce::Array<juce::File> revealed;
+        juce::File opened, analysed;
+        v.onReveal = [&revealed] (const juce::File& f) { revealed.add (f); };
+        v.onOpenTake = [&opened] (const juce::File& f) { opened = f; };
+        v.onAnalyseReverb = [&analysed] (const juce::File& f) { analysed = f; };
+        const auto items = [] (const juce::PopupMenu& m)
+        {
+            std::map<int, bool> r;
+            for (juce::PopupMenu::MenuItemIterator it (m, true); it.next();)
+                if (it.getItem().itemID != 0) r[it.getItem().itemID] = it.getItem().isEnabled;
+            return r;
+        };
+        auto m6 = items (v.takeMenu (6));
+        CHECK (m6.size() == 4 && m6[M::menuOpenTake] && m6[M::menuAnalyse] && m6[M::menuRevealTake] && m6[M::menuRevealMap],
+               "soundmap3d #146: a reverberation take's menu: Open Take, Reverberation Analysis..., Open Containing Folder, Show Map Folder");
+        auto m1 = items (v.takeMenu (1));
+        CHECK (m1[M::menuOpenTake] && ! m1[M::menuAnalyse] && m1[M::menuRevealTake], "soundmap3d #146: no reverberation analysis for a map point");
+        auto bg = items (v.takeMenu (-1));
+        CHECK (bg.size() == 1 && bg[M::menuRevealMap], "soundmap3d #146: the list's background: Show Map Folder");
+        CHECK (v.runTakeMenu (M::menuOpenTake, 1) && opened == unpacked.getChildFile ("points").getChildFile ("P001.wav") && v.selected() == 1,
+               "soundmap3d #146: Open Take picks the take and opens its WAV");
+        CHECK (v.runTakeMenu (M::menuAnalyse, 6) && analysed == unpacked.getChildFile ("points").getChildFile ("P006.wav") && v.selected() == 6,
+               "soundmap3d #146: Reverberation Analysis... on the reverberation take");
+        CHECK (! v.runTakeMenu (M::menuAnalyse, 1), "soundmap3d #146: and not on a map point");
+        CHECK (v.runTakeMenu (M::menuRevealTake, 2) && revealed.getLast() == unpacked.getChildFile ("points").getChildFile ("P002.wav"),
+               "soundmap3d #146: Open Containing Folder shows the take's WAV");
+        CHECK (v.runTakeMenu (M::menuRevealMap, -1) && revealed.getLast() == unpacked.getChildFile ("project.json"),
+               "soundmap3d #146: Show Map Folder shows the map's project.json");
+        CHECK (v.pointOfRow (row (6)) == 6 && v.pointOfRow (99) == -1, "soundmap3d #146: a list row's take");
+        bool gone = true;
+        for (auto* c : v.getChildren())
+            if (auto* b = dynamic_cast<juce::Button*> (c))
+                gone = gone && b->getButtonText() != "Open Take" && b->getButtonText() != "Show Folder" && b->getButtonText() != "Close";
+        CHECK (gone, "soundmap3d #146: no Open Take, Show Folder or Close button");
+        v.onReveal = nullptr;
+        v.onOpenTake = nullptr;
+        v.onAnalyseReverb = nullptr;
+    }
+
+    // ---- issue #146: the separator between the view and the list
+    {
+        auto& sep = v.listSeparator();
+        CHECK (sep.isVisible() && sep.getX() >= v.view().getRight() && sep.getWidth() == sc::ui::kSplitterH,
+               "soundmap3d #146: a separator right of the view");
+        const int list0 = v.listWidth(), view0 = v.view().getWidth();
+        const auto drag = [&sep] (int x, int downX)
+        {
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { (float) x, 3.0f }, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                     &sep, &sep, juce::Time(), { (float) downX, 3.0f }, juce::Time(), 1, false);
+        };
+        sep.mouseDown (drag (3, 3));
+        sep.mouseDrag (drag (-97, 3));
+        CHECK (v.listWidth() == list0 + 100 && v.view().getWidth() == view0 - 100,
+               "soundmap3d #146: dragging it 100 px left widens the list by 100 px (" + juce::String (v.listWidth()) + ")");
+        sep.mouseDrag (drag (203, 3));
+        CHECK (v.listWidth() == list0 - 200 && v.view().getWidth() == view0 + 200, "soundmap3d #146: and right narrows it");
+        v.setListWidth (100000);
+        CHECK (v.view().getWidth() >= 160, "soundmap3d #146: the view keeps some room");
+        v.setListWidth (list0);
+    }
+
+    // ---- issue #146: the choices explain themselves (tooltips on the boxes and on their open lists' items)
+    {
+        const auto tips = [] (TipComboBox& box)
+        {
+            std::map<juce::String, juce::String> r;
+            const auto menu = box.buildPopup();
+            for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+                if (auto* tc = dynamic_cast<juce::SettableTooltipClient*> (it.getItem().customComponent.get()))
+                    r[it.getItem().text] = tc->getTooltip();
+            return r;
+        };
+        v.setQuantity (Q::Level);
+        v.setBand (1000.0);
+        CHECK (v.quantityBox().getTooltip().contains ("What colours the takes") && v.quantityBox().getTooltip().contains ("sound level"),
+               "soundmap3d #146: Show's tooltip says what it chooses and what the current choice means");
+        CHECK (v.bandBox().getTooltip().contains ("frequency band") && v.bandBox().getTooltip().contains ("891 Hz to 1.12 kHz"),
+               "soundmap3d #146: Band's tooltip too: " + v.bandBox().getTooltip());
+        auto q = tips (v.quantityBox());
+        CHECK (q.size() == 5 && q["T20"].contains ("reverberation time") && q["EDT"].contains ("first 10 dB") && q["C50"].contains ("50 ms")
+                   && q["Strongest reflection"].contains ("direct sound") && q["Level"].contains ("sound level"),
+               "soundmap3d #146: every Show choice has its explanation (" + juce::String ((int) q.size()) + ")");
+        auto b = tips (v.bandBox());
+        CHECK (b["LAeq"].contains ("A-weighted") && b["LZeq"].contains ("unweighted") && b["1 kHz"].contains ("1/3-octave band centred on 1 kHz"),
+               "soundmap3d #146: every Band choice too: " + b["1 kHz"]);
+        v.setQuantity (Q::T20);
+        b = tips (v.bandBox());
+        CHECK (b["1 kHz octave"].contains ("707 Hz to 1.41 kHz") && b["whole response"].contains ("every frequency"),
+               "soundmap3d #146: the reverberation bands are octaves: " + b["1 kHz octave"]);
+        auto d = tips (v.displayBox());
+        CHECK (d["3D"].isNotEmpty() && d["Surface"].contains ("interpolated"), "soundmap3d #146: Display's choices too");
+        {
+            const auto menu = v.quantityBox().buildPopup();
+            int ticked = 0;
+            for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+                if (it.getItem().isTicked) ticked = it.getItem().itemID;
+            CHECK (ticked == (int) Q::T20 + 1, "soundmap3d #146: the open list ticks the current choice");
+        }
+    }
+
+    // ---- issue #146: Display > Surface, interpolated as on the phone's map
+    {
+        using sc::soundmap::Display;
+        v.setQuantity (Q::Level);
+        v.setBand (1000.0);
+        CHECK (v.display() == Display::Points && ! v.view().scene().surface.has_value() && ! v.tiltSlider().isVisible(),
+               "soundmap3d #146: 3D first: no surface, no plane controls");
+        v.setDisplay (Display::Surface);
+        const auto pl = v.plane();
+        CHECK (pl.tiltDeg == 0.0 && pl.offset == 0.0 && std::abs (pl.normal().z - 1.0) < 1e-12,
+               "soundmap3d #146: the surface starts horizontal");
+        CHECK (std::abs (pl.centre.x - 0.25) < 1e-9 && std::abs (pl.centre.y) < 1e-9 && std::abs (pl.centre.z - 1.4) < 1e-9,
+               "soundmap3d #146: and centred on the takes with a position");
+        CHECK (v.tiltSlider().isVisible() && v.turnSlider().isVisible() && v.offsetSlider().isVisible()
+                   && v.tiltSlider().getBottom() < v.view().getY(),
+               "soundmap3d #146: Tilt, Turn and Offset shown above the view");
+        const auto& sf0 = v.view().scene().surface;
+        CHECK (sf0.has_value() && v.surfaceSources() == 4,
+               "soundmap3d #146: from the four map points (not the background, not the reverberation take): " + juce::String (v.surfaceSources()));
+        if (sf0)
+        {
+            int filled = 0;
+            bool inRange = true;
+            for (size_t i = 0; i < sf0->values.size(); ++i)
+                if (sf0->valid[i])
+                {
+                    ++filled;
+                    inRange = inRange && sf0->values[i] >= 66.0f - 1e-3f && sf0->values[i] <= 74.0f + 1e-3f;
+                }
+            CHECK (filled > 0 && inRange, "soundmap3d #146: its values stay between the takes' levels (" + juce::String (filled) + " cells)");
+            // the phone's interpolation on these four takes, at a cell of the plane
+            const scm::smap::SpaceInterpolator expect ({ { 0.0, 0.0, 1.2 }, { 1.0, 0.0, 1.2 }, { 0.0, 1.0, 1.2 }, { -1.0, -1.0, 1.6 } },
+                                                       { 70.0, 74.0, 66.0, 72.0 }, true);
+            const int iu = sf0->nu / 2, iv = sf0->nv / 3;
+            const auto c = sf0->cellCentre (iu, iv);
+            double want = 0.0;
+            CHECK (std::abs (c.z - 1.4) < 1e-9 && expect.valueAt ({ c.x, c.y, c.z }, want)
+                       && sf0->valid[(size_t) (iv * sf0->nu + iu)] && std::abs (sf0->values[(size_t) (iv * sf0->nu + iu)] - want) < 1e-3,
+                   "soundmap3d #146: a cell holds the interpolated level at its place (" + juce::String (want, 2) + " dB)");
+        }
+
+        // drawn: a part of the plane away from every take shows its colour
+        {
+            auto& view3 = v.view();
+            v.showPreset (SoundMap3DView::Preset::Top);
+            const auto& sf = *view3.scene().surface;
+            const auto c = sf.cellCentre (sf.nu / 2 + 4, sf.nv / 2 - 8);
+            const size_t ci = (size_t) ((sf.nv / 2 - 8) * sf.nu + sf.nu / 2 + 4);
+            const auto at3 = view3.camera().project (c, (float) view3.getWidth(), (float) view3.getHeight());
+            CHECK (at3.has_value() && sf.valid[ci], "soundmap3d #146: the cell is in view and has a value");
+            if (at3 && sf.valid[ci])
+            {
+                const auto img = v.createComponentSnapshot (v.getLocalBounds());
+                const auto px = *at3 + view3.getPosition().toFloat();
+                const auto got = img.getPixelAt (juce::roundToInt (px.x), juce::roundToInt (px.y));
+                const auto& sc3 = view3.scene();
+                const auto want = juce::Colour (24, 24, 27).overlaidWith (
+                    SoundMap3DView::colourFor (((double) sf.values[ci] - sc3.lo) / (sc3.hi - sc3.lo)).withAlpha (0.85f));
+                CHECK (closeColour (got, want, 40), "soundmap3d #146: the surface is drawn in its colour (" + got.toDisplayString (false)
+                                                        + ", wanted " + want.toDisplayString (false) + ")");
+            }
+        }
+
+        // Top, Front, Side put the plane across their axis, centred
+        v.setPlane ({ pl.centre, 20.0, 45.0, 0.7 });
+        v.showPreset (SoundMap3DView::Preset::Front);
+        CHECK (std::abs (v.plane().normal().y - 1.0) < 1e-9 && v.plane().offset == 0.0 && std::abs (v.view().camera().elevationDeg) < 1e-9,
+               "soundmap3d #146: Front: an upright plane facing y, centred, seen from the front");
+        if (const auto& sf = v.view().scene().surface)
+            CHECK (std::abs (std::abs (sf->u.x) - 1.0) < 1e-9 && std::abs (std::abs (sf->v.z) - 1.0) < 1e-9,
+                   "soundmap3d #146: it spans x and z");
+        v.showPreset (SoundMap3DView::Preset::Side);
+        CHECK (std::abs (v.plane().normal().x - 1.0) < 1e-9 && v.plane().offset == 0.0, "soundmap3d #146: Side: facing x");
+        v.showPreset (SoundMap3DView::Preset::Top);
+        CHECK (std::abs (v.plane().normal().z - 1.0) < 1e-9 && v.view().camera().elevationDeg == 90.0, "soundmap3d #146: Top: horizontal again");
+        v.showPreset (SoundMap3DView::Preset::Perspective);
+        CHECK (std::abs (v.plane().normal().z - 1.0) < 1e-9, "soundmap3d #146: 3D turns the view only");
+
+        // Tilt, Turn and Offset
+        v.tiltSlider().setValue (30.0, juce::sendNotificationSync);
+        v.turnSlider().setValue (90.0, juce::sendNotificationSync);
+        CHECK (std::abs (v.plane().normal().z - std::cos (juce::degreesToRadians (30.0))) < 1e-9 && std::abs (v.plane().normal().x) < 1e-9
+                   && v.plane().normal().y > 0.49,
+               "soundmap3d #146: Tilt leans the plane, Turn says toward where");
+        v.offsetSlider().setValue (0.5, juce::sendNotificationSync);
+        if (const auto& sf = v.view().scene().surface)
+            CHECK ((sf->origin - (v.plane().centre + v.plane().normal() * 0.5)).norm() < 1e-9, "soundmap3d #146: Offset moves it along its normal");
+        CHECK (std::abs (v.offsetSlider().getMaximum() - 2.2) < 1e-9 && std::abs (v.offsetSlider().getMinimum() + 2.2) < 1e-9,
+               "soundmap3d #146: Offset reaches past the takes (" + juce::String (v.offsetSlider().getMaximum()) + " m)");
+
+        // no surface from one reverberation take: says why
+        v.setQuantity (Q::T20);
+        CHECK (! v.view().scene().surface.has_value() && v.view().scene().note.contains ("3 reverberation takes"),
+               "soundmap3d #146: no T20 surface from a single take: " + v.view().scene().note);
+        v.setQuantity (Q::Level);
+        v.setDisplay (Display::Points);
+        CHECK (! v.view().scene().surface.has_value() && ! v.offsetSlider().isVisible(), "soundmap3d #146: back to 3D");
+        v.setQuantity (Q::T20);
+    }
+
+    // ---- issue #146: a narrow panel: the controls wrap, nothing past its edge
+    {
+        v.setSize (520, 700);
+        bool inside = true;
+        juce::String outside;
+        for (auto* c : v.getChildren())
+            if (c->isVisible() && (c->getRight() > v.getWidth() || c->getX() < 0))
+            {
+                inside = false;
+                outside << " " << c->getName() << c->getBounds().toString();
+            }
+        CHECK (inside && v.view().getHeight() > 150 && v.view().getWidth() >= 160,
+               "soundmap3d #146: on 520 px the controls wrap and the view keeps room (view " + v.view().getBounds().toString() + outside + ")");
+        v.setSize (1240, 800);
+    }
+
+    // ---- the phone's interpolation, in space: the same values as on the phone for takes at one height
+    {
+        std::vector<std::array<double, 2>> xy { { 0.0, 0.0 }, { 1.2, 0.1 }, { 0.3, 1.1 }, { -0.8, -0.6 }, { 1.0, 1.4 } };
+        std::vector<double> db { 70.0, 75.0, 64.0, 68.0, 72.0 };
+        scm::smap::Grid g;
+        g.cell = 0.1;
+        g.nx = g.ny = 30;
+        g.x0 = g.y0 = -1.45;
+        scm::smap::interpolate (g, xy, db, scm::smap::adaptiveWidths (xy, 3, 0.15), 1.5);
+        std::vector<scm::smap::SpaceInterpolator::P3> xyz;
+        for (const auto& p : xy) xyz.push_back ({ p[0], p[1], 1.3 });
+        const scm::smap::SpaceInterpolator space (xyz, db, true);
+        int same = 0, cells = 0;
+        for (int iy = 0; iy < g.ny; ++iy)
+            for (int ix = 0; ix < g.nx; ++ix)
+            {
+                double vv = 0.0;
+                const bool has = space.valueAt ({ g.xAt (ix), g.yAt (iy), 1.3 }, vv);
+                const size_t i = (size_t) (iy * g.nx + ix);
+                ++cells;
+                if (has == (g.valid[i] != 0) && (! has || std::abs (vv - g.values[i]) < 1e-3)) ++same;
+            }
+        CHECK (same == cells, "soundmap3d #146: in a plane at the takes' height, the phone's map values (" + juce::String (same) + "/" + juce::String (cells) + ")");
+        // a value that is not an energy: a plain weighted mean (halfway between two takes: their mean)
+        const scm::smap::SpaceInterpolator times ({ { 0.0, 0.0, 1.0 }, { 2.0, 0.0, 1.0 } }, { 0.4, 0.8 }, false, 1, 0.15, 1.5);
+        double mid = 0.0, away = 0.0;   // (not "far": a macro on Windows)
+        CHECK (times.valueAt ({ 1.0, 0.0, 1.0 }, mid) && std::abs (mid - 0.6) < 1e-9 && ! times.valueAt ({ 1.0, 0.0, 5.0 }, away),
+               "soundmap3d #146: times are averaged as such, and nothing far from the takes");
+    }
+
+    // ---- in the app: the menu, the panel (issue #146), a dropped ZIP, the take opened and analysed
     const juce::File store = makeTempFile ("soundmap3d.recent");
     store.deleteFile();
     {
@@ -357,15 +630,27 @@ static void testSoundMap3D()
         CHECK (listed && enabled, "soundmap3d: File > Open Sound Map... is there, without a file open");
         CHECK (win->isInterestedInFileDrag ({ zip.getFullPathName() }) && ! win->isInterestedInFileDrag ({ downloads.getChildFile ("other.zip").getFullPathName() }),
                "soundmap3d: a map's ZIP can be dropped on the window, another ZIP cannot");
+        CHECK (! win->isPanelOpen ("soundmap"), "soundmap3d #146: the Sound Map panel is closed by default");
+        {
+            const int idx = win->getMenuBarNames().indexOf ("Window");
+            const auto menu = win->getMenuForIndex (idx, "Window");
+            bool inWindowMenu = false;
+            for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+                inWindowMenu = inWindowMenu || (it.getItem().text == "Sound Map" && ! it.getItem().isTicked);
+            CHECK (inWindowMenu, "soundmap3d #146: Window > Sound Map, unchecked");
+        }
         win->filesDropped ({ zip.getFullPathName() }, 10, 10);
-        auto* w = win->soundMapWindow();
-        CHECK (w != nullptr, "soundmap3d: a dropped map's ZIP opens the window");
+        auto* w = win->soundMapPanel();
+        CHECK (w != nullptr && win->isPanelOpen ("soundmap"), "soundmap3d #146: a dropped map's ZIP opens the Sound Map panel");
+        CHECK (win->dockManager().isFloating ("soundmap"), "soundmap3d #146: the first time it floats (no group of its own yet)");
         if (w != nullptr)
         {
-            auto& viewer = w->viewer();
+            auto& viewer = *w;
             CHECK (scPumpUntil ([&viewer] { return viewer.project() != nullptr && ! viewer.isUnpacking(); }, 20000),
                    "soundmap3d: the ZIP is unpacked in the background: " + viewer.statusText());
-            CHECK (w->getName() == "Sound Map - hall-map", "soundmap3d: the window says which map: " + w->getName());
+            const auto* desc = win->dockManager().panel ("soundmap");
+            CHECK (desc != nullptr && desc->title == "Sound Map - hall-map", "soundmap3d #146: its tab says which map: "
+                                                                                 + (desc != nullptr ? desc->title : juce::String()));
             viewer.select (1);
             CHECK (viewer.openSelectedTake() && app.doc() != nullptr && app.doc()->file.getFileName() == "P001.wav",
                    "soundmap3d: Open Take opens the chosen take in the main window");
@@ -382,6 +667,20 @@ static void testSoundMap3D()
             }
             viewer.select (5);
             CHECK (! viewer.analyseSelectedTake(), "soundmap3d: no reverberation analysis for a background take");
+
+            // closed, opened again from the Window menu: the map is still there; docked like the others
+            win->setPanelVisible ("soundmap", false);
+            CHECK (! win->isPanelOpen ("soundmap"), "soundmap3d #146: the panel closes");
+            win->setPanelVisible ("soundmap", true);
+            CHECK (win->isPanelOpen ("soundmap") && viewer.project() != nullptr && viewer.project()->name == "hall-map",
+                   "soundmap3d #146: and opens again with its map");
+            auto& dock = win->dockManager();
+            const auto ed = dock.locate ("editor");
+            CHECK (ed.area != nullptr && dock.movePanel ("soundmap", *ed.area, ed.group->uid, sc::dock::Zone::right)
+                       && win->isPanelOpen ("soundmap") && ! dock.isFloating ("soundmap"),
+                   "soundmap3d #146: it docks beside the Editor");
+            win->showSoundMapPanel();
+            CHECK (win->isPanelOpen ("soundmap") && ! dock.isFloating ("soundmap"), "soundmap3d #146: File > Open Sound Map... shows it where it is");
         }
         win.reset();
     }

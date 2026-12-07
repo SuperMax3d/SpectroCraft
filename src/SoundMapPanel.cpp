@@ -1,6 +1,8 @@
-// SpectroCraft - File > Open Sound Map...: a phone's sound map in 3D; see include/SoundMapWindow.h
-#include "SoundMapWindow.h"
+// SpectroCraft - the Sound Map panel: a phone's sound map in 3D; see include/SoundMapPanel.h
+#include "SoundMapPanel.h"
 #include "FileDialogs.h"
+#include "SmInterp.h"        // the phone's interpolation, in space for the Surface (issue #146)
+#include "SplitterStyle.h"   // the shared separator bar
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -211,6 +213,72 @@ juce::String quantityName (Quantity q)
     return "Level";
 }
 
+juce::String quantityTip (Quantity q)
+{
+    switch (q)
+    {
+        case Quantity::T20:
+            return "T20: the reverberation time, in seconds - how long the sound takes to fade by 60 dB, from the slope "
+                   "of its decay between -5 and -25 dB. Measured on the reverberation takes (the sweep). Longer: a more "
+                   "reverberant place.";
+        case Quantity::Edt:
+            return "EDT (early decay time): the reverberation time from the first 10 dB of the decay, in seconds. Closer "
+                   "to the reverberation heard while the sound runs than T20. Reverberation takes only.";
+        case Quantity::C50:
+            return "C50 (clarity): the sound energy of the first 50 ms after the direct sound against the energy that comes "
+                   "later, in dB. Higher: clearer speech. Reverberation takes only.";
+        case Quantity::Reflection:
+            return "Strongest reflection: the loudest single echo found in the response, in dB relative to the direct "
+                   "sound (0 dB: as loud as it). The whole response, whatever the band. Reverberation takes only.";
+        case Quantity::Level:
+            break;
+    }
+    return "Level: the sound level each take measured, in the chosen band (LAeq, LZeq or a 1/3 octave); dB-SPL when "
+           "the phone was calibrated.";
+}
+
+juce::String bandTip (Quantity q, double band)
+{
+    const auto edge = [] (double hz)
+    {
+        if (hz < 1000.0) return juce::String (juce::roundToInt (hz)) + " Hz";
+        auto k = juce::String (hz / 1000.0, hz < 10000.0 ? 2 : 1);
+        if (k.containsChar ('.')) k = k.trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+        return k + " kHz";
+    };
+    const auto edges = [&edge] (double hz, double halfOctaves)
+    {
+        return edge (hz * std::pow (2.0, -halfOctaves)) + " to " + edge (hz * std::pow (2.0, halfOctaves));
+    };
+    if (q == Quantity::Reflection) return "The whole response: every frequency together.";
+    if (q == Quantity::Level)
+    {
+        if (band < 0.0) return "LAeq: the equivalent level over the take, A-weighted (each frequency counted as the ear "
+                               "hears it: the lows and the highest count less).";
+        if (band == 0.0) return "LZeq: the equivalent level over the take, unweighted (Z): every frequency counted alike.";
+        return "The 1/3-octave band centred on " + hzText (band) + " (" + edges (band, 1.0 / 6.0) + ").";
+    }
+    if (band <= 0.0) return "The whole response: every frequency together, no band filter.";
+    return "The octave band centred on " + hzText (band) + " (" + edges (band, 0.5) + ").";
+}
+
+Vec3 Plane::normal() const noexcept
+{
+    const double tilt = juce::degreesToRadians (juce::jlimit (0.0, 90.0, tiltDeg)), turn = juce::degreesToRadians (turnDeg);
+    return { std::sin (tilt) * std::cos (turn), std::sin (tilt) * std::sin (turn), std::cos (tilt) };
+}
+
+std::pair<Vec3, Vec3> Plane::axes() const noexcept
+{
+    const Vec3 n = normal();
+    Vec3 u = n.cross ({ 0.0, 0.0, 1.0 });
+    if (u.norm() < 1e-6) u = { 1.0, 0.0, 0.0 };   // horizontal: x and y
+    else u = u * (1.0 / u.norm());
+    if (u.x < -1e-9 || (std::abs (u.x) <= 1e-9 && u.y < 0.0)) u = -u;   // toward +x (then +y): reads left to right from the front
+    Vec3 v = n.cross (u);
+    return { u, v * (1.0 / juce::jmax (1e-12, v.norm())) };
+}
+
 std::optional<std::pair<double, bool>> valueOf (const MapPoint& p, Quantity q, double band)
 {
     if (p.pending) return std::nullopt;
@@ -262,6 +330,77 @@ std::optional<juce::Point<float>> Camera::project (const Vec3& p, float width, f
 } // namespace sc::soundmap
 
 //==============================================================================
+namespace
+{
+/** One choice of a TipComboBox's open list: drawn as a menu item, with its tooltip. */
+class TipItem : public juce::PopupMenu::CustomComponent, public juce::SettableTooltipClient
+{
+public:
+    TipItem (juce::String t, bool ticked, const juce::String& tip)
+        : juce::PopupMenu::CustomComponent (true), text_ (std::move (t)), ticked_ (ticked)
+    {
+        setTooltip (tip);
+    }
+    void getIdealSize (int& w, int& h) override
+    {
+        getLookAndFeel().getIdealPopupMenuItemSize (text_, false, -1, w, h);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        getLookAndFeel().drawPopupMenuItem (g, getLocalBounds(), false, true, isItemHighlighted(), ticked_, false, text_, {}, nullptr, nullptr);
+    }
+
+private:
+    juce::String text_;
+    bool ticked_ = false;
+};
+} // namespace
+
+juce::PopupMenu TipComboBox::buildPopup()
+{
+    juce::PopupMenu menu;
+    for (int i = 0; i < getNumItems(); ++i)
+    {
+        const int id = getItemId (i);
+        juce::PopupMenu::Item item (getItemText (i));
+        item.itemID = id;
+        item.isEnabled = isItemEnabled (id);
+        item.isTicked = id == getSelectedId();
+        const auto tip = itemTip ? itemTip (id) : juce::String();
+        if (tip.isNotEmpty()) item.customComponent = new TipItem (item.text, item.isTicked, tip);
+        menu.addItem (std::move (item));
+    }
+    return menu;
+}
+
+void TipComboBox::showPopup()
+{
+    if (! isEnabled() || getNumItems() == 0 || ! itemTip)
+    {
+        juce::ComboBox::showPopup();
+        return;
+    }
+    auto menu = buildPopup();
+    menu.setLookAndFeel (&getLookAndFeel());
+    juce::Component::SafePointer<TipComboBox> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withItemThatMustBeVisible (getSelectedId())
+                            .withInitiallySelectedItem (getSelectedId()).withMinimumWidth (getWidth()).withMaximumNumColumns (1)
+                            .withStandardItemHeight (juce::jmax (16, getHeight() - 2)),
+                        [safe] (int result)
+                        {
+                            if (safe == nullptr) return;
+                            safe->hidePopup();
+                            if (result != 0) safe->setSelectedId (result);
+                        });
+}
+
+//==============================================================================
+sc::soundmap::Vec3 SoundMap3DView::Surface::cellCentre (int iu, int iv) const noexcept
+{
+    const double du = 2.0 * halfU / juce::jmax (1, nu), dv = 2.0 * halfV / juce::jmax (1, nv);
+    return origin + u * (-halfU + (iu + 0.5) * du) + v * (-halfV + (iv + 0.5) * dv);
+}
+
 SoundMap3DView::SoundMap3DView()
 {
     setOpaque (true);
@@ -445,6 +584,89 @@ void SoundMap3DView::drawFloor (juce::Graphics& g)
     }
 }
 
+void SoundMap3DView::drawSurface (juce::Graphics& g)
+{
+    if (! scene_.surface || scene_.surface->nu <= 0 || scene_.surface->nv <= 0) return;
+    const auto& sf = *scene_.surface;
+    const float w = (float) getWidth(), h = (float) getHeight();
+    const double du = sf.halfU / sf.nu, dv = sf.halfV / sf.nv;   // half a cell
+    // one path per colour step: neighbouring cells of a step fill as one shape (no seams between them)
+    constexpr int kSteps = 64;
+    std::vector<juce::Path> paths ((size_t) kSteps);
+    const double span = juce::jmax (1e-9, scene_.hi - scene_.lo);
+    for (int iv = 0; iv < sf.nv; ++iv)
+        for (int iu = 0; iu < sf.nu; ++iu)
+        {
+            const size_t i = (size_t) iv * (size_t) sf.nu + (size_t) iu;
+            if (i >= sf.valid.size() || ! sf.valid[i]) continue;
+            const auto c = sf.cellCentre (iu, iv);
+            const sc::soundmap::Vec3 corners[] = { c - sf.u * du - sf.v * dv, c + sf.u * du - sf.v * dv,
+                                                   c + sf.u * du + sf.v * dv, c - sf.u * du + sf.v * dv };
+            juce::Point<float> at[4];
+            bool ok = true;
+            for (int k = 0; k < 4 && ok; ++k)
+            {
+                const auto p = camera_.project (corners[k], w, h);
+                ok = p.has_value();
+                if (ok) at[k] = *p;
+            }
+            if (! ok) continue;
+            // half a pixel larger on every side: neighbouring steps overlap instead of leaving a seam
+            const auto mid = (at[0] + at[1] + at[2] + at[3]) * 0.25f;
+            for (auto& p : at)
+            {
+                const auto d = p - mid;
+                const float len = d.getDistanceFromOrigin();
+                if (len > 1.0e-3f) p += d * (0.7f / len);
+            }
+            const double t = juce::jlimit (0.0, 1.0, ((double) sf.values[i] - scene_.lo) / span);
+            paths[(size_t) juce::jlimit (0, kSteps - 1, (int) (t * kSteps))]
+                .addQuadrilateral (at[0].x, at[0].y, at[1].x, at[1].y, at[2].x, at[2].y, at[3].x, at[3].y);
+        }
+    // opaque on a picture of its own, then laid on the view see-through as one (the phone's 0.85)
+    // (at the screen's pixel density, sharp on a high-resolution display)
+    // (only where it is drawn, at the screen's pixel density: sharp on a high-resolution display)
+    juce::Rectangle<float> drawn;
+    for (const auto& path : paths)
+        if (! path.isEmpty()) drawn = drawn.isEmpty() ? path.getBounds() : drawn.getUnion (path.getBounds());
+    const auto area = drawn.getSmallestIntegerContainer().expanded (1).getIntersection (getLocalBounds());
+    if (! area.isEmpty())
+    {
+        const float density = juce::jlimit (1.0f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+        juce::Image picture (juce::Image::ARGB, juce::jmax (1, juce::roundToInt ((float) area.getWidth() * density)),
+                             juce::jmax (1, juce::roundToInt ((float) area.getHeight() * density)), true);
+        {
+            juce::Graphics pg (picture);
+            pg.addTransform (juce::AffineTransform::translation ((float) -area.getX(), (float) -area.getY()).scaled (density));
+            for (int b = 0; b < kSteps; ++b)
+                if (! paths[(size_t) b].isEmpty())
+                {
+                    pg.setColour (colourFor ((b + 0.5) / kSteps));
+                    pg.fillPath (paths[(size_t) b]);
+                }
+        }
+        g.setOpacity (0.85f);
+        g.drawImageTransformed (picture, juce::AffineTransform::scale (1.0f / density).translated ((float) area.getX(), (float) area.getY()));
+        g.setOpacity (1.0f);
+    }
+    // the plane's edge, so it shows where it holds no value too
+    const sc::soundmap::Vec3 edge[] = { sf.origin - sf.u * sf.halfU - sf.v * sf.halfV, sf.origin + sf.u * sf.halfU - sf.v * sf.halfV,
+                                        sf.origin + sf.u * sf.halfU + sf.v * sf.halfV, sf.origin - sf.u * sf.halfU + sf.v * sf.halfV };
+    g.setColour (kInk.withAlpha (0.45f));
+    for (int k = 0; k < 4; ++k)
+    {
+        // in pieces, so that a part behind the eye drops out alone
+        constexpr int pieces = 16;
+        for (int j = 0; j < pieces; ++j)
+        {
+            const auto a = edge[k] + (edge[(k + 1) % 4] - edge[k]) * ((double) j / pieces);
+            const auto b = edge[k] + (edge[(k + 1) % 4] - edge[k]) * ((double) (j + 1) / pieces);
+            const auto pa = camera_.project (a, w, h), pb = camera_.project (b, w, h);
+            if (pa && pb) g.drawLine ({ *pa, *pb }, 1.0f);
+        }
+    }
+}
+
 void SoundMap3DView::drawLegend (juce::Graphics& g)
 {
     auto area = getLocalBounds().toFloat().reduced (10.0f).removeFromRight (150.0f);
@@ -487,6 +709,7 @@ void SoundMap3DView::paint (juce::Graphics& g)
     const float w = (float) getWidth(), h = (float) getHeight();
     if (w < 10.0f || h < 10.0f) return;
     drawFloor (g);
+    drawSurface (g);   // under the tags and the takes: they stay in view
 
     // the tags and the points, the farthest first
     struct Item { double depth; bool tag; size_t index; };
@@ -608,6 +831,9 @@ void SoundMap3DView::paint (juce::Graphics& g)
     drawLegend (g);
     g.setColour (kDim);
     g.setFont (juce::FontOptions (12.0f));
+    if (scene_.note.isNotEmpty())
+        g.drawFittedText (scene_.note, getLocalBounds().reduced (10, 8).withTrimmedRight (170).removeFromTop (32),
+                          juce::Justification::topLeft, 2);
     g.drawText ("Drag: turn   Shift+drag or right drag: move   Wheel or pinch: zoom   Double-click: fit",
                 getLocalBounds().reduced (10, 6).removeFromBottom (16), juce::Justification::bottomLeft);
 }
@@ -663,25 +889,73 @@ void SoundMap3DView::mouseMagnify (const juce::MouseEvent&, float scale)
 }
 
 //==============================================================================
+namespace
+{
+/** The bar between the 3D view and the list (the shared separator style): drag it to give one
+    of them more room. Reports the drag's horizontal distance from where it started. */
+class ListSeparator : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    std::function<void()> onPress;
+    std::function<void (int dx)> onDrag;
+
+    void paint (juce::Graphics& g) override { sc::ui::drawSplitterGrip (g, getLocalBounds().toFloat(), true); }
+    juce::MouseCursor getMouseCursor() override { return juce::MouseCursor::LeftRightResizeCursor; }
+    void mouseDown (const juce::MouseEvent&) override { if (onPress) onPress(); }
+    void mouseDrag (const juce::MouseEvent& e) override { if (onDrag) onDrag (e.getDistanceFromDragStartX()); }
+};
+
+const char* const kQuantityTip = "What colours the takes: their sound level, or a value of the reverberation measured "
+                                 "on the reverberation takes. Hover a choice in the open list for what it means.";
+const char* const kBandTip = "The frequency band the values are read in: for the level, LAeq, LZeq or a 1/3 octave; for "
+                             "T20, EDT and C50, an octave band or the whole response. The strongest reflection is always "
+                             "read on the whole response.";
+const char* const kDisplayTip = "3D: each take is a coloured point. Surface: a plane coloured by the values interpolated "
+                                "between the takes too, as on the phone's map; turn and move it with Tilt, Turn and Offset.";
+} // namespace
+
 SoundMapViewer::SoundMapViewer() : juce::Thread ("Sound map unpacking")
 {
     using sc::soundmap::Quantity;
+    using sc::soundmap::Display;
     setComponentID ("sound-map-viewer");
     for (auto q : { Quantity::Level, Quantity::T20, Quantity::Edt, Quantity::C50, Quantity::Reflection })
         quantityBox_.addItem (sc::soundmap::quantityName (q), (int) q + 1);
     quantityBox_.setSelectedId ((int) quantity_ + 1, juce::dontSendNotification);
     quantityBox_.onChange = [this] { setQuantity ((Quantity) (quantityBox_.getSelectedId() - 1)); };
+    quantityBox_.itemTip = [] (int id) { return sc::soundmap::quantityTip ((Quantity) juce::jlimit (0, 4, id - 1)); };
     bandBox_.onChange = [this]
     {
         const int i = bandBox_.getSelectedItemIndex();
         if (juce::isPositiveAndBelow (i, (int) bands_.size())) setBand (bands_[(size_t) i]);
     };
-    for (auto* l : { &quantityLabel_, &bandLabel_, &info_, &status_ })
+    bandBox_.itemTip = [this] (int id)
+    {
+        return juce::isPositiveAndBelow (id - 1, (int) bands_.size()) ? sc::soundmap::bandTip (quantity_, bands_[(size_t) (id - 1)]) : juce::String();
+    };
+    displayBox_.addItem ("3D", 1);
+    displayBox_.addItem ("Surface", 2);
+    displayBox_.setSelectedId (1, juce::dontSendNotification);
+    displayBox_.onChange = [this] { setDisplay (displayBox_.getSelectedId() == 2 ? Display::Surface : Display::Points); };
+    displayBox_.itemTip = [] (int id)
+    {
+        return id == 2 ? juce::String ("Surface: a plane through the takes, coloured by the values interpolated between them "
+                                       "as on the phone's map (levels averaged as energy). Horizontal and centred first; Tilt, "
+                                       "Turn and Offset move it, Top, Front and Side put it across an axis. It stays empty "
+                                       "far from the takes.")
+                       : juce::String ("3D: each take is a point coloured by its value.");
+    };
+    displayBox_.setTooltip (kDisplayTip);
+
+    for (auto* l : { &quantityLabel_, &bandLabel_, &displayLabel_, &tiltLabel_, &turnLabel_, &offsetLabel_, &info_, &status_ })
     {
         l->setColour (juce::Label::textColourId, kInk);
         l->setFont (juce::FontOptions (13.0f));
         addAndMakeVisible (*l);
     }
+    quantityLabel_.setTooltip (kQuantityTip);
+    bandLabel_.setTooltip (kBandTip);
+    displayLabel_.setTooltip (kDisplayTip);
     for (auto* l : { &info_, &status_ })
     {
         l->setJustificationType (juce::Justification::topLeft);
@@ -704,27 +978,58 @@ SoundMapViewer::SoundMapViewer() : juce::Thread ("Sound map unpacking")
         b->setColour (juce::ToggleButton::textColourId, kInk);
         addAndMakeVisible (*b);
     }
+
+    // the Surface's plane
+    tilt_.setRange (0.0, 90.0, 1.0);
+    tilt_.setTextValueSuffix (" deg");
+    tilt_.setTooltip ("How far the plane leans from horizontal: 0 deg lies flat, 90 deg stands upright.");
+    turn_.setRange (-180.0, 180.0, 1.0);
+    turn_.setTextValueSuffix (" deg");
+    turn_.setTooltip ("Which way the plane leans, seen from above (from +x toward +y): at 90 deg of Tilt, 0 deg faces x "
+                      "(as Side shows it) and 90 deg faces y (as Front shows it).");
+    offset_.setRange (-planeReach_, planeReach_, 0.01);
+    offset_.setTextValueSuffix (" m");
+    offset_.setTooltip ("Moves the plane along its normal, in metres from the middle of the takes (0: centred).");
+    for (auto* sl : { &tilt_, &turn_, &offset_ })
+    {
+        sl->setSliderStyle (juce::Slider::LinearHorizontal);
+        sl->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 20);
+        sl->setColour (juce::Slider::textBoxTextColourId, kInk);
+        sl->setDoubleClickReturnValue (true, 0.0);
+        addChildComponent (*sl);
+    }
+    tilt_.onValueChange = [this] { auto p = plane_; p.tiltDeg = tilt_.getValue(); setPlane (p); };
+    turn_.onValueChange = [this] { auto p = plane_; p.turnDeg = turn_.getValue(); setPlane (p); };
+    offset_.onValueChange = [this] { auto p = plane_; p.offset = offset_.getValue(); setPlane (p); };
+    for (auto* l : { &tiltLabel_, &turnLabel_, &offsetLabel_ }) l->setVisible (false);
+
     open_.onClick = [this] { chooseMap(); };
-    view3dButton_.onClick = [this] { view3d_.showPreset (SoundMap3DView::Preset::Perspective); };
-    topButton_.onClick = [this] { view3d_.showPreset (SoundMap3DView::Preset::Top); };
-    frontButton_.onClick = [this] { view3d_.showPreset (SoundMap3DView::Preset::Front); };
-    sideButton_.onClick = [this] { view3d_.showPreset (SoundMap3DView::Preset::Side); };
-    openTake_.onClick = [this] { openSelectedTake(); };
+    view3dButton_.onClick = [this] { showPreset (SoundMap3DView::Preset::Perspective); };
+    topButton_.onClick = [this] { showPreset (SoundMap3DView::Preset::Top); };
+    frontButton_.onClick = [this] { showPreset (SoundMap3DView::Preset::Front); };
+    sideButton_.onClick = [this] { showPreset (SoundMap3DView::Preset::Side); };
     analyse_.onClick = [this] { analyseSelectedTake(); };
-    showFolder_.onClick = [this] { if (project_) sc::files::revealInFileBrowser (project_->folder.getChildFile ("project.json")); };
-    close_.onClick = [this] { if (onClose) onClose(); };
-    for (auto* c : std::initializer_list<juce::Component*> { &quantityBox_, &bandBox_, &open_, &view3dButton_, &topButton_, &frontButton_,
-                                                             &sideButton_, &openTake_, &analyse_, &showFolder_, &close_, &table_, &view3d_ })
+
+    auto separator = std::make_unique<ListSeparator>();
+    separator->setTooltip ("Drag to share the room between the view and the list of takes.");
+    auto dragStart = std::make_shared<int> (0);
+    separator->onPress = [this, dragStart] { *dragStart = listWidth(); };
+    separator->onDrag = [this, dragStart] (int dx) { setListWidth (*dragStart - dx); };
+    separator_ = std::move (separator);
+
+    for (auto* c : std::initializer_list<juce::Component*> { &quantityBox_, &bandBox_, &displayBox_, &open_, &view3dButton_, &topButton_,
+                                                             &frontButton_, &sideButton_, &analyse_, &table_, &view3d_, separator_.get() })
         addAndMakeVisible (*c);
     view3dButton_.setTooltip ("Look from above and aside, the whole map in view");
-    topButton_.setTooltip ("Look straight down: x to the right, y up");
-    frontButton_.setTooltip ("Look along +y: x to the right, z up");
-    sideButton_.setTooltip ("Look along -x: y to the right, z up");
+    topButton_.setTooltip ("Look straight down: x to the right, y up (with the Surface: a horizontal plane, centred)");
+    frontButton_.setTooltip ("Look along +y: x to the right, z up (with the Surface: an upright plane facing y, centred)");
+    sideButton_.setTooltip ("Look along -x: y to the right, z up (with the Surface: an upright plane facing x, centred)");
     view3d_.onPointPicked = [this] (int n) { select (n); };
 
     table_.setModel (this);
     table_.setColour (juce::ListBox::backgroundColourId, kPanel);
     table_.setRowHeight (20);
+    table_.setTooltip ("Right-click a take: Open Take, Reverberation Analysis..., Open Containing Folder. Double-click opens it.");
     auto& h = table_.getHeader();
     const int fixed = juce::TableHeaderComponent::visible;
     h.addColumn ("Take", 1, 54, 40, 80, fixed);
@@ -739,6 +1044,8 @@ SoundMapViewer::SoundMapViewer() : juce::Thread ("Sound map unpacking")
     status_.setText ("Open a sound map: the ZIP the phone exports (Map, Menu > Export map), or a map folder's project.json.",
                      juce::dontSendNotification);
     fillBands();
+    updateTips();
+    syncPlaneControls();
     updateInfo();
 }
 
@@ -854,6 +1161,8 @@ bool SoundMapViewer::load (const juce::File& folder, const juce::String& from)
     band_ = quantity_ == Quantity::Level ? -1.0 : 1000.0;
     quantityBox_.setSelectedId ((int) quantity_ + 1, juce::dontSendNotification);
     fillBands();
+    updateTips();
+    centrePlane();
 
     int counts[4] = {}, unlocated = 0, missing = 0;
     for (const auto& q : project_->points)
@@ -923,6 +1232,7 @@ void SoundMapViewer::setQuantity (sc::soundmap::Quantity q)
     quantityBox_.setSelectedId ((int) q + 1, juce::dontSendNotification);
     if (q != sc::soundmap::Quantity::Level && band_ < 0.0) band_ = 1000.0;
     fillBands();
+    updateTips();
     rebuild (false);
     updateInfo();
 }
@@ -931,8 +1241,83 @@ void SoundMapViewer::setBand (double b)
 {
     band_ = b;
     fillBands();
+    updateTips();
     rebuild (false);
     updateInfo();
+}
+
+void SoundMapViewer::updateTips()
+{
+    // the closed boxes: what the setting is, then what the current choice means
+    quantityBox_.setTooltip (juce::String (kQuantityTip) + "\n\n" + sc::soundmap::quantityTip (quantity_));
+    bandBox_.setTooltip (juce::String (kBandTip) + "\n\n" + sc::soundmap::bandTip (quantity_, band_));
+}
+
+void SoundMapViewer::setDisplay (sc::soundmap::Display d)
+{
+    display_ = d;
+    displayBox_.setSelectedId (d == sc::soundmap::Display::Surface ? 2 : 1, juce::dontSendNotification);
+    const bool surface = d == sc::soundmap::Display::Surface;
+    for (auto* c : std::initializer_list<juce::Component*> { &tiltLabel_, &tilt_, &turnLabel_, &turn_, &offsetLabel_, &offset_ })
+        c->setVisible (surface);
+    resized();
+    rebuild (false);
+}
+
+void SoundMapViewer::setPlane (const sc::soundmap::Plane& p)
+{
+    plane_ = p;
+    plane_.tiltDeg = juce::jlimit (0.0, 90.0, plane_.tiltDeg);
+    plane_.offset = juce::jlimit (-planeReach_, planeReach_, plane_.offset);
+    syncPlaneControls();
+    if (display_ == sc::soundmap::Display::Surface) rebuild (false);
+}
+
+void SoundMapViewer::centrePlane()
+{
+    // the middle of the takes with a position (else of the tags): the plane's default place
+    sc::soundmap::Vec3 lo { 1e300, 1e300, 1e300 }, hi { -1e300, -1e300, -1e300 };
+    const auto grow = [&lo, &hi] (const sc::soundmap::Vec3& v)
+    {
+        lo = { juce::jmin (lo.x, v.x), juce::jmin (lo.y, v.y), juce::jmin (lo.z, v.z) };
+        hi = { juce::jmax (hi.x, v.x), juce::jmax (hi.y, v.y), juce::jmax (hi.z, v.z) };
+    };
+    if (project_ && project_->map.built)
+    {
+        for (const auto& p : project_->points)
+            if (! p.pending && p.located) grow (p.position);
+        if (lo.x > hi.x)
+            for (const auto& [id, pose] : project_->map.tags) grow (pose.t);
+    }
+    if (lo.x > hi.x) lo = hi = {};
+    plane_.centre = (lo + hi) * 0.5;
+    plane_.offset = 0.0;
+    planeReach_ = juce::jmax (1.0, std::ceil ((0.5 * (hi - lo).norm() + 0.5) * 10.0) / 10.0);
+    syncPlaneControls();
+}
+
+void SoundMapViewer::syncPlaneControls()
+{
+    offset_.setRange (-planeReach_, planeReach_, 0.01);
+    tilt_.setValue (plane_.tiltDeg, juce::dontSendNotification);
+    turn_.setValue (plane_.turnDeg, juce::dontSendNotification);
+    offset_.setValue (plane_.offset, juce::dontSendNotification);
+}
+
+void SoundMapViewer::showPreset (SoundMap3DView::Preset preset)
+{
+    using P = SoundMap3DView::Preset;
+    if (display_ == sc::soundmap::Display::Surface && preset != P::Perspective)
+    {
+        auto p = plane_;
+        p.offset = 0.0;
+        p.tiltDeg = preset == P::Top ? 0.0 : 90.0;
+        p.turnDeg = preset == P::Front ? 90.0 : 0.0;   // Front: facing y; Side (and Top): x
+        plane_ = p;
+        syncPlaneControls();
+        rebuild (false);
+    }
+    view3d_.showPreset (preset);
 }
 
 void SoundMapViewer::setKindShown (PointKind k, bool shown)
@@ -990,6 +1375,14 @@ void SoundMapViewer::rebuild (bool frame)
                     lo = juce::jmin (lo, *q.value);
                     hi = juce::jmax (hi, *q.value);
                 }
+        computeSurface (s);
+        if (s.surface)
+            for (size_t i = 0; i < s.surface->values.size(); ++i)
+                if (s.surface->valid[i])
+                {
+                    lo = juce::jmin (lo, (double) s.surface->values[i]);
+                    hi = juce::jmax (hi, (double) s.surface->values[i]);
+                }
         const double minSpan = quantity_ == Quantity::T20 || quantity_ == Quantity::Edt ? 0.05 : 1.0;
         if (lo > hi) { lo = 0.0; hi = 1.0; }
         if (hi - lo < minSpan) { const double c = 0.5 * (lo + hi); lo = c - 0.5 * minSpan; hi = c + 0.5 * minSpan; }
@@ -1010,6 +1403,77 @@ void SoundMapViewer::rebuild (bool frame)
     table_.updateContent();
     table_.repaint();
     select (point (selected_) != nullptr ? selected_ : -1);
+}
+
+void SoundMapViewer::computeSurface (SoundMap3DView::Scene& s)
+{
+    using sc::soundmap::Quantity;
+    surfaceSources_ = 0;
+    if (display_ != sc::soundmap::Display::Surface || ! project_) return;
+    const auto& pr = *project_;
+    const bool levels = quantity_ == Quantity::Level;
+    if (! pr.map.built)
+    {
+        s.note = "No surface: the map was not built on the phone, so no take has a position.";
+        return;
+    }
+    // the values it is interpolated from: the phone's map takes only (levels: the map points with a
+    // checked position, in the map's unit, at least 3 dB above the background; else the
+    // reverberation takes with a value)
+    const auto unit = pr.mapUnit();
+    std::vector<scm::smap::SpaceInterpolator::P3> xyz;
+    std::vector<double> values;
+    for (const auto& p : pr.points)
+    {
+        if (p.pending || ! p.located) continue;
+        const auto v = sc::soundmap::valueOf (p, quantity_, band_);
+        if (! v) continue;
+        if (levels ? (p.kind != PointKind::Point || ! p.good() || p.levels.unit != unit || pr.snrDb (p, band_) < 3.0)
+                   : p.kind != PointKind::Reverb)
+            continue;
+        xyz.push_back ({ p.position.x, p.position.y, p.position.z });
+        values.push_back (v->first);
+    }
+    if (xyz.size() < 3)
+    {
+        s.note = levels ? "No surface: it needs 3 map points or more with a checked position and a level in this band."
+                        : "No surface: it needs 3 reverberation takes or more with a value in this band.";
+        return;
+    }
+    const scm::smap::SpaceInterpolator interp (xyz, values, levels);
+
+    // the plane spans every take with a position, 0.4 m beyond as on the phone's map
+    SoundMap3DView::Surface sf;
+    std::tie (sf.u, sf.v) = plane_.axes();
+    sf.origin = plane_.origin();
+    sf.halfU = sf.halfV = 0.5;
+    for (const auto& p : pr.points)
+        if (! p.pending && p.located)
+        {
+            const auto d = p.position - sf.origin;
+            sf.halfU = juce::jmax (sf.halfU, std::abs (d.dot (sf.u)) + 0.4);
+            sf.halfV = juce::jmax (sf.halfV, std::abs (d.dot (sf.v)) + 0.4);
+        }
+    sf.nu = juce::jlimit (8, 96, (int) std::ceil (2.0 * sf.halfU / 0.05));
+    sf.nv = juce::jlimit (8, 96, (int) std::ceil (2.0 * sf.halfV / 0.05));
+    sf.values.assign ((size_t) (sf.nu * sf.nv), 0.0f);
+    sf.valid.assign ((size_t) (sf.nu * sf.nv), 0);
+    int filled = 0;
+    for (int iv = 0; iv < sf.nv; ++iv)
+        for (int iu = 0; iu < sf.nu; ++iu)
+        {
+            const auto c = sf.cellCentre (iu, iv);
+            double value = 0.0;
+            if (! interp.valueAt ({ c.x, c.y, c.z }, value)) continue;
+            const size_t i = (size_t) iv * (size_t) sf.nu + (size_t) iu;
+            sf.values[i] = (float) value;
+            sf.valid[i] = 1;
+            ++filled;
+        }
+    surfaceSources_ = (int) xyz.size();
+    s.note = filled == 0 ? juce::String ("The plane passes too far from the takes: nothing to interpolate there (Offset moves it).")
+                         : "Surface: interpolated from " + juce::String (surfaceSources_) + (levels ? " map points." : " reverberation takes.");
+    s.surface = std::move (sf);
 }
 
 void SoundMapViewer::select (int n)
@@ -1039,9 +1503,7 @@ void SoundMapViewer::updateInfo()
     using sc::soundmap::Quantity;
     const auto* p = point (selected_);
     const bool hasWav = p != nullptr && sc::soundmap::takeFile (*project_, *p) != juce::File();
-    openTake_.setEnabled (hasWav);
     analyse_.setEnabled (hasWav && p->kind == PointKind::Reverb);
-    showFolder_.setEnabled (project_.has_value());
     if (p == nullptr)
     {
         info_.setText (project_ ? "Pick a take in the view or the list." : juce::String(), juce::dontSendNotification);
@@ -1150,6 +1612,98 @@ bool SoundMapViewer::analyseSelectedTake()
     return true;
 }
 
+int SoundMapViewer::pointOfRow (int row) const noexcept
+{
+    return juce::isPositiveAndBelow (row, (int) rows_.size()) ? rows_[(size_t) row] : -1;
+}
+
+juce::PopupMenu SoundMapViewer::takeMenu (int n) const
+{
+    juce::PopupMenu m;
+    if (const auto* p = point (n))
+    {
+        const bool hasWav = sc::soundmap::takeFile (*project_, *p) != juce::File();
+        m.addItem (menuOpenTake, "Open Take", hasWav);
+        m.addItem (menuAnalyse, "Reverberation Analysis...", hasWav && p->kind == PointKind::Reverb);
+        m.addSeparator();
+        m.addItem (menuRevealTake, "Open Containing Folder", hasWav);
+    }
+    if (project_) m.addItem (menuRevealMap, "Show Map Folder", true);
+    else m.addItem (menuOpenMap, "Open Map...", true);
+    return m;
+}
+
+bool SoundMapViewer::runTakeMenu (int item, int n)
+{
+    const auto reveal = [this] (const juce::File& f)
+    {
+        if (onReveal) onReveal (f);
+        else sc::files::revealInFileBrowser (f);
+        return true;
+    };
+    switch (item)
+    {
+        case menuOpenTake:
+            select (n);
+            return selected_ == n && openSelectedTake();
+        case menuAnalyse:
+            select (n);
+            return selected_ == n && analyseSelectedTake();
+        case menuRevealTake:
+            if (const auto* p = point (n))
+                if (const auto wav = sc::soundmap::takeFile (*project_, *p); wav != juce::File()) return reveal (wav);
+            return false;
+        case menuRevealMap:
+            return project_ && reveal (project_->folder.getChildFile ("project.json"));
+        case menuOpenMap:
+            chooseMap();
+            return true;
+        default:
+            break;
+    }
+    return false;
+}
+
+void SoundMapViewer::showTakeMenu (int n)
+{
+    juce::Component::SafePointer<SoundMapViewer> safe (this);
+    takeMenu (n).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&table_).withMousePosition(),
+                                [safe, n] (int r) { if (safe != nullptr && r != 0) safe->runTakeMenu (r, n); });
+}
+
+void SoundMapViewer::cellClicked (int row, int, const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu()) return;
+    const int n = pointOfRow (row);
+    if (n != selected_) select (n);   // a right-click on another take picks it first
+    showTakeMenu (n);
+}
+
+void SoundMapViewer::cellDoubleClicked (int row, int, const juce::MouseEvent&)
+{
+    select (pointOfRow (row));
+    openSelectedTake();
+}
+
+void SoundMapViewer::backgroundClicked (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) showTakeMenu (-1);
+}
+
+int SoundMapViewer::listWidth() const noexcept
+{
+    const int room = getWidth() - 20 - sc::ui::kSplitterH - 2;   // the view keeps 160 px at least
+    const int w = listWidth_ >= 0 ? listWidth_ : juce::jlimit (300, 470, room * 2 / 5);
+    return juce::jmax (120, juce::jmin (w, room - 160));
+}
+
+void SoundMapViewer::setListWidth (int px)
+{
+    listWidth_ = juce::jmax (120, px);
+    listWidth_ = listWidth();   // within what the panel's width allows now
+    resized();
+}
+
 void SoundMapViewer::paint (juce::Graphics& g)
 {
     g.fillAll (kBg);
@@ -1158,68 +1712,57 @@ void SoundMapViewer::paint (juce::Graphics& g)
 void SoundMapViewer::resized()
 {
     auto r = getLocalBounds().reduced (10);
-    auto row = r.removeFromTop (24);
-    open_.setBounds (row.removeFromLeft (110));
-    row.removeFromLeft (14);
-    quantityLabel_.setBounds (row.removeFromLeft (42));
-    quantityBox_.setBounds (row.removeFromLeft (170));
-    row.removeFromLeft (10);
-    bandLabel_.setBounds (row.removeFromLeft (40));
-    bandBox_.setBounds (row.removeFromLeft (170));
-    row.removeFromLeft (14);
-    for (auto* b : { &view3dButton_, &topButton_, &frontButton_, &sideButton_ })
+    // the controls flow in rows, wrapped where the panel is narrow; a label stays with its box
+    struct Item { juce::Component* c; int width, gapAfter; bool withNext; };
+    std::vector<Item> items {
+        { &open_, 110, 14, false },
+        { &quantityLabel_, 42, 0, true }, { &quantityBox_, 170, 10, false },
+        { &bandLabel_, 40, 0, true }, { &bandBox_, 150, 10, false },
+        { &displayLabel_, 56, 0, true }, { &displayBox_, 100, 14, false },
+        { &view3dButton_, 52, 4, false }, { &topButton_, 52, 4, false }, { &frontButton_, 52, 4, false }, { &sideButton_, 52, 14, false },
+        { &showPoints_, 104, 0, false }, { &showReverb_, 120, 0, false }, { &showBackground_, 104, 0, false }, { &showReference_, 104, 14, false },
+        { &labels_, 72, 0, false }, { &perspective_, 110, 14, false },
+    };
+    if (display_ == sc::soundmap::Display::Surface)
+        items.insert (items.end(), { { &tiltLabel_, 30, 0, true }, { &tilt_, 180, 12, false },
+                                     { &turnLabel_, 36, 0, true }, { &turn_, 200, 12, false },
+                                     { &offsetLabel_, 48, 0, true }, { &offset_, 200, 0, false } });
+    constexpr int rowH = 24, rowGap = 6;
+    int x = r.getX(), y = r.getY();
+    for (size_t i = 0; i < items.size();)
     {
-        b->setBounds (row.removeFromLeft (52));
-        row.removeFromLeft (4);
+        size_t j = i;
+        int groupW = items[i].width;
+        while (items[j].withNext && j + 1 < items.size())
+        {
+            groupW += items[j].gapAfter + items[j + 1].width;
+            ++j;
+        }
+        if (x > r.getX() && x + groupW > r.getRight())
+        {
+            x = r.getX();
+            y += rowH + rowGap;
+        }
+        for (size_t k = i; k <= j; ++k)
+        {
+            items[k].c->setBounds (x, y, items[k].width, rowH);
+            x += items[k].width + items[k].gapAfter;
+        }
+        i = j + 1;
     }
-    r.removeFromTop (6);
-    row = r.removeFromTop (24);
-    for (auto* b : { &showPoints_, &showReverb_, &showBackground_, &showReference_ })
-        b->setBounds (row.removeFromLeft (b == &showReverb_ ? 120 : 104));
-    row.removeFromLeft (14);
-    labels_.setBounds (row.removeFromLeft (72));
-    perspective_.setBounds (row.removeFromLeft (110));
-    r.removeFromTop (6);
+    r.setTop (y + rowH + rowGap);
 
     auto buttons = r.removeFromBottom (28);
-    close_.setBounds (buttons.removeFromRight (90));
-    buttons.removeFromRight (8);
-    showFolder_.setBounds (buttons.removeFromRight (110));
-    openTake_.setBounds (buttons.removeFromLeft (110));
-    buttons.removeFromLeft (8);
     analyse_.setBounds (buttons.removeFromLeft (190));
     r.removeFromBottom (6);
     status_.setBounds (r.removeFromBottom (36));
     r.removeFromBottom (4);
 
-    auto side = r.removeFromRight (juce::jlimit (300, 470, r.getWidth() * 2 / 5));
-    r.removeFromRight (8);
+    auto side = r.removeFromRight (listWidth());
+    separator_->setBounds (r.removeFromRight (sc::ui::kSplitterH));
+    r.removeFromRight (2);
     view3d_.setBounds (r);
     info_.setBounds (side.removeFromBottom (86));
     side.removeFromBottom (6);
     table_.setBounds (side);
-}
-
-//==============================================================================
-SoundMapWindow::SoundMapWindow()
-    : juce::DocumentWindow ("Sound Map", kBg, juce::DocumentWindow::closeButton)
-{
-    viewer_ = std::make_unique<SoundMapViewer>();
-    viewer_->onClose = [this] { if (onCloseRequested) onCloseRequested(); };
-    viewer_->onMapChanged = [this] (const juce::String& name) { setName (name.isEmpty() ? juce::String ("Sound Map") : "Sound Map - " + name); };
-    setUsingNativeTitleBar (true);
-    setContentNonOwned (viewer_.get(), false);
-    setResizable (true, false);
-    centreWithSize (1240, 800);
-    setVisible (true);
-}
-
-SoundMapWindow::~SoundMapWindow()
-{
-    clearContentComponent();
-}
-
-void SoundMapWindow::closeButtonPressed()
-{
-    if (onCloseRequested) onCloseRequested();
 }

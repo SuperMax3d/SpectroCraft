@@ -81,4 +81,58 @@ double gridEnergyMeanDb (const Grid& g)
         if (g.valid[i]) { s += std::pow (10.0, ((double) g.values[i] - ref) / 10.0); ++n; }
     return n > 0 ? ref + 10.0 * std::log10 (s / (double) n) : 0.0;
 }
+
+std::vector<double> SpaceInterpolator::adaptiveWidths (const std::vector<P3>& xyz, int k, double minWidth)
+{
+    std::vector<double> w (xyz.size(), minWidth);
+    for (size_t i = 0; i < xyz.size(); ++i)
+    {
+        std::vector<double> d;
+        for (size_t j = 0; j < xyz.size(); ++j)
+            if (i != j) d.push_back (std::sqrt ((xyz[i][0] - xyz[j][0]) * (xyz[i][0] - xyz[j][0]) + (xyz[i][1] - xyz[j][1]) * (xyz[i][1] - xyz[j][1])
+                                                + (xyz[i][2] - xyz[j][2]) * (xyz[i][2] - xyz[j][2])));
+        if (d.empty()) { w[i] = std::max (minWidth, 0.5); continue; }
+        const size_t kk = std::min (d.size(), (size_t) std::max (1, k)) - 1;
+        std::nth_element (d.begin(), d.begin() + (long) kk, d.end());
+        w[i] = std::max (minWidth, d[kk]);
+    }
+    return w;
+}
+
+SpaceInterpolator::SpaceInterpolator (std::vector<P3> points, std::vector<double> values, bool energy, int k, double minWidth, double maskFactor)
+    : energy_ (energy), mask_ (maskFactor)
+{
+    if (points.empty() || points.size() != values.size()) return;
+    points_ = std::move (points);
+    widths_ = adaptiveWidths (points_, k, minWidth);
+    ref_ = energy ? *std::max_element (values.begin(), values.end()) : 0.0;
+    for (size_t i = 0; i < points_.size(); ++i)
+    {
+        weights_.push_back (energy ? std::pow (10.0, (values[i] - ref_) / 10.0) : values[i]);
+        inv2h2_.push_back (1.0 / (2.0 * widths_[i] * widths_[i]));
+    }
+}
+
+bool SpaceInterpolator::valueAt (const P3& at, double& value) const noexcept
+{
+    double wSum = 0.0, vSum = 0.0, nearest = 1e300;
+    for (size_t k = 0; k < points_.size(); ++k)
+    {
+        const double dx = at[0] - points_[k][0], dy = at[1] - points_[k][1], dz = at[2] - points_[k][2];
+        const double d2 = dx * dx + dy * dy + dz * dz;
+        nearest = std::min (nearest, std::sqrt (d2) / widths_[k]);
+        const double w = std::exp (-d2 * inv2h2_[k]);
+        wSum += w;
+        vSum += w * weights_[k];
+    }
+    if (points_.empty() || nearest > mask_ || wSum < 1e-12) return false;
+    if (! energy_)
+    {
+        value = vSum / wSum;
+        return true;
+    }
+    if (vSum <= 0.0) return false;
+    value = ref_ + 10.0 * std::log10 (vSum / wSum);
+    return true;
+}
 } // namespace scm::smap
