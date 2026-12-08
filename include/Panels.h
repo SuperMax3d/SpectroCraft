@@ -8,6 +8,7 @@
 #include "Measures.h"   // headless spectrum / 1/3-octave / curve computations
 #include "SplitterStyle.h"   // the shared 6 px separator bar with its 3-line grip
 #include "CellEditor.h"      // edit a list cell in place (issue #94)
+#include "LineRows.h"        // list entries on several rows (issue #161)
 
 #include <array>
 #include <atomic>
@@ -1318,6 +1319,20 @@ public:
     // Begin, End, Comment).
     sc::ui::TableCellEditor& cellEditor() { return cellEdit_; }
 
+    // Issue #161, right-click > Show multiple lines (remembered, on by
+    // default): a marker whose title or comment has several lines takes one
+    // list row per line. The panel's "row" API (selectRow, primaryRow,
+    // selectedRowIndices, activateRow, onRowClicked) counts markers; the
+    // table's rows are mapped through lineRows().
+    void setShowMultipleLines (bool on);
+    bool showMultipleLines() const { return app.settings.markersMultiLine; }
+    const sc::ui::LineRows& lineRows() const { return lines_; }
+    /** The right-click menu and its items. */
+    enum ContextItem { ctxCopyAll = 1, ctxPaste = 2, ctxFind = 3, ctxExportCsv = 4, ctxImportCsv = 5,
+                       ctxFit = 8, ctxDeleteSelected = 9, ctxMultiLine = 10 };
+    juce::PopupMenu buildContextMenu();
+    void runContextMenuItem (int itemId);
+
     // Find (Ctrl+F / F3 / Ctrl+F3): case-insensitive substring search over
     // marker titles and comments. The query/anchor state is independent of
     // the transcription panel's own search.
@@ -1363,6 +1378,11 @@ private:
     sc::ui::TableCellEditor cellEdit_ { table };   // issue #94
     sc::ui::CollapseChevron detailsBtn_;           // issue #94
     bool detailsCollapsed_ = false;
+    sc::ui::LineRows lines_;                       // table rows <-> markers (issue #161)
+    /** Rebuilds lines_ from the markers (Model::getNumRows does it). */
+    void rebuildLines();
+    /** The table's rows of these markers. */
+    juce::SparseSet<int> rowsOfMarkers (int first, int last) const;
 
     juce::TextButton addBtn, deleteBtn, folderBtn;
     juce::TextEditor beginEdit, endEdit, lengthEdit, titleEdit, commentEdit;

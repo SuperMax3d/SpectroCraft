@@ -213,6 +213,11 @@ struct Settings
     bool mediaTranscriptions = true;     // Transcriptions
     bool mediaCaseSensitive = false;     // Case Sensitive
     bool mediaWholeWord = false;         // Whole Word
+    // "Show multiple lines" (issue #161, right-click in the list): an entry
+    // whose title or comment has several lines shows them all. On for a new
+    // user, the choice is remembered.
+    bool markersMultiLine = true;        // the Markers panel's list
+    bool mediaMultiLine = true;          // the Media panel's results
     // Issue #119: where new documents, and files opened without any metadata,
     // keep their metadata (File > Metadata with no file open): false = embedded
     // into the WAV (the default of a new installation), true = .meta.json.
@@ -308,6 +313,7 @@ struct Settings
             && mediaSubfolders == o.mediaSubfolders && mediaTitles == o.mediaTitles
             && mediaComments == o.mediaComments && mediaTranscriptions == o.mediaTranscriptions
             && mediaCaseSensitive == o.mediaCaseSensitive && mediaWholeWord == o.mediaWholeWord
+            && markersMultiLine == o.markersMultiLine && mediaMultiLine == o.mediaMultiLine
             && metaExternalByDefault == o.metaExternalByDefault
             && resampleRatePresets == o.resampleRatePresets
             && resampleChanPresets == o.resampleChanPresets

@@ -167,7 +167,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   Clipboard**, **Export Selected To CSV...** (a
   `File,Title,Comment,Begin,End,Duration` table) and **Export Selected as
   Trimmed WAV files...**, which writes each selected row's range (a whole file
-  for a file row) to a new file using a `{file}__{title}` naming pattern;
+  for a file row) to a new file using a `{file}__{title}` naming pattern, and
+  the checkable **Show multiple lines** (issue #161, as in the Markers list: a
+  result whose title or comment has several lines shows them all, one row
+  per line; on for a new user, remembered);
   double-clicking a row opens its file and selects the marker or segment there.
   **Ctrl+Shift+F** opens the panel (or brings it to the front); opening it
   starts on the open file's folder and puts the keyboard in the Titles /
@@ -577,7 +580,12 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     Fit View to Selected or Find (Ctrl+F searches titles and comments, F3 /
     Ctrl+F3 jump to the next / previous match). A right-click only shows that
     menu — it never collapses an active multi-selection down to the clicked row
-    (with nothing selected it selects exactly that row first).
+    (with nothing selected it selects exactly that row first). Its checkable
+    **Show multiple lines** (issue #161; on for a new user, remembered) shows
+    every line of a title or comment written on several lines: the marker
+    takes one row per line (its times on the first), any of its lines selects
+    it whole and the arrow keys move from marker to marker. Unchecked, each
+    marker keeps a single row.
   - **Drawing**: a table of user annotations drawn over the spectrogram — text,
     arrows, rectangles, ovals and freehand strokes, in groups if you like, with per-item comments and
     visibility; see [Drawing panel](#drawing-panel) below.
