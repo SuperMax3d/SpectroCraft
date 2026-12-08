@@ -6,6 +6,7 @@
 #include "MobileDocument.h"
 #include "PreciseTouch.h"
 #include "TimeViewport.h"
+#include "MarkerTake.h"
 #include <atomic>
 #include <set>
 
@@ -30,6 +31,11 @@ public:
     void contentChanged();
     /** Loop recording: the write head, drawn as a marker. */
     void setWriteHead (double t, bool show);
+    /** Issue #174: the markers to draw (in their colour, yellow, as on the
+        desktop), and a tap on one's title band (its id; the tap then does not
+        move the playhead). */
+    std::function<std::vector<Marker>()> markersToShow;
+    std::function<void (int id)> onMarkerTapped;
 
     /** Frequency range shown (Hz); log or linear axis. */
     void setFrequencyRange (double lo, double hi);

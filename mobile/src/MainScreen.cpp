@@ -107,7 +107,7 @@ private:
 // ------------------------------------------------------------------ screen
 
 MainScreen::MainScreen (AppContext& c)
-    : ctx (c), waveform (c.document, c.view), spectrogram (c.document, c.view), meter (c)
+    : ctx (c), waveform (c.document, c.view), spectrogram (c.document, c.view), markersPane (c.document, c.props), meter (c)
 {
     setOpaque (true);
 
@@ -153,6 +153,27 @@ MainScreen::MainScreen (AppContext& c)
 
     addAndMakeVisible (waveform);
     addAndMakeVisible (spectrogram);
+
+    // Markers (issue #174): the strip under the spectrogram, drawn in the views.
+    addChildComponent (markersPane);
+    markersPane.isRecording = [this] { return ctx.recorder.isRecording(); };
+    markersPane.takeTime = [this] { return ctx.recorder.elapsed(); };
+    markersPane.onChanged = [this]
+    {
+        waveform.repaint();
+        spectrogram.repaint();
+        resized();
+    };
+    markersPane.showRange = [this] (juce::Range<double> r)
+    {
+        // a marker out of sight comes to the middle of the views, at the same zoom
+        if (r.getStart() >= ctx.view.start() && r.getEnd() <= ctx.view.end()) return;
+        const double span = std::max (ctx.view.span(), r.getLength() * 1.2);
+        const double mid = (r.getStart() + r.getEnd()) * 0.5;
+        ctx.view.setRange (mid - span * 0.5, mid + span * 0.5);
+    };
+    waveform.markersToShow = spectrogram.markersToShow = [this] { return shownMarkers(); };
+    waveform.onMarkerTapped = spectrogram.onMarkerTapped = [this] (int id) { markersPane.select (id); };
 
     recordButton.setColour (juce::TextButton::buttonColourId, style::record.darker (0.3f));
     recordButton.onClick = [this] { toggleRecord(); };
@@ -364,6 +385,7 @@ void MainScreen::documentReplaced()
     }
     waveform.setChannel (0);
     spectrogram.setChannel (0);
+    markersPane.refresh();
     updateTransport();
     if (! ctx.recorder.isRecording()) reviewMovie = true;   // an opened file shows its own movie
     refreshVideo();
@@ -380,6 +402,7 @@ void MainScreen::changeListenerCallback (juce::ChangeBroadcaster*)
         spectrogram.contentChanged();
         waveform.contentChanged();
     }
+    refreshMarkers();   // markers follow a delete or a crop; a new file has its own
     updateTransport();
     refreshVideo();   // the take's movie is linked when it is saved
 }
@@ -444,6 +467,8 @@ bool MainScreen::startRecording (const juce::File& saveTo, bool withVideoIfOn)
         showMessage ("Recording", err);
         return false;
     }
+    markersPane.takeStarted();   // the take's markers start empty (issue #174)
+    refreshMarkers();
     // the input's compensation (issue #80) goes with its recordings, as its calibration does
     if (const auto comp = miccomp::forInput (ctx.inputKey()); comp.valid())
         ctx.document.setMicCompensation (comp);
@@ -467,11 +492,16 @@ bool MainScreen::startRecording (const juce::File& saveTo, bool withVideoIfOn)
 
 juce::File MainScreen::stopRecording()
 {
+    markersPane.takeStopping();   // a marker still open ends with the take (issue #174)
     juce::File movie;
     if (ctx.video.isRecording()) movie = ctx.video.stop();
     juce::String err;
     const auto saved = ctx.recorder.stop (err, [this, movie]
     {
+        // A loop take that wrapped keeps its last seconds: its markers move
+        // to the file's times (those that ended before it go).
+        if (auto* d = ctx.document.doc(); d != nullptr && ctx.recorder.droppedSeconds() > 0.0)
+            d->markers.restore (markers::toFileTimes (d->markers.markers(), ctx.recorder.droppedSeconds()));
         if (movie != juce::File())
         {
             // the file's first frame: a wrapped loop dropped its start
@@ -499,6 +529,7 @@ juce::File MainScreen::stopRecording()
         ctx.video.close();   // Video was turned off during the take: the filming ends with it
                              // (not the Map tab's camera: it takes the picture after the take)
     if (filesPane) filesPane->refresh();
+    refreshMarkers();
     updateTransport();
     refreshVideo();
     if (saved != juce::File() && err.isNotEmpty())
@@ -1023,9 +1054,29 @@ void MainScreen::runCommand (screen::Command c)
         case C::ZoomOut: ctx.view.zoom (anchor(), 0.5); break;
         case C::ZoomAll: ctx.view.showAll(); break;
         case C::TogglePanels: togglePanels(); break;
+        case C::Marker: markersPane.pressAdd(); break;
         case C::None: break;
     }
     updateTransport();
+}
+
+void MainScreen::refreshMarkers()
+{
+    markersPane.refresh();
+    // lay out again only when the strip's room changes (this runs on every
+    // selection change)
+    const int shown = markersPane.isVisible() ? markersPane.getHeight() : 0;
+    const int want = mapFullScreen() ? 0 : markersPane.preferredHeight (markersRoom);
+    if (want != shown) resized();
+}
+
+std::vector<Marker> MainScreen::shownMarkers() const
+{
+    const auto* d = ctx.document.doc();
+    if (d == nullptr) return {};
+    if (! ctx.recorder.isRecording()) return d->markers.markers();
+    return markers::shownWhileRecording (d->markers.markers(), markersPane.take().openId(),
+                                         ctx.recorder.elapsed(), ctx.recorder.loopWindowSeconds());
 }
 
 void MainScreen::setLayout (Layout l)
@@ -1221,6 +1272,7 @@ void MainScreen::showMapFullScreen (bool full)
     waveform.setVisible (! full && layout != Layout::Spectrogram);
     spectrogram.setVisible (! full && layout != Layout::Waveform);
     videoPane.setVisible (! full && videoPane.hasContent());
+    if (full) markersPane.setVisible (false);   // layoutViews shows it again
 }
 
 void MainScreen::layoutTransport (juce::Rectangle<int> tr, bool singleRow)
@@ -1262,6 +1314,12 @@ void MainScreen::layoutViews (juce::Rectangle<int> views)
         videoPane.setBounds (split.pane);
         views = split.rest;
     }
+    // the markers strip under the spectrogram (issue #174)
+    markersRoom = views.getHeight();
+    const int markersH = mapFullScreen() ? 0 : markersPane.preferredHeight (markersRoom);
+    markersPane.setVisible (markersH > 0);
+    if (markersH > 0)
+        markersPane.setBounds (views.removeFromBottom (markersH));
     if (layout == Layout::Both)
     {
         waveform.setBounds (views.removeFromTop ((int) (views.getHeight() * 0.23)));

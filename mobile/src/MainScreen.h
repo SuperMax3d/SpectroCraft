@@ -25,6 +25,7 @@
 #include "GeneratorPane.h"
 #include "IconButton.h"
 #include "InputPane.h"
+#include "MarkersPane.h"
 #include "ScreenLayout.h"
 #include "SoundMapPane.h"
 #include "SpectrogramPane.h"
@@ -79,6 +80,12 @@ public:
     void showSoundMapSide() { soundMapPane->showSideForTest(); }
     void showSoundMapQuantity (int times) { soundMapPane->nextQuantityForTest (times); }
     void selectSoundMapPoint (int number) { soundMapPane->selectPointForTest (number); }
+    /** Development hook: the open file's marker n (1 = the first) selected in the markers strip. */
+    void selectMarker (int n)
+    {
+        if (const auto* d = ctx.document.doc(); d != nullptr && n >= 1 && n <= (int) d->markers.count())
+            markersPane.select (d->markers.markers()[(size_t) n - 1].id);
+    }
 
 private:
     enum class Layout { Both, Waveform, Spectrogram };
@@ -99,6 +106,12 @@ private:
     void updateTransport();
     void documentReplaced();
     void zoomToSelection();
+    /** Issue #174: the markers the views draw (while recording: the open
+        marker runs to the write head, a loop take's are in its window). */
+    std::vector<Marker> shownMarkers() const;
+    /** The markers strip follows the document; the screen lays out again
+        when the strip's height changes. */
+    void refreshMarkers();
     /** The Map tab's camera (MainScreen keeps the one camera for both users). */
     void setMapCamera (bool on, std::function<void (juce::String)> done);
     /** The Map tab takes the whole screen below the top bar (phone and tablet). */
@@ -148,6 +161,8 @@ private:
     // views
     WaveformPane waveform;
     SpectrogramPane spectrogram;
+    MarkersPane markersPane;   // under the spectrogram (issue #174)
+    int markersRoom = 0;       // the views' height the strip was laid out in
     Layout layout = Layout::Both;
 
     // transport

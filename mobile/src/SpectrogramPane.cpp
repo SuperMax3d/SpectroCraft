@@ -149,8 +149,15 @@ SpectrogramPane::SpectrogramPane (MobileDocument& d, TimeViewport& v) : document
     };
     gestures.onTap = [this] (juce::Point<float> at)
     {
+        const auto plot = plotArea();
+        if (onMarkerTapped && markersToShow)
+            if (const int id = markers::pick (markersToShow(), at, plot, [this, plot] (double t) { return view.timeToX (t, plot); }); id > 0)
+            {
+                onMarkerTapped (id);
+                return;
+            }
         document.setSelection ({});
-        document.setPlayhead (view.xToTime (at.x, plotArea()));
+        document.setPlayhead (view.xToTime (at.x, plot));
         repaint();
     };
     gestures.onDoubleTap = [this] (juce::Point<float>)
@@ -406,6 +413,8 @@ void SpectrogramPane::paint (juce::Graphics& g)
             g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
         }
     }
+    if (markersToShow)   // issue #174: as the desktop's marker indicators
+        markers::draw (g, markersToShow(), plot, [this, plot] (double t) { return view.timeToX (t, plot); });
     if (writeHead >= 0.0)
     {
         const auto x = (float) view.timeToX (writeHead, plot);

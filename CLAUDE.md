@@ -147,7 +147,8 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`include/FileDialogs.h`), never `juce::File ("explorer.exe")` (a relative path, issue #109).
 - Range indicators over the data tracks (markers in their colour, transcription segments in green; issue #154): one
   list, lanes for overlapping brackets, drawing and the title band's double-click pick in `include/TrackIndicators.h` +
-  `src/TrackIndicators.cpp` (`sc::ind::forView` applies View > Marker Indicators / Transcription Indicators,
+  `src/TrackIndicators.cpp` (no `Application`: the mobile app compiles it, issue #174; `sc::ind::forView` in
+  `src/TrackIndicatorsApp.cpp` applies View > Marker Indicators / Transcription Indicators,
   `Settings::showMarkerIndicators` / `showTranscriptIndicators`), used by `WaveformView`, `SpectralView` and
   `TablesTrack`. Tests `tests/regression/indicators_154.inc` (`SC_IND154_SNAPSHOT=<folder>` writes pictures).
   The same views mark the time segments of the Frequency Analysis panel's shown stored curves in their buttons'
@@ -182,6 +183,10 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   and the hardware keyboard's shortcuts: `mobile/src/ScreenLayout.{h,cpp}` (no components, tested),
   applied by `MainScreen::layoutPhone` / `layoutTablet`. Numbers are typed on the app's number pad
   (`mobile/src/TouchControls.h`: `TouchSlider`, `NumberField`), never in a `TextEditor` (the system keyboard).
+  Markers (issue #174): the strip under the spectrogram is `mobile/src/MarkersPane.{h,cpp}` (Add Marker; Start / Stop
+  Marker while recording), the headless part `mobile/src/MarkerTake.{h,cpp}` (`scm::markers`: names, the open marker,
+  a loop take's times, drawing and tap pick through `sc::ind`); the markers are `FileDoc::markers`, saved in the WAV
+  (cue / adtl + SCMD). Tests `mobile/tests/MarkerTests.cpp`.
   Share files through `sharesheet::shareFiles` (`mobile/src/ShareSheet.h`), never `juce::ContentSharer` directly: on iOS
   JUCE leaves an invisible component over the button after the sheet closes (the button stops working, the sheet comes
   back when the tab is shown again) until the ScopedMessageBox is let go.

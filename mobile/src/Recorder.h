@@ -49,6 +49,13 @@ public:
     double maxSeconds() const;
     /** Document time of the newest frame (the loop's write head while wrapped). */
     double writeHeadSeconds() const;
+    /** A loop take's window in seconds (what the file keeps); 0 for an
+        unlimited take. Markers started during a take (issue #174) are mapped
+        into it while recording. */
+    double loopWindowSeconds() const noexcept { return rate > 0.0 && ! plan.unlimited() ? (double) plan.capacity / rate : 0.0; }
+    /** Seconds of the take before the saved file's first frame (a wrapped
+        loop dropped them; 0 otherwise). Valid after stop(). */
+    double droppedSeconds() const noexcept { return rate > 0.0 ? (double) plan.droppedAtStop() / rate : 0.0; }
     bool wrapped() const noexcept { return plan.full(); }
 
     /** Wall-clock time of the first recorded frame: lines a video up with

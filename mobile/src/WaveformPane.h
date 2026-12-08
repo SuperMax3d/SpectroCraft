@@ -5,6 +5,7 @@
 #include <JuceHeader.h>
 #include "MobileDocument.h"
 #include "TimeViewport.h"
+#include "MarkerTake.h"
 
 namespace scm
 {
@@ -18,6 +19,11 @@ public:
     void setShowRuler (bool show);
     void setChannel (int ch);
     void setWriteHead (double t, bool show);
+    /** Issue #174: the markers to draw (in their colour, yellow, as on the
+        desktop), and a tap on one's title band (its id; the tap then does not
+        move the playhead). */
+    std::function<std::vector<Marker>()> markersToShow;
+    std::function<void (int id)> onMarkerTapped;
     void contentChanged() { repaint(); }
 
     void paint (juce::Graphics&) override;

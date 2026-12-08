@@ -1053,6 +1053,8 @@ public:
             expect (s::commandForKey (K ('-', cmd, 0)) == C::ZoomOut);
             expect (s::commandForKey (K ('0', cmd, 0)) == C::ZoomAll);
             expect (s::commandForKey (K (K::returnKey, cmd | shift, 0)) == C::TogglePanels);
+            expect (s::commandForKey (K (K::F2Key)) == C::Marker && s::commandForKey (K (K::F8Key)) == C::Marker,
+                    "#174: F2 / F8 add a marker, as on the desktop");
             expect (s::commandForKey (K ('z', 0, 'z')) == C::None, "a plain letter does nothing");
             expect (s::commandForKey (K (K::spaceKey, shift, 0)) == C::None);
             expect (s::commandForKey (K ('s', cmd | juce::ModifierKeys::altModifier, 0)) == C::None);

@@ -102,6 +102,7 @@ public:
         //   SC_MOBILE_SIZE=<w>x<h>        window size (e.g. 844x390: a phone in landscape, 1180x820: an iPad)
         //   SC_MOBILE_BAND=<step>[,<ms>]  a finger left on the Map tab's band slider after <ms> (1500: fine
         //                                 by the snapshot; 2300: not yet)
+        //   SC_MOBILE_MARKER=<n>          after 1 s, the file's marker n (1 = first) selected in the markers strip
         const auto env = [] (const char* n) { return juce::SystemStats::getEnvironmentVariable (n, {}); };
         if (env ("SC_MOBILE_SIZE").containsChar ('x'))
         {
@@ -142,6 +143,11 @@ public:
             const int ms = env ("SC_MOBILE_BAND").containsChar (',')
                                ? env ("SC_MOBILE_BAND").fromFirstOccurrenceOf (",", false, false).getIntValue() : 1500;
             juce::Timer::callAfterDelay (ms, [screen, step] { screen->touchSoundMapBand (step); });
+        }
+        if (env ("SC_MOBILE_MARKER").isNotEmpty())
+        {
+            const int n = env ("SC_MOBILE_MARKER").getIntValue();
+            juce::Timer::callAfterDelay (1000, [screen, n] { screen->selectMarker (n); });
         }
         if (env ("SC_MOBILE_KEYS").isNotEmpty())   // "command + shift + return;spacebar": keys, after 1 s
         {

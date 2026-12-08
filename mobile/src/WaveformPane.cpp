@@ -17,8 +17,15 @@ WaveformPane::WaveformPane (MobileDocument& d, TimeViewport& v) : document (d), 
     };
     gestures.onTap = [this] (juce::Point<float> at)
     {
+        const auto plot = plotArea();
+        if (onMarkerTapped && markersToShow)
+            if (const int id = markers::pick (markersToShow(), at, plot, [this, plot] (double t) { return view.timeToX (t, plot); }); id > 0)
+            {
+                onMarkerTapped (id);
+                return;
+            }
         document.setSelection ({});
-        document.setPlayhead (view.xToTime (at.x, plotArea()));
+        document.setPlayhead (view.xToTime (at.x, plot));
     };
     gestures.onDoubleTap = [this] (juce::Point<float>) { view.showAll(); };
     // the amplitude is always Auto (paint): a pinch zooms the time only
@@ -181,6 +188,8 @@ void WaveformPane::paint (juce::Graphics& g)
         for (double t : { sel.getStart(), sel.getEnd() })
             g.drawVerticalLine (juce::roundToInt (view.timeToX (t, plot)), plot.getY(), plot.getBottom());
     }
+    if (markersToShow)   // issue #174: as the desktop's marker indicators
+        markers::draw (g, markersToShow(), plot, [this, plot] (double t) { return view.timeToX (t, plot); });
     if (writeHead >= 0.0)
     {
         g.setColour (style::record);
