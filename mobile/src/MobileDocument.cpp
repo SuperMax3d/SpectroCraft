@@ -181,12 +181,16 @@ bool MobileDocument::deleteSelection (juce::String& error)
     std::string err;
     auto& eng = current->engine;
     eng.stop();
+    const size_t depthBefore = current->undo.depth();
+    auto oldMarkers = current->markers.markers();
+    auto oldSaved = current->savedSelections;
     if (! eng.ensureEditable (&err) || ! eng.deleteSamples (selectionSamples(), &err))
     {
         error = err.empty() ? juce::String ("Delete failed.") : juce::String (err);
         return false;
     }
     current->remapForDeletion (sel.getStart(), sel.getEnd());
+    recordSideState (depthBefore, std::move (oldMarkers), std::move (oldSaved));
     sel = { sel.getStart(), sel.getStart() };
     head = juce::jlimit (0.0, duration(), sel.getStart());
     spectralEngine.clearCache();
@@ -218,6 +222,9 @@ bool MobileDocument::cropToSelection (juce::String& error)
     const double a = sel.getStart(), b = sel.getEnd(), dur = duration();
     std::string err;
     eng.stop();
+    const size_t depthBefore = current->undo.depth();
+    auto oldMarkers = current->markers.markers();
+    auto oldSaved = current->savedSelections;
     if (! eng.ensureEditable (&err) || ! eng.trimToRange (keep, &err))
     {
         error = err.empty() ? juce::String ("Crop failed.") : juce::String (err);
@@ -226,6 +233,7 @@ bool MobileDocument::cropToSelection (juce::String& error)
     // Markers, stored selections and drawings follow the kept range.
     current->remapForDeletion (b, dur);
     current->remapForDeletion (0.0, a);
+    recordSideState (depthBefore, std::move (oldMarkers), std::move (oldSaved));
     sel = { 0.0, duration() };
     head = 0.0;
     spectralEngine.clearCache();
@@ -265,6 +273,18 @@ juce::File MobileDocument::cropToNewFile (juce::String& error)
     return target;
 }
 
+void MobileDocument::recordSideState (size_t depthBefore, std::vector<Marker> oldMarkers,
+                                      std::vector<SavedSpectralSelection> oldSaved)
+{
+    if (current == nullptr || current->undo.depth() <= depthBefore) return;   // no step was recorded
+    auto& p = current->undo.lastRecorded();
+    p.hasSideState = true;
+    p.oldMarkers = std::move (oldMarkers);
+    p.newMarkers = current->markers.markers();
+    p.oldSavedSel = std::move (oldSaved);
+    p.newSavedSel = current->savedSelections;
+}
+
 bool MobileDocument::canUndo() const { return current != nullptr && current->undo.canUndo(); }
 bool MobileDocument::canRedo() const { return current != nullptr && current->undo.canRedo(); }
 
@@ -275,6 +295,11 @@ bool MobileDocument::undo()
     eng.stop();
     auto p = current->undo.popUndo();
     if (! p || ! eng.applyPatch (*p, false)) return false;
+    if (p->hasSideState)   // as the desktop's Application::restorePatchSideState
+    {
+        current->markers.restore (p->oldMarkers);
+        current->savedSelections = p->oldSavedSel;
+    }
     spectralEngine.clearCache();
     setSelection (sel);   // clamps to the new length
     changed();
@@ -288,6 +313,11 @@ bool MobileDocument::redo()
     eng.stop();
     auto p = current->undo.popRedo();
     if (! p || ! eng.applyPatch (*p, true)) return false;
+    if (p->hasSideState)
+    {
+        current->markers.restore (p->newMarkers);
+        current->savedSelections = p->newSavedSel;
+    }
     spectralEngine.clearCache();
     setSelection (sel);
     changed();

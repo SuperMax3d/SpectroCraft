@@ -36,6 +36,10 @@ public:
         move the playhead). */
     std::function<std::vector<Marker>()> markersToShow;
     std::function<void (int id)> onMarkerTapped;
+    /** The marker whose edges a finger can drag, and the drag (as in WaveformPane). */
+    std::function<int()> draggableMarker;
+    std::function<markers::Edge (int id, markers::Edge, double t)> onMarkerEdgeDrag;
+    std::function<void (int id)> onMarkerEdgeDragEnd;
 
     /** Frequency range shown (Hz); log or linear axis. */
     void setFrequencyRange (double lo, double hi);
@@ -128,6 +132,7 @@ private:
     bool logAxis = true;
     double writeHead = -1.0;
     bool axisPress = false;   // the current touch started on the scale
+    markers::EdgeDrag edgeDrag;   // a finger on the draggable marker's edge (issue #174)
     int axisTapSerial = 0;    // a second tap cancels the first one's menu
 
     // pinch start state

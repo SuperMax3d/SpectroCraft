@@ -8,7 +8,7 @@
 //
 // The tablet layout follows the desktop's default workspace: the panels sit in
 // two groups with their own tabs, as in the desktop's left column (Files |
-// Analyse above, the others below), so the analysis stays in view while the
+// Analyze above, the others below), so the analysis stays in view while the
 // generator, the calibration or the edit tools are open.
 //
 //   landscape                               portrait
@@ -28,10 +28,13 @@
 
 namespace scm::screen
 {
-/** The panels. The numbers are saved in the settings: keep them. */
-enum Tab { Files = 0, Analysis, Generator, Calibrate, Input, Edit, Map, NumTabs };
+/** The panels. The numbers are saved in the settings: keep them (new ones
+    go at the end). Markers: issue #174. */
+enum Tab { Files = 0, Analysis, Generator, Calibrate, Input, Edit, Map, Markers, NumTabs };
 /** Phone: the tab bar, left to right. */
-inline constexpr int kPhoneTabOrder[NumTabs] = { Files, Edit, Analysis, Generator, Calibrate, Input, Map };
+inline constexpr int kPhoneTabOrder[NumTabs] = { Files, Edit, Markers, Analysis, Generator, Calibrate, Input, Map };
+/** The tabs' names (by Tab number). */
+inline constexpr const char* kTabNames[NumTabs] = { "Files", "Analyze", "Generate", "Calibrate", "Input", "Edit", "Map", "Markers" };
 
 enum class Form { Phone, TabletLandscape, TabletPortrait };
 
@@ -42,8 +45,9 @@ constexpr int kTabletMinSide = 600;
 Form formFor (juce::Rectangle<int> safeArea);
 inline bool isTablet (Form f) noexcept { return f != Form::Phone; }
 
-/** Tablet: the group a panel belongs to (0: Files | Analyse | Map, 1: Edit |
-    Generate | Calibrate | Input) and the tabs of a group, in strip order. The
+/** Tablet: the group a panel belongs to (0: Files | Analyze | Map, 1: Edit |
+    Markers | Generate | Calibrate | Input, as the desktop's default workspace
+    keeps Markers in its lower group) and the tabs of a group, in strip order. The
     Map tab, when shown, takes the screen below the top bar (MainScreen). */
 int groupOf (int tab);
 const std::vector<int>& tabsOfGroup (int group);

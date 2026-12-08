@@ -1022,6 +1022,13 @@ public:
                 expect (std::find (g.begin(), g.end(), t) != g.end());
             }
             expectEquals ((int) (s::tabsOfGroup (0).size() + s::tabsOfGroup (1).size()), (int) s::NumTabs);
+            // issue #174: Markers is a tab (next to Edit, as Markers sits with Spectral Controls on the
+            // desktop), and the analysis tab is "Analyze"; the phone bar shows every tab once
+            expect (s::groupOf (s::Markers) == 1 && s::tabsOfGroup (1)[1] == s::Markers);
+            expectEquals (juce::String (s::kTabNames[s::Analysis]), juce::String ("Analyze"));
+            expectEquals (juce::String (s::kTabNames[s::Markers]), juce::String ("Markers"));
+            for (int t = 0; t < s::NumTabs; ++t)
+                expectEquals ((int) std::count (std::begin (s::kPhoneTabOrder), std::end (s::kPhoneTabOrder), t), 1);
             s::TabletState st;
             st.panelsVisible = false;
             s::tapTab (st, s::Generator);

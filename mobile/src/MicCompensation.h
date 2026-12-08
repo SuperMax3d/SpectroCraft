@@ -6,7 +6,7 @@
 // (an external microphone calibrated in Pa, with its known frequency response
 // imported from its maker's file), then the microphone to compensate. Both
 // takes are measured in 1/3 octaves (the desktop's IEC pipeline, as the
-// Analyse tab). The microphone's calibration is the median gap between the
+// Analyze tab). The microphone's calibration is the median gap between the
 // two over 250 Hz - 4 kHz (dB-SPL of a full-scale signal); the compensation is
 // what remains per band (dB to add to its levels). Bands too far below the
 // loudest one in either take are not trusted and take the nearest trusted

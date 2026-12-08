@@ -127,4 +127,83 @@ juce::String timesText (const Marker& m, bool open)
     if (m.end < 0.0) return t (m.start) + " s";
     return t (m.start) + " - " + t (m.end) + " s";
 }
+
+// ---------------------------------------------------------------- edges
+
+Edge hitEdge (const Marker& m, juce::Point<float> at, juce::Rectangle<float> plot,
+              const std::function<double (double)>& timeToX)
+{
+    if (at.y < plot.getY() || at.y > plot.getY() + (float) kHandleBandH
+        || at.x < plot.getX() - kHandleReachPx || at.x > plot.getRight() + kHandleReachPx)
+        return Edge::None;
+    const float xs = (float) timeToX (m.start);
+    const float ds = std::abs (at.x - xs);
+    if (m.end < 0.0)
+        return ds <= kHandleReachPx ? Edge::Start : Edge::None;
+    const float de = std::abs (at.x - (float) timeToX (m.end));
+    if (ds > kHandleReachPx && de > kHandleReachPx) return Edge::None;
+    if (ds < de) return Edge::Start;
+    if (de < ds) return Edge::End;
+    return at.x < xs ? Edge::Start : Edge::End;   // edges on the same pixel: the finger's side
+}
+
+Edge moveEdge (MarkerManager& mm, int id, Edge e, double t, double limit)
+{
+    if (e == Edge::None) return Edge::None;
+    const Marker* m = nullptr;
+    for (const auto& mk : mm.markers())
+        if (mk.id == id) { m = &mk; break; }
+    if (m == nullptr) return Edge::None;
+    t = juce::jlimit (0.0, std::max (0.0, limit), t);
+    if (m->end < 0.0)
+    {
+        if (t != m->start) mm.moveMarker (id, t);
+        return Edge::Start;
+    }
+    const double other = e == Edge::Start ? m->end : m->start;
+    if (std::abs (t - other) < 1e-6) return e;   // the edges never meet
+    const double a = std::min (t, other), b = std::max (t, other);
+    const Edge held = t < other ? Edge::Start : Edge::End;
+    if (a != m->start || b != m->end) mm.setRegion (id, a, b);
+    return held;
+}
+
+void drawHandles (juce::Graphics& g, const Marker& m, juce::Rectangle<float> plot,
+                  const std::function<double (double)>& timeToX)
+{
+    const auto handle = [&] (double t)
+    {
+        const float x = (float) timeToX (t);
+        if (x < plot.getX() - 8.0f || x > plot.getRight() + 8.0f) return;
+        const juce::Rectangle<float> r (x - 7.0f, plot.getY() + (float) kMarkerTitleBandH + 2.0f, 14.0f, 22.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillRoundedRectangle (r.expanded (1.0f), 4.0f);
+        g.setColour (m.colour);
+        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        for (float dx : { -2.5f, 2.5f })
+            g.drawLine (x + dx, r.getY() + 5.0f, x + dx, r.getBottom() - 5.0f, 1.2f);
+    };
+    handle (m.start);
+    if (m.end >= 0.0) handle (m.end);
+}
+
+bool EdgeDrag::begin (int fingerIndex, int draggableId, const std::vector<Marker>& shown, juce::Point<float> at,
+                      juce::Rectangle<float> plot, const std::function<double (double)>& timeToX)
+{
+    reset();
+    if (draggableId <= 0) return false;
+    for (const auto& m : shown)
+        if (m.id == draggableId)
+        {
+            const auto e = hitEdge (m, at, plot, timeToX);
+            if (e == Edge::None) return false;
+            finger = fingerIndex;
+            id = draggableId;
+            edge = e;
+            down = at;
+            return true;
+        }
+    return false;
+}
 } // namespace scm::markers

@@ -85,7 +85,8 @@ public:
         views only repaint their cursor). */
     void followPlayback (double t) noexcept { head = t; }
 
-    // ---- edits (undoable)
+    // ---- edits (undoable; the markers they move or drop come back with Undo,
+    //      as on the desktop; a marker's own changes are not undo steps)
     bool deleteSelection (juce::String& error);
     bool gainSelection (float db, juce::String& error);
     /** Keeps only the selection (one undoable step). */
@@ -127,6 +128,12 @@ public:
 
 private:
     void adoptDocument (std::unique_ptr<FileDoc> d);
+    /** After an edit that moved the timeline: as on the desktop
+        (Application::del, Patch::hasSideState), the step keeps the markers and
+        saved selections from before and after it, so Undo / Redo bring them
+        back with the audio (issue #174). */
+    void recordSideState (size_t depthBefore, std::vector<Marker> oldMarkers,
+                          std::vector<SavedSpectralSelection> oldSaved);
     juce::Range<int64_t> selectionSamples() const;
 
     std::unique_ptr<FileDoc> current;

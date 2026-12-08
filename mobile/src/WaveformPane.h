@@ -24,6 +24,13 @@ public:
         move the playhead). */
     std::function<std::vector<Marker>()> markersToShow;
     std::function<void (int id)> onMarkerTapped;
+    /** The marker whose edges a finger can drag (its handles show; 0: none),
+        an edge dragged to time t (the edge now under the finger comes back:
+        a region's edges change places when one passes the other), and the
+        finger lifted after a drag. */
+    std::function<int()> draggableMarker;
+    std::function<markers::Edge (int id, markers::Edge, double t)> onMarkerEdgeDrag;
+    std::function<void (int id)> onMarkerEdgeDragEnd;
     void contentChanged() { repaint(); }
 
     void paint (juce::Graphics&) override;
@@ -56,6 +63,7 @@ private:
     double writeHead = -1.0;
     float ampZoom = 1.0f;     // always Auto: set by paint() from the visible peak
     bool axisPress = false;   // the current touch started on the scale (ignored)
+    markers::EdgeDrag edgeDrag;   // a finger on the draggable marker's edge
     double pinchT0 = 0, pinchT1 = 0;
     std::vector<float> lo, hi;
 

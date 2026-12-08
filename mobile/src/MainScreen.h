@@ -9,8 +9,8 @@
 //   | waveform                  |   | waveform          | panel     |
 //   | spectrogram               |   | spectrogram       |           |
 //   | REC  >  []  Loop  Video  |   | REC > [] ...      | tabs      |
-//   | panel (Analysis, ...)     |   +-------------------+-----------+
-//   | Files Edit Analyse Gen ...|
+//   | panel (Analyze, ...)      |   +-------------------+-----------+
+//   | Files Edit Markers ...    |
 //   +---------------------------+
 //
 // Tablets (smaller side >= 600 points, MainScreen::layoutTablet): two panel
@@ -63,7 +63,7 @@ public:
     /** App going to the background (iOS / Android), and back. */
     void suspended();
     void resumed();
-    /** Opens a panel (0 Files, 1 Analyse, 2 Generate, 3 Calibrate, 4 Input, 5 Edit, 6 Map). */
+    /** Opens a panel (0 Files, 1 Analyze, 2 Generate, 3 Calibrate, 4 Input, 5 Edit, 6 Map, 7 Markers). */
     void showTab (int t);
     /** Development hook: the analysis mode (0 FFT Linear, 1 FFT Log, 2 1/3 octave). */
     void setAnalysisMode (int m) { analysisPane->setMode (m); }
@@ -80,7 +80,7 @@ public:
     void showSoundMapSide() { soundMapPane->showSideForTest(); }
     void showSoundMapQuantity (int times) { soundMapPane->nextQuantityForTest (times); }
     void selectSoundMapPoint (int number) { soundMapPane->selectPointForTest (number); }
-    /** Development hook: the open file's marker n (1 = the first) selected in the markers strip. */
+    /** Development hook: the open file's marker n (1 = the first) selected in the Markers tab. */
     void selectMarker (int n)
     {
         if (const auto* d = ctx.document.doc(); d != nullptr && n >= 1 && n <= (int) d->markers.count())
@@ -109,8 +109,7 @@ private:
     /** Issue #174: the markers the views draw (while recording: the open
         marker runs to the write head, a loop take's are in its window). */
     std::vector<Marker> shownMarkers() const;
-    /** The markers strip follows the document; the screen lays out again
-        when the strip's height changes. */
+    /** The Markers tab follows the document. */
     void refreshMarkers();
     /** The Map tab's camera (MainScreen keeps the one camera for both users). */
     void setMapCamera (bool on, std::function<void (juce::String)> done);
@@ -161,8 +160,7 @@ private:
     // views
     WaveformPane waveform;
     SpectrogramPane spectrogram;
-    MarkersPane markersPane;   // under the spectrogram (issue #174)
-    int markersRoom = 0;       // the views' height the strip was laid out in
+    MarkersPane markersPane;   // the Markers tab (issue #174)
     Layout layout = Layout::Both;
 
     // transport

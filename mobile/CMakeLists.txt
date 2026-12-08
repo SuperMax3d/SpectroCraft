@@ -334,7 +334,9 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_SYSTEM_NAME STREQUAL "And
         src/LoopBuffer.h
         tests/MarkerTests.cpp
         src/MarkerTake.cpp
-        src/MarkersPane.cpp     # the markers strip (issue #174), driven by MarkerTests
+        src/MarkersPane.cpp     # the Markers tab (issue #174), driven by MarkerTests
+        src/TimeViewport.cpp    # and the waveform view, where a finger drags a marker's edge
+        src/WaveformPane.cpp
         src/TouchControls.cpp
         src/MobileStyle.cpp
         src/SafeArea_generic.cpp

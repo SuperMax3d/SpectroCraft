@@ -88,6 +88,26 @@ juce::Font LookAndFeel::getTextButtonFont (juce::TextButton&, int buttonHeight)
     return font (juce::jlimit (14.0f, 18.0f, (float) buttonHeight * 0.42f), true);
 }
 
+void LookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over, bool down)
+{
+    if (! (bool) b.getProperties().getWithDefault (kFitText, false))
+    {
+        LookAndFeel_V4::drawButtonText (g, b, over, down);
+        return;
+    }
+    // A tab's label (issue #174: eight tabs on a phone): narrow margins, and
+    // a smaller font (down to 11 points) rather than a label cut to "...".
+    auto f = getTextButtonFont (b, b.getHeight());
+    const auto area = b.getLocalBounds().reduced (3, 4);
+    const float w = juce::GlyphArrangement::getStringWidth (f, b.getButtonText());
+    if (w > (float) area.getWidth() && w > 0.0f)
+        f = font (std::max (11.0f, f.getHeight() * (float) area.getWidth() / w), true);
+    g.setFont (f);
+    g.setColour (b.findColour (b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
+                     .withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
+    g.drawFittedText (b.getButtonText(), area, juce::Justification::centred, 1, 0.75f);
+}
+
 juce::Font LookAndFeel::getLabelFont (juce::Label& l)
 {
     return font (l.getFont().getHeight());

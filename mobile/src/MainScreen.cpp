@@ -107,7 +107,7 @@ private:
 // ------------------------------------------------------------------ screen
 
 MainScreen::MainScreen (AppContext& c)
-    : ctx (c), waveform (c.document, c.view), spectrogram (c.document, c.view), markersPane (c.document, c.props), meter (c)
+    : ctx (c), waveform (c.document, c.view), spectrogram (c.document, c.view), markersPane (c.document), meter (c)
 {
     setOpaque (true);
 
@@ -154,15 +154,14 @@ MainScreen::MainScreen (AppContext& c)
     addAndMakeVisible (waveform);
     addAndMakeVisible (spectrogram);
 
-    // Markers (issue #174): the strip under the spectrogram, drawn in the views.
-    addChildComponent (markersPane);
+    // Markers (issue #174): the Markers tab, drawn in the views, where the
+    // selected marker's edges are dragged (not while recording).
     markersPane.isRecording = [this] { return ctx.recorder.isRecording(); };
     markersPane.takeTime = [this] { return ctx.recorder.elapsed(); };
     markersPane.onChanged = [this]
     {
         waveform.repaint();
         spectrogram.repaint();
-        resized();
     };
     markersPane.showRange = [this] (juce::Range<double> r)
     {
@@ -174,6 +173,12 @@ MainScreen::MainScreen (AppContext& c)
     };
     waveform.markersToShow = spectrogram.markersToShow = [this] { return shownMarkers(); };
     waveform.onMarkerTapped = spectrogram.onMarkerTapped = [this] (int id) { markersPane.select (id); };
+    waveform.draggableMarker = spectrogram.draggableMarker = [this] { return markersPane.draggableId(); };
+    waveform.onMarkerEdgeDrag = spectrogram.onMarkerEdgeDrag = [this] (int id, markers::Edge e, double t)
+    {
+        return markersPane.dragEdge (id, e, t);
+    };
+    waveform.onMarkerEdgeDragEnd = spectrogram.onMarkerEdgeDragEnd = [this] (int id) { markersPane.edgeDragEnded (id); };
 
     recordButton.setColour (juce::TextButton::buttonColourId, style::record.darker (0.3f));
     recordButton.onClick = [this] { toggleRecord(); };
@@ -258,10 +263,10 @@ MainScreen::MainScreen (AppContext& c)
         showMessage ("Crop", "The selection is now a new recording: " + f.getFileNameWithoutExtension() + ".");
     };
 
-    const char* names[] = { "Files", "Analyse", "Generate", "Calibrate", "Input", "Edit", "Map" };
     for (int t = 0; t < screen::NumTabs; ++t)
     {
-        auto* b = tabButtons.add (new juce::TextButton (names[t]));
+        auto* b = tabButtons.add (new juce::TextButton (screen::kTabNames[t]));
+        b->getProperties().set (style::LookAndFeel::kFitText, true);   // the whole name, even with eight tabs
         b->setClickingTogglesState (false);
         b->onClick = [this, t] { selectTab (t); };
         addAndMakeVisible (b);
@@ -701,6 +706,7 @@ juce::Component* MainScreen::tabContent (int t)
         case screen::Input:     return inputPane.get();
         case screen::Edit:      return editPane.get();
         case screen::Map:       return soundMapPane.get();
+        case screen::Markers:   return &markersPane;
         default:                return nullptr;
     }
 }
@@ -1063,11 +1069,6 @@ void MainScreen::runCommand (screen::Command c)
 void MainScreen::refreshMarkers()
 {
     markersPane.refresh();
-    // lay out again only when the strip's room changes (this runs on every
-    // selection change)
-    const int shown = markersPane.isVisible() ? markersPane.getHeight() : 0;
-    const int want = mapFullScreen() ? 0 : markersPane.preferredHeight (markersRoom);
-    if (want != shown) resized();
 }
 
 std::vector<Marker> MainScreen::shownMarkers() const
@@ -1272,7 +1273,6 @@ void MainScreen::showMapFullScreen (bool full)
     waveform.setVisible (! full && layout != Layout::Spectrogram);
     spectrogram.setVisible (! full && layout != Layout::Waveform);
     videoPane.setVisible (! full && videoPane.hasContent());
-    if (full) markersPane.setVisible (false);   // layoutViews shows it again
 }
 
 void MainScreen::layoutTransport (juce::Rectangle<int> tr, bool singleRow)
@@ -1314,12 +1314,6 @@ void MainScreen::layoutViews (juce::Rectangle<int> views)
         videoPane.setBounds (split.pane);
         views = split.rest;
     }
-    // the markers strip under the spectrogram (issue #174)
-    markersRoom = views.getHeight();
-    const int markersH = mapFullScreen() ? 0 : markersPane.preferredHeight (markersRoom);
-    markersPane.setVisible (markersH > 0);
-    if (markersH > 0)
-        markersPane.setBounds (views.removeFromBottom (markersH));
     if (layout == Layout::Both)
     {
         waveform.setBounds (views.removeFromTop ((int) (views.getHeight() * 0.23)));

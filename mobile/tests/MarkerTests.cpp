@@ -1,7 +1,8 @@
 // SpectroCraft Mobile - markers (issue #174): Add Marker as on the desktop,
 // Start / Stop Marker during a take (unlimited and loop), editing while
-// recording, the strip's controls, the views' tap pick, and the markers
-// saved inside the WAV file (cue / adtl and the metadata chunk, no side file).
+// recording, the Markers tab's controls, the views' tap pick, a marker's
+// edges dragged by a finger, Undo as on the desktop, and the markers saved
+// inside the WAV file (cue / adtl and the metadata chunk, no side file).
 #include <JuceHeader.h>
 #include "FileDoc.h"
 #include "LiveAudio.h"
@@ -9,6 +10,8 @@
 #include "MarkersPane.h"
 #include "MobileDocument.h"
 #include "Recorder.h"
+#include "TimeViewport.h"
+#include "WaveformPane.h"
 #include <cmath>
 #include <cstdlib>
 
@@ -38,6 +41,30 @@ void feed (scm::LiveAudio& audio, scm::Recorder& rec, double seconds)
         audio.audioDeviceIOCallbackWithContext (ins, 1, outs, 2, block, {});
         rec.poll();
     }
+}
+
+const Marker* byId (const MarkerManager& m, int id)
+{
+    for (const auto& x : m.markers())
+        if (x.id == id) return &x;
+    return nullptr;
+}
+
+/** A finger on a view (one touch: the main mouse source). */
+juce::MouseEvent finger (juce::Component& c, juce::Point<float> at, juce::Point<float> down, bool dragged)
+{
+    const auto now = juce::Time::getCurrentTime();
+    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                             &c, &c, now, down, now, 1, dragged);
+}
+
+/** A finger put down at `from`, moved to `to` in steps, lifted. */
+void swipe (juce::Component& c, juce::Point<float> from, juce::Point<float> to)
+{
+    c.mouseDown (finger (c, from, from, false));
+    for (int i = 1; i <= 8; ++i)
+        c.mouseDrag (finger (c, from + (to - from) * ((float) i / 8.0f), from, true));
+    c.mouseUp (finger (c, to, from, true));
 }
 } // namespace
 
@@ -172,15 +199,11 @@ public:
                              .getChildFile ("scm-markers-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)));
         dir.createDirectory();
         setenv ("SC_MOBILE_RECORDINGS", dir.getFullPathName().toRawUTF8(), 1);
-        juce::PropertiesFile::Options opts;
-        opts.applicationName = "markers174";
-        juce::PropertiesFile props (dir.getChildFile ("settings.xml"), opts);
-
         scm::LiveAudio audio;
         audio.simulateDevice (48000.0, 1);
         scm::MobileDocument doc;
         scm::Recorder rec (audio, doc);
-        scm::MarkersPane pane (doc, props);
+        scm::MarkersPane pane (doc);
         pane.isRecording = [&rec] { return rec.isRecording(); };
         pane.takeTime = [&rec] { return rec.elapsed(); };
         pane.setSize (390, 300);
@@ -198,8 +221,8 @@ public:
             pane.refresh();
         };
 
-        beginTest ("no document: the strip is hidden");
-        expectEquals (pane.preferredHeight (600), 0);
+        beginTest ("no document: no marker, no fields");
+        expect (pane.selectedId() == 0 && ! pane.editorShown());
 
         beginTest ("recording: Start Marker, rename and retime while recording, Stop Marker");
         {
@@ -207,13 +230,13 @@ public:
             rec.setMode (scm::Recorder::Mode::Unlimited, 0.0);
             expect (rec.start ({}, err), err);
             pane.takeStarted();
-            expect (pane.preferredHeight (600) == scm::MarkersPane::kHeaderH, "the header shows while recording");
             expectEquals (pane.addButtonText(), juce::String ("Start Marker"));
             feed (audio, rec, 1.0);
             pane.pressAdd();
             expectEquals (pane.addButtonText(), juce::String ("Stop Marker"));
             expect (pane.take().isOpen() && pane.selectedId() == pane.take().openId());
             expect (pane.editorShown(), "the open marker can be edited");
+            expect (pane.draggableId() == 0, "no edge dragging in the views while recording");
             feed (audio, rec, 0.5);
             pane.renameSelected ("Engine start", "cold, first try");
             pane.retimeSelected (0.9, 5.0);   // the end of a running marker is Stop Marker's
@@ -247,7 +270,7 @@ public:
             expect (wav.existsAsFile());
             const auto files = dir.findChildFiles (juce::File::findFiles, false, "*");
             for (const auto& f : files)
-                expect (f == wav || f.getFileName() == "settings.xml", "no side file: " + f.getFileName());
+                expect (f == wav, "no side file: " + f.getFileName());
             MarkerManager cue;
             expect (cue.loadFromWavFile (wav, 48000.0), "the cue / adtl chunks hold the markers");
             expectEquals ((int) cue.count(), 2);
@@ -285,8 +308,8 @@ public:
             pane.select (id);
             expect (doc.selection() == juce::Range<double> (0.25, 0.75), "picking a marker selects its range");
             {
-                // the screen gives the strip its new height (the editing row
-                // appeared): the selected row stays in sight
+                // a short Markers tab with the fields shown: the selected row
+                // stays in sight
                 pane.select (l.back().id);   // the last row
                 pane.setSize (390, scm::MarkersPane::kHeaderH + scm::MarkersPane::kRowH + scm::MarkersPane::kEditorH);
                 auto* lb = [&pane] () -> juce::ListBox* { for (auto* c : pane.getChildren()) if (auto* l = dynamic_cast<juce::ListBox*> (c)) return l; return nullptr; } ();
@@ -308,14 +331,116 @@ public:
             pane.retimeSelected (1.0, std::nullopt);
             r = [&] () -> const Marker* { for (auto& x : l) if (x.id == id) return &x; return nullptr; } ();
             expect (r != nullptr && r->start == 1.0 && r->end < 0.0, "no end: a point");
+            expect (doc.selection().isEmpty() && std::abs (doc.playhead() - 1.0) < 1e-9, "the playhead follows a point");
+            // Length, as the desktop's: the end moves; 0 makes a point
+            pane.setSelectedLength (0.5);
+            r = byId (doc.doc()->markers, id);
+            expect (r != nullptr && r->start == 1.0 && std::abs (r->end - 1.5) < 1e-9);
+            expect (pane.lengthShown() && std::abs (*pane.lengthShown() - 0.5) < 1e-9 && pane.endShown()
+                        && std::abs (*pane.endShown() - 1.5) < 1e-9, "the fields show the new times");
+            expect (doc.selection() == juce::Range<double> (1.0, 1.5), "the selection follows the marker");
+            pane.setSelectedLength (0.0);
+            r = byId (doc.doc()->markers, id);
+            expect (r != nullptr && r->end < 0.0 && ! pane.endShown(), "Length 0: a point");
             const int before = (int) l.size();
             pane.deleteSelected();
             expectEquals ((int) doc.doc()->markers.count(), before - 1);
             expect (pane.selectedId() == 0 && ! pane.editorShown());
-            pane.setFolded (true);
-            expect (pane.preferredHeight (600) == scm::MarkersPane::kHeaderH && props.getBoolValue ("markersFolded", false));
-            pane.setFolded (false);
-            expect (pane.preferredHeight (600) > scm::MarkersPane::kHeaderH);
+        }
+
+        beginTest ("a finger on the selected marker's handle drags its edge; elsewhere it selects time");
+        {
+            scm::TimeViewport view;
+            view.setDuration (doc.duration(), false);
+            view.setRange (0.0, 3.0);
+            scm::WaveformPane wave (doc, view);
+            wave.setSize (scm::WaveformPane::kAxisW + 400, scm::WaveformPane::kRulerH + 178);
+            int ended = 0;
+            wave.markersToShow = [&doc] { return doc.doc()->markers.markers(); };
+            wave.onMarkerTapped = [&pane] (int i) { pane.select (i); };
+            wave.draggableMarker = [&pane] { return pane.draggableId(); };
+            wave.onMarkerEdgeDrag = [&pane] (int i, scm::markers::Edge e, double t) { return pane.dragEdge (i, e, t); };
+            wave.onMarkerEdgeDragEnd = [&ended] (int) { ++ended; };
+            const juce::Rectangle<float> plot ((float) scm::WaveformPane::kAxisW, (float) scm::WaveformPane::kRulerH, 400.0f, 178.0f);
+            const auto x = [&view, plot] (double t) { return (float) view.timeToX (t, plot); };
+            const float handleY = plot.getY() + 34.0f;   // the handles hang under the title band
+            const double px = 3.0 / 400.0;               // one pixel's time
+
+            doc.setSelection ({ 1.0, 2.0 });
+            pane.pressAdd();
+            const int id = pane.selectedId();
+            expect (pane.draggableId() == id, "the selected marker's edges can be dragged");
+
+            swipe (wave, { x (2.0), handleY }, { x (2.5), handleY });
+            const auto* m = byId (doc.doc()->markers, id);
+            expect (m != nullptr && std::abs (m->start - 1.0) < 1e-9 && std::abs (m->end - 2.5) < 2 * px, "the end moved");
+            expect (std::abs (doc.selection().getEnd() - 2.5) < 2 * px && std::abs (doc.selection().getStart() - 1.0) < 1e-9,
+                    "the selection follows the marker");
+            expect (ended == 1 && pane.endShown() && std::abs (*pane.endShown() - m->end) < 1e-9, "the Markers tab shows it");
+            expect (doc.hasUnsavedChanges(), "a change to save");
+
+            swipe (wave, { x (1.0), handleY }, { x (2.8), handleY });   // the start dragged past the end
+            m = byId (doc.doc()->markers, id);
+            expect (m != nullptr && std::abs (m->start - 2.5) < 2 * px && std::abs (m->end - 2.8) < 2 * px,
+                    "the edges change places: the finger holds the end");
+
+            const auto before = *m;
+            swipe (wave, { x (0.3), handleY }, { x (0.6), handleY });   // away from the edges
+            m = byId (doc.doc()->markers, id);
+            expect (m != nullptr && m->start == before.start && m->end == before.end, "the marker stays");
+            expect (std::abs (doc.selection().getStart() - 0.3) < 2 * px && std::abs (doc.selection().getEnd() - 0.6) < 2 * px,
+                    "a time selection");
+            swipe (wave, { x (before.end), plot.getY() + 120.0f }, { x (1.2), plot.getY() + 120.0f });   // under the handles
+            m = byId (doc.doc()->markers, id);
+            expect (m != nullptr && m->end == before.end, "below the handles a finger selects time");
+
+            pane.select (id);
+            const auto savedRecording = pane.isRecording;
+            pane.isRecording = [] { return true; };
+            expect (pane.draggableId() == 0);
+            swipe (wave, { x (before.end), handleY }, { x (0.5), handleY });
+            m = byId (doc.doc()->markers, id);
+            expect (m != nullptr && m->end == before.end, "not while recording");
+            pane.isRecording = savedRecording;
+
+            // a tap on a handle (no move) picks its marker: its range is the selection again
+            doc.setSelection ({});
+            wave.mouseDown (finger (wave, { x (before.start), handleY }, { x (before.start), handleY }, false));
+            wave.mouseUp (finger (wave, { x (before.start), handleY }, { x (before.start), handleY }, false));
+            m = byId (doc.doc()->markers, id);
+            expect (pane.selectedId() == id && m != nullptr && m->start == before.start && m->end == before.end
+                        && doc.selection() == juce::Range<double> (before.start, before.end));
+        }
+
+        beginTest ("Undo as on the desktop: an edit's markers come back with it; a marker's change is not a step");
+        {
+            expect (! doc.canUndo(), "adding, moving and deleting markers made no undo step");
+            auto& mm = doc.doc()->markers;
+            const int id = mm.addRegionMarker (2.0, 2.5, "Shifted");
+            const auto withNew = mm.markers();
+            doc.setSelection ({ 0.5, 1.0 });
+            juce::String err;
+            expect (doc.deleteSelection (err), err);
+            const auto* m = byId (mm, id);
+            expect (m != nullptr && std::abs (m->start - 1.5) < 1e-6 && std::abs (m->end - 2.0) < 1e-6, "the delete moved it");
+            expect (doc.undo());
+            expectEquals ((int) mm.count(), (int) withNew.size());
+            m = byId (mm, id);
+            expect (m != nullptr && std::abs (m->start - 2.0) < 1e-6 && std::abs (m->end - 2.5) < 1e-6, "Undo brings it back");
+            expect (doc.redo());
+            m = byId (mm, id);
+            expect (m != nullptr && std::abs (m->start - 1.5) < 1e-6, "Redo moves it again");
+            expect (doc.undo());
+            doc.setSelection ({ 1.8, 2.2 });
+            expect (doc.cropToSelection (err), err);
+            m = byId (mm, id);
+            expect (m != nullptr && std::abs (m->start - 0.2) < 1e-6 && std::abs (m->end - 0.4) < 1e-6, "the crop trimmed it");
+            expect (doc.undo());
+            m = byId (mm, id);
+            expect (m != nullptr && std::abs (m->start - 2.0) < 1e-6 && std::abs (m->end - 2.5) < 1e-6, "Undo of the crop too");
+            expectEquals ((int) mm.count(), (int) withNew.size(), "the markers the crop dropped are back");
+            mm.removeMarker (id);
+            pane.refresh();
         }
 
         beginTest ("loop take: a marker kept in the saved loop at the file's times");

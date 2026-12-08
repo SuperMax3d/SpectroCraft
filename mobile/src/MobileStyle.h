@@ -43,6 +43,10 @@ public:
     LookAndFeel();
     juce::Typeface::Ptr getTypefaceForFont (const juce::Font&) override;
     juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
+    /** A button whose property kFitText is true (the tab bars) keeps its whole
+        label: narrow margins and a smaller font when it is too wide. */
+    void drawButtonText (juce::Graphics&, juce::TextButton&, bool over, bool down) override;
+    static constexpr const char* kFitText = "fitText";
     juce::Font getLabelFont (juce::Label&) override;
     juce::Font getComboBoxFont (juce::ComboBox&) override;
     juce::Font getPopupMenuFont() override;

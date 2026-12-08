@@ -74,4 +74,51 @@ int pick (const std::vector<Marker>&, juce::Point<float> at, juce::Rectangle<flo
 
 /** "12.345 s" or "12.345 - 15.000 s"; an open marker: "12.345 s - recording". */
 juce::String timesText (const Marker&, bool open);
+
+// ---------------------------------------------------------------- edges
+// The selected marker's edges are dragged in the views (not while
+// recording): a handle hangs under the title band at each edge, and a finger
+// put down at the top of the plot within reach of an edge moves it.
+
+/** An edge of a marker: a region's start or end; a point marker has only its start. */
+enum class Edge { None, Start, End };
+
+/** The strip at the top of the plot where a finger takes an edge (the title
+    band and the handles under it), and how far from the edge's line. */
+constexpr int kHandleBandH = 48;
+constexpr float kHandleReachPx = 22.0f;
+
+/** The edge of `m` a finger put down at `at` takes (the nearer one when both
+    are within reach), or Edge::None. */
+Edge hitEdge (const Marker& m, juce::Point<float> at, juce::Rectangle<float> plot,
+              const std::function<double (double)>& timeToX);
+
+/** Moves edge `e` of marker `id` to `t`, kept within [0, limit]. A region
+    keeps start < end: dragged past its other edge, the edges change places
+    and the edge returned is the one now under the finger (its two edges
+    never meet). A point marker moves. Edge::None when there is no such
+    marker. */
+Edge moveEdge (MarkerManager&, int id, Edge e, double t, double limit);
+
+/** Draws the handles of `m` (the marker whose edges can be dragged). */
+void drawHandles (juce::Graphics&, const Marker& m, juce::Rectangle<float> plot,
+                  const std::function<double (double)>& timeToX);
+
+/** A view's finger on a marker's edge, from the finger down to its release. */
+struct EdgeDrag
+{
+    int finger = -1;
+    int id = 0;
+    Edge edge = Edge::None;
+    juce::Point<float> down;
+    bool moved = false;
+
+    bool active() const noexcept { return edge != Edge::None; }
+    bool owns (int f) const noexcept { return active() && f == finger; }
+    /** A finger down: takes the edge of the draggable marker `id` under it
+        (`shown`: the markers the view draws). True when it did. */
+    bool begin (int fingerIndex, int draggableId, const std::vector<Marker>& shown, juce::Point<float> at,
+                juce::Rectangle<float> plot, const std::function<double (double)>& timeToX);
+    void reset() noexcept { *this = {}; }
+};
 } // namespace scm::markers

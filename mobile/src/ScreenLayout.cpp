@@ -18,7 +18,7 @@ int groupOf (int tab)
 const std::vector<int>& tabsOfGroup (int group)
 {
     static const std::vector<int> upper { Files, Analysis, Map };
-    static const std::vector<int> lower { Edit, Generator, Calibrate, Input };
+    static const std::vector<int> lower { Edit, Markers, Generator, Calibrate, Input };
     return group == 0 ? upper : lower;
 }
 
