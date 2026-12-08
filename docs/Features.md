@@ -326,10 +326,17 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     eight stored curves of the active store type (classic snapshots in modes
     0-2, curve snapshots in modes 3-5) at once.
     8 numbered snapshot buttons, each with its own classic DAW hold-button
-    colour: red, orange, yellow, light green, dark green, teal, blue and
-    magenta. Each button's background matches the colour of the curve it
-    reproduces; a toggled-on button shows the full colour with a thick white
-    border, an off-but-stored one is dimmed, and an empty slot is a dark tint.
+    colour: red, orange, yellow, light green, dark green, teal (leaning
+    towards green), blue (leaning towards violet) and magenta. Each button's
+    background matches the colour of the curve it reproduces; a toggled-on
+    button shows the full colour with a thick white border, an off-but-stored
+    one is dimmed, and an empty slot is a dark tint. The current analysis is
+    drawn in blue so it stands apart from the stored curves (issue #171): the
+    first channel light blue, the next channels darker shades of blue. While
+    a stored curve is shown and the panel is open, the time segment it was
+    stored from is marked in the tracks (waveform, spectrogram, Tables track)
+    of the file it came from, like the time selection but in the button's
+    colour and more transparent; the time selection is drawn over it.
     **Plain click** on an empty slot stores the current live region (selection
     or playhead) and shows it; plain click on a stored slot only toggles
     visibility — it does *not* update the value. **Ctrl+click** re-stores/

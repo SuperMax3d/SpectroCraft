@@ -91,4 +91,29 @@ struct DrawStyle
 // Draws `items` clipped to `plot` (the titles 8 px below its top, 14 px high).
 void draw (juce::Graphics& g, const std::vector<Indicator>& items, juce::Rectangle<int> plot,
            const std::function<double (double)>& timeToX, DrawStyle style);
+
+// Issue #171: the time segment of a curve stored in the Frequency Analysis
+// panel (its buttons 1-8) while that curve is shown there and comes from the
+// active file. The tracks draw it like the time selection (a band with a line
+// at each end) in the button's colour, more transparent than the selection.
+struct StoredRange
+{
+    int slot = -1;            // 0..7: button slot + 1
+    double start = 0.0, end = 0.0;
+    juce::Colour colour;      // the button's colour
+};
+
+// The time selection's band is 80/255 (~0.31) opaque with opaque end lines;
+// a stored curve's range is fainter.
+constexpr float kStoredFillAlpha = 0.17f;
+constexpr float kStoredEdgeAlpha = 0.6f;
+
+// What the tracks show: app.storedCurveRanges() when MainWindow set it (the
+// panel's shown slots from the active file, none while the panel is closed).
+std::vector<StoredRange> storedRangesForView (const Application& app);
+
+// Draws each range over `area`'s full height, clipped to `area` (slot order:
+// a later slot covers an earlier one where they overlap).
+void drawStoredRanges (juce::Graphics& g, const std::vector<StoredRange>& ranges, juce::Rectangle<int> area,
+                       const std::function<double (double)>& timeToX);
 } // namespace sc::ind

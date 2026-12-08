@@ -150,6 +150,9 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `src/TrackIndicators.cpp` (`sc::ind::forView` applies View > Marker Indicators / Transcription Indicators,
   `Settings::showMarkerIndicators` / `showTranscriptIndicators`), used by `WaveformView`, `SpectralView` and
   `TablesTrack`. Tests `tests/regression/indicators_154.inc` (`SC_IND154_SNAPSHOT=<folder>` writes pictures).
+  The same views mark the time segments of the Frequency Analysis panel's shown stored curves in their buttons'
+  colours (issue #171): `FFTAnalysisView::shownStoredRanges` through `app.storedCurveRanges` (set by MainWindow, empty
+  while the panel is closed), drawn by `sc::ind::drawStoredRanges`; tests `tests/regression/analysis_171.inc`.
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

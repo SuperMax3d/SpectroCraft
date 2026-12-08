@@ -2926,25 +2926,26 @@ static void testThirdOctave()
             CHECK (bands[0][(size_t) k1k] < bands[0][(size_t) peak] - 30.0,
                    "far band is much quieter than the tone's band");
 
-        // The live band curve (channel colour = pink) must be drawn near the
-        // top of the plot at the log-mapped x position of the 400 Hz centre.
+        // The live band curve (channel colour = light blue, issue #171) must be
+        // drawn near the top of the plot at the log-mapped x position of the
+        // 400 Hz centre.
         // Use the panel's own mapping: the old hard-coded 34 px axis is now
         // axisWidth() (60 px uncalibrated), which put x in the 500 Hz band.
         {
             const int x = (int) std::lround (view.freqToX (400.0));
             CHECK (view.plotBounds().getX() < x && x < view.plotBounds().getRight(),
                    "400 Hz lies inside the plot");
-            bool foundPink = false;
-            for (int yy = 54; yy < 146 && !foundPink; ++yy)
+            bool foundCurve = false;
+            for (int yy = 54; yy < 146 && !foundCurve; ++yy)
                 for (int xx = x - 4; xx <= x + 4; ++xx)
                 {
                     const auto px = img.getPixelAt (xx, yy);
                     // The anti-aliased stroke blends with the black background,
                     // so allow partially covered pixels.
-                    if (px.getRed() > 150 && px.getGreen() < 120
-                        && px.getBlue() > 60) { foundPink = true; break; }
+                    if (px.getBlue() > 120 && px.getGreen() > 90
+                        && px.getRed() < 80) { foundCurve = true; break; }
                 }
-            CHECK (foundPink, "band curve drawn at the 400 Hz position");
+            CHECK (foundCurve, "band curve drawn at the 400 Hz position");
         }
 
         // Switching back to log mode must clear the band cache.
@@ -3123,7 +3124,8 @@ static void testSnapshotButtonPaint()
 }
 
 /** The eight snapshot buttons wear the classic hold-button palette in order:
-    red, orange, yellow, light green, dark green, teal, blue, magenta. */
+    red, orange, yellow, light green, dark green, teal, blue, magenta (teal and
+    blue lean towards green and violet since issue #171). */
 static void testSnapshotPaletteLayout()
 {
     Application app;
@@ -3132,7 +3134,7 @@ static void testSnapshotPaletteLayout()
 
     const int expected[8][3] = {
         { 255,   0,   0 }, { 255, 127,   0 }, { 255, 255,   0 }, { 109, 242,   0 },
-        {  65, 189,  58 }, {   2, 238, 255 }, {  45, 152, 252 }, { 255,   5, 247 }
+        {  65, 189,  58 }, {   0, 240, 175 }, { 140, 120, 255 }, { 255,   5, 247 }
     };
 
     const auto img = view.createComponentSnapshot (view.getLocalBounds());
@@ -3299,7 +3301,8 @@ static void testThirdOctaveStepDrawing()
     const int xLo = freqToX (400.0 * std::pow (2.0, -1.0 / 6.0));
     const int xHi = freqToX (400.0 * std::pow (2.0,  1.0 / 6.0));
 
-    // Collect the topmost pink pixel in each column of the band cell.
+    // Collect the topmost pixel of the (light blue, issue #171) live curve in
+    // each column of the band cell.
     int minY = 9999, maxY = -1;
     int cols = 0;
     for (int x = xLo + 1; x <= xHi - 1 && x < 300; ++x)
@@ -3309,12 +3312,12 @@ static void testThirdOctaveStepDrawing()
             const auto px = img.getPixelAt (x, y);
             // The anti-aliased stroke blends with the black background,
             // so allow partially covered pixels.
-            if (px.getRed() > 150 && px.getGreen() < 120
-                && px.getBlue() > 60)
+            if (px.getBlue() > 120 && px.getGreen() > 90
+                && px.getRed() < 80)
             {
                 minY = std::min (minY, y); maxY = std::max (maxY, y);
                 ++cols;
-                break;   // topmost pink in this column
+                break;   // topmost curve pixel in this column
             }
         }
     }
@@ -3577,7 +3580,7 @@ static void testSnapshotOverlayPaint()
     {
         // Slot 1's curve colour is red (255,0,0), drawn at full opacity over
         // the black plot background. Count pixels whose red channel clearly
-        // dominates while blue stays low - the live pink curve (blue ~144)
+        // dominates while blue stays low - the live light blue curve (red 48)
         // and the green grid lines never satisfy this.
         int count = 0;
         for (int y = 54; y < 262; ++y)
@@ -3655,7 +3658,7 @@ static void testSnapshotThirdOctaveOverlay()
     { juce::Graphics g (img); view.paint (g); }
 
     // The slot-1 overlay colour is red; count clearly-red pixels inside the
-    // plot area (the live curve is pink with a high blue component and the
+    // plot area (the live curve is light blue with little red and the
     // grid/axes are grey, so only the snapshot overlay can match).
     int red = 0;
     for (int y = 54; y < 262; ++y)
@@ -6415,7 +6418,9 @@ static void testFFTHarmonicReferences()
 
     // --- The delicate vertical lines are actually drawn: with anchor 2000 Hz
     //     and N=2, harmonic #1 sits at 1000 Hz. Scan that column for the
-    //     line's cyan tint (the mono curve is pink, grid lines grey).
+    //     line's cyan tint (grid lines grey). The line is drawn at 160/255
+    //     opacity, so its red sits near 88; the mono curve is a fully opaque
+    //     light blue with red 48 (issue #171) and stays out of the count.
     view.setHarmonicReference (2, 2000.0);
     const float xLine = (float) view.freqToX (1000.0);
     {
@@ -6427,7 +6432,7 @@ static void testFFTHarmonicReferences()
                 if (x >= 0 && x < 300 && y >= 0 && y < 200)
                 {
                     const auto px = img.getPixelAt (x, y);
-                    if (px.getBlue() > 120 && px.getGreen() > 100 && px.getRed() < 110) ++cyan;
+                    if (px.getBlue() > 120 && px.getGreen() > 100 && px.getRed() > 70 && px.getRed() < 110) ++cyan;
                 }
         CHECK (cyan >= 40, "harmonic line pixels drawn at the expected column");
     }
@@ -6447,7 +6452,7 @@ static void testFFTHarmonicReferences()
                 if (x >= 0 && x < 300 && y >= 0 && y < 200)
                 {
                     const auto px = img.getPixelAt (x, y);
-                    if (px.getBlue() > 120 && px.getGreen() > 100 && px.getRed() < 110) ++cyan;
+                    if (px.getBlue() > 120 && px.getGreen() > 100 && px.getRed() > 70 && px.getRed() < 110) ++cyan;
                 }
         CHECK (cyan >= 40, "harmonic line drawn beyond the reference harmonic");
     }
@@ -31952,6 +31957,7 @@ static void testWriteDataToNewChannels()
 #include "regression/soundmap3d.inc"    // File > Open Sound Map...: a phone's sound map in 3D
 #include "regression/levels_85_90.inc"     // Amp vs Time Z / A levels (#85), calibrated model export (#90)
 #include "regression/analysis_156_158.inc" // 1/3 octave cursor on band centres (#156), Amp vs Freq over a parameter (#158)
+#include "regression/analysis_171.inc"     // Frequency Analysis colours, stored curves' ranges in the tracks (#171)
 #include "regression/meta_default_119.inc" // File > Metadata with no file open: the default storage (#119)
 #include "regression/markers_folder.inc"  // Markers panel folder-wide search (issue #93)
 #include "regression/desktop_103_110.inc" // desktop issues #103-#110 (presets, unsaved question, footer, Markers - Folder)
@@ -32249,6 +32255,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("analysis: 1/3 octave cursor on the band centres (#156)", testThirdOctaveCursor156);
     SC_RUN_TEST ("analysis: curve over a parameter's values (#158)", testCurveOverValues158);
     SC_RUN_TEST ("analysis: Amp vs Freq over a table parameter (#158)", testAmpVsFreqParameter158);
+    SC_RUN_TEST ("analysis: curve colours (#171)", testAnalysisPalette171);
+    SC_RUN_TEST ("analysis: stored curves' ranges (#171)", testStoredRangesModel171);
+    SC_RUN_TEST ("analysis: stored curves' ranges in the tracks (#171)", testStoredRangesInTracks171);
     SC_RUN_TEST ("metadata default for new and plain files (#119)", testMetaDefault119);
     SC_RUN_TEST ("blind source separation: AuxIVA, ILRMA, cACGMM, FastMNMF2 (#68)", testBlindSeparation);
     SC_RUN_TEST ("blind source separation: the effect window (#68)", testBlindSeparationWindow);

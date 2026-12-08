@@ -2628,6 +2628,11 @@ void SpectralView::drawOverlays (juce::Graphics& g)
 {
     const auto pr = plotRect();
 
+    // Issue #171: the time segments of the Frequency Analysis curves shown
+    // from this file, in their buttons' colours, under the time selection
+    // (live view only; an export never carries them).
+    sc::ind::drawStoredRanges (g, sc::ind::storedRangesForView (app), pr,
+                               [this] (double t) { return timeToX (t); });
     drawTimeSelectionOverlay (g);
     drawSpectralShapesOverlay (g, true);
     drawMarkersOverlay (g, showMarkerTitles, false);

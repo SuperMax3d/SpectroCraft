@@ -1106,6 +1106,7 @@ private:
     // (owned above) still exist.
     void layoutEditor();                      // place the views inside the Editor panel
     void handlePanelOpenChanged (const juce::String& id, bool open);
+    void repaintTracks();                     // waveform, spectrogram and Tables track
     void applyDockLayout (const juce::var& layout);
     juce::var legacyLeftLayout() const;       // arrangement saved by the old two-group column
     std::vector<sc::dock::Workspaces::Entry> builtInWorkspaces() const;

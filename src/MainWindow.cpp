@@ -635,6 +635,15 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
 
     // Panels close from their ≡ tab menu or the Window menu.
     fftPanel->onCloseRequested        = [this] { setPanelVisible ("fft", false); };
+    // Issue #171: the stored curves shown in the Frequency Analysis panel mark
+    // their time segments in the tracks, in their buttons' colours, while the
+    // panel is open.
+    app.storedCurveRanges = [this]
+    {
+        return (fftPanel != nullptr && isPanelOpen ("fft")) ? fftPanel->shownStoredRanges (app.doc())
+                                                            : std::vector<sc::ind::StoredRange> {};
+    };
+    fftPanel->onStoredCurvesChanged = [this] { repaintTracks(); };
     historyPanel->onCloseRequested    = [this] { setPanelVisible ("history", false); };
     actionsPanel->onRunRequested      = [this] (int idx) { runAction (idx); };
     actionsPanel->onBatchRequested    = [this] (int idx) { showActionBatchWindow (idx); };
@@ -1362,6 +1371,8 @@ MainWindow::~MainWindow()
     app.onTimeRangeStretched = nullptr;
     app.onTimeRangeInserted = nullptr;
     app.onPatchSideStateRestored = nullptr;
+    app.storedCurveRanges = nullptr;
+    if (fftPanel) fftPanel->onStoredCurvesChanged = nullptr;
     if (app.control().ui == this)
         app.control().ui = nullptr;
 
@@ -1997,6 +2008,8 @@ void MainWindow::applyDockLayout (const juce::var& layout)
 
 void MainWindow::handlePanelOpenChanged (const juce::String& id, bool open)
 {
+    if (id == "fft")
+        repaintTracks();   // its stored curves' ranges show only while it is open (#171)
     if (id == "video" && ! dockLoading_)
     {
         if (open)
@@ -2019,6 +2032,13 @@ void MainWindow::handlePanelOpenChanged (const juce::String& id, bool open)
             }
         }
     }
+}
+
+void MainWindow::repaintTracks()
+{
+    if (waveformView) waveformView->repaint();
+    if (spectralView) spectralView->repaint();
+    if (tablesTrack)  tablesTrack->repaint();
 }
 
 bool MainWindow::areLeftPanelsVisible() const

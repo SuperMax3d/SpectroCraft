@@ -345,6 +345,20 @@ public:
     bool snapshotShown (int i) const { return snapshots[i].shown; }
     const std::vector<std::vector<float>>& snapshotMags (int i) const { return snapshots[i].mags; }
 
+    // Issue #171: the curves' colours. Live channel c (0-based, up to 4 drawn):
+    // the first one blue, the next ones darker shades of blue. Stored slot i
+    // (0..7): its button's colour.
+    static juce::Colour liveCurveColour (int c);
+    static juce::Colour snapshotColour (int i);
+
+    // Issue #171: the time segments of the stored curves the buttons show in
+    // the current mode (toggled on, with data) that were stored from d, in slot
+    // order, in their buttons' colours; MainWindow hands them to the tracks.
+    std::vector<sc::ind::StoredRange> shownStoredRanges (const FileDoc* d) const;
+    // Called after a button click, a cleared slot or an axis-mode change may
+    // have changed shownStoredRanges (set by MainWindow: repaints the tracks).
+    std::function<void()> onStoredCurvesChanged;
+
     // Snapshots are shared across all open files: each one remembers the file it
     // was stored from, so closing a file clears exactly its own entries.
     void clearSnapshotsFor (const FileDoc* d);
@@ -853,6 +867,8 @@ private:
     void refreshSnapshotBands();
     // Refresh button i's tooltip to describe its current stored state.
     void updateSnapshotTooltip (int i);
+    // Calls onStoredCurvesChanged when set (issue #171).
+    void storedCurvesChanged();
 
     JUCE_DECLARE_NON_COPYABLE (FFTAnalysisView)
 };
