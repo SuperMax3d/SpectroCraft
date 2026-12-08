@@ -197,6 +197,102 @@ namespace SpectralMask
         return eng.replaceSamples (r, out, description, errOut);
     }
 
+    // ------------------------------------------------ soft edges (issue #162)
+
+    /** Box blur of radius r along one axis of a row-major grid, edges
+        replicated: a linear ramp across 2r+1 cells. */
+    static void boxBlur (std::vector<float>& g, int nT, int nF, int r, bool alongTime)
+    {
+        if (r <= 0 || nT <= 0 || nF <= 0) return;
+        const int len = alongTime ? nT : nF, lines = alongTime ? nF : nT;
+        std::vector<float> src ((size_t) len);
+        for (int l = 0; l < lines; ++l)
+        {
+            auto at = [&] (int i) -> float& { return alongTime ? g[(size_t) i * (size_t) nF + (size_t) l]
+                                                               : g[(size_t) l * (size_t) nF + (size_t) i]; };
+            for (int i = 0; i < len; ++i) src[(size_t) i] = at (i);
+            auto clampedSrc = [&] (int i) { return src[(size_t) std::clamp (i, 0, len - 1)]; };
+            double sum = 0.0;
+            for (int i = -r; i <= r; ++i) sum += clampedSrc (i);
+            for (int i = 0; i < len; ++i)
+            {
+                at (i) = (float) (sum / (2 * r + 1));
+                sum += clampedSrc (i + r + 1) - clampedSrc (i - r);
+            }
+        }
+    }
+
+    SoftMask::SoftMask (const SpectralSelection& sel, double t0, double t1, double rate,
+                        double featherSecs, double featherHz)
+    {
+        const int N = fftSize();
+        nF_ = N / 2 + 1;
+        fStep_ = rate / N;
+        t0_ = t0;
+        tStep_ = hopSize() / rate;
+        nT_ = std::max (2, (int) std::ceil ((t1 - t0) / tStep_) + 1);
+        // Keep the grid within about 4 M cells (16 MB): a coarser time step.
+        constexpr int64_t kMaxCells = 4 * 1024 * 1024;
+        while ((int64_t) nT_ * nF_ > kMaxCells)
+        {
+            tStep_ *= 2.0;
+            nT_ = std::max (2, (int) std::ceil ((t1 - t0) / tStep_) + 1);
+        }
+        w_.assign ((size_t) nT_ * (size_t) nF_, 0.0f);
+        for (int i = 0; i < nT_; ++i)
+            for (int k = 0; k < nF_; ++k)
+                if (sel.contains (t0_ + i * tStep_, k * fStep_))
+                    w_[(size_t) i * (size_t) nF_ + (size_t) k] = 1.0f;
+        // Two box passes per axis: a smooth S-shaped edge about `feather` wide.
+        const int rT = std::max (1, (int) std::lround (featherSecs / (4.0 * tStep_)));
+        const int rF = std::max (1, (int) std::lround (featherHz / (4.0 * fStep_)));
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            boxBlur (w_, nT_, nF_, rT, true);
+            boxBlur (w_, nT_, nF_, rF, false);
+        }
+    }
+
+    float SoftMask::weight (double tSecs, double fHz) const
+    {
+        if (w_.empty()) return 0.0f;
+        const int k = std::clamp ((int) std::lround (fHz / fStep_), 0, nF_ - 1);
+        const double x = (tSecs - t0_) / tStep_;
+        if (x <= 0.0) return w_[(size_t) k];
+        if (x >= nT_ - 1) return w_[(size_t) (nT_ - 1) * (size_t) nF_ + (size_t) k];
+        const int i = (int) x;
+        const float a = (float) (x - i);
+        return (1.0f - a) * w_[(size_t) i * (size_t) nF_ + (size_t) k]
+             + a * w_[(size_t) (i + 1) * (size_t) nF_ + (size_t) k];
+    }
+
+    bool applySoftMaskedGain (AudioEngine& eng, juce::Range<int64_t> range,
+                              const SpectralSelection& sel, double gainDb,
+                              double featherSecs, double featherHz,
+                              const juce::String& description,
+                              const std::vector<int>* channels, std::string* errOut)
+    {
+        if (! std::isfinite (gainDb) || gainDb == 0.0) return true;   // bit-exact no-op
+        auto r = range.getIntersectionWith ({ 0, eng.numSamples() });
+        if (r.getLength() <= 0 || ! sel.hasAdditiveShape()) return true;
+        if (! eng.ensureEditable (errOut)) return false;
+
+        const double rate = eng.sampleRate();
+        // The frames start up to one window before the range: the grid covers them.
+        const SoftMask mask (sel, (double) r.getStart() / rate - (double) fftSize() / rate,
+                             (double) r.getEnd() / rate, rate, featherSecs, featherHz);
+        std::vector<std::vector<float>> out;
+        if (! stftPass (eng, r, [&mask, gainDb] (double tSecs, double fHz) {
+                const float w = mask.weight (tSecs, fHz);
+                return w <= 0.0f ? 1.0f : (float) std::pow (10.0, gainDb * (double) w / 20.0);
+            }, channels, out))
+        {
+            if (errOut) *errOut = "Spectral masking failed";
+            return false;
+        }
+        return eng.replaceSamples (r, out, description, errOut);
+    }
+
     bool extractMasked (const AudioEngine& eng, juce::Range<int64_t> range,
                         const SpectralSelection& sel,
                         std::vector<std::vector<float>>& outA)

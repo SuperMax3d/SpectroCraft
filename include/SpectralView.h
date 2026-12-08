@@ -6,6 +6,7 @@
 #include "SpectralEngine.h"
 #include "Settings.h"
 #include "MarkerManager.h"
+#include "SelectionGain.h"   // the volume slider on a selection (issue #162)
 #include "TablesTrack.h"   // sc::tables::CursorLabel (table value readouts, issue #155)
 #include <array>
 #include <optional>
@@ -243,6 +244,14 @@ public:
         round orange indicator while onAlignClick is set (issue #155). */
     std::vector<std::pair<double, double>> alignMarks;
 
+    /** Issue #162: the small volume slider on the selection. Releasing a drag
+        of it reports the chosen gain (MainWindow applies it with soft edges,
+        Application::applySoftSelectionGain). */
+    std::function<void (double gainDb)> onSelectionGain;
+    /** Where the small slider is drawn (empty when there is none). */
+    juce::Rectangle<int> selectionGainHandle() const;
+    const sc::selgain::Drag& selectionGainDrag() const { return gainDrag_; }
+
     /** When both views are stacked the spectrogram hides its own time ruler
         (the waveform's top ruler covers it). */
     void setShowOwnTimeRuler (bool show);
@@ -448,6 +457,8 @@ private:
     std::vector<int> channels;
     bool stereoPan_ = false;   // issue #97
     juce::Range<double> selection{ 0, 0 };
+    sc::selgain::Drag gainDrag_;   // the volume slider being dragged (issue #162)
+    bool gainHover_ = false;
     double playhead = 0;
     const std::vector<Marker>* markerList = nullptr;
     bool dirty = true;

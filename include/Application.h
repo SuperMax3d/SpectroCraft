@@ -919,6 +919,23 @@ public:
         Returns false when there is no selection to shape. */
     bool boostSelectionGain (double gainDb, std::string* errOut = nullptr);
 
+    /** Issue #162 (the small slider on a selection): changes the current
+        selection's level by `gainDb` with soft edges, as if the selection were
+        blurred. A spectral selection when there is one: its edges fade over
+        10% of its length (10 ms .. 200 ms) and 10% of its height (two FFT bins
+        .. 300 Hz) - SpectralMask::applySoftMaskedGain. Otherwise the time
+        selection on the visible channels: each edge fades over 10% of its
+        length (5 .. 100 ms, at most the whole length), centred on the edge
+        (softTimeWeight). One undoable step; |gainDb| < 0.05 changes nothing.
+        Returns false when there is no selection. */
+    bool applySoftSelectionGain (double gainDb, std::string* errOut = nullptr);
+    /** The time selection's weight at t (0..1) for applySoftSelectionGain: a
+        raised cosine across `transition` seconds centred on each edge. */
+    static double softTimeWeight (double t, double t0, double t1, double transition);
+    /** The fade width applySoftSelectionGain uses for a time selection of
+        `lengthSecs`. */
+    static double softTimeTransition (double lengthSecs);
+
     /** Write a single sample's amplitude (waveform sample-dot drag). One
         undoable step; no-op (returns true) when the value is unchanged. */
     bool setSampleValue (int channel, int64_t sampleIndex, float value,

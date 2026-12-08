@@ -2681,7 +2681,24 @@ to the full gain over the first 25% of the selection, that gain held through the
 middle, and a mirror ramp back to 0 dB over the last 25% — so a boost never
 starts or ends with an audible step at the selection edges. On a spectral
 selection only the masked content moves, as with the other masked effects. Every
-press is one undoable step; with no selection the keys do nothing. The View menu has **Zoom to Selection** / **Zoom Out Full**, checkable
+press is one undoable step; with no selection the keys do nothing.
+
+**Volume slider on a selection** (issue #162): a small vertical slider sits
+inside the top-right corner of the selection - the time selection in the
+waveform, the spectral selection in the spectrogram (or the time selection
+there when there is no spectral one; with a spectral selection the waveform
+shows none, since every effect then acts on it). When the selection is not
+entirely in view, the slider goes to the top-left corner of its visible part.
+Pressing it opens a larger slider beside it with the **0 dB** origin at the
+press: drag up to raise, down to lower (-40 .. +20 dB, about 3 px per dB,
+snapping to 0 near the origin); the exact value is written under it. Releasing
+applies it as one undoable step; a right click while dragging cancels. The
+change has **soft edges**, as if the selection were blurred: on a time
+selection the gain fades in and out across 10% of its length (5 .. 100 ms)
+centred on each edge; on a spectral selection the selection's mask is blurred
+across 10% of its length in time (10 .. 200 ms) and 10% of its height in
+frequency (two FFT bins .. 300 Hz), so each bin gets the gain times its weight
+(`SpectralMask::SoftMask`, `Application::applySoftSelectionGain`). The View menu has **Zoom to Selection** / **Zoom Out Full**, checkable
 **Waveform View / Spectrogram View** items (at least one always stays visible)
 and one checkable item per channel with its keyboard shortcut shown as a hint
 (**Ctrl+(Shift)+1..9**: Ctrl+N toggles the channel, Ctrl+Shift+N shows only it);

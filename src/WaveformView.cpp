@@ -224,6 +224,20 @@ void WaveformView::paintOverChildren (juce::Graphics& g)
 void WaveformView::mouseDown (const juce::MouseEvent& e)
 {
     if (!app.audioEngine().isFileLoaded()) return;
+    // Issue #162: the volume slider on the selection takes the press (a
+    // right click while dragging it cancels).
+    if (gainDrag_.active)
+    {
+        if (e.mods.isRightButtonDown()) { gainDrag_ = {}; repaint(); }
+        return;
+    }
+    if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu()
+        && selectionGainHandle().contains (e.getPosition()))
+    {
+        gainDrag_ = sc::selgain::begin (e.getPosition(), plotRect());
+        repaint();
+        return;
+    }
 
     // Sessions (issue #21): with Move (V) a left drag on a file moves
     // it; a drag from a file's name tag moves it whatever the tool.
@@ -427,6 +441,12 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
 void WaveformView::mouseDrag (const juce::MouseEvent& e)
 {
     if (!app.audioEngine().isFileLoaded()) return;
+    if (gainDrag_.active)   // issue #162: the volume slider
+    {
+        sc::selgain::update (gainDrag_, e.y);
+        repaint();
+        return;
+    }
     reportHoverTime (e, true);
     if (sessionTrim_.active())
     {
@@ -534,6 +554,14 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
 
 void WaveformView::mouseUp (const juce::MouseEvent&)
 {
+    if (gainDrag_.active)   // issue #162: released, the gain is applied
+    {
+        const double db = gainDrag_.db;
+        gainDrag_ = {};
+        repaint();
+        if (db != 0.0 && onSelectionGain) onSelectionGain (db);
+        return;
+    }
     if (sessionTrim_.active())
     {
         const auto t = sessionTrim_.end();
@@ -696,6 +724,12 @@ void WaveformView::mouseMove (const juce::MouseEvent& e)
         setMouseCursor (onEdge ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
     }
     updateHoverSample (e.x, e.y);
+    {
+        // Issue #162: the volume slider says it can be dragged up and down.
+        const bool h = selectionGainHandle().contains (e.getPosition());
+        if (h != gainHover_) { gainHover_ = h; repaint(); }
+        if (h) setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    }
 
     // Table overlay readouts next to the cursor (issue #155).
     {
@@ -1107,6 +1141,11 @@ void WaveformView::paint (juce::Graphics& g)
         g.setColour (juce::Colour::fromRGB (96, 150, 255).withAlpha (0.9f));
         g.drawRect (zr, 1);
     }
+
+    // Issue #162: the volume slider on the selection, the large one on top
+    // of everything while it is dragged.
+    if (gainDrag_.active) sc::selgain::drawSlider (g, gainDrag_);
+    else                  sc::selgain::drawHandle (g, selectionGainHandle(), gainHover_);
 }
 
 // Tables overlay (Overlay on Waveform mode): one curve per visible parameter
@@ -1169,6 +1208,31 @@ void WaveformView::drawTablesOverlay (juce::Graphics& g)
             }
         }
     }
+}
+
+juce::Rectangle<int> WaveformView::selectionGainHandle() const
+{
+    // Issue #162: on the time selection. With a spectral selection every
+    // effect acts on it: its slider is in the spectrogram instead.
+    if (onSelectionGain == nullptr || !app.audioEngine().isFileLoaded()
+        || app.hasSpectralSelection() || selection.isEmpty())
+        return {};
+    const auto pr = plotRect();
+    float top = (float) pr.getY(), bottom = (float) pr.getBottom();
+    if (app.selectionRow >= 0)
+    {
+        int visCount = 0;
+        for (int ch = 0; ch < app.audioEngine().numChannels(); ++ch)
+            if (ch < (int) chanVis.size() && chanVis[ch]) ++visCount;
+        const auto rows = channelRowRects (pr.getWidth(), pr.getHeight(), visCount);
+        if (app.selectionRow < (int) rows.size())
+        {
+            top = (float) (pr.getY() + rows[(size_t) app.selectionRow].getY());
+            bottom = top + (float) rows[(size_t) app.selectionRow].getHeight();
+        }
+    }
+    const float x1 = (float) timeToX (selection.getStart()), x2 = (float) timeToX (selection.getEnd());
+    return sc::selgain::handleRect ({ x1, top, x2 - x1, bottom - top }, pr);
 }
 
 float WaveformView::overlayY (double v, bool tied, float center, float rowH) const

@@ -276,6 +276,20 @@ void SpectralView::paintOverChildren (juce::Graphics& g)
 void SpectralView::mouseDown (const juce::MouseEvent& e)
 {
     if (!app.audioEngine().isFileLoaded()) return;
+    // Issue #162: the volume slider on the selection takes the press (a
+    // right click while dragging it cancels).
+    if (gainDrag_.active)
+    {
+        if (e.mods.isRightButtonDown()) { gainDrag_ = {}; repaint(); }
+        return;
+    }
+    if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu()
+        && selectionGainHandle().contains (e.getPosition()))
+    {
+        gainDrag_ = sc::selgain::begin (e.getPosition(), plotRect());
+        repaint();
+        return;
+    }
 
     // A click on a channel number mutes/unmutes that channel; Ctrl+click
     // (Cmd+click on macOS, where Ctrl+click is the context menu) solos it.
@@ -585,6 +599,12 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
 void SpectralView::mouseDrag (const juce::MouseEvent& e)
 {
     if (!app.audioEngine().isFileLoaded()) return;
+    if (gainDrag_.active)   // issue #162: the volume slider
+    {
+        sc::selgain::update (gainDrag_, e.y);
+        repaint();
+        return;
+    }
     reportHoverTime (e, true);
     if (sessionTrim_.active())
     {
@@ -784,6 +804,14 @@ void SpectralView::mouseDrag (const juce::MouseEvent& e)
 
 void SpectralView::mouseUp (const juce::MouseEvent&)
 {
+    if (gainDrag_.active)   // issue #162: released, the gain is applied
+    {
+        const double db = gainDrag_.db;
+        gainDrag_ = {};
+        repaint();
+        if (db != 0.0 && onSelectionGain) onSelectionGain (db);
+        return;
+    }
     if (sessionTrim_.active())
     {
         const auto t = sessionTrim_.end();
@@ -1073,6 +1101,12 @@ void SpectralView::mouseMove (const juce::MouseEvent& e)
                 cursor = juce::MouseCursor::LeftRightResizeCursor;
         }
         setMouseCursor (cursor);
+    }
+    {
+        // Issue #162: the volume slider says it can be dragged up and down.
+        const bool h = selectionGainHandle().contains (e.getPosition());
+        if (h != gainHover_) { gainHover_ = h; repaint(); }
+        if (h) setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     }
 
     // Move/Scale gesture: the live preview follows the cursor even without a
@@ -1730,6 +1764,11 @@ void SpectralView::paint (juce::Graphics& g)
         g.setColour (juce::Colour::fromRGB (96, 150, 255).withAlpha (0.9f));
         g.drawRect (zr, 1);
     }
+
+    // Issue #162: the volume slider on the selection, the large one on top
+    // of everything while it is dragged.
+    if (gainDrag_.active) sc::selgain::drawSlider (g, gainDrag_);
+    else                  sc::selgain::drawHandle (g, selectionGainHandle(), gainHover_);
 }
 
 // Renders the spectral content (one row per visible channel with dark gaps)
@@ -2371,6 +2410,40 @@ void SpectralView::drawThirdOctaveGrid (juce::Graphics& g)
                         false);
         }
     }
+}
+
+juce::Rectangle<int> SpectralView::selectionGainHandle() const
+{
+    // Issue #162: on the spectral selection, or on the time selection when
+    // there is none - in the top channel row.
+    if (onSelectionGain == nullptr || !app.audioEngine().isFileLoaded()) return {};
+    const auto pr = plotRect();
+    const auto rows = rowRects ();
+    if (rows.empty()) return {};
+    const auto& row = rows.front();
+    const FileDoc* d = app.doc();
+    if (d != nullptr && !d->spectralSel.empty())
+    {
+        const auto bb = d->spectralSel.boundingBox();   // x: seconds, y: Hz (low edge)
+        auto yOf = [this, &row] (double f)
+        {
+            const float y = freqToY (f, row.getHeight());
+            return (float) row.getY() + (std::isfinite (y) ? std::clamp (y, 0.0f, (float) row.getHeight())
+                                                           : (float) row.getHeight());
+        };
+        const float x1 = (float) timeToX (bb.getX()), x2 = (float) timeToX (bb.getRight());
+        const float yTop = yOf (bb.getBottom()), yBot = yOf (bb.getY());
+        return sc::selgain::handleRect ({ x1, yTop, x2 - x1, yBot - yTop }, row.getIntersection (pr));
+    }
+    if (selection.isEmpty()) return {};
+    int selTop = pr.getY(), selBot = pr.getBottom();
+    if (app.selectionRow >= 0 && app.selectionRow < (int) rows.size ())
+    {
+        selTop = rows[(size_t) app.selectionRow].getY();
+        selBot = rows[(size_t) app.selectionRow].getBottom();
+    }
+    const float x1 = (float) timeToX (selection.getStart()), x2 = (float) timeToX (selection.getEnd());
+    return sc::selgain::handleRect ({ x1, (float) selTop, x2 - x1, (float) (selBot - selTop) }, pr);
 }
 
 // Time selection — blue fill with solid edge lines so it stays clearly
