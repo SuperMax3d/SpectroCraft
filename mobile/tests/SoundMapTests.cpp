@@ -1398,6 +1398,69 @@ public:
             expectEquals (p.nextGridSpot (PointKind::Point), 5);
         }
 
+        beginTest ("AR (issue #149): the tracked pose to the map's frame, takes placed by it, the move check, kept through saves");
+        {
+            // ARKit / ARCore: column-major, world y up. The map: z up, y = -world z.
+            float m[16] = { 1, 0, 0, 0,   0, 1, 0, 0,   0, 0, 1, 0,   0, 0, 0, 1 };
+            auto at = arMicPosition (m, {});
+            expect (at.norm() < 1e-12, "where the tracking started is 0, 0, 0");
+            m[12] = 1.0f; m[13] = 2.0f; m[14] = 3.0f;
+            at = arMicPosition (m, {});
+            expect (std::abs (at.x - 1.0) < 1e-6 && std::abs (at.y + 3.0) < 1e-6 && std::abs (at.z - 2.0) < 1e-6,
+                    "world (1, 2, 3) is map (1, -3, 2): " + juce::String (at.x) + ", " + juce::String (at.y) + ", " + juce::String (at.z));
+            // the microphone 10 cm toward the phone's top (body +y): the camera's -x on its side
+            m[12] = m[13] = m[14] = 0.0f;
+            at = arMicPosition (m, { 0.0, 10.0, 0.0 });
+            expect (std::abs (at.x + 0.1) < 1e-6 && std::abs (at.y) < 1e-6 && std::abs (at.z) < 1e-6, "the offset turns with the phone");
+            // the phone turned a quarter turn about the vertical: the offset turns too
+            const float q[16] = { 0, 0, -1, 0,   0, 1, 0, 0,   1, 0, 0, 0,   0, 0, 0, 1 };   // camera x -> world -z
+            at = arMicPosition (q, { 0.0, 10.0, 0.0 });   // camera -x 0.1 -> world +z 0.1 -> map y -0.1
+            expect (std::abs (at.x) < 1e-6 && std::abs (at.y + 0.1) < 1e-6 && std::abs (at.z) < 1e-6,
+                    "rotated: " + juce::String (at.x) + ", " + juce::String (at.y));
+
+            SoundMapProject p;
+            p.folder = dir.getChildFile ("ar");
+            p.folder.createDirectory();
+            p.name = "ar";
+            p.settings.placement = Placement::Ar;
+            auto a = p.arPoint (1, PointKind::Point, { 1.0, 2.0, 0.5 });
+            expect (a.placement == Placement::Ar && a.pending && a.located && ! a.checked(), "a take starts at its tracked place, unchecked");
+            a.after.ok = true;
+            a.after.mic = { 1.02, 2.0, 0.5 };
+            a.updatePosition();
+            a.pending = false;
+            expect (a.checked() && ! a.moved() && a.good() && std::abs (a.position.x - 1.01) < 1e-12 && a.sigmaM == 0.0,
+                    "both ends: their mean, 2 cm apart is still");
+            auto b = p.arPoint (2, PointKind::Point, { 0.0, 0.0, 0.0 });
+            b.after.ok = true;
+            b.after.mic = { 0.0, 0.1, 0.0 };
+            b.updatePosition();
+            b.pending = false;
+            expect (b.moved() && ! b.good() && std::abs (b.movedM - 0.1) < 1e-12, "10 cm during the take: moved");
+            expect (p.hasPosition (a) && ! p.map.built, "no tags' map needed");
+            p.points = { a, b };
+            p.relocatePoints();
+            expect (std::abs (p.points[0].position.x - 1.01) < 1e-12, "locating again leaves AR takes where they are");
+            const auto text = p.positionText (p.points[0]);
+            expect (text.contains (", AR") && ! text.contains ("+/-"), text);
+            const auto var = p.positionVar (p.points[0]);
+            expect (var["frame"].toString().contains ("AR") && (bool) var["checked"], juce::JSON::toString (var));
+
+            juce::String err;
+            expect (p.save (err), err);
+            const auto back = SoundMapProject::load (p.folder, err);
+            expect (back.has_value(), err);
+            if (back)
+            {
+                expect (back->settings.placement == Placement::Ar, "an AR map stays one");
+                expect (back->points.size() == 2 && back->points[0].placement == Placement::Ar && back->points[0].after.ok
+                            && std::abs (back->points[0].after.mic.x - 1.02) < 1e-12 && back->points[1].moved(),
+                        "and its takes' two positions");
+            }
+            expect (placementFromText ("ar") == Placement::Ar && placementFromText ("grid") == Placement::Grid
+                        && placementFromText ("?") == Placement::Tags && placementText (Placement::Ar) == "ar", "the names");
+        }
+
         dir.deleteRecursively();
     }
 };

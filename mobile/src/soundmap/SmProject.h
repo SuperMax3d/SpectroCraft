@@ -22,8 +22,22 @@ namespace scm::smap
 {
 /** How a map's takes get their position (issue #149): Tags, from pictures of the AprilTags (Survey,
     Build map, a picture before and after each take); Grid, the spots of a grid of X x Y x Z steps the
-    phone is carried to by hand, one after the other (no camera, no tags). */
-enum class Placement { Tags = 0, Grid = 1 };
+    phone is carried to by hand, one after the other (no camera, no tags); Ar, the phone's own tracking
+    (ARKit / ARCore: the camera follows the room, no tags), read at the start and the end of each take,
+    the origin where the tracking started. */
+enum class Placement { Tags = 0, Grid = 1, Ar = 2 };
+
+/** "tags", "grid", "ar" (project.json) and back (anything else: Tags). */
+juce::String placementText (Placement) noexcept;
+Placement placementFromText (const juce::String&) noexcept;
+
+/** Issue #149, the AR method: the microphone's position in an AR map's frame from the camera's pose
+    as ARKit and ARCore give it - a column-major 4 x 4 transform, world y up (gravity), the origin where
+    the tracking started; the camera frame x right, y up and z out of the screen with the phone on its
+    side, its top to the left (the sensor's landscape) - and the microphone's offset from the back
+    camera in the phone's body frame (SmCamera.h). The map's frame: x and y horizontal (x the world's
+    x, y = -world z), z up; so the place where the tracking started is 0, 0, 0. */
+Vec3 arMicPosition (const float transform[16], const Vec3& micOffsetCm) noexcept;
 
 /** One spot of a grid: its steps (0-based) and its position (metres). */
 struct GridSpot
@@ -149,7 +163,8 @@ struct MapPoint
     BandLevels levels;
     std::vector<ReverbBand> reverb;                   // a Reverb take's result (the whole response first)
     juce::String note;
-    Placement placement = Placement::Tags;            // Grid: its position is a grid spot's (issue #149)
+    Placement placement = Placement::Tags;            // Grid: its position is a grid spot's; Ar: the phone's
+                                                      // tracking, in before / after (no tags, sigma 0) (issue #149)
     int grid[3] = { 0, 0, 0 };                        // that spot's steps (0-based)
 
     static constexpr double kMovedLimitM = 0.05;
@@ -159,7 +174,8 @@ struct MapPoint
     bool checked() const noexcept { return placement == Placement::Grid || (before.ok && after.ok); }
     /** Located, checked, not moved, precise enough. */
     bool good() const noexcept { return located && checked() && ! moved() && sigmaM <= kSigmaLimitM; }
-    /** Combines the two fixes into position, sigma and moved (a grid spot keeps its own). */
+    /** Combines the two fixes into position, sigma and moved (a grid spot keeps its own; an AR take
+        averages its two tracked positions, with no uncertainty estimate). */
     void updatePosition();
 };
 
@@ -211,6 +227,9 @@ public:
     int nextGridSpot (PointKind kind) const;
     /** A new pending take at grid spot `index`, located there. */
     MapPoint gridPoint (int number, PointKind kind, int index) const;
+    /** A new pending AR take (issue #149) at the tracked microphone position `micAtStart`; the end of
+        the take adds its second position (MapPoint::after, then updatePosition). */
+    MapPoint arPoint (int number, PointKind kind, const Vec3& micAtStart) const;
 
     /** The points of a kind that hold a level for the band (nominal Hz; 0 = LZeq, -1 = LAeq). */
     static double levelOf (const MapPoint& p, double band) noexcept;

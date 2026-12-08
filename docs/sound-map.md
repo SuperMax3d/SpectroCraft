@@ -171,6 +171,37 @@ and `soundMapPoint` has `grid` {x, y, z} (1-based). Build map and Locate the
 points again leave grid takes where they are. How exact the spots are is up to
 the operator (a tape, marks on the floor, a tripod).
 
+### Measuring with the phone's own tracking (AR, no tags)
+
+The third choice of Positions (issue #149), **AR (the phone tracks itself)**, is
+offered only on phones that can: ARKit world tracking on iOS, ARCore on Android
+(the app does not require it: phones without it simply do not show the
+choice). No tags, no Survey, no pictures: the camera is the tracking's own while
+it runs (the app takes no pictures and films nothing then).
+
+- Hold the phone at the map's starting point and tap **Start AR**: that spot is
+  **0, 0, 0** (z up from gravity; x and y follow the way the phone faces). The
+  status line then shows the phone's position live, or why tracking is limited
+  (moving too fast, too dark, a blank wall...).
+- Walk to a spot and tap **Measure** (the countdown) or **Record** (at once), as
+  with the other methods. The microphone's position is read when the take
+  starts and again when it ends: the take's position is their mean, and a take
+  whose two positions are more than 5 cm apart is flagged **moved** (measure
+  again). There is no uncertainty estimate (ARKit and ARCore give none):
+  expect a few centimetres over a room, drifting with the distance walked and
+  jumping when the view is poor.
+- Leaving the tab (or the app) stops the tracking and its origin is lost: to go
+  on with the same map, Start AR again from the same starting point, facing the
+  same way.
+- The Microphone offset (Settings) is applied with the phone's tracked
+  orientation. The ARKit / ARCore camera frame is taken with the phone on its
+  side, its top to the left (`scm::smap::arMicPosition`).
+
+An AR take's `soundMapPoint` says `frame` "the phone's own tracking (AR)", its
+INFO line ends with "AR", and project.json keeps its two tracked positions in
+`before` / `after`. The desktop's Sound Map panel shows AR maps like grid maps
+(no tags; the summary counts the takes placed by the tracking).
+
 Kinds of take:
 
 | Kind | Use |
@@ -308,7 +339,8 @@ The Map tab (after Edit) takes the screen below the top bar:
 - Survey and Measure show the camera preview (Android needs it on screen to
   take a picture), keep the screen on and hold the UI in landscape; the
   regular REC never films while the Map tab uses the camera. Measure on a grid
-  uses no camera: the preview's place shows where to carry the phone next.
+  uses no camera: the preview's place shows where to carry the phone next. AR
+  leaves the camera to the tracking (`mobile/src/ArTracker.h`).
 
 ### Files
 
@@ -318,7 +350,8 @@ The Map tab (after Edit) takes the screen below the top bar:
                         lens, tags (pose in the map's frame), survey pictures and
                         point pictures (their detected tags), points (kind,
                         position, uncertainty, checks, input, levels; a grid
-                        take: placement "grid" and its spot)
+                        take: placement "grid" and its spot; an AR take:
+                        placement "ar", its two positions in before / after)
     survey/S001.jpg ... the survey pictures
     points/P001.wav     the takes (calibration in their metadata, like any take)
     points/P001a.jpg    picture before the take, P001b.jpg after
@@ -459,6 +492,11 @@ Headless parts (no UI, unit tested) in `mobile/src/soundmap/`:
 | `SmMapsFolder.cpp` | the phone's maps folder (`rootFolder`, `listMaps`, `create`): the mobile app only |
 | `SmMarkersPdf` | printable tag sheets (PDF, exact scale) |
 
+AR tracking (issue #149): `mobile/src/ArTracker.h` with `ArTracker_ios.mm` (ARKit, an `ARSession`
+with no view), `ArTracker_android.cpp` + `mobile/android/.../ArTracker.java` (ARCore on its own thread
+with an off-screen GL context; `com.google.ar:core`, optional in the manifest) and
+`ArTracker_none.cpp` elsewhere; the pose to the map's frame is `scm::smap::arMicPosition` (tested).
+
 UI: `mobile/src/SoundMapPane.*` (the tab), `mobile/src/SoundMapView.*` (the
 drawing), `mobile/src/StepSlider.*` (the band slider; its finger logic in
 `StepDrag.h`, tested in `mobile/tests/TouchTests.cpp`); MainScreen owns the camera and the takes. Tests:
@@ -478,8 +516,11 @@ phone's code (`SC_SOUNDMAP3D_SNAPSHOT=<folder>` writes pictures of the panel, th
 
 ## 8. Not done yet
 
-- Positions from the phone's own tracking (ARKit / ARCore, issue #149): not
-  started; the questions are on the issue.
+- The AR method (issue #149) is only compiled (CI): not tried on a phone yet.
+  First check on a device: Start AR, a take at a measured spot 2 m away (the
+  readout against a tape), the axes' directions, and the camera frame's
+  convention on Android (`arMicPosition` assumes the phone on its side, top to
+  the left, for ARCore as for ARKit).
 
 - Not tried on a phone: the iOS camera patch and the Android picture path are
   only compiled (CI). First check on a device: a picture of a tag at 7 m, the

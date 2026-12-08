@@ -49,6 +49,9 @@
              user's choice is known: no automatic start. -->
         <meta-data android:name="io.sentry.auto-init" android:value="false" />
 
+        <!-- The sound map's AR method (issue #149): ARCore when the phone has it, never required. -->
+        <meta-data android:name="com.google.ar.core" android:value="optional" />
+
         <provider
             android:name="com.rmsl.juce.JuceSharingContentProvider"
             android:authorities="${applicationId}.sharingcontentprovider"

@@ -145,6 +145,17 @@ private:
     /** Measure's go button: a take (Tags), or the grid series' start / its Record (Grid). */
     void goPressed();
     bool gridMethod() const noexcept { return project.has_value() && project->settings.placement == smap::Placement::Grid; }
+    /** AR (issue #149): the phone tracks itself (scm::ar); no tags, no pictures, no camera of ours. */
+    bool arMethod() const noexcept { return project.has_value() && project->settings.placement == smap::Placement::Ar; }
+    /** The method box's items: AR only where the phone can track itself (checked again on Measure). */
+    void refreshMethodChoices();
+    /** AR: starts the tracking (the origin is the phone's place now; asks for the camera first). */
+    void startAr();
+    void stopAr();
+    /** AR: a take now, positioned by the tracking (the countdown or Record ends here). */
+    void arTakeStart();
+    /** The tracked microphone position, or nothing (with why) when tracking is not good now. */
+    std::optional<smap::Vec3> arPosition (juce::String& why) const;
     /** Grid: measures the spots one after the other (set in gridSetup), from the first one without a take. */
     void startGridSeries();
     /** The series' current spot: told to the operator, then its countdown (Auto) or a wait for Record. */

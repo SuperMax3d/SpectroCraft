@@ -1164,13 +1164,14 @@ bool SoundMapViewer::load (const juce::File& folder, const juce::String& from)
     updateTips();
     centrePlane();
 
-    int counts[4] = {}, unlocated = 0, missing = 0, grid = 0, placed = 0;
+    int counts[4] = {}, unlocated = 0, missing = 0, grid = 0, tracked = 0, placed = 0;
     for (const auto& q : project_->points)
     {
         if (q.pending) continue;
         ++counts[kindIndex (q.kind)];
         if (! q.located) ++unlocated;
         if (q.placement == Placement::Grid) ++grid;
+        if (q.placement == Placement::Ar) ++tracked;   // issue #149: the phone's own tracking
         if (project_->hasPosition (q)) ++placed;
         if (sc::soundmap::takeFile (*project_, q) == juce::File()) ++missing;
     }
@@ -1181,6 +1182,8 @@ bool SoundMapViewer::load (const juce::File& folder, const juce::String& from)
     if (counts[2] > 0) s << ", " << counts[2] << " reference";
     s << ".";
     if (grid > 0) s << " " << grid << (grid == 1 ? " take is on a grid spot." : " takes are on grid spots.");
+    if (tracked > 0) s << " " << tracked << (tracked == 1 ? " take was placed" : " takes were placed")
+                       << " by the phone's tracking (AR, origin where it started).";
     if (! project_->map.built && placed == 0) s << " The map was not built on the phone: nothing has a position.";
     else if (unlocated > 0) s << " " << unlocated << (unlocated == 1 ? " take has" : " takes have") << " no position.";
     if (missing > 0) s << " " << missing << (missing == 1 ? " WAV is" : " WAVs are") << " not in the map.";
@@ -1582,7 +1585,7 @@ juce::String SoundMapViewer::cellText (int row, int column) const
         case 3: return at ? juce::String (p->position.x, 2) : juce::String ("-");
         case 4: return at ? juce::String (p->position.y, 2) : juce::String ("-");
         case 5: return at ? juce::String (p->position.z, 2) : juce::String ("-");
-        case 6: return at && p->placement != Placement::Grid ? juce::String (juce::roundToInt (p->sigmaM * 1000.0)) : juce::String ("-");
+        case 6: return at && p->placement == Placement::Tags ? juce::String (juce::roundToInt (p->sigmaM * 1000.0)) : juce::String ("-");
         case 7:
         {
             const auto v = sc::soundmap::valueOf (*p, quantity_, band_);
