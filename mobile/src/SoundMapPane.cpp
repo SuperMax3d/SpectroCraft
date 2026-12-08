@@ -1,4 +1,5 @@
 #include "SoundMapPane.h"
+#include "ArTracker.h"
 #include "LiveAudio.h"
 #include "MobileStyle.h"
 #include "MobileDocument.h"
@@ -120,18 +121,21 @@ SoundMapPane::SoundMapPane (AppContext& c) : ctx (c)
     kindBox.setSelectedId (1, juce::dontSendNotification);
     kindBox.onChange = [this] { updateGuide(); };
     // issue #149: where the takes are (the tags' pictures or a grid walked by hand), how they start
-    methodBox.addItem ("Positions: tags (pictures)", 1);
-    methodBox.addItem ("Positions: grid (X, Y, Z steps)", 2);
+    refreshMethodChoices();   // AR (issue #149) only where the phone can track itself
     methodBox.setSelectedId (1, juce::dontSendNotification);
     methodBox.onChange = [this]
     {
         if (! project || step != Step::Idle || gridSeries) return;
-        project->settings.placement = methodBox.getSelectedId() == 2 ? Placement::Grid : Placement::Tags;
+        const int id = methodBox.getSelectedId();
+        project->settings.placement = id == 2 ? Placement::Grid : id == 3 ? Placement::Ar : Placement::Tags;
         saveProject();
-        cameraWanted = mode == Mode::Survey || (mode == Mode::Measure && ! gridMethod());
+        if (! arMethod()) stopAr();
+        cameraWanted = mode == Mode::Survey || (mode == Mode::Measure && project->settings.placement == Placement::Tags);
         updateCamera();
         if (mode == Mode::Measure && gridMethod())
             status.setText ("Grid: Start grid, then carry the phone to each spot it names.", juce::dontSendNotification);
+        if (mode == Mode::Measure && arMethod())
+            status.setText ("AR: hold the phone at the map's starting point, then Start AR.", juce::dontSendNotification);
         view.refresh();
         updateGuide();
         updateControls();
@@ -275,10 +279,13 @@ void SoundMapPane::loadMap (const juce::File& folder)
     project = std::move (p);
     ctx.props.setValue ("soundMap", project->folder.getFileName());
     gridSeries = false;
+    stopAr();   // another map: another AR origin
     gridSetup.show (project->settings);
-    methodBox.setSelectedId (project->settings.placement == Placement::Grid ? 2 : 1, juce::dontSendNotification);
+    refreshMethodChoices();
+    methodBox.setSelectedId (project->settings.placement == Placement::Grid ? 2
+                             : project->settings.placement == Placement::Ar ? 3 : 1, juce::dontSendNotification);
     startBox.setSelectedId (project->settings.autoStart ? 1 : 2, juce::dontSendNotification);
-    cameraWanted = mode == Mode::Survey || (mode == Mode::Measure && ! gridMethod());
+    cameraWanted = mode == Mode::Survey || (mode == Mode::Measure && project->settings.placement == Placement::Tags);
     updateCamera();
     updateGuide();
     view.setProject (&*project);
@@ -535,10 +542,17 @@ void SoundMapPane::setMode (Mode m)
     viewButton.setToggleState (m == Mode::View, juce::dontSendNotification);
     surveyButton.setToggleState (m == Mode::Survey, juce::dontSendNotification);
     measureButton.setToggleState (m == Mode::Measure, juce::dontSendNotification);
-    cameraWanted = m == Mode::Survey || (m == Mode::Measure && ! gridMethod());   // a grid needs no camera
+    // a grid needs no camera; AR uses it itself
+    cameraWanted = m == Mode::Survey || (m == Mode::Measure && ! gridMethod() && ! arMethod());
+    if (m == Mode::Measure) refreshMethodChoices();
+    if (m != Mode::Measure) stopAr();
     updateCamera();
     if (m == Mode::Measure && gridMethod())
         status.setText ("Grid: Start grid, then carry the phone to each spot it names.", juce::dontSendNotification);
+    if (m == Mode::Measure && arMethod())
+        status.setText (scm::ar::isSupported() ? "AR: hold the phone at the map's starting point, then Start AR."
+                                               : "This phone cannot track its position (AR): choose another method.",
+                        juce::dontSendNotification);
     updateGuide();
     view.setSelected (-1);
     showPoint (-1);
@@ -624,6 +638,7 @@ void SoundMapPane::leaving()
     else if (step == Step::PhotoBefore) measureFailed ("Cancelled.");
     else if (gridSeries && step == Step::Idle) endSeries ("Grid stopped (the tab was left).");
     if (cameraRequested) releaseCamera();
+    if (step == Step::Idle) stopAr();   // the origin is lost: Start AR again from the starting point
 }
 
 void SoundMapPane::suspended()
@@ -631,6 +646,7 @@ void SoundMapPane::suspended()
     // a take keeps recording in the background; anything before it is cancelled
     if (step == Step::Countdown || step == Step::PhotoBefore) measureFailed ("Interrupted: the app went to the background.");
     if (cameraRequested) releaseCamera();
+    if (step == Step::Idle) stopAr();
 }
 
 void SoundMapPane::resumed()
@@ -652,6 +668,7 @@ void SoundMapPane::timerCallback()
         if (left <= 0.0)
         {
             if (grid) recordGridSpot();
+            else if (arMethod()) arTakeStart();
             else photoBefore();
         }
         else if (grid)
@@ -662,6 +679,17 @@ void SoundMapPane::timerCallback()
     }
     else if (step == Step::Idle && grid)
         status.setText ("Move the phone to " + spotName + ", then tap Record.", juce::dontSendNotification);
+    else if (step == Step::Idle && arMethod() && scm::ar::isRunning())
+    {
+        // AR (issue #149): where the phone is, live
+        juce::String why;
+        if (const auto at = arPosition (why))
+            status.setText ("AR: x " + metres (at->x) + ", y " + metres (at->y) + ", z " + metres (at->z)
+                            + " m. Move to a spot, then " + (project->settings.autoStart ? "Measure." : "Record."),
+                            juce::dontSendNotification);
+        else
+            status.setText ("AR: " + why, juce::dontSendNotification);
+    }
     else if (step == Step::Recording)
     {
         const double left = (stepUntil - now).inSeconds();
@@ -677,7 +705,7 @@ void SoundMapPane::timerCallback()
     }
     updateGuide();
     updateControls();
-    if (step == Step::Idle && ! cameraOn && ! gridSeries) stopTimer();
+    if (step == Step::Idle && ! cameraOn && ! gridSeries && ! scm::ar::isRunning()) stopTimer();
 }
 
 void SoundMapPane::updateControls()
@@ -703,7 +731,9 @@ void SoundMapPane::updateControls()
     }
     countdownLabel.setVisible (mode == Mode::Measure && ! grid && step == Step::Countdown);
     const bool autoStart = ! project || project->settings.autoStart;
-    goButton.setButtonText (grid ? (gridSeries ? "Record" : "Start grid") : (autoStart ? "Measure" : "Record"));
+    const bool ar = mode == Mode::Measure && arMethod();
+    goButton.setButtonText (grid ? (gridSeries ? "Record" : "Start grid")
+                                 : ar && ! scm::ar::isRunning() ? "Start AR" : (autoStart ? "Measure" : "Record"));
     for (auto* c : std::initializer_list<juce::Component*> { &prevBand, &nextBand, &bandSlider, &relButton, &projButton })
         c->setVisible (mode == Mode::View);
     // the reverberation values: once the map has a reverberation take
@@ -724,6 +754,8 @@ void SoundMapPane::updateControls()
     buildButton.setEnabled (project.has_value() && ! project->survey.empty() && idle && ! exporting);
     if (grid)   // no camera, no tags' map: the spots are given
         goButton.setEnabled (project.has_value() && ! exporting && (idle || (gridSeries && step == Step::Countdown)));
+    else if (ar)   // the phone's own tracking (issue #149): no camera of ours, no tags' map
+        goButton.setEnabled (project.has_value() && ! exporting && idle && scm::ar::isSupported());
     else
         goButton.setEnabled (project.has_value() && settled && idle && project->map.built && ! exporting);
     cancelButton.setEnabled (step == Step::Countdown || step == Step::Recording || (gridSeries && idle));
@@ -1007,9 +1039,10 @@ void SoundMapPane::buildMap()
 
 void SoundMapPane::startMeasure()
 {
-    if (! project || step != Step::Idle || ! cameraOn) return;
+    const bool ar = arMethod();   // issue #149: positions from the phone's tracking, not from pictures
+    if (! project || step != Step::Idle || (! cameraOn && ! ar)) return;
     nextKind = (PointKind) juce::jlimit (0, 3, kindBox.getSelectedId() - 1);
-    if (! project->map.built)
+    if (! project->map.built && ! ar)
     {
         info.setText ("Build the map first (Survey).", juce::dontSendNotification);
         return;
@@ -1026,7 +1059,8 @@ void SoundMapPane::startMeasure()
     startTimerHz (10);
     if (! project->settings.autoStart)   // the Record button: the picture and the take at once (issue #149)
     {
-        photoBefore();
+        if (ar) arTakeStart();
+        else photoBefore();
         return;
     }
     step = Step::Countdown;
@@ -1037,6 +1071,12 @@ void SoundMapPane::startMeasure()
 void SoundMapPane::goPressed()
 {
     if (! project) return;
+    if (arMethod())
+    {
+        if (! scm::ar::isRunning()) startAr();
+        else startMeasure();
+        return;
+    }
     if (! gridMethod()) { startMeasure(); return; }
     if (! gridSeries)
     {
@@ -1179,6 +1219,99 @@ void SoundMapPane::cancelMeasure()
     updateControls();
 }
 
+// ------------------------------------------------------------- AR (issue #149)
+
+void SoundMapPane::refreshMethodChoices()
+{
+    const int selected = methodBox.getSelectedId();
+    methodBox.clear (juce::dontSendNotification);
+    methodBox.addItem ("Positions: tags (pictures)", 1);
+    methodBox.addItem ("Positions: grid (X, Y, Z steps)", 2);
+    // hidden on phones that cannot track themselves (no ARKit world tracking / no ARCore)
+    if (scm::ar::isSupported())
+        methodBox.addItem ("Positions: AR (the phone tracks itself)", 3);
+    if (selected > 0) methodBox.setSelectedId (selected, juce::dontSendNotification);
+}
+
+void SoundMapPane::startAr()
+{
+    if (! project || step != Step::Idle || ! arMethod()) return;
+    if (ctx.recorder.isRecording())
+    {
+        info.setText ("A recording is running: stop it first.", juce::dontSendNotification);
+        return;
+    }
+    if (cameraRequested) releaseCamera();   // tracking uses the camera itself
+    juce::WeakReference<SoundMapPane> weak (this);
+    juce::RuntimePermissions::request (juce::RuntimePermissions::camera, [weak] (bool granted)
+    {
+        auto* self = weak.get();
+        if (self == nullptr || ! self->arMethod()) return;
+        if (! granted)
+        {
+            self->status.setText ("AR needs the camera: allow it in the phone's settings.", juce::dontSendNotification);
+            return;
+        }
+        juce::String err;
+        if (! scm::ar::start (err))
+        {
+            self->status.setText ("AR: " + err, juce::dontSendNotification);
+            self->updateControls();
+            return;
+        }
+        self->info.setText ("AR started: this spot is 0, 0, 0 (z up). Keep the camera free and the room lit. "
+                            "Leaving the tab stops it: start again from this same spot, facing the same way.",
+                            juce::dontSendNotification);
+        self->startTimerHz (10);
+        self->timerCallback();
+    });
+}
+
+void SoundMapPane::stopAr()
+{
+    if (scm::ar::isRunning()) scm::ar::stop();
+}
+
+std::optional<smap::Vec3> SoundMapPane::arPosition (juce::String& why) const
+{
+    if (! project || ! scm::ar::isRunning()) { why = "not started"; return std::nullopt; }
+    const auto pose = scm::ar::currentPose();
+    if (pose.tracking != scm::ar::Tracking::Normal)
+    {
+        why = pose.reason.isNotEmpty() ? pose.reason : juce::String ("not tracking");
+        return std::nullopt;
+    }
+    return smap::arMicPosition (pose.transform, project->settings.micOffsetCm);
+}
+
+void SoundMapPane::arTakeStart()
+{
+    if (! project || ! arMethod()) { measureFailed ("No AR map."); return; }
+    juce::String why;
+    const auto at = arPosition (why);
+    if (! at) { measureFailed ("AR is not tracking (" + why + "): wait for it, then measure again."); return; }
+    auto p = project->arPoint (currentPoint, nextKind, *at);
+    const auto wav = project->pointFile (currentPoint, {}, "wav");
+    p.wav = project->relative (wav);
+    p.input = ctx.audio.inputName();
+    project->points.push_back (p);
+    view.refresh();
+    saveProject();    // a lost take leaves a pending point, not an unknown file
+    if (! startTake || ! startTake (wav))
+    {
+        project->points.pop_back();
+        view.refresh();
+        saveProject();
+        measureFailed ("The take did not start (a recording is running?).");
+        return;
+    }
+    step = Step::Recording;
+    stepUntil = juce::Time::getCurrentTime()
+                + juce::RelativeTime::seconds (nextKind == PointKind::Reverb ? project->settings.reverbTakeSeconds()
+                                                                             : project->settings.takeSeconds);
+    timerCallback();
+}
+
 void SoundMapPane::measureFailed (const juce::String& why)
 {
     step = Step::Idle;
@@ -1287,8 +1420,21 @@ void SoundMapPane::finishTake()
     }
     if (saved != project->file (p->wav)) p->note = "Take saved as " + saved.getFileName() + " (the map folder was not writable).";
     p->wav = saved.isAChildOf (project->folder) ? project->relative (saved) : saved.getFullPathName();
+    if (p->placement == Placement::Ar)
+    {
+        // the second position, as the take ends (issue #149): a move between the two shows
+        juce::String why;
+        if (const auto at = arPosition (why))
+        {
+            p->after.ok = true;
+            p->after.mic = *at;
+        }
+        else
+            p->note = "No AR position at the end of the take (" + why + ").";
+        p->updatePosition();
+    }
     saveProject();
-    if (p->placement == Placement::Grid) analyse();   // a grid spot: no picture after the take
+    if (p->placement != Placement::Tags) analyse();   // a grid spot, an AR take: no picture after the take
     else photoAfter();
 }
 
@@ -1380,10 +1526,14 @@ void SoundMapPane::analyse()
             if (p->placement == Placement::Grid)
                 s << ": " << GridSpot { p->grid[0], p->grid[1], p->grid[2], p->position }.name() << ", x " << metres (p->position.x)
                   << ", y " << metres (p->position.y) << ", z " << metres (p->position.z) << " m";
+            else if (p->placement == Placement::Ar && p->located)
+                s << ": x " << metres (p->position.x) << ", y " << metres (p->position.y) << ", z " << metres (p->position.z)
+                  << " m (AR)";
             else if (p->located)
                 s << ": x " << metres (p->position.x) << ", y " << metres (p->position.y) << ", z " << metres (p->position.z)
                   << " m, +/- " << juce::String (juce::roundToInt (p->sigmaM * 1000.0)) << " mm, " << p->before.tags << " tags";
-            if (p->moved()) s << "\nMOVED " << juce::String (p->movedM * 100.0, 1) << " cm between the pictures: measure again.";
+            if (p->moved()) s << "\nMOVED " << juce::String (p->movedM * 100.0, 1)
+                               << (p->placement == Placement::Ar ? " cm during the take: measure again." : " cm between the pictures: measure again.");
             if (levels.valid()) s << "\nLZeq " << juce::String (levels.lzeq, 1) << " " << levels.unit << ", LAeq " << juce::String (levels.laeq, 1);
             if (const auto* whole = SoundMapProject::reverbBandFor (*p, 0.0))
                 s << "\nT20 " << (whole->t20 > 0.0 ? juce::String (whole->t20, 2) + " s" : juce::String ("not measured"))
@@ -1395,7 +1545,8 @@ void SoundMapPane::analyse()
 
             telemetry::capture ("soundmap_point", { { "kind", kindName (p->kind) }, { "located", p->located },
                                                    { "tags", p->before.tags }, { "moved", p->moved() },
-                                                   { "grid", p->placement == Placement::Grid } });
+                                                   { "grid", p->placement == Placement::Grid },
+                                                   { "ar", p->placement == Placement::Ar } });
             // the series: the next spot (its take may start at once and add a point: p is not used after this), or the end
             if (self->gridSeries && p->placement == Placement::Grid)
             {

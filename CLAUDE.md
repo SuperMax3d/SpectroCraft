@@ -189,7 +189,9 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   geometry / survey / levels / files in `mobile/src/soundmap/` (`Sm*`, namespace `scm::smap`; the detector is the
   vendored `extern/apriltag`, library `sc_apriltag`), the tab in `mobile/src/SoundMapPane.*` and `SoundMapView.*` (the band is chosen on `StepSlider`, a slider over named steps
   whose finger logic - a held finger makes it 4x finer - is the headless `StepDrag.h`);
-  MainScreen owns the camera and the takes (`setMapCamera`, `startRecording (saveTo, withVideo)`). Positions come from the
+  MainScreen owns the camera and the takes (`setMapCamera`, `startRecording (saveTo, withVideo)`). The AR placement
+  (issue #149: the phone's own tracking, no tags) goes through `mobile/src/ArTracker.h` (ARKit / ARCore / none; the
+  Android half is `mobile/android/.../ArTracker.java`) and `scm::smap::arMicPosition`. Positions come from the
   tags' pictures or, issue #149, from a grid walked by hand (`MapSettings::placement`, `gridSpot`, `MapPoint::placement`,
   `SoundMapProject::hasPosition` / `nextGridSpot` / `gridPoint`; the pane's `GridGuide`); a take starts after the countdown
   or on the Record button (`MapSettings::autoStart`). The vendored

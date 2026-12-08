@@ -116,4 +116,7 @@ dependencies {
     // Crash reports (Java and native: the NDK part catches crashes in libjuce_jni.so).
     // Started from C++ only when the build has a DSN and the user allows it.
     implementation "io.sentry:sentry-android:8.65.1"
+    // The sound map's AR method (issue #149): the phone's own position. Optional in the manifest:
+    // phones without ARCore install the app as before and do not offer the method.
+    implementation "com.google.ar:core:1.45.0"
 }

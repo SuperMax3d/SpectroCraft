@@ -204,9 +204,41 @@ GridSpot MapSettings::gridSpot (int index) const
     return g;
 }
 
+juce::String placementText (Placement p) noexcept
+{
+    return p == Placement::Grid ? "grid" : p == Placement::Ar ? "ar" : "tags";
+}
+
+Placement placementFromText (const juce::String& s) noexcept
+{
+    return s == "grid" ? Placement::Grid : s == "ar" ? Placement::Ar : Placement::Tags;
+}
+
+Vec3 arMicPosition (const float m[16], const Vec3& micOffsetCm) noexcept
+{
+    // The offset in the camera frame: the phone on its side, top to the left (body x -> camera y,
+    // body y -> camera -x, body z -> camera z), then into the world.
+    const Vec3 b = micOffsetCm / 100.0;
+    const Vec3 c { -b.y, b.x, b.z };
+    const Vec3 w { m[0] * c.x + m[4] * c.y + m[8]  * c.z + m[12],
+                   m[1] * c.x + m[5] * c.y + m[9]  * c.z + m[13],
+                   m[2] * c.x + m[6] * c.y + m[10] * c.z + m[14] };
+    return { w.x, -w.z, w.y };   // world y up -> map z up
+}
+
 void MapPoint::updatePosition()
 {
     if (placement == Placement::Grid) return;   // a grid spot: its position was given, not measured
+    if (placement == Placement::Ar)
+    {
+        // The phone's tracking at the start and the end of the take: their mean, no uncertainty estimate.
+        located = before.ok || after.ok;
+        position = before.ok && after.ok ? (before.mic + after.mic) * 0.5
+                 : before.ok ? before.mic : after.ok ? after.mic : Vec3 {};
+        sigmaM = 0.0;
+        movedM = before.ok && after.ok ? (before.mic - after.mic).norm() : 0.0;
+        return;
+    }
     Vec3 sum;
     double wSum = 0.0;
     for (const Fix* f : { &before, &after })
@@ -328,7 +360,7 @@ void SoundMapProject::relocatePoints()
 {
     for (auto& p : points)
     {
-        if (p.placement == Placement::Grid) continue;   // no pictures: it stays at its spot
+        if (p.placement != Placement::Tags) continue;   // no pictures: it stays at its spot / tracked place
         p.before = p.tagsBefore.empty() ? Fix {} : locate (p.tagsBefore, p.width, p.height, p.hold);
         p.after = p.tagsAfter.empty() ? Fix {} : locate (p.tagsAfter, p.width, p.height, p.hold);
         p.updatePosition();
@@ -337,7 +369,7 @@ void SoundMapProject::relocatePoints()
 
 bool SoundMapProject::hasPosition (const MapPoint& p) const noexcept
 {
-    return p.located && (map.built || p.placement == Placement::Grid);
+    return p.located && (map.built || p.placement != Placement::Tags);
 }
 
 int SoundMapProject::nextGridSpot (PointKind kind) const
@@ -352,6 +384,20 @@ int SoundMapProject::nextGridSpot (PointKind kind) const
         if (! taken) return i;
     }
     return 0;
+}
+
+MapPoint SoundMapProject::arPoint (int number, PointKind kind, const Vec3& micAtStart) const
+{
+    MapPoint p;
+    p.number = number;
+    p.kind = kind;
+    p.pending = true;
+    p.placement = Placement::Ar;
+    p.before.ok = true;
+    p.before.mic = micAtStart;
+    p.time = juce::Time::getCurrentTime();
+    p.updatePosition();
+    return p;
 }
 
 MapPoint SoundMapProject::gridPoint (int number, PointKind kind, int index) const
@@ -598,6 +644,8 @@ juce::var SoundMapProject::positionVar (const MapPoint& p) const
         g->setProperty ("z", p.grid[2] + 1);
         o->setProperty ("grid", g);
     }
+    else if (p.placement == Placement::Ar)
+        frame << "the phone's own tracking (AR): origin where the tracking started, z up";
     else
     {
         frame << (map.radius > 0.0 ? "origin at the centre of the tags' circle" : "origin at the centroid of the tags");
@@ -617,7 +665,8 @@ juce::String SoundMapProject::positionText (const MapPoint& p) const
     s << "x " << juce::String (p.position.x, 3) << " m, y " << juce::String (p.position.y, 3) << " m, z "
       << juce::String (p.position.z, 3) << " m";
     if (p.placement == Placement::Grid) return s + ", grid " + GridSpot { p.grid[0], p.grid[1], p.grid[2], p.position }.name();
-    s << ", +/- " << juce::roundToInt (p.sigmaM * 1000.0) << " mm";
+    if (p.placement == Placement::Ar) s << ", AR";
+    else s << ", +/- " << juce::roundToInt (p.sigmaM * 1000.0) << " mm";
     if (! p.checked()) s << ", not checked";
     else if (p.moved()) s << ", moved " << juce::String (p.movedM * 100.0, 1) << " cm";
     return s;
@@ -741,7 +790,8 @@ SoundMapProject::ExportPlan SoundMapProject::exportPlan() const
         << "\n"
         << "Positions are in metres in the map's frame: the origin at the centre of the circle through\n"
         << "the tag centres, z up (z = 0 the set height of the tag centres below them), x toward tag 0,\n"
-        << "y counter-clockwise seen from above. Every WAV also carries its position: the metadata key\n"
+        << "y counter-clockwise seen from above (a grid map: the origin at the grid's middle on the floor;\n"
+        << "an AR map: the origin where the phone's tracking started, z up). Every WAV also carries its position: the metadata key\n"
         << "\"soundMapPoint\" and the first line of its INFO comment.\n";
 
     std::set<juce::String> taken { "README.txt", "export.csv", "reverb.csv" };   // paths in the ZIP
@@ -845,7 +895,7 @@ juce::var SoundMapProject::toVar() const
     st->setProperty ("lensFRel", settings.lensFRel);
     st->setProperty ("sweepSeconds", settings.sweepSeconds);
     st->setProperty ("sweepSilenceSeconds", settings.sweepSilenceSeconds);
-    st->setProperty ("placement", settings.placement == Placement::Grid ? "grid" : "tags");
+    st->setProperty ("placement", placementText (settings.placement));
     st->setProperty ("autoStart", settings.autoStart);
     st->setProperty ("gridSteps", arr ({ (double) settings.gridSteps[0], (double) settings.gridSteps[1], (double) settings.gridSteps[2] }));
     st->setProperty ("gridSpacingM", vecVar (settings.gridSpacingM));
@@ -917,6 +967,8 @@ juce::var SoundMapProject::toVar() const
             o->setProperty ("placement", "grid");
             o->setProperty ("grid", arr ({ (double) p.grid[0], (double) p.grid[1], (double) p.grid[2] }));
         }
+        else if (p.placement == Placement::Ar)
+            o->setProperty ("placement", "ar");   // its two positions are in before / after
         if (p.input.isNotEmpty()) o->setProperty ("input", p.input);
         o->setProperty ("levels", levelsVar (p.levels));
         if (! p.reverb.empty())
@@ -976,7 +1028,7 @@ std::optional<SoundMapProject> SoundMapProject::fromVar (const juce::var& v, con
     p.settings.lensFRel = num (st, "lensFRel", 0.75);
     p.settings.sweepSeconds = juce::jlimit (1.0, 60.0, num (st, "sweepSeconds", 8.0));
     p.settings.sweepSilenceSeconds = juce::jlimit (1.0, 60.0, num (st, "sweepSilenceSeconds", 6.0));
-    p.settings.placement = st["placement"].toString() == "grid" ? Placement::Grid : Placement::Tags;
+    p.settings.placement = placementFromText (st["placement"].toString());
     p.settings.autoStart = st.hasProperty ("autoStart") ? (bool) st["autoStart"] : true;
     if (const auto steps = st["gridSteps"]; steps.isArray() && steps.size() >= 3)
         for (int i = 0; i < 3; ++i) p.settings.gridSteps[i] = juce::jlimit (1, 50, (int) steps[i]);
@@ -1040,6 +1092,8 @@ std::optional<SoundMapProject> SoundMapProject::fromVar (const juce::var& v, con
                 if (const auto g = e["grid"]; g.isArray() && g.size() >= 3)
                     for (int i = 0; i < 3; ++i) q.grid[i] = (int) g[i];
             }
+            else if (e["placement"].toString() == "ar")
+                q.placement = Placement::Ar;
             q.input = e["input"].toString();
             q.levels = varLevels (e["levels"]);
             if (auto* bands = e["reverb"].getArray())
