@@ -43,6 +43,7 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/RoomAcoustics.cpp # reverberation: impulse response from a sweep, decay per band (no UI)
         ${CMAKE_SOURCE_DIR}/src/ReverbWindow.cpp  # Effects > Reverberation Analysis...
         ${CMAKE_SOURCE_DIR}/src/SoundMapPanel.cpp # the Sound Map panel (issue #146)
+        ${CMAKE_SOURCE_DIR}/src/SoundMapModels.cpp # its Models tab: 3D models placed in the map
         ${CMAKE_SOURCE_DIR}/src/Model3D.cpp       # 3D models in a sound map: STEP / STL / OBJ, placement, models.json
         ${CMAKE_SOURCE_DIR}/src/MeshRaster.cpp    # triangle meshes drawn with a depth buffer (no UI)
         ${CMAKE_SOURCE_DIR}/src/StepFile.cpp      # STEP (ISO 10303-21) files read into memory (no UI)

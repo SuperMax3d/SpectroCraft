@@ -509,7 +509,7 @@ void computeNormals (mesh3d::Mesh& m, double creaseDeg)
         const Vec3& b = places[place[m.indices[t * 3 + 1]]];
         const Vec3& c = places[place[m.indices[t * 3 + 2]]];
         fn[t] = (b - a).cross (c - a);
-        for (int k = 0; k < 3; ++k)
+        for (size_t k = 0; k < 3; ++k)
             ++start[place[m.indices[t * 3 + k]] + 1];
     }
     for (size_t i = 0; i < places.size(); ++i)
@@ -517,7 +517,7 @@ void computeNormals (mesh3d::Mesh& m, double creaseDeg)
     {
         std::vector<uint32_t> fill (start.begin(), start.end() - 1);
         for (size_t t = 0; t < nt; ++t)
-            for (int k = 0; k < 3; ++k)
+            for (size_t k = 0; k < 3; ++k)
                 list[fill[place[m.indices[t * 3 + k]]]++] = (uint32_t) t;
     }
     const double cosCrease = std::cos (creaseDeg * kPi / 180.0);
@@ -529,7 +529,7 @@ void computeNormals (mesh3d::Mesh& m, double creaseDeg)
     for (size_t t = 0; t < nt; ++t)
     {
         const Vec3 n0 = fn[t].normalised();
-        for (int k = 0; k < 3; ++k)
+        for (size_t k = 0; k < 3; ++k)
         {
             const uint32_t pl = place[m.indices[t * 3 + k]];
             Vec3 sum;
@@ -560,7 +560,7 @@ void computeNormals (mesh3d::Mesh& m, double creaseDeg)
                 r.normals.insert (r.normals.end(), { (float) n.x, (float) n.y, (float) n.z });
                 made[pl].push_back ({ n, id });
             }
-            r.indices[t * 3 + (size_t) k] = id;
+            r.indices[t * 3 + k] = id;
         }
     }
     m = std::move (r);
@@ -636,7 +636,7 @@ bool Placement::operator== (const Placement& o) const noexcept
 }
 
 std::optional<Placement> fitPlacement (const std::vector<Vec3>& model, const std::vector<Vec3>& map, bool withScale,
-                                       const Placement& current, double* rms)
+                                       const Placement& current, double* rms, bool upright)
 {
     const size_t n = std::min (model.size(), map.size());
     const double f = current.factor();
@@ -674,7 +674,7 @@ std::optional<Placement> fitPlacement (const std::vector<Vec3>& model, const std
         if (spread <= 1e-20 * size * size)
             return std::nullopt;   // every model point at one place
         const auto eig = scm::smap::symmetricEigen (cov, 3);
-        const bool line = n == 2 || eig.values[1] <= 1e-9 * eig.values[2];
+        const bool line = upright || n == 2 || eig.values[1] <= 1e-9 * eig.values[2];
         Mat3 turn;
         if (line)
         {
@@ -847,6 +847,16 @@ bool loadEntries (const juce::File& mapFolder, std::vector<Entry>& out, juce::St
                 e.colour = juce::Colour::fromString (m["colour"].toString()).withAlpha ((juce::uint8) 255);
             e.opacity = m.hasProperty ("opacity") ? juce::jlimit (0.05f, 1.0f, (float) (double) m["opacity"]) : 1.0f;
             e.visible = m.hasProperty ("visible") ? (bool) m["visible"] : true;
+            if (const auto* pairs = m["pairs"].getArray())
+                for (const auto& pv : *pairs)
+                {
+                    PointPair pair;
+                    if (pv["model"].isArray()) pair.model = varVec (pv["model"], {});
+                    if (pv["map"].isArray()) pair.map = varVec (pv["map"], {});
+                    e.pairs.push_back (pair);
+                }
+            e.fitScale = m.hasProperty ("fitScale") && (bool) m["fitScale"];
+            e.upright = ! m.hasProperty ("upright") || (bool) m["upright"];
             out.push_back (std::move (e));
         }
     return true;
@@ -870,6 +880,20 @@ bool saveEntries (const juce::File& mapFolder, const std::vector<Entry>& entries
         o->setProperty ("colour", e.colour.toDisplayString (false));
         o->setProperty ("opacity", (double) e.opacity);
         o->setProperty ("visible", e.visible);
+        if (! e.pairs.empty())
+        {
+            juce::Array<juce::var> pairs;
+            for (const auto& pair : e.pairs)
+            {
+                auto* po = new juce::DynamicObject();
+                if (pair.model) po->setProperty ("model", vecVar (*pair.model));
+                if (pair.map) po->setProperty ("map", vecVar (*pair.map));
+                pairs.add (juce::var (po));
+            }
+            o->setProperty ("pairs", pairs);
+        }
+        if (e.fitScale) o->setProperty ("fitScale", true);
+        if (! e.upright) o->setProperty ("upright", false);
         list.add (juce::var (o));
     }
     auto* root = new juce::DynamicObject();

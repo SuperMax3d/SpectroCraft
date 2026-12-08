@@ -723,6 +723,18 @@ static void testSoundMap3D()
                    "soundmap3d #146: it docks beside the Editor");
             win->showSoundMapPanel();
             CHECK (win->isPanelOpen ("soundmap") && ! dock.isFloating ("soundmap"), "soundmap3d #146: File > Open Sound Map... shows it where it is");
+
+            // a 3D model dropped on the window goes into the open map, in its Models tab
+            // (tests/regression/soundmap_models.inc)
+            const auto part = root.getChildFile ("part.stl");
+            part.replaceWithText ("solid p\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1000 0 0\nvertex 0 500 0\nendloop\nendfacet\nendsolid p\n");
+            CHECK (win->isInterestedInFileDrag ({ part.getFullPathName() }), "soundmap3d: a 3D model can be dropped on the window");
+            win->filesDropped ({ part.getFullPathName() }, 10, 10);
+            CHECK (viewer.modelsTabShown() && viewer.modelsPane().numModels() == 1
+                       && viewer.project()->folder.getChildFile ("models/part.stl").existsAsFile(),
+                   "soundmap3d: dropped on the window, it goes into the open map's Models tab");
+            CHECK (scPumpUntil ([&viewer] { return ! viewer.modelsPane().anyLoading(); }) && viewer.modelsPane().isLoaded (0),
+                   "soundmap3d: and is read");
         }
         win.reset();
     }

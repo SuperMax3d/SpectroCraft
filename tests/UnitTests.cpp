@@ -31,6 +31,10 @@
 #include "MainWindow.h"
 #include "SoundMapPanel.h"    // the Sound Map panel (tests/regression/soundmap3d.inc)
 #include "SmInterp.h"         // the phone's map interpolation, also in space (soundmap3d.inc, issue #146)
+#include "SoundMapModels.h"   // its Models tab (soundmap_models.inc)
+#include "Model3D.h"
+#include "StepReader.h"
+#include "MeshRaster.h"
 #include "FileDialogs.h"   // issue #71
 #include "Markdown.h"   // issue #67
 #include "BlindSeparation.h"   // issue #68
@@ -31955,6 +31959,7 @@ static void testWriteDataToNewChannels()
 #include "regression/stem_98.inc"          // Stem Separation: the simple view's description (issue #98)
 #include "regression/reverb.inc"        // reverberation analysis: the window on a recorded sweep or impulse
 #include "regression/soundmap3d.inc"    // File > Open Sound Map...: a phone's sound map in 3D
+#include "regression/soundmap_models.inc"   // the Sound Map panel's Models tab: STEP / STL / OBJ models placed in the map
 #include "regression/levels_85_90.inc"     // Amp vs Time Z / A levels (#85), calibrated model export (#90)
 #include "regression/analysis_156_158.inc" // 1/3 octave cursor on band centres (#156), Amp vs Freq over a parameter (#158)
 #include "regression/analysis_171.inc"     // Frequency Analysis colours, stored curves' ranges in the tracks (#171)
@@ -32266,6 +32271,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("bench: blind source separation timings (SC_BENCH=1 only)", testBlindSeparationBench);
     SC_RUN_TEST ("reverberation: the analysis window on a recorded sweep and an impulse", testReverbWindow);
     SC_RUN_TEST ("sound map in 3D: the phone's ZIP, the view, a take opened and analysed", testSoundMap3D);
+    SC_RUN_TEST ("sound map 3D models: STEP / STL / OBJ, placement, align by points, the Models tab", testSoundMapModels);
     SC_RUN_TEST ("playhead line full height", testPlayheadLineFullHeight);
     SC_RUN_TEST ("playhead line bottom ruler", testPlayheadLineBottomRuler);
     SC_RUN_TEST ("spectral view paint", testSpectralViewPaint);

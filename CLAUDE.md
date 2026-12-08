@@ -212,6 +212,18 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   map with the phone's own `SmProject.cpp`: the desktop compiles `SmPose`, `SmSurvey`, `SmLevels`, `SmProject`,
   `SmInterp` (keep them free of mobile-only code; the phone's maps folder is in `SmMapsFolder.cpp`, mobile only). Tests
   `tests/regression/soundmap3d.inc` (`SC_SOUNDMAP3D_SNAPSHOT=<folder>` writes pictures of the panel).
+- 3D models in a sound map (the Sound Map panel's Models tab, `include/SoundMapModels.h` + `src/SoundMapModels.cpp`;
+  a model file dropped on the panel or the main window goes there): STEP read by our own code (no CAD kernel) -
+  `include/StepFile.h` (the ISO 10303-21 parser), `include/StepGeometry.h` (curves, surfaces, their (u, v)),
+  `include/Triangulate2D.h` (a face's loops cut into triangles), `include/StepReader.h` (units, B-rep faces, AP242
+  triangles, assemblies and mapped items, colours) -, STL and OBJ in `include/Model3D.h` + `src/Model3D.cpp` (readers,
+  the unit guess, the `Placement`: file units to the map's metres, turned about x, then y, then z; `fitPlacement` from
+  pairs of points; the map's `models.json` and `models` folder). The triangles are drawn on the CPU with a depth buffer
+  by `include/MeshRaster.h` (`sc::raster`: also the depth and model at each pixel, for picking) inside
+  `SoundMap3DView` (`setModels`, `modelAt`, `pickAt`, `dragModel`, `hiddenByModel`, `setPairMarks`). `Mesh3D.h`,
+  `StepFile`, `StepGeometry`, `StepReader` and `Triangulate2D` use no JUCE: keep them so. Behaviour:
+  docs/sound-map.md ("3D models in the map"); tests `tests/regression/soundmap_models.inc`
+  (`SC_SOUNDMAP_MODELS_SNAPSHOT=<folder>` writes pictures of the tab).
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation

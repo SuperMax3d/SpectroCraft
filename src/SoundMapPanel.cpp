@@ -2,12 +2,15 @@
 #include "SoundMapPanel.h"
 #include "FileDialogs.h"
 #include "SmInterp.h"        // the phone's interpolation, in space for the Surface (issue #146)
+#include "SoundMapModels.h"   // the Models tab
 #include "SplitterStyle.h"   // the shared separator bar
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <set>
+#include <tuple>
+#include <utility>
 
 using namespace scm::smap;
 
@@ -450,6 +453,9 @@ void SoundMap3DView::frameAll()
     };
     for (const auto& t : scene_.tags) grow (t.mapFromTag.t);
     for (const auto& p : scene_.points) grow (p.position);
+    for (const auto& m : models_)
+        if (m.mesh != nullptr && ! m.mesh->empty())
+            for (const auto& c : cornersOf (m)) grow (c);
     if (lo.x > hi.x)   // nothing: a few metres around the origin
     {
         lo = { -2.0, -2.0, scene_.floorZ };
@@ -483,6 +489,430 @@ void SoundMap3DView::setSelected (int n)
 {
     selected_ = n;
     repaint();
+}
+
+//==============================================================================
+// the 3D models
+
+void SoundMap3DView::setModels (std::vector<Model> models)
+{
+    models_ = std::move (models);
+    ++modelsVersion_;
+    if (std::none_of (models_.begin(), models_.end(), [this] (const Model& m) { return m.id == chosenModel_; }))
+        chosenModel_ = -1;
+    repaint();
+}
+
+void SoundMap3DView::setChosenModel (int id)
+{
+    if (chosenModel_ == id) return;
+    chosenModel_ = id;
+    repaint();
+}
+
+std::array<sc::soundmap::Vec3, 8> SoundMap3DView::cornersOf (const Model& m)
+{
+    std::array<sc::soundmap::Vec3, 8> c;
+    for (size_t i = 0; i < 8; ++i)
+        c[i] = m.placement.apply ({ (i & 1) != 0 ? m.hi.x : m.lo.x, (i & 2) != 0 ? m.hi.y : m.lo.y, (i & 4) != 0 ? m.hi.z : m.lo.z });
+    return c;
+}
+
+double SoundMap3DView::focalPx() const
+{
+    return 0.5 * (double) juce::jmin (getWidth(), getHeight()) / std::tan (juce::degreesToRadians (0.5 * camera_.fovDeg));
+}
+
+SoundMap3DView::Ray SoundMap3DView::rayAt (juce::Point<float> p) const
+{
+    const auto a = camera_.axes();
+    const double f = juce::jmax (1.0e-9, focalPx());
+    const double dx = (double) p.x - 0.5 * getWidth(), dy = 0.5 * getHeight() - (double) p.y;
+    if (camera_.perspective)
+        return { camera_.eye(), a.forward + a.right * (dx / f) + a.up * (dy / f) };
+    const double s = f / juce::jmax (1.0e-3, camera_.distance);
+    return { camera_.eye() + a.right * (dx / s) + a.up * (dy / s), a.forward };
+}
+
+sc::raster::View SoundMap3DView::rasterView (float density) const
+{
+    sc::raster::View v;
+    const auto a = camera_.axes();
+    v.eye = camera_.eye();
+    v.right = a.right;
+    v.up = a.up;
+    v.forward = a.forward;
+    v.perspective = camera_.perspective;
+    v.focal = (camera_.perspective ? focalPx() : focalPx() / juce::jmax (1.0e-3, camera_.distance)) * (double) density;
+    v.nearZ = 0.05;   // as Camera::project
+    v.width = juce::jmax (1, juce::roundToInt ((float) getWidth() * density));
+    v.height = juce::jmax (1, juce::roundToInt ((float) getHeight() * density));
+    return v;
+}
+
+bool SoundMap3DView::FrameKey::operator== (const FrameKey& o) const noexcept
+{
+    return std::tie (target.x, target.y, target.z, azimuth, elevation, distance, fov, perspective, width, height, chosen, density, version)
+        == std::tie (o.target.x, o.target.y, o.target.z, o.azimuth, o.elevation, o.distance, o.fov, o.perspective, o.width, o.height,
+                     o.chosen, o.density, o.version);
+}
+
+SoundMap3DView::FrameKey SoundMap3DView::frameKey() const
+{
+    FrameKey k;
+    k.target = camera_.target;
+    k.azimuth = camera_.azimuthDeg;
+    k.elevation = camera_.elevationDeg;
+    k.distance = camera_.distance;
+    k.fov = camera_.fovDeg;
+    k.perspective = camera_.perspective;
+    k.width = getWidth();
+    k.height = getHeight();
+    k.chosen = chosenModel_;
+    k.version = modelsVersion_;
+    return k;
+}
+
+void SoundMap3DView::updateModelFrame (float density) const
+{
+    if (density <= 0.0f) density = frameValid_ ? frameDensity_ : 1.0f;   // as last drawn
+    auto key = frameKey();
+    key.density = density;
+    if (frameValid_ && key == drawnKey_) return;
+    drawnKey_ = key;
+    frameValid_ = true;
+    frameDensity_ = density;
+    frameView_ = rasterView (density);
+    modelImage_ = juce::Image();
+
+    std::vector<sc::raster::Item> items;
+    for (const auto& m : models_)
+    {
+        if (m.mesh == nullptr || m.mesh->empty() || m.opacity <= 0.0f) continue;
+        sc::raster::Item it;
+        it.mesh = m.mesh.get();
+        it.m = m.placement.rotation() * m.placement.factor();
+        it.t = m.placement.position;
+        it.colour = m.colour.getARGB();
+        it.opacity = m.opacity;
+        it.id = m.id;
+        it.ringed = m.id == chosenModel_;
+        items.push_back (it);
+    }
+    if (items.empty() || getWidth() <= 0 || getHeight() <= 0)
+    {
+        frame_.width = frame_.height = 0;
+        frame_.pixels.clear();
+        frame_.depth.clear();
+        frame_.anyDepth.clear();
+        frame_.anyId.clear();
+        frame_.triangles = 0;
+        frame_.drawnX0 = frame_.drawnY0 = frame_.drawnX1 = frame_.drawnY1 = 0;
+        return;
+    }
+    sc::raster::render (frameView_, items, frame_);
+    if (frame_.empty()) return;
+
+    // the drawn part, as a picture (both premultiplied ARGB)
+    const int x0 = frame_.drawnX0, y0 = frame_.drawnY0, w = frame_.drawnX1 - x0, h = frame_.drawnY1 - y0;
+    juce::Image img (juce::Image::ARGB, w, h, false);
+    {
+        const juce::Image::BitmapData bd (img, juce::Image::BitmapData::writeOnly);
+        for (int y = 0; y < h; ++y)
+        {
+            const uint32_t* src = frame_.pixels.data() + frame_.index (x0, y0 + y);
+            for (int x = 0; x < w; ++x)
+            {
+                const uint32_t c = src[x];
+                reinterpret_cast<juce::PixelARGB*> (bd.getPixelPointer (x, y))
+                    ->setARGB ((juce::uint8) (c >> 24), (juce::uint8) (c >> 16), (juce::uint8) (c >> 8), (juce::uint8) c);
+            }
+        }
+    }
+    modelImage_ = img;
+    modelImageAt_ = { x0, y0 };
+}
+
+void SoundMap3DView::drawModels (juce::Graphics& g)
+{
+    if (models_.empty()) return;
+    // at the screen's pixel density (4 million pixels at most), one per point while the mouse turns the view
+    float density = interacting_ ? 1.0f : juce::jlimit (1.0f, 2.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const double area = juce::jmax (1.0, (double) getWidth() * (double) getHeight());
+    if (area * density * density > 4.0e6) density = (float) juce::jmax (1.0, std::sqrt (4.0e6 / area));
+    updateModelFrame (density);
+    if (modelImage_.isNull()) return;
+    g.drawImageTransformed (modelImage_, juce::AffineTransform::translation ((float) modelImageAt_.x, (float) modelImageAt_.y)
+                                             .scaled (1.0f / frameDensity_));
+}
+
+bool SoundMap3DView::hiddenByModel (const sc::soundmap::Vec3& p) const
+{
+    if (models_.empty()) return false;
+    updateModelFrame (-1.0f);
+    double x = 0.0, y = 0.0, depth = 0.0;
+    if (frame_.width <= 0 || ! frameView_.project (p, x, y, depth)) return false;
+    const int ix = (int) std::floor (x), iy = (int) std::floor (y);
+    if (! frame_.inside (ix, iy)) return false;
+    const float nearest = frame_.depth[(size_t) frame_.index (ix, iy)];
+    return nearest < sc::raster::Frame::kNone && depth > (double) nearest + juce::jmax (0.01, 0.002 * depth);
+}
+
+std::optional<SoundMap3DView::ModelHit> SoundMap3DView::modelAt (juce::Point<float> p, float snapPx, int onlyId) const
+{
+    if (models_.empty()) return std::nullopt;
+    updateModelFrame (-1.0f);
+    if (frame_.width <= 0) return std::nullopt;
+    const double density = frameDensity_, fx = (double) p.x * density, fy = (double) p.y * density;
+    const double reach = juce::jmax (0.0, (double) snapPx) * density;
+    // the model's pixel nearest to p
+    int bestId = -1;
+    size_t bestPixel = 0;
+    double bestD2 = (reach + 0.75) * (reach + 0.75);
+    const int cx = (int) std::floor (fx), cy = (int) std::floor (fy), r = (int) std::ceil (reach);
+    for (int y = cy - r; y <= cy + r; ++y)
+        for (int x = cx - r; x <= cx + r; ++x)
+        {
+            if (! frame_.inside (x, y)) continue;
+            const size_t i = (size_t) frame_.index (x, y);
+            const int id = frame_.anyId[i];
+            if (id < 0 || (onlyId >= 0 && id != onlyId)) continue;
+            const double d2 = juce::square (x + 0.5 - fx) + juce::square (y + 0.5 - fy);
+            if (d2 <= bestD2)
+            {
+                bestD2 = d2;
+                bestId = id;
+                bestPixel = i;
+            }
+        }
+    const auto model = std::find_if (models_.begin(), models_.end(), [bestId] (const Model& m) { return m.id == bestId; });
+    if (bestId < 0 || model == models_.end()) return std::nullopt;
+    ModelHit hit;
+    hit.id = bestId;
+    const int px = (int) (bestPixel % (size_t) frame_.width), py = (int) (bestPixel / (size_t) frame_.width);
+    hit.world = frameView_.unproject (px + 0.5, py + 0.5, (double) frame_.anyDepth[bestPixel]);
+    hit.local = model->placement.toModel (hit.world);
+    if (reach <= 0.0 || model->mesh == nullptr) return hit;
+
+    // its vertex nearest to p in view (not behind another surface), within reach
+    const auto m = model->placement.rotation() * model->placement.factor();
+    const auto& pos = model->mesh->positions;
+    double best = reach * reach;
+    size_t found = pos.size();
+    for (size_t i = 0; i + 2 < pos.size(); i += 3)
+    {
+        const sc::soundmap::Vec3 local { pos[i], pos[i + 1], pos[i + 2] };
+        double x = 0.0, y = 0.0, depth = 0.0;
+        if (! frameView_.project (m * local + model->placement.position, x, y, depth)) continue;
+        const double d2 = juce::square (x - fx) + juce::square (y - fy);
+        if (d2 > best) continue;
+        const int ix = (int) std::floor (x), iy = (int) std::floor (y);
+        if (! frame_.inside (ix, iy)) continue;
+        const float nearest = frame_.anyDepth[(size_t) frame_.index (ix, iy)];
+        if (nearest < sc::raster::Frame::kNone && depth > (double) nearest + juce::jmax (0.005, 0.004 * depth)) continue;
+        best = d2;
+        found = i;
+    }
+    if (found < pos.size())
+    {
+        hit.local = { pos[found], pos[found + 1], pos[found + 2] };
+        hit.world = model->placement.apply (hit.local);
+        hit.vertex = true;
+    }
+    return hit;
+}
+
+int SoundMap3DView::tagAt (juce::Point<float> p) const
+{
+    const float w = (float) getWidth(), h = (float) getHeight();
+    const double half = 0.625 * scene_.tagSizeM;   // the board drawn around the tag
+    int best = -1;
+    double bestDepth = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < scene_.tags.size(); ++i)
+    {
+        const auto& pose = scene_.tags[i].mapFromTag;
+        juce::Path board;
+        bool ok = true;
+        const sc::soundmap::Vec3 corners[] = { { -half, -half, 0.0 }, { half, -half, 0.0 }, { half, half, 0.0 }, { -half, half, 0.0 } };
+        for (int k = 0; k < 4 && ok; ++k)
+        {
+            const auto s = camera_.project (pose * corners[k], w, h);
+            ok = s.has_value();
+            if (! ok) break;
+            if (k == 0) board.startNewSubPath (*s); else board.lineTo (*s);
+        }
+        double depth = 0.0;
+        if (! ok || ! camera_.project (pose.t, w, h, &depth)) continue;
+        board.closeSubPath();
+        if (board.contains (p) && depth < bestDepth)
+        {
+            bestDepth = depth;
+            best = (int) i;
+        }
+    }
+    return best;
+}
+
+std::optional<sc::soundmap::Vec3> SoundMap3DView::floorAt (juce::Point<float> p) const
+{
+    const auto r = rayAt (p);
+    if (std::abs (r.dir.z) < 1.0e-9) return std::nullopt;
+    const double d = (scene_.floorZ - r.origin.z) / r.dir.z;
+    if (camera_.perspective && d < 0.05) return std::nullopt;
+    return r.origin + r.dir * d;
+}
+
+void SoundMap3DView::setPickMode (PickMode mode, int modelId)
+{
+    pick_ = mode;
+    pickModel_ = modelId;
+    updateMouseCursor();
+    repaint();
+}
+
+std::optional<SoundMap3DView::Picked> SoundMap3DView::pickAt (juce::Point<float> p) const
+{
+    switch (pick_)
+    {
+        case PickMode::ModelPoint:
+            if (const auto hit = modelAt (p, 10.0f, pickModel_))
+                return Picked { hit->world, hit->local, hit->vertex ? "a vertex of the model" : "a point of the model's surface" };
+            return std::nullopt;
+        case PickMode::MapPoint:
+        {
+            if (const int n = pointAt (p); n >= 0)
+                for (const auto& q : scene_.points)
+                    if (q.number == n) return Picked { q.position, q.position, "take P" + juce::String (n).paddedLeft ('0', 3) };
+            if (const int t = tagAt (p); t >= 0)
+                return Picked { scene_.tags[(size_t) t].mapFromTag.t, scene_.tags[(size_t) t].mapFromTag.t,
+                                "tag " + juce::String (scene_.tags[(size_t) t].id) };
+            if (const auto f = floorAt (p)) return Picked { *f, *f, "a spot of the floor" };
+            return std::nullopt;
+        }
+        case PickMode::None:
+            break;
+    }
+    return std::nullopt;
+}
+
+void SoundMap3DView::setPairMarks (std::vector<PairMark> marks)
+{
+    pairMarks_ = std::move (marks);
+    repaint();
+}
+
+bool SoundMap3DView::startModelMove (juce::Point<float> at, bool vertical)
+{
+    const auto hit = modelAt (at);
+    if (! hit) return false;
+    for (const auto& m : models_)
+        if (m.id == hit->id) moveStart_ = m.placement;
+    moving_ = hit->id;
+    moveVertical_ = vertical;
+    grab_ = hit->world;
+    grabAt_ = at;
+    if (chosenModel_ != hit->id)
+    {
+        setChosenModel (hit->id);
+        if (onModelPicked) onModelPicked (hit->id);
+    }
+    return true;
+}
+
+void SoundMap3DView::moveModelTo (juce::Point<float> p)
+{
+    using sc::soundmap::Vec3;
+    const auto model = std::find_if (models_.begin(), models_.end(), [this] (const Model& m) { return m.id == moving_; });
+    if (model == models_.end()) return;
+    const auto r = rayAt (p);
+    Vec3 delta;
+    if (moveVertical_)
+    {
+        // on an upright plane through the grabbed point, facing the eye
+        const auto fwd = camera_.axes().forward;
+        const Vec3 n { fwd.x, fwd.y, 0.0 };
+        if (n.norm() < 0.05)   // looking straight down: up the screen is up
+        {
+            double depth = 0.0;
+            camera_.project (grab_, (float) getWidth(), (float) getHeight(), &depth);
+            delta = { 0.0, 0.0, (double) (grabAt_.y - p.y) / camera_.pixelsPerMetre (depth, (float) getWidth(), (float) getHeight()) };
+        }
+        else
+        {
+            const Vec3 nn = n.normalised();
+            const double den = r.dir.dot (nn);
+            if (std::abs (den) < 1.0e-9) return;
+            const Vec3 at = r.origin + r.dir * ((grab_ - r.origin).dot (nn) / den);
+            delta = { 0.0, 0.0, at.z - grab_.z };
+        }
+    }
+    else
+    {
+        // across the horizontal plane through the grabbed point
+        if (std::abs (r.dir.z) < 1.0e-9) return;
+        const double d = (grab_.z - r.origin.z) / r.dir.z;
+        if (camera_.perspective && d < 0.05) return;   // the plane is not in front of the eye there
+        const Vec3 at = r.origin + r.dir * d;
+        delta = { at.x - grab_.x, at.y - grab_.y, 0.0 };
+    }
+    const double reach = 10.0 * camera_.distance;   // a grazing view: not beyond reach at once
+    if (delta.norm() > reach) delta = delta * (reach / delta.norm());
+    model->placement = moveStart_;
+    model->placement.position = moveStart_.position + delta;
+    ++modelsVersion_;
+    repaint();
+    if (onModelMoved) onModelMoved (model->id, model->placement);
+}
+
+bool SoundMap3DView::dragModel (juce::Point<float> from, juce::Point<float> to, bool vertical)
+{
+    if (! startModelMove (from, vertical)) return false;
+    const int id = moving_;
+    moveModelTo (to);
+    moving_ = -1;
+    if (onModelMoveEnded) onModelMoveEnded (id);
+    return true;
+}
+
+void SoundMap3DView::drawPairMarks (juce::Graphics& g)
+{
+    const float w = (float) getWidth(), h = (float) getHeight();
+    const juce::Colour onModel (255, 140, 0), inMap (0, 200, 255);
+    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+    for (const auto& m : pairMarks_)
+    {
+        const auto a = m.onModel ? camera_.project (*m.onModel, w, h) : std::nullopt;
+        const auto b = m.inMap ? camera_.project (*m.inMap, w, h) : std::nullopt;
+        const float thick = m.chosen ? 2.5f : 1.5f;
+        if (a && b)
+        {
+            juce::Path line;
+            line.startNewSubPath (*a);
+            line.lineTo (*b);
+            juce::Path dashed;
+            const float dashes[] = { 5.0f, 4.0f };
+            juce::PathStrokeType (1.2f).createDashedStroke (dashed, line, dashes, 2);
+            g.setColour (kInk.withAlpha (0.8f));
+            g.fillPath (dashed);
+        }
+        if (b)
+        {
+            g.setColour (inMap);
+            g.drawEllipse (juce::Rectangle<float> (13.0f, 13.0f).withCentre (*b), thick);
+            g.drawText (juce::String (m.number), juce::Rectangle<float> (b->x + 8.0f, b->y + 2.0f, 24.0f, 14.0f), juce::Justification::centredLeft);
+        }
+        if (a)
+        {
+            g.setColour (onModel);
+            g.drawRect (juce::Rectangle<float> (9.0f, 9.0f).withCentre (*a), thick);
+            g.drawText (juce::String (m.number), juce::Rectangle<float> (a->x + 7.0f, a->y - 16.0f, 24.0f, 14.0f), juce::Justification::centredLeft);
+        }
+    }
+}
+
+juce::MouseCursor SoundMap3DView::getMouseCursor()
+{
+    return pick_ != PickMode::None ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor;
 }
 
 float SoundMap3DView::pointRadius (double depth) const
@@ -524,7 +954,10 @@ void SoundMap3DView::drawFloor (juce::Graphics& g)
     double extent = juce::jmax (1.0, scene_.circleRadius);
     for (const auto& t : scene_.tags) extent = juce::jmax (extent, std::abs (t.mapFromTag.t.x), std::abs (t.mapFromTag.t.y));
     for (const auto& p : scene_.points) extent = juce::jmax (extent, std::abs (p.position.x), std::abs (p.position.y));
-    const double step = extent < 2.5 ? 0.5 : 1.0;
+    for (const auto& m : models_)   // (a model far away does not spread the grid beyond 100 m)
+        if (m.mesh != nullptr)
+            for (const auto& c : cornersOf (m)) extent = juce::jmax (extent, juce::jmin (100.0, juce::jmax (std::abs (c.x), std::abs (c.y))));
+    const double step = extent < 2.5 ? 0.5 : extent <= 30.0 ? 1.0 : 5.0;
     extent = std::ceil ((extent + 0.5) / step) * step;
     const auto line = [&] (const Vec3& a, const Vec3& b, float thickness)
     {
@@ -645,6 +1078,38 @@ void SoundMap3DView::drawSurface (juce::Graphics& g)
                     pg.fillPath (paths[(size_t) b]);
                 }
         }
+        // cut where an opaque 3D model stands in front of the plane
+        if (! models_.empty())
+        {
+            updateModelFrame (-1.0f);
+            if (frame_.width > 0 && ! frame_.empty())
+            {
+                const auto axes = camera_.axes();
+                const auto eye = camera_.eye();
+                const double f = juce::jmax (1.0e-9, focalPx()), s = f / juce::jmax (1.0e-3, camera_.distance);
+                const auto normal = sf.u.cross (sf.v);
+                const juce::Image::BitmapData bd (picture, juce::Image::BitmapData::readWrite);
+                for (int y = 0; y < picture.getHeight(); ++y)
+                    for (int x = 0; x < picture.getWidth(); ++x)
+                    {
+                        auto* px = reinterpret_cast<juce::PixelARGB*> (bd.getPixelPointer (x, y));
+                        if (px->getAlpha() == 0) continue;
+                        const double cx = area.getX() + (x + 0.5) / density, cy = area.getY() + (y + 0.5) / density;
+                        const int fx = (int) (cx * frameDensity_), fy = (int) (cy * frameDensity_);
+                        if (! frame_.inside (fx, fy)) continue;
+                        const float nearest = frame_.depth[(size_t) frame_.index (fx, fy)];
+                        if (! (nearest < sc::raster::Frame::kNone)) continue;
+                        // the plane's depth there: the line of sight meets it
+                        const double dx = cx - 0.5 * getWidth(), dy = 0.5 * getHeight() - cy;
+                        const auto origin = camera_.perspective ? eye : eye + axes.right * (dx / s) + axes.up * (dy / s);
+                        const auto dir = camera_.perspective ? axes.forward + axes.right * (dx / f) + axes.up * (dy / f) : axes.forward;
+                        const double den = dir.dot (normal);
+                        if (std::abs (den) < 1.0e-12) continue;
+                        const double depth = (sf.origin - origin).dot (normal) / den;
+                        if ((double) nearest < depth - juce::jmax (0.002, 0.001 * depth)) px->setARGB (0, 0, 0, 0);
+                    }
+            }
+        }
         g.setOpacity (0.85f);
         g.drawImageTransformed (picture, juce::AffineTransform::scale (1.0f / density).translated ((float) area.getX(), (float) area.getY()));
         g.setOpacity (1.0f);
@@ -709,7 +1174,9 @@ void SoundMap3DView::paint (juce::Graphics& g)
     const float w = (float) getWidth(), h = (float) getHeight();
     if (w < 10.0f || h < 10.0f) return;
     drawFloor (g);
+    drawModels (g);    // they cut the Surface; the tags and takes behind them are drawn faint
     drawSurface (g);   // under the tags and the takes: they stay in view
+    constexpr float kHidden = 0.3f;   // a tag's or a take's opacity behind an opaque model
 
     // the tags and the points, the farthest first
     struct Item { double depth; bool tag; size_t index; };
@@ -741,6 +1208,8 @@ void SoundMap3DView::paint (juce::Graphics& g)
         if (it.tag)
         {
             const auto& t = scene_.tags[it.index];
+            const float dim = hiddenByModel (t.mapFromTag.t) ? kHidden : 1.0f;
+            const auto ink = [dim] (juce::Colour c) { return c.withMultipliedAlpha (dim); };
             const double half = 0.5 * scene_.tagSizeM;
             // the printed face looks along the tag's z (x right, y up as printed)
             const bool facing = t.mapFromTag.R.col (2).dot (eye - t.mapFromTag.t) > 0.0;
@@ -749,27 +1218,27 @@ void SoundMap3DView::paint (juce::Graphics& g)
             const auto bounds = board->getBounds();
             if (! facing)
             {
-                g.setColour (juce::Colour (120, 120, 128));
+                g.setColour (ink (juce::Colour (120, 120, 128)));
                 g.fillPath (*board);
-                g.setColour (kLine);
+                g.setColour (ink (kLine));
                 g.strokePath (*board, juce::PathStrokeType (1.0f));
             }
             else
             {
-                g.setColour (juce::Colours::white);
+                g.setColour (ink (juce::Colours::white));
                 g.fillPath (*board);
-                if (const auto black = quad (t.mapFromTag, half)) { g.setColour (juce::Colours::black); g.fillPath (*black); }
-                if (const auto inner = quad (t.mapFromTag, half * 0.62)) { g.setColour (juce::Colours::white); g.fillPath (*inner); }
+                if (const auto black = quad (t.mapFromTag, half)) { g.setColour (ink (juce::Colours::black)); g.fillPath (*black); }
+                if (const auto inner = quad (t.mapFromTag, half * 0.62)) { g.setColour (ink (juce::Colours::white)); g.fillPath (*inner); }
                 if (bounds.getHeight() > 28.0f)   // close enough to read its number on it
                 {
-                    g.setColour (juce::Colours::black);
+                    g.setColour (ink (juce::Colours::black));
                     g.setFont (juce::FontOptions (juce::jmin (16.0f, bounds.getHeight() * 0.32f), juce::Font::bold));
                     g.drawText (juce::String (t.id), bounds, juce::Justification::centred);
                 }
             }
             if (labels_)
             {
-                g.setColour (kTag);
+                g.setColour (ink (kTag));
                 g.setFont (juce::FontOptions (11.0f));
                 g.drawText ("T" + juce::String (t.id), juce::Rectangle<float> (bounds.getCentreX() - 20.0f, bounds.getY() - 14.0f, 40.0f, 13.0f),
                             juce::Justification::centredBottom);
@@ -781,6 +1250,8 @@ void SoundMap3DView::paint (juce::Graphics& g)
         double depth = 0.0;
         const auto s = camera_.project (p.position, w, h, &depth);
         if (! s) continue;
+        const float dim = hiddenByModel (p.position) ? kHidden : 1.0f;
+        const auto ink = [dim] (juce::Colour c) { return c.withMultipliedAlpha (dim); };
         const float r = pointRadius (depth);
         const auto colour = p.value ? colourFor ((*p.value - scene_.lo) / juce::jmax (1e-9, scene_.hi - scene_.lo))
                                     : juce::Colour (110, 110, 118);
@@ -797,21 +1268,21 @@ void SoundMap3DView::paint (juce::Graphics& g)
         }
         if (p.value && p.reliable)
         {
-            g.setColour (colour);
+            g.setColour (ink (colour));
             g.fillPath (shape);
-            g.setColour (kViewBg.withAlpha (0.8f));
+            g.setColour (ink (kViewBg.withAlpha (0.8f)));
             g.strokePath (shape, juce::PathStrokeType (1.0f));
         }
         else
         {
-            g.setColour (kViewBg);
+            g.setColour (ink (kViewBg));
             g.fillPath (shape);
-            g.setColour (colour);
+            g.setColour (ink (colour));
             g.strokePath (shape, juce::PathStrokeType (2.2f));
         }
         if (p.kind == PointKind::Reverb)   // a ring around the reverberation takes
         {
-            g.setColour (kInk.withAlpha (0.7f));
+            g.setColour (ink (kInk.withAlpha (0.7f)));
             g.drawEllipse (box.expanded (2.5f), 1.0f);
         }
         if (p.number == selected_)
@@ -821,27 +1292,52 @@ void SoundMap3DView::paint (juce::Graphics& g)
         }
         if (labels_ || p.number == selected_)
         {
-            g.setColour (p.number == selected_ ? kSelected : kInk.withAlpha (0.85f));
+            g.setColour (p.number == selected_ ? kSelected : ink (kInk.withAlpha (0.85f)));
             g.setFont (juce::FontOptions (12.0f));
             g.drawText ("P" + juce::String (p.number), juce::Rectangle<float> (s->x + r + 3.0f, s->y - 8.0f, 60.0f, 16.0f),
                         juce::Justification::centredLeft);
         }
     }
 
+    drawPairMarks (g);
     drawLegend (g);
     g.setColour (kDim);
     g.setFont (juce::FontOptions (12.0f));
     if (scene_.note.isNotEmpty())
         g.drawFittedText (scene_.note, getLocalBounds().reduced (10, 8).withTrimmedRight (170).removeFromTop (32),
                           juce::Justification::topLeft, 2);
-    g.drawText ("Drag: turn   Shift+drag or right drag: move   Wheel or pinch: zoom   Double-click: fit",
-                getLocalBounds().reduced (10, 6).removeFromBottom (16), juce::Justification::bottomLeft);
+    juce::String help ("Drag: turn   Shift+drag or right drag: move   Wheel or pinch: zoom   Double-click: fit");
+    if (! models_.empty())
+       #if JUCE_MAC
+        help << "   Cmd+drag a model: move it (with Shift: up and down)";
+       #else
+        help << "   Ctrl+drag a model: move it (with Shift: up and down)";
+       #endif
+    g.drawText (help, getLocalBounds().reduced (10, 6).removeFromBottom (16), juce::Justification::bottomLeft);
+
+    if (pick_ != PickMode::None)
+    {
+        const juce::String text = pick_ == PickMode::ModelPoint
+                                      ? "Click a point of the model (its corners and edges snap).   Right-click: cancel"
+                                      : "Click a take, a tag or a spot of the floor.   Right-click: cancel";
+        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        const auto band = getLocalBounds().reduced (10, 0).withTrimmedTop (40).removeFromTop (24)
+                              .withSizeKeepingCentre (juce::jmin (getWidth() - 20, 560), 24).toFloat();
+        g.setColour (juce::Colours::black.withAlpha (0.7f));
+        g.fillRoundedRectangle (band, 4.0f);
+        g.setColour (juce::Colour (0, 200, 255));
+        g.drawFittedText (text, band.toNearestInt().reduced (8, 0), juce::Justification::centred, 1);
+    }
 }
 
-void SoundMap3DView::mouseDown (const juce::MouseEvent&)
+void SoundMap3DView::mouseDown (const juce::MouseEvent& e)
 {
     dragStart_ = camera_;
     dragged_ = false;
+    moving_ = -1;
+    // Ctrl (Cmd) + drag on a model moves it (with Shift: up and down)
+    if (pick_ == PickMode::None && e.mods.isCommandDown() && ! e.mods.isPopupMenu())
+        startModelMove (e.position, e.mods.isShiftDown());
 }
 
 void SoundMap3DView::mouseDrag (const juce::MouseEvent& e)
@@ -849,6 +1345,12 @@ void SoundMap3DView::mouseDrag (const juce::MouseEvent& e)
     const auto d = e.getOffsetFromDragStart().toDouble();
     if (! dragged_ && d.getDistanceFromOrigin() < 3.0) return;
     dragged_ = true;
+    if (moving_ >= 0)
+    {
+        moveModelTo (e.position);
+        return;
+    }
+    interacting_ = true;   // the models drawn faster while the view turns
     if (e.mods.isShiftDown() || e.mods.isRightButtonDown() || e.mods.isMiddleButtonDown())
     {
         const double ppm = dragStart_.pixelsPerMetre (dragStart_.distance, (float) getWidth(), (float) getHeight());
@@ -865,8 +1367,43 @@ void SoundMap3DView::mouseDrag (const juce::MouseEvent& e)
 
 void SoundMap3DView::mouseUp (const juce::MouseEvent& e)
 {
-    if (dragged_ || e.mods.isPopupMenu()) return;
-    const int n = pointAt (e.position);
+    if (std::exchange (interacting_, false)) repaint();   // the models at full density again
+    if (moving_ >= 0)
+    {
+        const int id = std::exchange (moving_, -1);
+        if (dragged_ && onModelMoveEnded) onModelMoveEnded (id);
+        return;
+    }
+    if (dragged_) return;
+    if (pick_ != PickMode::None)
+    {
+        if (e.mods.isPopupMenu())
+        {
+            setPickMode (PickMode::None);
+            if (onPickCancelled) onPickCancelled();
+        }
+        else if (const auto picked = pickAt (e.position))
+        {
+            setPickMode (PickMode::None);
+            if (onPicked) onPicked (*picked);
+        }
+        return;
+    }
+    if (e.mods.isPopupMenu()) return;
+    int n = pointAt (e.position);
+    // a model, unless a take in view is drawn there (a take behind an opaque model gives way to it)
+    if (const auto hit = modelAt (e.position))
+    {
+        bool takeInView = false;
+        for (const auto& q : scene_.points)
+            if (q.number == n) takeInView = ! hiddenByModel (q.position);
+        if (! takeInView)
+        {
+            setChosenModel (hit->id);
+            if (onModelPicked) onModelPicked (hit->id);
+            return;
+        }
+    }
     setSelected (n);
     if (onPointPicked) onPointPicked (n);
 }
@@ -1026,6 +1563,24 @@ SoundMapViewer::SoundMapViewer() : juce::Thread ("Sound map unpacking")
     sideButton_.setTooltip ("Look along -x: y to the right, z up (with the Surface: an upright plane facing x, centred)");
     view3d_.onPointPicked = [this] (int n) { select (n); };
 
+    // beside the view: the takes' list or the Models tab
+    modelsPane_ = std::make_unique<SoundMapModelsPane> (view3d_);
+    addChildComponent (*modelsPane_);
+    modelsPane_->onWantsShowing = [this] { showModelsTab (true); };
+    for (auto* b : { &takesTab_, &modelsTab_ })
+    {
+        b->setClickingTogglesState (true);
+        b->setRadioGroupId (0x5d3a);
+        b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (45, 116, 218).withAlpha (0.75f));
+        addAndMakeVisible (*b);
+    }
+    takesTab_.setToggleState (true, juce::dontSendNotification);
+    takesTab_.setTooltip ("The takes of the map: where they are and their values.");
+    modelsTab_.setTooltip ("3D models placed in the map (STEP, STL, OBJ): add them, move, turn and scale them, or align them "
+                           "on the takes and tags by pairs of points.");
+    takesTab_.onClick = [this] { showModelsTab (false); };
+    modelsTab_.onClick = [this] { showModelsTab (true); };
+
     table_.setModel (this);
     table_.setColour (juce::ListBox::backgroundColourId, kPanel);
     table_.setRowHeight (20);
@@ -1053,6 +1608,7 @@ SoundMapViewer::~SoundMapViewer()
 {
     stopThread (20000);
     table_.setModel (nullptr);
+    modelsPane_.reset();   // before the view it draws in
 }
 
 const MapPoint* SoundMapViewer::point (int number) const
@@ -1092,6 +1648,7 @@ void SoundMapViewer::openMapAsync (const juce::File& f)
         pendingZip_ = f;
     }
     status_.setText ("Unpacking " + f.getFileName() + " ...", juce::dontSendNotification);
+    mapComing_ = true;
     startThread();
 }
 
@@ -1124,6 +1681,7 @@ void SoundMapViewer::run()
     juce::MessageManager::callAsync ([safe, folder, err, zip]
     {
         if (safe == nullptr) return;
+        safe->mapComing_ = false;
         if (folder == juce::File()) safe->status_.setText (err, juce::dontSendNotification);
         else safe->load (folder, zip.getFileName());
     });
@@ -1141,6 +1699,7 @@ void SoundMapViewer::chooseMap()
         if (safe == nullptr) return;
         const auto f = fc.getResult();
         if (f != juce::File()) safe->openMapAsync (f);
+        else safe->pendingModels_.clear();   // no map: the models dropped for it go
     });
 }
 
@@ -1193,8 +1752,78 @@ bool SoundMapViewer::load (const juce::File& folder, const juce::String& from)
 
     rebuild (true);
     updateInfo();
+    // its 3D models (models.json), and the model files that waited for a map
+    modelsPane_->setMapFolder (folder);
+    if (! pendingModels_.isEmpty())
+    {
+        const auto waiting = pendingModels_;
+        pendingModels_.clear();
+        addModelFiles (waiting);
+    }
     if (onMapChanged) onMapChanged (project_->name);
     return true;
+}
+
+void SoundMapViewer::showModelsTab (bool on)
+{
+    if (! on) modelsPane_->cancelPick();
+    modelsShown_ = on;
+    takesTab_.setToggleState (! on, juce::dontSendNotification);
+    modelsTab_.setToggleState (on, juce::dontSendNotification);
+    table_.setVisible (! on);
+    info_.setVisible (! on);
+    modelsPane_->setVisible (on);
+    resized();
+}
+
+void SoundMapViewer::addModelFiles (const juce::Array<juce::File>& files)
+{
+    if (files.isEmpty()) return;
+    if (! project_ || isUnpacking() || mapComing_)
+    {
+        for (const auto& f : files) pendingModels_.addIfNotAlreadyThere (f);
+        status_.setText (juce::String (pendingModels_.size()) + (pendingModels_.size() == 1 ? " model waits" : " models wait")
+                             + " for a sound map: they are placed in the map opened next.",
+                         juce::dontSendNotification);
+        if (! isUnpacking() && ! mapComing_) chooseMap();
+        return;
+    }
+    showModelsTab (true);
+    for (const auto& f : files) modelsPane_->addModel (f);
+}
+
+bool SoundMapViewer::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& path : files)
+    {
+        const juce::File f (path);
+        if (sc::model3d::isModelFile (f) || f.getFileName().equalsIgnoreCase ("project.json")
+            || (f.hasFileExtension ("zip") && sc::soundmap::isSoundMapZip (f)))
+            return true;
+    }
+    return false;
+}
+
+void SoundMapViewer::filesDropped (const juce::StringArray& files, int, int)
+{
+    juce::Array<juce::File> models;
+    juce::File map;
+    for (const auto& path : files)
+    {
+        const juce::File f (path);
+        if (sc::model3d::isModelFile (f)) models.add (f);
+        else if (map == juce::File() && (f.getFileName().equalsIgnoreCase ("project.json")
+                                         || (f.hasFileExtension ("zip") && sc::soundmap::isSoundMapZip (f))))
+            map = f;
+    }
+    if (map != juce::File())
+    {
+        // the models go into the map dropped with them, once it is open (SoundMapViewer::load)
+        for (const auto& f : models) pendingModels_.addIfNotAlreadyThere (f);
+        openMapAsync (map);
+        return;
+    }
+    addModelFiles (models);
 }
 
 void SoundMapViewer::fillBands()
@@ -1781,6 +2410,14 @@ void SoundMapViewer::resized()
     separator_->setBounds (r.removeFromRight (sc::ui::kSplitterH));
     r.removeFromRight (2);
     view3d_.setBounds (r);
+    // the tabs over the side: the takes' list and its values, or the Models tab
+    auto tabs = side.removeFromTop (24);
+    const int tabW = juce::jmin (110, tabs.getWidth() / 2);
+    takesTab_.setBounds (tabs.removeFromLeft (tabW));
+    tabs.removeFromLeft (2);
+    modelsTab_.setBounds (tabs.removeFromLeft (tabW));
+    side.removeFromTop (4);
+    modelsPane_->setBounds (side);
     info_.setBounds (side.removeFromBottom (86));
     side.removeFromBottom (6);
     table_.setBounds (side);

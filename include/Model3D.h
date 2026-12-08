@@ -74,13 +74,13 @@ Vec3 eulerDegrees (const Mat3& R) noexcept;
 Mat3 rotationFromDegrees (const Vec3& deg) noexcept;
 
 /** The placement that puts the model's points (its file's units) on the map's points (metres),
-    least squares. One pair: the model moves (turn and scale kept). Two pairs, or points on one
-    line: it moves and turns about the vertical (its tilt kept). Three or more: it moves and turns
-    freely. withScale (two pairs or more): its scale is fitted too. The unit is kept. Nothing when
-    the pairs cannot give one (none, or two model points at the same place). `rms`: the distance
-    left between the pairs (metres). */
+    least squares. One pair: the model moves (turn and scale kept). Two pairs, points on one line,
+    or `upright`: it moves and turns about the vertical (its tilt kept). Three or more: it moves
+    and turns freely. withScale (two pairs or more): its scale is fitted too. The unit is kept.
+    Nothing when the pairs cannot give one (none, or two model points at the same place). `rms`:
+    the distance left between the pairs (metres). */
 std::optional<Placement> fitPlacement (const std::vector<Vec3>& model, const std::vector<Vec3>& map, bool withScale,
-                                       const Placement& current, double* rms = nullptr);
+                                       const Placement& current, double* rms = nullptr, bool upright = false);
 
 //==============================================================================
 /** A model read from its file: the mesh in the file's units. */
@@ -96,6 +96,14 @@ struct Loaded
 Loaded load (const juce::File&, const std::function<bool (double)>& progress = {});
 
 //==============================================================================
+/** A pair of Align by points: a point of the model (its file's units) and where it is in the
+    map (metres); either may be missing while it is being picked. */
+struct PointPair
+{
+    std::optional<Vec3> model, map;
+    bool complete() const noexcept { return model.has_value() && map.has_value(); }
+};
+
 /** A model of a map, as models.json lists it. */
 struct Entry
 {
@@ -105,6 +113,9 @@ struct Entry
     juce::Colour colour { 0xffb4b9c2 };   // its faces without a colour of their own
     float opacity = 1.0f;        // 1: opaque; less: the takes inside show through
     bool visible = true;
+    std::vector<PointPair> pairs;   // Align by points
+    bool fitScale = false;          // its Scale too
+    bool upright = true;            // and its Upright: turned about the vertical only
 };
 
 juce::File modelsJsonOf (const juce::File& mapFolder);

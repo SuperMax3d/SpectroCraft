@@ -17,6 +17,12 @@
 #include <unordered_map>
 #include <unordered_set>
 
+// The switches on an entity's type handle the types each step looks at, the others in their
+// default: -Wswitch-enum would list the rest of the hundred types at each of them.
+#if defined(__GNUC__)
+ #pragma GCC diagnostic ignored "-Wswitch-enum"
+#endif
+
 namespace sc::step
 {
 namespace
