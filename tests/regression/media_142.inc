@@ -1,7 +1,7 @@
 // Issue #142 (the Media panel): the check boxes moved into the menus of two
 // chevrons (Include Subfolders beside the folder path; Marker Titles, Marker
-// Comments, Transcriptions, Case Sensitive, Whole Word left of the search
-// field), a new user's defaults, the options kept in the settings, and the
+// Comments, Transcriptions, Case Sensitive, Whole Word beside the search
+// field, on its right since #164), a new user's defaults, the options kept in the settings, and the
 // right-click menu's Close / Open Containing Folder / Run Action. Included by
 // tests/UnitTests.cpp; uses its helpers (CHECK, persist_sineWav, scPumpUntil...).
 
@@ -76,9 +76,9 @@ static void testMediaPanelOptions142()
                    && folderChev.getRight () <= panel.browseButton ().getX ()
                    && folderChev.getCentreY () == panel.pathField ().getBounds ().getCentreY (),
                "#142: the folder chevron between the path and Browse...");
-        CHECK (searchChev.getRight () <= panel.searchField ().getX ()
+        CHECK (panel.searchField ().getRight () <= searchChev.getX ()
                    && searchChev.getCentreY () == panel.searchField ().getBounds ().getCentreY (),
-               "#142: the search chevron left of the Titles / Comments / Transcriptions field");
+               "#142: the search chevron beside the Titles / Comments / Transcriptions field (on its right since #164)");
         CHECK (panel.fileField ().getBottom () <= panel.searchField ().getY ()
                    && panel.pathField ().getBottom () <= panel.fileField ().getY (),
                "#142: path, file name, search field from top to bottom");

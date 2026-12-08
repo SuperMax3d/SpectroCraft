@@ -6836,6 +6836,9 @@ void MarkerListPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (!e.mods.isRightButtonDown() || e.mods.isLeftButtonDown())
         return;
+    // The column titles keep only their own menu, the one that shows or hides
+    // the columns (issue #164).
+    if (sc::ui::isOnTableHeader (table, e.eventComponent)) return;
 
     // The event position is relative to the component that was actually hit
     // (a row child of the table); walk up the parent chain to get it in
@@ -8456,12 +8459,17 @@ void TranscriptionPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (!e.mods.isRightButtonDown() || e.mods.isLeftButtonDown()) return;
 
+    // The column titles keep only their own menu, the one that shows or hides
+    // the columns (issue #164; the old check compared the header's bounds,
+    // in the table's coordinates, with a point in the panel's).
+    if (sc::ui::isOnTableHeader (table, e.eventComponent)) return;
+
     const Point<int> local = getLocalPoint (e.eventComponent, Point<int> (e.x, e.y));
     if (table.getBounds ().contains (local))
     {
-        // The header has its own context menu; rows have theirs in cellClicked.
-        if (table.getHeader ().getBounds ().contains (local)) return;
-        if (table.getRowContainingPosition (local.getX (), local.getY ()) >= 0) return;
+        // Rows have their menu in cellClicked.
+        const auto inTable = table.getLocalPoint (this, local);
+        if (table.getRowContainingPosition (inTable.getX (), inTable.getY ()) >= 0) return;
     }
 
     juce::PopupMenu m;
@@ -9047,6 +9055,9 @@ void SelectionPanel::deleteAudioData ()
 void SelectionPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (!e.mods.isRightButtonDown() || e.mods.isLeftButtonDown()) return;
+    // The column titles keep only their own menu, the one that shows or hides
+    // the columns (issue #164).
+    if (sc::ui::isOnTableHeader (table, e.eventComponent)) return;
 
     // The event position is relative to the component that was actually hit
     // (a row child of the table); walk up the parent chain to get it in
@@ -10339,6 +10350,9 @@ void DrawingPanel::toggleShowAll()
 void DrawingPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (!e.mods.isRightButtonDown () || e.mods.isLeftButtonDown ()) return;
+    // The column titles keep only their own menu, the one that shows or hides
+    // the columns (issue #164).
+    if (sc::ui::isOnTableHeader (table, e.eventComponent)) return;
 
     // The event position is relative to the component that was actually hit
     // (a row child of the table); walk up the parent chain to get it in
@@ -12750,6 +12764,9 @@ void TablesPanel::setAllTablesCollapsed (bool c)
 void TablesPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (!e.mods.isRightButtonDown () || e.mods.isLeftButtonDown ()) return;
+    // The column titles keep only their own menu, the one that shows or hides
+    // the columns (issue #164).
+    if (sc::ui::isOnTableHeader (table, e.eventComponent)) return;
 
     // The event position is relative to the component that was actually hit
     // (a row child of the table); walk up the parent chain to get it in
@@ -13365,6 +13382,9 @@ void ActionsPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (!e.mods.isRightButtonDown() || e.mods.isLeftButtonDown())
         return;
+    // The column titles keep only their own menu, the one that shows or hides
+    // the columns (issue #164).
+    if (sc::ui::isOnTableHeader (table, e.eventComponent)) return;
 
     // The event position is relative to the component that was actually hit
     // (a row child of the table); walk up the parent chain to get it in

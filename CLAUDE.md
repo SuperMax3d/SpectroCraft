@@ -136,7 +136,10 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`include/SplitterStyle.h`). Tests `tests/regression/lists_94.inc`. An entry shown on several lines (Markers and
   Media lists, "Show multiple lines", issue #161) takes one table row per line: `sc::ui::LineRows`
   (`include/LineRows.h`) maps rows to entries, and the vendored JUCE's `ListBox::rowGroupOf` (a SPECTROCRAFT PATCH)
-  keeps the selection on whole entries; those panels' row APIs count entries, not table rows.
+  keeps the selection on whole entries; those panels' row APIs count entries, not table rows. A panel that shows its
+  right-click menu from its table's mouse events (`table.addMouseListener (this, true)`) returns early when
+  `sc::ui::isOnTableHeader (table, e.eventComponent)` (`include/CellEditor.h`): the column titles keep only JUCE's
+  column menu (issue #164; tests `tests/regression/media_164.inc`).
 - Unsaved changes (issue #105): Close and Quit ask "Save changes?" per file through
   `MainWindow::resolveUnsavedThen` (Yes saves with `runSaveAsync`'s completion callback, then goes on); tests
   answer through `MainWindow::saveChoiceForTests`. Showing a file or folder in the system's file browser or a

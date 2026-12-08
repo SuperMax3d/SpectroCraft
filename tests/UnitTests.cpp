@@ -31960,6 +31960,7 @@ static void testWriteDataToNewChannels()
 #include "regression/media_117.inc"        // Media panel (#117), document tab header menu (#109, #117)
 #include "regression/workspace_bar_140.inc" // the workspace bar's separator (#140)
 #include "regression/media_142.inc"        // Media panel options chevrons, right-click menu (#142)
+#include "regression/media_164.inc"        // Media panel search chevron on the right, column titles' menu (#164)
 #include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
 #include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
 #include "regression/fixes_124_129.inc"   // marker title band (#124), undoable resample (#127), Stereo Pan for 2 channels (#128), Ctrl+N and Y / N (#129)
@@ -32214,6 +32215,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("lists: entries on several rows, the JUCE row groups (#161)", testLineRows161);
     SC_RUN_TEST ("lists: Markers, Show multiple lines (#161)", testMarkersMultiLine161);
     SC_RUN_TEST ("lists: Media, Show multiple lines (#161)", testMediaMultiLine161);
+    SC_RUN_TEST ("media panel: search chevron on the right, column titles' menu alone (#164)", testMediaPanel164);
+    SC_RUN_TEST ("lists: right-click on the column titles is left to the header (#164)", testListHeadersRightClick164);
     SC_RUN_TEST ("view separator snaps a view shut and back (#89)", testViewSeparatorSnap);
     SC_RUN_TEST ("waveform filled at every zoom, zeros visible (#89)", testWaveformOutline);
     SC_RUN_TEST ("waveform band follows a DC offset, not filled to zero (#89)", testWaveformBandNotFilledToZero);

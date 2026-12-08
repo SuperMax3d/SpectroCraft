@@ -142,7 +142,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   once with Enter) - each file's metadata is cached on its modification time,
   and rows appear while the scan is still running. Two fields filter the list:
   - **File name**: keeps the files whose name matches (every file when empty);
-  - **Titles / Comments / Transcriptions**, with a chevron on its left whose
+  - **Titles / Comments / Transcriptions**, with a chevron on its right (issue #164) whose
     menu ticks **Marker Titles**, **Marker Comments**, **Transcriptions**,
     **Case Sensitive** and **Whole Word** (issue #142): empty, every file
     matching the name is listed **once**, markers or not (its Duration column
@@ -172,6 +172,9 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   result whose title or comment has several lines shows them all, one row
   per line; on for a new user, remembered);
   double-clicking a row opens its file and selects the marker or segment there.
+  Right-clicking the column titles shows only the menu that shows or hides the
+  columns (issue #164; the same in every list: Markers, Transcription,
+  Selection, Drawing, Tables, Actions).
   **Ctrl+Shift+F** opens the panel (or brings it to the front); opening it
   starts on the open file's folder and puts the keyboard in the Titles /
   Comments / Transcriptions field.

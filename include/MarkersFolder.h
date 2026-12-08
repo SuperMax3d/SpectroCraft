@@ -117,7 +117,7 @@ struct MarkerFolderRow
    Layout, top to bottom: the folder path (typed, or Browse...; a typed path is
    scanned after a short pause) with a chevron before Browse... whose menu
    ticks Include Subfolders, the File name field, then the Titles / Comments /
-   Transcriptions field with a chevron on its left whose menu ticks Marker
+   Transcriptions field with a chevron on its right (issue #164) whose menu ticks Marker
    Titles, Marker Comments, Transcriptions (also lists the matching segments
    of the files' transcriptions, issue #108), Case Sensitive and Whole Word
    (issue #142: they replace the check boxes; Case Sensitive and Whole Word
@@ -132,7 +132,9 @@ struct MarkerFolderRow
    (a sub-menu of the recorded actions, run on the selected files in turn:
    onRunAction), then Copy Selected To Clipboard / Export Selected To CSV... /
    Export Selected as Trimmed WAV files.... Right-clicking a row outside the
-   selection selects that row alone; inside it, the selection is kept.
+   selection selects that row alone; inside it, the selection is kept. The
+   column titles show only the header's own menu, which shows or hides the
+   columns (issue #164).
 
    It is registered like every other panel (id "markersfolder") but starts
    closed: the Folder... button detaches it into a floating window, so by
@@ -181,7 +183,7 @@ public:
     /** Include Subfolders (the chevron between the path and Browse...). */
     juce::PopupMenu buildFolderOptionsMenu() const;
     /** Marker Titles / Marker Comments / Transcriptions / Case Sensitive /
-        Whole Word (the chevron left of the search field). */
+        Whole Word (the chevron right of the search field, issue #164). */
     juce::PopupMenu buildSearchOptionsMenu() const;
     /** Toggles the option of a chevron menu item (an OptionItem). */
     void toggleOption (int itemId);
@@ -240,6 +242,8 @@ public:
     const sc::ui::LineRows& lineRows() const { return lines_; }
     juce::PopupMenu buildContextMenu();
     void showContextMenuAtMousePosition();
+    /** Tests: when set, gets the right-click menu instead of the screen. */
+    std::function<void (const juce::PopupMenu&)> contextMenuForTests;
     /** Runs a right-click menu item (a ContextItem). */
     void runContextMenuItem (int itemId);
     /** The "Export Selected To CSV..." menu action (chooser + write). */
