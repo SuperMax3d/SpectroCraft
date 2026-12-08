@@ -819,6 +819,58 @@ bool spectrumCurve (const AudioEngine& eng, const std::vector<int>& chans,
     return true;
 }
 
+void curveOverValues (const std::vector<CurveData>& frames,
+                      const std::function<double (double)>& valueAt,
+                      int track, int maxBins, std::vector<CurveData>& out)
+{
+    out.clear();
+    for (const auto& cd : frames)
+    {
+        CurveData r;
+        const size_t n = std::min (cd.x.size(), cd.ampDb.size());
+        std::vector<double> vals;
+        std::vector<float> amps;
+        vals.reserve (n);
+        amps.reserve (n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double v = valueAt ? valueAt (cd.x[i]) : std::numeric_limits<double>::quiet_NaN();
+            if (! std::isfinite (v) || ! std::isfinite (cd.ampDb[i])) continue;
+            vals.push_back (v);
+            amps.push_back (cd.ampDb[i]);
+        }
+        if (vals.empty()) { out.push_back (std::move (r)); continue; }
+
+        const auto [mnIt, mxIt] = std::minmax_element (vals.begin(), vals.end());
+        const double lo = *mnIt, hi = *mxIt;
+        const int nb = (hi > lo) ? std::clamp ((int) vals.size() / 2, 1, std::max (1, maxBins)) : 1;
+        std::vector<double> sumV ((size_t) nb, 0.0), sumLin ((size_t) nb, 0.0);
+        std::vector<double> maxDb ((size_t) nb, -std::numeric_limits<double>::infinity());
+        std::vector<int> count ((size_t) nb, 0);
+        for (size_t i = 0; i < vals.size(); ++i)
+        {
+            const int b = (nb == 1) ? 0
+                        : std::clamp ((int) ((vals[i] - lo) / (hi - lo) * nb), 0, nb - 1);
+            sumV[(size_t) b] += vals[i];
+            sumLin[(size_t) b] += std::pow (10.0, (double) amps[i] / 20.0);
+            maxDb[(size_t) b] = std::max (maxDb[(size_t) b], (double) amps[i]);
+            ++count[(size_t) b];
+        }
+        for (int b = 0; b < nb; ++b)
+        {
+            if (count[(size_t) b] == 0) continue;
+            const double x = sumV[(size_t) b] / count[(size_t) b];
+            const double db = (track == TrackMax)
+                                ? maxDb[(size_t) b]
+                                : 20.0 * std::log10 (std::max (1e-12, sumLin[(size_t) b] / count[(size_t) b]));
+            r.x.push_back (x);
+            r.ampDb.push_back ((float) std::max (-kNormFloorDb, db));
+            r.freqHz.push_back ((float) x);
+        }
+        out.push_back (std::move (r));
+    }
+}
+
 void smoothSeries (std::vector<float>& v, int window)
 {
     if (window < 2 || v.size() <= (size_t) window) return;

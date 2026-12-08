@@ -981,7 +981,8 @@ bool FFTAnalysisView::curveCacheValid() const
         && cachedRate == eng.sampleRate() && cachedFile == eng.getFile()
         && cachedEngine_ == &eng && cachedContentVer_ == eng.contentVersion()
         && cachedCurveChans_ == liveChannels()
-        && cachedMaskHash_ == spectralMaskHash (d != nullptr ? &d->spectralSel : nullptr);
+        && cachedMaskHash_ == spectralMaskHash (d != nullptr ? &d->spectralSel : nullptr)
+        && cachedParamKey_ == xParamKey (d);
 }
 
 // Fit [lo, hi] to a data range with a total margin of +10% (5% above the max,
@@ -1126,6 +1127,8 @@ void FFTAnalysisView::fitHorizontalRange()
                 { dmin = std::min (dmin, cd.x.front()); dmax = std::max (dmax, cd.x.back()); }
         if (curveCacheValid() && dmax > dmin)
             { fLo_ = dmin; fHi_ = dmax; }
+        else if (parameterXAxis())
+            horizontalLimits (fLo_, fHi_);   // the parameter's range (issue #158)
         else
         {
             const double rate = app.audioEngine().sampleRate();
@@ -1194,6 +1197,18 @@ void FFTAnalysisView::zoomFreqAtX (int x, double factor)
 
     const double rate = app.audioEngine().sampleRate();
     const double nyq = rate * 0.5;
+    if (parameterXAxis())
+    {
+        // A parameter's values (issue #158): linear, inside its own range.
+        double lo = 0.0, hi = 0.0;
+        horizontalLimits (lo, hi);
+        const double c = std::clamp ((double) xToFreq (x), lo, hi);
+        const double nLo = std::clamp (c + (fLo_ - c) / factor, lo, hi);
+        const double nHi = std::clamp (c + (fHi_ - c) / factor, lo, hi);
+        if (nHi - nLo > (hi - lo) * 1e-6) { fLo_ = nLo; fHi_ = nHi; }
+        repaint();
+        return;
+    }
     const double fCursor = std::clamp ((double) xToFreq (x), 1e-9, nyq);
 
     if (axisMode_ == 1)
@@ -1594,7 +1609,7 @@ void FFTAnalysisView::recomputeCurve (double t0, double t1)
         && cachedRate == rate && cachedFile == file
         && liveCurves.size() == chans.size() && cachedCurveChans_ == chans
         && cachedEngine_ == &eng && cachedContentVer_ == contentVer
-        && cachedMaskHash_ == maskHash)
+        && cachedMaskHash_ == maskHash && cachedParamKey_ == xParamKey (d))
         return;
 
     // Throttle repeated expensive multi-frame computations (same policy as
@@ -1606,7 +1621,15 @@ void FFTAnalysisView::recomputeCurve (double t0, double t1)
         return;
 
     std::vector<CurveData> out;
-    if (axisMode_ == 5)
+    if (axisMode_ == 5 && parameterXAxis())
+    {
+        // Issue #158: a table parameter on the horizontal axis. No frame with
+        // a value still leaves one (empty) curve per channel, so the cache
+        // holds and the throttled work is not redone at every paint.
+        parameterCurve (d, eng, chans, t0, t1, mask, out);
+        out.resize (chans.size());
+    }
+    else if (axisMode_ == 5)
         // Fixed frame settings: the FFT size / window type combos are hidden in
         // this mode and no longer affect it.
         measures::spectrumCurve (eng, chans, t0, t1, kTimeModeFFT, 1, track_, mask, out);
@@ -1632,6 +1655,7 @@ void FFTAnalysisView::recomputeCurve (double t0, double t1)
     cachedEngine_ = &eng;
     cachedContentVer_ = contentVer;
     cachedMaskHash_ = maskHash;
+    cachedParamKey_ = xParamKey (d);
     cachedT0 = t0; cachedT1 = t1;
     cachedRate = rate;
     cachedFile = file;
@@ -2457,7 +2481,20 @@ void FFTAnalysisView::paintCursorReadout (juce::Graphics& g, const juce::Rectang
                                                 fullBounds.getWidth() - 8, readoutH),
                     juce::Justification::left);
 
-        // Cursor crosshair + snap marker
+        // Cursor crosshair + snap marker. In 1/3 Octave the line locks to
+        // the band centre with a small dot on each curve (issue #156).
+        BandCursor bc;
+        if (thirdOctaveCursor (cursorX, cursorY, bc))
+        {
+            g.setColour (juce::Colour::fromRGBA (255, 255, 255, 90));
+            g.drawVerticalLine ((int) std::lround (bc.x), (float) plot.getY(), (float) plot.getBottom());
+            for (const auto& [pt, col] : bc.dots)
+            {
+                g.setColour (col);
+                g.fillEllipse (pt.x - 2.0f, pt.y - 2.0f, 4.0f, 4.0f);
+            }
+            return;
+        }
         g.setColour (juce::Colour::fromRGBA (255, 255, 255, 90));
         g.drawVerticalLine ((float) cursorX, plot.getY(), plot.getBottom());
         if (snapped)
@@ -2740,8 +2777,12 @@ juce::String FFTAnalysisView::buildCurveCursorInfo (int x, int y, bool& snapped,
     else   // Amp vs Freq: cursor frequency + per-channel level at the nearest bin.
     {
         const double f = xToFreq ((float) x);
-        info = "Cursor:  " + juce::String (f >= 1000.0 ? f / 1000.0 : f, 2)
-             + (f >= 1000.0 ? " kHz" : " Hz");
+        const bool overParam = parameterXAxis();   // issue #158
+        if (overParam)
+            info = "Cursor:  " + xParamName_ + " = " + juce::String (f, 4);
+        else
+            info = "Cursor:  " + juce::String (f >= 1000.0 ? f / 1000.0 : f, 2)
+                 + (f >= 1000.0 ? " kHz" : " Hz");
         for (size_t c = 0; c < liveCurves.size() && c < 4; ++c)
         {
             const auto& cd = liveCurves[c];
@@ -2750,15 +2791,106 @@ juce::String FFTAnalysisView::buildCurveCursorInfo (int x, int y, bool& snapped,
                   + ScaleCalibration::formatSpectralLevel (cd.ampDb[nearest[c]], sc,
                                                           curveCh (c));
         }
-        info += altFreqSuffix (app, f);
+        if (!overParam)
+            info += altFreqSuffix (app, f);
     }
 
     return info;
 }
 
+// ------------------------------------- Amp vs Freq over a parameter (issue #158)
+void FFTAnalysisView::setFrequencyParameter (const juce::String& tableName, const juce::String& paramName)
+{
+    if (tableName == xParamTable_ && paramName == xParamName_) return;
+    xParamTable_ = paramName.isEmpty() ? juce::String() : tableName;
+    xParamName_ = tableName.isEmpty() ? juce::String() : paramName;
+    if (xParamName_.isNotEmpty()) freqUnitEntry_ = -1;   // one choice in Unit > Frequency
+    // Both the live curve and the stored ones follow the new axis.
+    liveCurves.clear();
+    cachedCurveMode = -1;
+    settingsGen++;
+    recomputeCurveSlots();
+    fitPending_ = true;
+    zoomFitAuto_ = true;
+    if (app.onStateChange) app.onStateChange();
+    repaint();
+}
+
+const sc::tables::ParamData* FFTAnalysisView::xParamIn (const FileDoc* d,
+                                                       const sc::tables::TableData** tableOut) const
+{
+    if (d == nullptr || xParamName_.isEmpty()) return nullptr;
+    for (const auto& t : d->tables)
+    {
+        if (t.name != xParamTable_) continue;
+        for (const auto& p : t.params)
+            if (p.name == xParamName_ && p.values.size() >= 2)
+            {
+                if (tableOut != nullptr) *tableOut = &t;
+                return &p;
+            }
+    }
+    return nullptr;
+}
+
+bool FFTAnalysisView::parameterXAxis() const
+{
+    return axisMode_ == 5 && xParamIn (app.doc(), nullptr) != nullptr;
+}
+
+juce::String FFTAnalysisView::xParamKey (const FileDoc* d) const
+{
+    if (axisMode_ != 5) return {};
+    const sc::tables::TableData* t = nullptr;
+    const auto* p = xParamIn (d, &t);
+    if (p == nullptr) return {};
+    // The values' identity (their address and count) and the time map: an
+    // alignment or an edit of the table gives new curves.
+    const auto [off, sc] = t->effectiveTimeMap (*p);
+    return t->name + "/" + p->name + "|" + juce::String (off, 9) + "|" + juce::String (sc, 9)
+         + "|" + juce::String (t->sampleRate, 9) + "|" + juce::String ((juce::int64) p->values.size())
+         + "|" + juce::String::toHexString ((juce::pointer_sized_int) p->values.data())
+         + "|" + juce::String (p->values.front(), 9) + "|" + juce::String (p->values.back(), 9);
+}
+
+void FFTAnalysisView::parameterCurve (const FileDoc* d, const AudioEngine& eng,
+                                      const std::vector<int>& chans, double t0, double t1,
+                                      const SpectralSelection* mask,
+                                      std::vector<CurveData>& out) const
+{
+    out.clear();
+    const sc::tables::TableData* t = nullptr;
+    const auto* p = xParamIn (d, &t);
+    if (p == nullptr) return;
+    // One level per frame, as Amp vs Time with the current Track...
+    std::vector<CurveData> frames;
+    measures::timeCurve (eng, chans, t0, t1, track_, mask, frames);
+    // ...placed at the parameter's value at that frame's time.
+    const auto [off, sc] = t->effectiveTimeMap (*p);
+    const double dur = p->duration (t->sampleRate);
+    measures::curveOverValues (frames, [t, p, off = off, sc = sc, dur] (double tDoc)
+    {
+        const double tTab = (tDoc - off) / sc;
+        if (!(tTab >= 0.0 && tTab <= dur)) return std::numeric_limits<double>::quiet_NaN();
+        return sc::tables::paramValueAt (*t, *p, tTab);
+    }, track_, 512, out);
+}
+
+void FFTAnalysisView::horizontalLimits (double& lo, double& hi) const
+{
+    lo = 0.0;
+    hi = app.audioEngine().sampleRate() * 0.5;
+    const sc::tables::TableData* t = nullptr;
+    const auto* p = axisMode_ == 5 ? xParamIn (app.doc(), &t) : nullptr;
+    double mn = 0.0, mx = 0.0;
+    if (p == nullptr || !sc::tables::finiteMinMax (p->values, mn, mx)) return;
+    sc::tables::paddedValueRange (mn, mx, lo, hi);   // 10% on each side
+}
+
 // ---------------------------------------------------- Unit > Frequency / Amplitude
 const sc::axes::Entry* FFTAnalysisView::freqUnitEntry() const
 {
+    if (parameterXAxis()) return nullptr;   // the parameter's own values label the axis
     const auto& es = app.axisEntries;
     if (freqUnitEntry_ < 0 || freqUnitEntry_ >= (int) es.size()) return nullptr;
     const auto& e = es[(size_t) freqUnitEntry_];
@@ -2784,6 +2916,8 @@ double FFTAnalysisView::freqUnitK() const
 
 juce::String FFTAnalysisView::freqTickLabel (double fHz) const
 {
+    if (parameterXAxis())
+        return sc::axes::formatTickNumber (fHz);   // the parameter's value, as is
     const double k = freqUnitK();
     const double d = fHz * k;
     if (freqUnitEntry() != nullptr && axisMode_ != 2)
@@ -2835,6 +2969,67 @@ juce::String FFTAnalysisView::altFreqSuffix (Application& appIn, double freqHz)
     return s;
 }
 
+int FFTAnalysisView::thirdOctBandAt (double f) const
+{
+    if (thirdOctMags.empty()) return -1;
+    int b = -1;
+    double bestD = 1e30;
+    const double* centres = bandCentres();
+    for (int i = 0; i < numBands() && i < (int) thirdOctMags[0].size(); ++i)
+    {
+        const double fc = centres[(size_t) i];
+        const double lo = fc * std::pow (2.0, -1.0 / 6.0);
+        const double hi = fc * std::pow (2.0,  1.0 / 6.0);
+        if (f >= lo && f <= hi) return i;
+        const double d = std::abs (f - fc);
+        if (d < bestD) { bestD = d; b = i; }
+    }
+    return b;
+}
+
+bool FFTAnalysisView::thirdOctaveCursor (int x, int y, BandCursor& out) const
+{
+    out = BandCursor {};
+    if (axisMode_ != 2 || thirdOctMags.empty()) return false;
+    const auto plot = plotBounds();
+    if (x < plot.getX() || x > plot.getRight() || y < plot.getY() || y > plot.getBottom())
+        return false;
+
+    const int b = thirdOctBandAt (xToFreq (x));
+    if (b < 0) return false;
+    out.band = b;
+    out.centreHz = bandCentres()[(size_t) b];
+    out.x = (float) freqToX (out.centreHz);
+
+    auto addDot = [&] (double relDb, juce::Colour col)
+    {
+        const float yy = levelToY (relDb);
+        if (std::isfinite (yy) && yy >= (float) plot.getY() && yy <= (float) plot.getBottom())
+            out.dots.push_back ({ { out.x, yy }, col });
+    };
+    // The stored curves first, the live ones last (on top), as they are drawn.
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto& sn = snapshots[i];
+        if (!(sn.shown && sn.n > 1) || sn.bands.empty()) continue;
+        // A stored curve may come from the other pipeline (its own centres):
+        // its dot goes on its band with the same centre, if it has one.
+        const double* cs = sn.dbSpl ? thirdOptCentresRef() : thirdOctCentres();
+        const int nb = sn.dbSpl ? numThirdOptBandsRef() : numThirdOctBands();
+        int j = -1;
+        for (int k = 0; k < nb; ++k)
+            if (std::abs (cs[(size_t) k] - out.centreHz) <= out.centreHz * 0.01) { j = k; break; }
+        if (j < 0) continue;
+        for (size_t c = 0; c < sn.bands.size() && c < 4; ++c)
+            if (j < (int) sn.bands[c].size())
+                addDot ((double) sn.bands[c][(size_t) j], snapColours[i]);
+    }
+    for (size_t c = 0; c < thirdOctMags.size() && c < 4; ++c)
+        if (b < (int) thirdOctMags[c].size())
+            addDot ((double) thirdOctMags[c][(size_t) b], fftColours[c]);
+    return true;
+}
+
 juce::String FFTAnalysisView::buildCursorInfo (int x, int y, bool& snapped,
                                                float& snapDotX, float& snapDotY) const
 {
@@ -2865,18 +3060,8 @@ juce::String FFTAnalysisView::buildCursorInfo (int x, int y, bool& snapped,
     if (axisMode_ == 2 && !thirdOctMags.empty())
     {
         // Report the band containing the cursor frequency (or nearest centre).
-        int b = -1;
-        double bestD = 1e30;
+        const int b = thirdOctBandAt (f);
         const double* centres = bandCentres();
-        for (int i = 0; i < numBands() && i < (int) thirdOctMags[0].size(); ++i)
-        {
-            const double fc = centres[(size_t) i];
-            const double lo = fc * std::pow (2.0, -1.0 / 6.0);
-            const double hi = fc * std::pow (2.0,  1.0 / 6.0);
-            if (f >= lo && f <= hi) { b = i; break; }
-            const double d = std::abs (f - fc);
-            if (d < bestD) { bestD = d; b = i; }
-        }
         if (b >= 0)
         {
             info = "Cursor:  ~" + juce::String ((int) std::lround (centres[(size_t) b])) + " Hz band"
@@ -3187,7 +3372,11 @@ void FFTAnalysisView::recomputeCurveSlot (int i)
         mask = &cs.source->spectralSel;
 
     std::vector<CurveData> out;
-    if (cs.mode == 5)
+    if (cs.mode == 5 && xParamName_.isNotEmpty())
+        // Over the chosen parameter (issue #158): the stored file's own table
+        // of that name; nothing when it has none.
+        parameterCurve (cs.source, cs.source->engine, cs.chans, cs.t0, cs.t1, mask, out);
+    else if (cs.mode == 5)
         measures::spectrumCurve (cs.source->engine, cs.chans, cs.t0, cs.t1,
                                  kTimeModeFFT, 1, track_, mask, out);
     else
@@ -3628,9 +3817,10 @@ void FFTAnalysisView::showContextMenu (bool onLevelAxis, bool onFreqAxis, int cl
     // Unit (issue #54): which axis of the Scale form labels the graphs - the
     // frequency labels and the level labels.
     constexpr int kUnitFreqBase = 7000, kUnitAmpBase = 8000;
+    constexpr int kUnitParamBase = 100000, kUnitParamStride = 1000, kUnitParamMaxTables = 100;
     {
         juce::PopupMenu freqM, ampM;
-        freqM.addItem (kUnitFreqBase, "Hz", true, freqUnitEntry() == nullptr);
+        freqM.addItem (kUnitFreqBase, "Hz", true, freqUnitEntry() == nullptr && !parameterXAxis());
         ampM.addItem (kUnitAmpBase, "File calibration (" + app.scale().unitTitle() + ")",
                       true, ampUnitEntry() == nullptr);
         for (int i = 0; i < (int) app.axisEntries.size() && i < 900; ++i)
@@ -3645,6 +3835,27 @@ void FFTAnalysisView::showContextMenu (bool onLevelAxis, bool onFreqAxis, int cl
             else if (e.kind == sc::axes::Kind::Amplitude)
                 ampM.addItem (kUnitAmpBase + 1 + i, text, true, ampUnitEntry() == &e);
         }
+        // Amp vs Freq: a table's parameter as the horizontal axis (issue #158),
+        // one sub-menu per table of the active file.
+        if (axisMode_ == 5)
+            if (const FileDoc* d = app.doc(); d != nullptr && !d->tables.empty())
+            {
+                freqM.addSeparator();
+                for (int ti = 0; ti < (int) d->tables.size() && ti < kUnitParamMaxTables; ++ti)
+                {
+                    const auto& t = d->tables[(size_t) ti];
+                    juce::PopupMenu tm;
+                    for (int pi = 0; pi < (int) t.params.size() && pi < kUnitParamStride; ++pi)
+                    {
+                        const auto& p = t.params[(size_t) pi];
+                        tm.addItem (kUnitParamBase + ti * kUnitParamStride + pi, p.name,
+                                    p.values.size() >= 2,
+                                    t.name == xParamTable_ && p.name == xParamName_);
+                    }
+                    freqM.addSubMenu (t.name, tm, tm.getNumItems() > 0,
+                                      juce::Image(), t.name == xParamTable_ && xParamName_.isNotEmpty());
+                }
+            }
         juce::PopupMenu unitM;
         unitM.addSubMenu ("Frequency", freqM, axisMode_ != 2);   // 1/3 octave: band centres in Hz
         unitM.addSubMenu ("Amplitude", ampM);
@@ -3653,8 +3864,19 @@ void FFTAnalysisView::showContextMenu (bool onLevelAxis, bool onFreqAxis, int cl
     }
 
     const int sel = m.showMenu (juce::PopupMenu::Options ().withMousePosition());
+    if (sel >= kUnitParamBase)
+    {
+        const int ti = (sel - kUnitParamBase) / kUnitParamStride;
+        const int pi = (sel - kUnitParamBase) % kUnitParamStride;
+        if (const FileDoc* d = app.doc(); d != nullptr && ti < (int) d->tables.size()
+                                          && pi < (int) d->tables[(size_t) ti].params.size())
+            setFrequencyParameter (d->tables[(size_t) ti].name,
+                                   d->tables[(size_t) ti].params[(size_t) pi].name);
+        return;
+    }
     if (sel >= kUnitFreqBase && sel < kUnitAmpBase)
     {
+        setFrequencyParameter ({}, {});   // Hz or a Scale form axis replaces the parameter
         setFrequencyUnitEntry (sel - kUnitFreqBase - 1);
         return;
     }
@@ -4012,9 +4234,10 @@ void FFTAnalysisView::panHorizontalByCursorX (int x)
             const double d = kPanSpeedFactor * (xToFreq (panLastX) - xToFreq (x));
             fLo_ += d;
             fHi_ += d;
-            const double nyq = app.audioEngine().sampleRate() * 0.5;
-            if (fLo_ < 0.0) { fHi_ -= fLo_; fLo_ = 0.0; }
-            if (fHi_ > nyq) { fLo_ -= (fHi_ - nyq); fHi_ = nyq; }
+            double lo = 0.0, hi = 0.0;   // [0, Nyquist], or a parameter's range (#158)
+            horizontalLimits (lo, hi);
+            if (fLo_ < lo) { fHi_ += (lo - fLo_); fLo_ = lo; }
+            if (fHi_ > hi) { fLo_ -= (fHi_ - hi); fHi_ = hi; }
             userChangedDisplayRange ();
         }
     }
@@ -4116,10 +4339,11 @@ void FFTAnalysisView::mouseDrag (const juce::MouseEvent& e)
                 const double d = f0 - f1;
                 fLo_ += d; fHi_ += d;
             }
-            // Keep the window inside [0, Nyquist].
-            const double nyq = app.audioEngine().sampleRate() * 0.5;
-            if (fLo_ < 0.0) { fHi_ -= fLo_; fLo_ = 0.0; }
-            if (fHi_ > nyq) { fLo_ -= (fHi_ - nyq); fHi_ = nyq; }
+            // Keep the window inside [0, Nyquist] (a parameter's range, #158).
+            double lo = 0.0, hi = 0.0;
+            horizontalLimits (lo, hi);
+            if (fLo_ < lo) { fHi_ += (lo - fLo_); fLo_ = lo; }
+            if (fHi_ > hi) { fLo_ -= (fHi_ - hi); fHi_ = hi; }
             userChangedDisplayRange ();
             repaint();
             break;
@@ -4232,7 +4456,18 @@ void FFTAnalysisView::mouseUp (const juce::MouseEvent& e)
                 {
                     const double fA = xToFreq (std::clamp (zoomRect.getX(), plot.getX(), plot.getRight()));
                     const double fB = xToFreq (std::clamp (zoomRect.getRight() - 1, plot.getX(), plot.getRight()));
-                    if (fB > fA * 1.0001)
+                    if (parameterXAxis())
+                    {
+                        // A parameter's values (issue #158) may be negative.
+                        double lo = 0.0, hi = 0.0;
+                        horizontalLimits (lo, hi);
+                        if (fB - fA > (hi - lo) * 1e-6)
+                        {
+                            fLo_ = std::clamp (fA, lo, hi);
+                            fHi_ = std::clamp (fB, lo, hi);
+                        }
+                    }
+                    else if (fB > fA * 1.0001)
                     {
                         const double nyq = app.audioEngine().sampleRate() * 0.5;
                         if (axisMode_ == 1)
@@ -4386,8 +4621,10 @@ void FFTAnalysisView::copySpectrumToClipboard()
 
         juce::StringArray lines;
         const int nCh = std::min ((int) lv.size(), 4);
-        juce::String header = isTimeAxisMode() ? "time_s" : "freq_Hz";
-        if (!isTimeAxisMode())
+        const bool overParam = parameterXAxis();   // issue #158: a parameter's values
+        juce::String header = isTimeAxisMode() ? "time_s"
+                            : (overParam ? xParamName_.replaceCharacters (" \t,;", "____") : "freq_Hz");
+        if (!isTimeAxisMode() && !overParam)
             appendAltHeaders (header, "");   // Amp vs Freq: shared frequency axis
         for (int c = 0; c < nCh; ++c)
         {
@@ -4434,8 +4671,8 @@ void FFTAnalysisView::copySpectrumToClipboard()
         {
             const size_t i = idxs[k];
             juce::String line = isTimeAxisMode() ? juce::String (lv[0].x[i], 6)
-                                                 : juce::String (lv[0].x[i], 3);
-            if (!isTimeAxisMode())
+                                                 : juce::String (lv[0].x[i], overParam ? 6 : 3);
+            if (!isTimeAxisMode() && !overParam)
                 appendAlts (line, lv[0].x[i]);   // Amp vs Freq: shared axis
             for (int c = 0; c < nCh; ++c)
             {
