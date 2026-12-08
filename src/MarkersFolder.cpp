@@ -3,6 +3,7 @@
 #include "MarkersFolder.h"
 #include "Application.h"   // the open documents (the "(open)" mark)
 #include "AlertGate.h"     // sc::alert (headless-safe message boxes)
+#include "CellEditor.h"    // sc::ui::isOnTableHeader (issue #164)
 #include "FileDialogs.h"   // sc::files::revealInFileBrowser (Open Containing Folder)
 #include "Panels.h"        // formatTimeCode
 #include <JuceHeader.h>
@@ -289,11 +290,11 @@ void MarkerFolderPanel::resized()
     fileEdit.setBounds (area.removeFromTop (26));
     area.removeFromTop (4);
 
-    // Row 3: the search options' chevron, then the titles / comments /
-    // transcriptions field (issue #142).
+    // Row 3: the titles / comments / transcriptions field, then its options'
+    // chevron on its right (issues #142, #164).
     auto searchRow = area.removeFromTop (26);
-    searchOptsBtn.setBounds (searchRow.removeFromLeft (chevronW).reduced (0, 3));
-    searchRow.removeFromLeft (4);
+    searchOptsBtn.setBounds (searchRow.removeFromRight (chevronW).reduced (0, 3));
+    searchRow.removeFromRight (4);
     searchEdit.setBounds (searchRow);
     area.removeFromTop (2);
 
@@ -693,6 +694,10 @@ void MarkerFolderPanel::mouseDown (const juce::MouseEvent& e)
 {
     if (!e.mods.isRightButtonDown () || e.mods.isLeftButtonDown ())
         return;
+    // The column titles keep only their own menu, the one that shows or hides
+    // the columns (issue #164).
+    if (sc::ui::isOnTableHeader (table, e.eventComponent))
+        return;
 
     // The event position is relative to the component that was actually hit
     // (a row child of the table); walk up the parent chain to get it in
@@ -810,6 +815,11 @@ void MarkerFolderPanel::rebuildLines ()
 
 void MarkerFolderPanel::showContextMenuAtMousePosition ()
 {
+    if (contextMenuForTests)
+    {
+        contextMenuForTests (buildContextMenu ());
+        return;
+    }
     juce::Component::SafePointer<MarkerFolderPanel> safe (this);
     buildContextMenu ().showMenuAsync (juce::PopupMenu::Options ().withMousePosition (),
                                        [safe] (int id)

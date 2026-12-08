@@ -75,4 +75,15 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE (TableCellEditor)
 };
+
+/** Whether a mouse event hit the table's column header (or one of its
+    children). A panel that listens to its table's mouse events
+    (`table.addMouseListener (this, true)`) gets the header's clicks too: its
+    right-click menu must leave them to the header's own column menu, or two
+    menus open at once (issue #164). */
+inline bool isOnTableHeader (const juce::TableListBox& table, const juce::Component* hit)
+{
+    const auto& header = table.getHeader();
+    return hit != nullptr && (hit == &header || header.isParentOf (hit));
+}
 } // namespace sc::ui
