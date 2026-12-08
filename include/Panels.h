@@ -299,6 +299,20 @@ public:
     /** The frequency axis label of a tick at fHz, in the chosen unit: every
         digit the nice tick value carries ("1.25k", "12.5"). */
     juce::String freqTickLabel (double fHz) const;
+    /** Amp vs Freq > Unit > Frequency > a table > a parameter (issue #158):
+        the horizontal axis becomes that parameter's value at each frame's
+        time instead of the frequency (sc::measures::curveOverValues over the
+        frames of Amp vs Time). Chosen by name, so it follows every file that
+        has a table and a parameter with these names; empty names go back to
+        Hz. Choosing Hz or a Scale form axis in the same menu clears it. */
+    void setFrequencyParameter (const juce::String& tableName, const juce::String& paramName);
+    const juce::String& frequencyParameterTable() const { return xParamTable_; }
+    const juce::String& frequencyParameterName() const { return xParamName_; }
+    /** Amp vs Freq with a chosen parameter that the active file has. */
+    bool parameterXAxis() const;
+    /** The horizontal window's limits: [0, Nyquist], or the parameter's own
+        range (padded) while parameterXAxis(). */
+    void horizontalLimits (double& lo, double& hi) const;
     juce::ComboBox& fftSizeComboRef() { return fftSizeCombo; }
     juce::ComboBox& windowComboRef() { return windowCombo; }
     juce::ComboBox& axisComboRef() { return axisCombo; }
@@ -460,6 +474,23 @@ public:
     juce::String buildCurveCursorInfo (int x, int y, bool& snapped,
                                        float& snapDotX, float& snapDotY) const;
 
+    /** 1/3 Octave (issue #156): the cursor line locks to the centre of the
+        band under column x, with a small dot where it meets each band curve
+        drawn (the live channels, then the shown stored curves), in that
+        curve's colour. */
+    struct BandCursor
+    {
+        int band = -1;            // index into bandCentres()
+        double centreHz = 0.0;
+        float x = 0.0f;           // the line's column: freqToX (centreHz)
+        std::vector<std::pair<juce::Point<float>, juce::Colour>> dots;
+    };
+    /** False outside the plot, outside 1/3 Octave or without band data. */
+    bool thirdOctaveCursor (int x, int y, BandCursor& out) const;
+    /** The band containing f (or the one whose centre is nearest), -1 when
+        there are no band values. */
+    int thirdOctBandAt (double f) const;
+
     // "| Alt N=value" suffixes for every enabled alternative frequency
     // reference (app.altFreqRefs); empty when none are enabled. Appended to
     // the cursor readout wherever a frequency value is shown.
@@ -492,6 +523,17 @@ public:
     // Scale form the graphs' frequency and level labels use, as an index into
     // app.axisEntries; -1 = Hz / the file's own calibration.
     int freqUnitEntry_ = -1, ampUnitEntry_ = -1;
+    juce::String xParamTable_, xParamName_;   // Amp vs Freq over a parameter (issue #158)
+    juce::String cachedParamKey_;             // the parameter the live curves were made with
+    /** The chosen parameter in d's tables (nullptr when d has none); its table
+        goes to *tableOut. */
+    const sc::tables::ParamData* xParamIn (const FileDoc* d, const sc::tables::TableData** tableOut) const;
+    /** What the live curve cache depends on for the parameter ("" = Hz). */
+    juce::String xParamKey (const FileDoc* d) const;
+    /** The parameter curve of d's engine over [t0, t1] (issue #158). */
+    void parameterCurve (const FileDoc* d, const AudioEngine& eng, const std::vector<int>& chans,
+                         double t0, double t1, const SpectralSelection* mask,
+                         std::vector<CurveData>& out) const;
     const sc::axes::Entry* freqUnitEntry() const;
     const sc::axes::Entry* ampUnitEntry() const;
     /** displayed = k * Hz for the chosen frequency unit (1 for Hz and in the

@@ -236,7 +236,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     per visible channel, each band drawn as a flat-topped step across its
     frequency edges with vertical connectors at the boundaries — the classic
     1/3-octave band-plot look; every click replaces the curve instead of
-    adding another. When the file is calibrated in **Pascal**, this mode
+    adding another. The cursor's vertical line locks to the centre of the
+    band under the mouse and shows a small dot, in the curve's colour, where
+    it meets each curve drawn - the live channels and the shown stored
+    curves (issue #156). When the file is calibrated in **Pascal**, this mode
     switches to a dedicated dB-SPL pipeline that reproduces the numbers of
     classic reference analysers: fixed 65536-point symmetric-Hann frames at
     50% overlap, frame-averaged power spectrum, Butterworth band weighting and
@@ -253,7 +256,21 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     Pascal - or *A-weighted* - the same through the IEC 61672 A weighting, in
     dB-A; issue #85) and **Amp vs Freq** (a per-bin spectrum of the analysed
     region; it uses fixed 2048-point Hann frames, so the FFT size / window type
-    controls are hidden in that mode). The curve modes analyse the selection
+    controls are hidden in that mode). In Amp vs Freq, the right-click menu's
+    **Unit > Frequency** also lists each table of the file, with its
+    parameters: choosing one puts that **parameter's value on the horizontal
+    axis** instead of the frequency (issue #158). Each frame of the selection
+    gets its level as in Amp vs Time (with the current Track) and the
+    parameter's value at the frame's time (through the table's alignment);
+    frames without a value are left out. The values are grouped into equal
+    bins (up to 512, about two frames each), each giving one point at the
+    mean value of its frames with their highest level (Track Max) or their
+    mean amplitude (Total, Weighted). The axis then reads the parameter's own
+    numbers, zooming and panning stay inside its range, the cursor readout
+    shows `name = value`, Copy writes a column named after it, and the stored
+    curves of Amp vs Freq follow it (each from its own file's table of the
+    same name). The choice is kept by table and parameter name; choosing
+    **Hz** or a Scale form axis goes back to the frequency. The curve modes analyse the selection
     frame by frame with 2048-point Hann frames (capped at 2048 points per
     curve) and honour a spectral-selection mask — bins outside it do not count.
     For a spectral selection low enough that 2048-point bins are coarse for it
