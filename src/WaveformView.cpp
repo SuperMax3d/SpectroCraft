@@ -1046,6 +1046,11 @@ void WaveformView::paint (juce::Graphics& g)
     // Overlays are drawn ON TOP of the waveform so they stay visible
     // (identical behaviour to the spectral view).
 
+    // Issue #171: the time segments of the Frequency Analysis curves shown
+    // from this file, in their buttons' colours, under the time selection.
+    sc::ind::drawStoredRanges (g, sc::ind::storedRangesForView (app), pr,
+                               [this] (double t) { return timeToX (t); });
+
     // Time selection highlight — blue fill with solid edge lines so it stays
     // clearly visible even over the teal waveform. Clipped to the plot so an
     // edge before the visible window never paints over the amplitude axis.

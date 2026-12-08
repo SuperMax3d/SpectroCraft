@@ -48,7 +48,7 @@ static void testThirdOctaveCursor156()
         const float yWant = view.levelToY ((double) bands[0][(size_t) a.band]);
         CHECK (std::abs (a.dots[0].first.y - yWant) < 0.01f && a.dots[0].first.x == a.x,
                "#156: the dot is where the line meets the curve");
-        CHECK (a.dots[0].second == juce::Colour::fromRGB (255, 48, 144),
+        CHECK (a.dots[0].second == juce::Colour::fromRGB (48, 192, 255),
                "#156: the dot has the curve's colour");
     }
 

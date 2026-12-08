@@ -248,6 +248,14 @@ void TablesTrackView::paint (juce::Graphics& g)
         }
     }
 
+    // Issue #171: the time segments of the Frequency Analysis curves shown
+    // from this file, in their buttons' colours, under the time selection
+    // (the whole strip height, like it).
+    if (t1 > t0)
+        sc::ind::drawStoredRanges (g, sc::ind::storedRangesForView (app),
+                                   { pr.getX(), 0, pr.getWidth(), getHeight() },
+                                   [&] (double t) { return pr.getX() + (t - t0) / (t1 - t0) * pr.getWidth(); });
+
     // Blue time-selection band: the same translucent blue as the waveform and
     // spectral views, spanning the whole strip height, with light-blue edge
     // lines like those views.

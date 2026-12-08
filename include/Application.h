@@ -12,6 +12,7 @@
 #include "StemSeparation.h"
 #include "SignalGenerator.h"
 #include "Actions.h"
+#include "TrackIndicators.h"   // sc::ind::StoredRange (storedCurveRanges)
 #include <vector>
 #include <memory>
 #include <functional>
@@ -1241,6 +1242,12 @@ public:
     // Set by MainWindow: fired before a document is destroyed, so panels can
     // drop state that belongs to it (e.g. snapshots stored from that file).
     std::function<void(const FileDoc&)> onFileClosed;
+
+    // Set by MainWindow (issue #171): the time segments of the Frequency
+    // Analysis panel's stored curves that are shown and come from the active
+    // file, drawn over the tracks in their buttons' colours
+    // (sc::ind::storedRangesForView). Empty while the panel is closed.
+    std::function<std::vector<sc::ind::StoredRange>()> storedCurveRanges;
 
     // Set by MainWindow: called right after [a, b] seconds were deleted from d
     // (the audio patch is already recorded). Lets shared UI state - the FFT

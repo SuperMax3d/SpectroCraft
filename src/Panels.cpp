@@ -445,12 +445,16 @@ static bool isThirdOctLabelFreq (double f)
     return false;
 }
 
-// Curve colours for the live spectrum (one per visible channel).
+// Curve colours for the live spectrum (one per visible channel). Issue #171:
+// the current analysis is blue - the first channel the light blue the second
+// channel used to have, the next channels darker shades of it - so it stands
+// apart from the stored curves 1-8 (whose blue-ish slots 6 and 7 lean towards
+// green and violet).
 static const juce::Colour fftColours[] = {
-    juce::Colour::fromRGB (255, 48, 144),   // pink
-    juce::Colour::fromRGB (48, 192, 255),   // cyan
-    juce::Colour::fromRGB (120, 255, 120),  // green
-    juce::Colour::fromRGB (255, 220, 60)    // yellow
+    juce::Colour::fromRGB (48, 192, 255),   // light blue
+    juce::Colour::fromRGB (30, 140, 235),   // darker
+    juce::Colour::fromRGB (25, 100, 215),   // darker still
+    juce::Colour::fromRGB (45, 72, 195)     // darkest, still readable on black
 };
 
 // Snapshot slot colours: button i+1 wears snapColours[i] as its background and
@@ -461,10 +465,20 @@ static const juce::Colour snapColours[] = {
     juce::Colour::fromRGB (255, 255, 0),    // yellow
     juce::Colour::fromRGB (109, 242, 0),    // light green
     juce::Colour::fromRGB (65, 189, 58),    // dark green
-    juce::Colour::fromRGB (2, 238, 255),    // teal
-    juce::Colour::fromRGB (45, 152, 252),   // blue
+    juce::Colour::fromRGB (0, 240, 175),    // teal with more green (issue #171)
+    juce::Colour::fromRGB (140, 120, 255),  // blue with more red (issue #171)
     juce::Colour::fromRGB (255, 5, 247)     // magenta
 };
+
+juce::Colour FFTAnalysisView::liveCurveColour (int c)
+{
+    return fftColours[(size_t) std::clamp (c, 0, 3)];
+}
+
+juce::Colour FFTAnalysisView::snapshotColour (int i)
+{
+    return snapColours[(size_t) std::clamp (i, 0, 7)];
+}
 
 SnapshotButton::SnapshotButton() : juce::Button (juce::String())
 {
@@ -3170,6 +3184,33 @@ bool FFTAnalysisView::slotHasData (int i) const
     return snapshots[i].n > 0;
 }
 
+// Issue #171: what the toggled-on buttons show in this mode, from file d.
+std::vector<sc::ind::StoredRange> FFTAnalysisView::shownStoredRanges (const FileDoc* d) const
+{
+    std::vector<sc::ind::StoredRange> out;
+    if (d == nullptr)
+        return out;
+    for (int i = 0; i < 8; ++i)
+    {
+        if (! slotHasData (i))
+            continue;
+        const bool curve = axisMode_ >= 3;
+        const bool shown = curve ? curveSnaps[i].shown : snapshots[i].shown;
+        const FileDoc* src = curve ? curveSnaps[i].source : snapshots[i].source;
+        const double t0 = curve ? curveSnaps[i].t0 : snapshots[i].t0;
+        const double t1 = curve ? curveSnaps[i].t1 : snapshots[i].t1;
+        if (shown && src == d && t1 >= t0)
+            out.push_back ({ i, t0, t1, snapColours[i] });
+    }
+    return out;
+}
+
+void FFTAnalysisView::storedCurvesChanged()
+{
+    if (onStoredCurvesChanged)
+        onStoredCurvesChanged();
+}
+
 // Update all eight buttons' stored/toggle/tooltip state for the current mode.
 void FFTAnalysisView::refreshSnapshotButtonStates()
 {
@@ -3181,6 +3222,7 @@ void FFTAnalysisView::refreshSnapshotButtonStates()
         snapBtns[i].setToggleState (stored && shown, juce::dontSendNotification);
         updateSnapshotTooltip (i);
     }
+    storedCurvesChanged();   // the buttons now address the other store
 }
 
 void FFTAnalysisView::handleCurveSnapshotClick (int i, juce::ModifierKeys mods)
@@ -3226,6 +3268,7 @@ void FFTAnalysisView::handleCurveSnapshotClick (int i, juce::ModifierKeys mods)
     snapBtns[i].setToggleState (cs.shown, juce::dontSendNotification);
     snapBtns[i].setStored (true);
     updateSnapshotTooltip (i);
+    storedCurvesChanged();
     repaint();
 }
 
@@ -3282,6 +3325,7 @@ void FFTAnalysisView::handleSnapshotClick (int i, juce::ModifierKeys mods)
     snapBtns[i].setToggleState (s.shown, juce::dontSendNotification);
     snapBtns[i].setStored (true);
     updateSnapshotTooltip (i);
+    storedCurvesChanged();
     repaint();
 }
 
@@ -3325,6 +3369,7 @@ void FFTAnalysisView::clearSnapshotSlot (int i)
     snapBtns[i].setToggleState (false, juce::dontSendNotification);
     snapBtns[i].setStored (false);
     updateSnapshotTooltip (i);
+    storedCurvesChanged();
 }
 
 void FFTAnalysisView::recomputeSnapshotSlot (int i)
@@ -3350,6 +3395,7 @@ void FFTAnalysisView::clearCurveSlot (int i)
     snapBtns[i].setToggleState (false, juce::dontSendNotification);
     snapBtns[i].setStored (false);
     updateSnapshotTooltip (i);
+    storedCurvesChanged();
 }
 
 // Rebuild curve slot i from its source file over [t0, t1] using the CURRENT
@@ -3695,6 +3741,7 @@ void FFTAnalysisView::restoreSnapshotSlots (FileDoc* d, const Patch& p, bool isR
         cs.source = d;
         recomputeCurveSlot (i);
     }
+    storedCurvesChanged();
 }
 
 void FFTAnalysisView::clearSnapshotsFor (const FileDoc* d)

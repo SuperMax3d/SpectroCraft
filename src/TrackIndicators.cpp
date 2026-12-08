@@ -193,4 +193,30 @@ void draw (juce::Graphics& g, const std::vector<Indicator>& items, juce::Rectang
         }
     }
 }
+
+std::vector<StoredRange> storedRangesForView (const Application& app)
+{
+    return app.storedCurveRanges ? app.storedCurveRanges() : std::vector<StoredRange> {};
+}
+
+void drawStoredRanges (juce::Graphics& g, const std::vector<StoredRange>& ranges, juce::Rectangle<int> area,
+                       const std::function<double (double)>& timeToX)
+{
+    if (ranges.empty() || area.isEmpty())
+        return;
+    const juce::Graphics::ScopedSaveState save (g);
+    g.reduceClipRegion (area);
+    const float top = (float) area.getY(), bottom = (float) area.getBottom();
+    for (const auto& r : ranges)
+    {
+        const double x1 = timeToX (r.start), x2 = timeToX (std::max (r.start, r.end));
+        if (x2 < area.getX() - 1 || x1 > area.getRight() + 1)
+            continue;
+        g.setColour (r.colour.withAlpha (kStoredFillAlpha));
+        g.fillRect ((float) x1, top, (float) std::max (0.0, x2 - x1), bottom - top);
+        g.setColour (r.colour.withAlpha (kStoredEdgeAlpha));
+        g.drawVerticalLine ((int) std::lround (x1), top, bottom);
+        g.drawVerticalLine ((int) std::lround (x2), top, bottom);
+    }
+}
 } // namespace sc::ind
