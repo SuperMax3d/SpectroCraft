@@ -870,6 +870,13 @@ public:
         split, or hides / shows a view past the snap point (issue #89). */
     void applySplitterRatio (double ratio);
     double splitterRatio() const { return splitRatio; }
+    /** Issue #173: which views are shown (both / waveform only / spectrogram
+        only) and the divider's ratio, kept in the settings store
+        ("view_layout", "view_split_ratio") and read back at startup.
+        flush=false only updates the store in memory (while the divider is
+        dragged; its release writes the file). */
+    void saveViewLayout (bool flush = true);
+    void restoreViewLayout();
     void handleTablesSepDrag (const juce::MouseEvent& e);     // dedicated tables track divider
     const char* panelIdFor (juce::Component*) const;          // stable id for a panel component
     struct LeftPanelEntry { const char* id; juce::String name; bool defaultTop; };
