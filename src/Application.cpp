@@ -2543,6 +2543,23 @@ void Application::setBrushPct (double pct)
 // never compound); the second click applies it. Esc or a right-click cancels.
 // ---------------------------------------------------------------------------
 
+std::pair<double, double> Application::scaleGestureFactors (double t0, double refT, double refF,
+                                                           double tSecs, double fHz, AxisLock lock)
+{
+    // Issue #159: the reference point goes to the mouse. Frequencies are all
+    // multiplied by one factor (0 Hz stays at 0 Hz, no offset); times stretch
+    // from the selection's start t0. A reference on that start (or at 0 Hz)
+    // leaves its axis as it is. Clamped so the gesture can never invert or
+    // explode the selection.
+    double st = std::abs (refT - t0) > 1e-9 ? (tSecs - t0) / (refT - t0) : 1.0;
+    double sf = refF > 1e-9 ? fHz / refF : 1.0;
+    if (lock == AxisLock::X)      sf = 1.0;
+    else if (lock == AxisLock::Y) st = 1.0;
+    if (! std::isfinite (st)) st = 1.0;
+    if (! std::isfinite (sf)) sf = 1.0;
+    return { std::clamp (st, 0.02, 50.0), std::clamp (sf, 0.02, 50.0) };
+}
+
 void Application::startSelGesture (bool scale)
 {
     auto* d = doc ();
@@ -2553,12 +2570,9 @@ void Application::startSelGesture (bool scale)
     selGestScale = scale;
     haveSelGestRef = false;
     selGestBase = d->spectralSel;
-    const auto bb = d->spectralSel.boundingBox();
-    // Normalisation spans for the Scale gesture: one full span of mouse travel
-    // from the reference doubles that axis. Guards keep degenerate selections
-    // (zero-width/height) from dividing by ~0.
-    selGestW = std::max (1e-3, bb.getWidth());
-    selGestH = std::max (8.0,  bb.getHeight());
+    // The Scale gesture's fixed time: the selection's start (issue #159). The
+    // fixed frequency is 0 Hz.
+    selGestT0 = d->spectralSel.boundingBox().getX();
     if (onStateChange)
         onStateChange ();   // status bar hint + view repaint
 }
@@ -2596,16 +2610,8 @@ void Application::updateSelGesture (double tSecs, double fHz, AxisLock lock)
     SpectralSelection preview;
     if (selGestScale)
     {
-        // Factor 1 at the reference point itself; moving one full bbox span
-        // away doubles that axis. Clamped so the gesture can never invert or
-        // explode the selection.
-        double st = 1.0 + (tSecs - selGestRefT) / selGestW;
-        double sf = 1.0 + (fHz   - selGestRefF) / selGestH;
-        if (lock == AxisLock::X)      sf = 1.0;
-        else if (lock == AxisLock::Y) st = 1.0;
-        st = std::clamp (st, 0.02, 50.0);
-        sf = std::clamp (sf, 0.02, 50.0);
-        preview = selGestBase.scaledAboutCopy (selGestRefT, selGestRefF, st, sf);
+        const auto f = scaleGestureFactors (selGestT0, selGestRefT, selGestRefF, tSecs, fHz, lock);
+        preview = selGestBase.scaledAboutCopy (selGestT0, 0.0, f.first, f.second);
     }
     else
     {
