@@ -892,6 +892,8 @@ public:
         SelectionMoveFiles = 2100, ViewShowFileBorders,
         ViewShowToolbar = 2110,   // View > Toolbar (issue #43)
         ViewHideTitleBar = 2111,  // View > Hide Title Bar (issue #52, Windows)
+        ViewMarkerIndicators = 2112,      // View > Marker Indicators (issue #154)
+        ViewTranscriptIndicators = 2113,  // View > Transcription Indicators (issue #154)
         ViewZoomIn = 3000, ViewZoomOut, ViewZoomFit, ViewZoomToSelection, ViewZoomOutFull,
         ViewVerticalZoomIn,
         ViewVerticalZoomOut, ViewShowWaveform, ViewShowSpectral, ViewShowAllChannels,

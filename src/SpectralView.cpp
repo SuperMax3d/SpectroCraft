@@ -11,6 +11,7 @@
 #include "WaveformView.h"   // niceTimeStep / formatTimeTickLabel (shared ruler style)
 #include "AudioEngine.h"
 #include "MarkerManager.h"
+#include "TrackIndicators.h"
 #include "PngWriter.h"
 #include <algorithm>
 #include <chrono>
@@ -1258,19 +1259,20 @@ void SpectralView::mouseDoubleClick (const juce::MouseEvent& e)
     if (juce::Time::getMillisecondCounter () - selGestLastClickMs < 400)
         return;
 
-    // Double-clicking a marker in the title band at the top of the plot sets
-    // the selection to its range (issue #124). Lower down, inside a marker's
-    // range or not, a double-click selects the whole file. A view that does
-    // not show the titles (the spectrogram under the waveform) has no band.
+    // Double-clicking a marker or a transcription segment in the title band
+    // at the top of the plot sets the selection to its range (issues #124,
+    // #154; where ranges overlap, the one whose title is the closest). Lower
+    // down, inside a range or not, a double-click selects the whole file. A
+    // view that does not show the titles (the spectrogram under the waveform)
+    // has no band.
     const auto pr = plotRect();
-    if (showMarkerTitles && markerList != nullptr && pr.contains ((int) e.x, (int) e.y)
-        && e.y < pr.getY() + kMarkerTitleBandH)
+    if (showMarkerTitles && pr.contains ((int) e.x, (int) e.y) && e.y < pr.getY() + kMarkerTitleBandH)
     {
-        if (const Marker* m = markerAtTitleBand (*markerList, e.x, [this] (double t) { return timeToX (t); }))
+        const auto items = sc::ind::forView (app, markerList);
+        if (const auto* m = sc::ind::pickInTitleBand (items, e.x, [this] (double t) { return timeToX (t); }))
         {
-            const double end = (m->end > m->start) ? m->end : m->start;
             app.selectionRow = -1;   // marker selections span all rows
-            app.setSelection ({ m->start, end });
+            app.setSelection ({ m->start, m->last() });
             setSelection (app.selection); // local copy for immediate repaint
             if (onChange) onChange (viewStart, viewEnd); // sync both views via MainWindow
             return;
@@ -1479,7 +1481,7 @@ SpectralView::PngExportJob SpectralView::preparePngExport (const juce::File& fil
                 drawSpectralShapesOverlay (g, false);   // committed shapes only
             }
             // An export has no waveform above it: the titles always go in.
-            if (opts.markers)  drawMarkersOverlay (g, true);
+            if (opts.markers)  drawMarkersOverlay (g, true, true);
             if (opts.drawings) drawDrawings (g, false); // committed items only
         }
         haveExportLayout_ = false;
@@ -2446,62 +2448,20 @@ void SpectralView::drawSpectralShapesOverlay (juce::Graphics& g, bool includeLiv
     drawSpectralShapes (g, committed, haveLive ? &live : nullptr, fillCol, edgeCol);
 }
 
-// Markers — clipped to the plot so lines and titles never paint over the
-// left frequency axis when a marker starts before the visible window.
-// While the waveform is stacked above (showMarkerTitles == false) only the
-// vertical delimiter lines are drawn in the live view; the bracket line and
-// titles live on the waveform instead. A lone spectrogram draws the full
-// overlay, and so does an export, which never carries the waveform (#30).
-void SpectralView::drawMarkersOverlay (juce::Graphics& g, bool withTitles)
+// Markers and transcription segments (issue #154) - clipped to the plot so
+// lines and titles never paint over the left frequency axis. While the
+// waveform is stacked above (showMarkerTitles == false) only the vertical
+// delimiter lines are drawn in the live view; the bracket line and titles
+// live on the waveform instead. A lone spectrogram draws the full overlay,
+// and so does an export, which never carries the waveform (#30); an export
+// draws the markers only (File > Spectrogram > Save Markers), whatever the
+// View menu shows.
+void SpectralView::drawMarkersOverlay (juce::Graphics& g, bool withTitles, bool forExport)
 {
-    if (!markerList) return;
-    const auto pr = plotRect();
-    {
-        const juce::Graphics::ScopedSaveState save (g);
-        g.reduceClipRegion (pr);
-        const auto& ms = *markerList;   // kept sorted by start time
-        for (size_t i = 0; i < ms.size(); ++i)
-        {
-            const Marker& m = ms[i];
-            const double x = timeToX (m.start);
-            if (x < -50 || x > layoutWidth() + 50)
-                continue;
-            g.setColour (m.colour.withAlpha (0.8f));
-            if (m.end < 0)
-            {
-                g.drawVerticalLine ((int) x, (float) pr.getY(), (float) pr.getBottom());
-            }
-            else
-            {
-                const double x2 = timeToX (m.end);
-                if (!withTitles)
-                {
-                    // Stacked below the waveform: delimiter lines only.
-                    g.drawVerticalLine ((int) x,  (float) pr.getY(), (float) pr.getBottom());
-                    g.drawVerticalLine ((int) x2, (float) pr.getY(), (float) pr.getBottom());
-                }
-                else
-                {
-                    g.drawLine ((float) x, (float) pr.getY() + 6, (float) x2, (float) pr.getY() + 6, 2.0f);
-                    g.drawLine ((float) x, (float) pr.getY() + 6, (float) x, pr.getBottom(), 1.0f);
-                    g.drawLine ((float) x2, (float) pr.getY() + 6, (float) x2, pr.getBottom(), 1.0f);
-                }
-            }
-            if (!withTitles) continue;   // no titles while stacked
-            // Title: may run past this marker's own range, but must stop
-            // before the next marker starts so that marker's title has room.
-            g.setFont (10.0f);
-            g.setColour (m.colour);
-            const double textX = x + 4;
-            const double rightEdge = (i + 1 < ms.size())
-                ? timeToX (ms[i + 1].start) - 2.0
-                : (double) layoutWidth() + 50.0;
-            const double w = std::max (0.0, rightEdge - textX);
-            if (w > 0.0)
-                g.drawText (m.name, (int) textX, pr.getY() + 8, (int) w, 14,
-                            juce::Justification::topLeft, true);
-        }
-    }
+    const auto items = forExport ? sc::ind::collect (markerList, nullptr)
+                                 : sc::ind::forView (app, markerList);
+    sc::ind::draw (g, items, plotRect(), [this] (double t) { return timeToX (t); },
+                   { withTitles, withTitles });
 }
 
 // Model panel picking (issue #40). Fundamental: a level line at the mouse.
@@ -2593,7 +2553,7 @@ void SpectralView::drawOverlays (juce::Graphics& g)
 
     drawTimeSelectionOverlay (g);
     drawSpectralShapesOverlay (g, true);
-    drawMarkersOverlay (g, showMarkerTitles);
+    drawMarkersOverlay (g, showMarkerTitles, false);
     drawModelPickGuide (g);
 
     // Paintbrush cursor: a translucent band showing the brush's frequency

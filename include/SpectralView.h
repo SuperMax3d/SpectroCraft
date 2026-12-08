@@ -361,7 +361,7 @@ public:
     // withTitles: the bracket line and titles too (a lone spectrogram, and
     // every export); false = delimiter lines only (stacked below the
     // waveform, which carries the titles).
-    void drawMarkersOverlay (juce::Graphics& g, bool withTitles);
+    void drawMarkersOverlay (juce::Graphics& g, bool withTitles, bool forExport);
     // showMuteState: muted channels' labels in red (live view; exports
     // never carry the mute state).
     void drawChannelLabels (juce::Graphics& g, bool showMuteState = true);

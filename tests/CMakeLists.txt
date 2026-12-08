@@ -23,6 +23,7 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/TimeFormat.cpp    # time, ruler and scale-label text helpers (UI-free)
         ${CMAKE_SOURCE_DIR}/src/ScaleForm.cpp     # the Scale form
         ${CMAKE_SOURCE_DIR}/src/MarkerManager.cpp
+        ${CMAKE_SOURCE_DIR}/src/TrackIndicators.cpp   # markers / transcription over the data tracks (issue #154)
         ${CMAKE_SOURCE_DIR}/src/MarkersFolder.cpp   # Markers panel folder-wide search (#93)
         ${CMAKE_SOURCE_DIR}/src/CellEditor.cpp      # edit a list's cell in place (#94)
         ${CMAKE_SOURCE_DIR}/src/PythonScripts.cpp

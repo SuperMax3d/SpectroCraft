@@ -257,28 +257,6 @@ const Marker* MarkerManager::findNear (double time, double tolSecs) const
     return best;
 }
 
-const Marker* markerAtTitleBand (const std::vector<Marker>& ms, double x,
-                                 const std::function<double (double)>& timeToX)
-{
-    const juce::Font titleFont (juce::FontOptions (10.0f));   // the views' title font
-    for (size_t i = 0; i < ms.size(); ++i)
-    {
-        const Marker& m = ms[i];
-        const double x1 = timeToX (m.start);
-        const double x2 = (m.end > m.start) ? timeToX (m.end) : x1;
-        if (x >= x1 - 3.0 && x <= x2 + 3.0)
-            return &m;
-        // The title, drawn from x1 + 4, clipped before the next marker.
-        const double textX = x1 + 4.0;
-        double textEnd = textX + juce::GlyphArrangement::getStringWidthInt (titleFont, m.name);
-        if (i + 1 < ms.size())
-            textEnd = std::min (textEnd, timeToX (ms[i + 1].start) - 2.0);
-        if (m.name.isNotEmpty() && x >= textX && x <= textEnd)
-            return &m;
-    }
-    return nullptr;
-}
-
 static juce::String jsonEscape (const juce::String& s)
 {
     juce::String out;

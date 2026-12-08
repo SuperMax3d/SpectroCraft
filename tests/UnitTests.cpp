@@ -41,6 +41,7 @@
 #include "SpectralMaskProcessor.h"
 #include "AI/DfStft.h"   // pure DSP, no OpenVINO dependency
 #include "ScttChunk.h"   // SCTT RIFF chunk + JSON (no AI dependency)
+#include "TrackIndicators.h"   // markers / transcription over the data tracks (issue #154)
 #include "BkdkChunk.h"   // bkdk per-channel calibration chunk parsing
 #include "VideoAudio.h"  // video-container audio extraction (FFmpeg on Windows, AVFoundation on macOS)
 #include "VideoFrames.h" // Video window: picture decoding + frame pump
@@ -26018,12 +26019,13 @@ static void testTrackAxisPlacement()
     std::unique_ptr<MainWindow> win (new MainWindow (app, "track axis placement"));
     // Menu bar order: File Edit Selection Transport Effects View Window Help.
     const juce::PopupMenu viewMenu = win->getMenuForIndex (5, "View");
-    // 21 items for a stereo file (the Colour Map submenu moved out of this
+    // 23 items for a stereo file (the Colour Map submenu moved out of this
     // menu; the 1/3 octave grid item was added under the frequency grid;
-    // Show File Borders for sessions, issue #21; Toolbar, issue #43; channel
+    // Show File Borders for sessions, issue #21; Toolbar, issue #43; Marker
+    // Indicators and Transcription Indicators, issue #154; channel
     // visibility is still listed per channel).
     // Hide Title Bar (issue #52) only where it is supported (Windows).
-    CHECK (viewMenu.getNumItems() == 21 + (MainWindow::titleBarHidingSupported() ? 1 : 0),
+    CHECK (viewMenu.getNumItems() == 23 + (MainWindow::titleBarHidingSupported() ? 1 : 0),
            "View menu item count with stereo file");
 
     // --- Resample lives in its own section of the Edit menu -----------------
@@ -31915,6 +31917,7 @@ static void testWriteDataToNewChannels()
 #include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
 #include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
 #include "regression/fixes_124_129.inc"   // marker title band (#124), undoable resample (#127), Stereo Pan for 2 channels (#128), Ctrl+N and Y / N (#129)
+#include "regression/indicators_154.inc"   // transcription indicators, lanes, View toggles, closest title (#154)
 #include "regression/large_file_126.inc"   // large files: sparse spectrogram reads, open bench (#126)
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
 
@@ -32169,6 +32172,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("playback at another device rate keeps the pitch (#118)", testPlaybackAtOtherDeviceRate);
     SC_RUN_TEST ("stem separation model folders, Download and Run (#98)", testStemModelFolders);
     SC_RUN_TEST ("marker double-click in the titles' band only (#124)", testMarkerTitleBandDoubleClick);
+    SC_RUN_TEST ("indicators: markers and transcription, lanes, closest title (#154)", testIndicatorsModel154);
+    SC_RUN_TEST ("indicators: drawn in the tracks, View toggles, double-click (#154)", testIndicatorsInViews154);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
