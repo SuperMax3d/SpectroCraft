@@ -300,24 +300,9 @@ void TablesTrackView::paint (juce::Graphics& g)
         g.drawRect (rubberRect, 1);
     }
 
-    // Hover labels: unscaled values of the curves near the cursor, stacked
-    // from the top with a fixed spacing so they never overlap.
-    if (!hoverLabels.empty())
-    {
-        g.setFont (12.0f);
-        const juce::Font f (12.0f);
-        int y = 4;
-        for (const auto& hl : hoverLabels)
-        {
-            const auto sz = (int) juce::GlyphArrangement::getStringWidth (f, hl.text);
-            juce::Rectangle<int> box ((int) hoverPos.x + 12, y, sz + 8, 15);
-            g.setColour (juce::Colour::fromRGBA (20, 20, 24, 200));
-            g.fillRoundedRectangle (box.toFloat(), 3.0f);
-            g.setColour (hl.colour);
-            g.drawText (hl.text, box, juce::Justification::centredLeft, true);
-            y += 17;   // fixed spacing keeps the labels from overlapping
-        }
-    }
+    // Hover labels: unscaled values of the curves near the cursor, next to
+    // it at their curves' heights, never overlapping (issue #155).
+    sc::tables::drawCursorLabels (g, hoverLabels, (float) hoverPos.x, getLocalBounds());
 }
 
 // ----------------------------------------------------------------- Mouse --
@@ -646,11 +631,39 @@ void TablesTrackView::collectHoverLabels (int mouseX, int mouseY)
         }
     }
 
-    // Sort by screen position and stack the labels from the top of the strip.
+    // Each label next to its curve; drawCursorLabels keeps them apart.
     std::sort (hits.begin(), hits.end(),
                [] (const Hit& a, const Hit& b) { return a.y < b.y; });
     for (const auto& h : hits)
-        hoverLabels.push_back ({ h.text, 4.0f, h.colour });   // y fixed in paint()
+        hoverLabels.push_back ({ h.text, h.y, h.colour });
+}
+
+void sc::tables::drawCursorLabels (juce::Graphics& g, const std::vector<CursorLabel>& labels,
+                                   float cursorX, juce::Rectangle<int> area)
+{
+    if (labels.empty() || cursorX < 0.0f) return;
+    constexpr float kH = 15.0f, kGap = 2.0f;
+    std::vector<float> ys;
+    for (const auto& l : labels) ys.push_back (l.y);
+    const auto tops = spreadLabels (ys, kH, kGap, (float) area.getY() + 2.0f, (float) area.getBottom() - 2.0f);
+
+    const juce::Font f (juce::FontOptions (12.0f));
+    g.setFont (f);
+    float widest = 0.0f;
+    for (const auto& l : labels)
+        widest = std::max (widest, juce::GlyphArrangement::getStringWidth (f, l.text) + 8.0f);
+    // Right of the cursor, or left of it when the boxes would leave the area.
+    const bool left = cursorX + 12.0f + widest > (float) area.getRight();
+    for (size_t i = 0; i < labels.size(); ++i)
+    {
+        const float w = juce::GlyphArrangement::getStringWidth (f, labels[i].text) + 8.0f;
+        const float x = left ? cursorX - 12.0f - w : cursorX + 12.0f;
+        const juce::Rectangle<float> box (x, tops[i], w, kH);
+        g.setColour (juce::Colour::fromRGBA (20, 20, 24, 200));
+        g.fillRoundedRectangle (box, 3.0f);
+        g.setColour (labels[i].colour);
+        g.drawText (labels[i].text, box, juce::Justification::centredLeft, true);
+    }
 }
 
 // ------------------------------------------------------------------ Copy --
