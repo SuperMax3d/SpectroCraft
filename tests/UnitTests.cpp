@@ -31956,6 +31956,7 @@ static void testWriteDataToNewChannels()
 #include "regression/markers_folder.inc"  // Markers panel folder-wide search (issue #93)
 #include "regression/desktop_103_110.inc" // desktop issues #103-#110 (presets, unsaved question, footer, Markers - Folder)
 #include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
+#include "regression/lists_161.inc"        // Markers and Media lists: Show multiple lines (issue #161)
 #include "regression/media_117.inc"        // Media panel (#117), document tab header menu (#109, #117)
 #include "regression/workspace_bar_140.inc" // the workspace bar's separator (#140)
 #include "regression/media_142.inc"        // Media panel options chevrons, right-click menu (#142)
@@ -32209,6 +32210,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("media panel: options chevrons, defaults, settings (#142)", testMediaPanelOptions142);
     SC_RUN_TEST ("media panel: Close, Open Containing Folder, Run Action (#142)", testMediaPanelContextMenu142);
     SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);
+    SC_RUN_TEST ("lists: entries on several rows, the JUCE row groups (#161)", testLineRows161);
+    SC_RUN_TEST ("lists: Markers, Show multiple lines (#161)", testMarkersMultiLine161);
+    SC_RUN_TEST ("lists: Media, Show multiple lines (#161)", testMediaMultiLine161);
     SC_RUN_TEST ("view separator snaps a view shut and back (#89)", testViewSeparatorSnap);
     SC_RUN_TEST ("waveform filled at every zoom, zeros visible (#89)", testWaveformOutline);
     SC_RUN_TEST ("waveform band follows a DC offset, not filled to zero (#89)", testWaveformBandNotFilledToZero);

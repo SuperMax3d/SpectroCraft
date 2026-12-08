@@ -678,6 +678,18 @@ void ListBox::selectRow (int row, bool dontScroll, bool deselectOthersFirst)
     selectRowInternal (row, dontScroll, deselectOthersFirst, false);
 }
 
+Range<int> ListBox::groupOfRow (int row) const
+{
+    // SPECTROCRAFT PATCH (issue #161): the rows of the item holding `row`.
+    if (rowGroupOf != nullptr)
+    {
+        const auto g = rowGroupOf (row);
+        if (g.contains (row))
+            return g.getIntersectionWith ({ 0, jmax (0, totalItems) });
+    }
+    return { row, row + 1 };
+}
+
 void ListBox::selectRowInternal (const int row,
                                  bool dontScroll,
                                  bool deselectOthersFirst,
@@ -688,15 +700,16 @@ void ListBox::selectRowInternal (const int row,
     if (! multipleSelection)
         deselectOthersFirst = true;
 
+    // SPECTROCRAFT PATCH (issue #161): a row selects its whole item.
     if ((! isRowSelected (row))
-         || (deselectOthersFirst && getNumSelectedRows() > 1))
+         || (deselectOthersFirst && getNumSelectedRows() > groupOfRow (row).getLength()))
     {
         if (isPositiveAndBelow (row, totalItems))
         {
             if (deselectOthersFirst)
                 selected.clear();
 
-            selected.addRange ({ row, row + 1 });
+            selected.addRange (groupOfRow (row));
 
             if (getHeight() == 0 || getWidth() == 0)
                 dontScroll = true;
@@ -724,9 +737,11 @@ void ListBox::deselectRow (const int row)
 
     if (selected.contains (row))
     {
-        selected.removeRange ({ row, row + 1 });
+        // SPECTROCRAFT PATCH (issue #161): the whole item leaves the selection.
+        const auto group = groupOfRow (row);
+        selected.removeRange (group);
 
-        if (row == lastRowSelected)
+        if (group.contains (lastRowSelected))
             lastRowSelected = getSelectedRow (0);
 
         viewport->updateContents();
@@ -770,10 +785,11 @@ void ListBox::selectRangeOfRows (int firstRow, int lastRow, bool dontScrollToSho
         firstRow = jlimit (0, jmax (0, numRows), firstRow);
         lastRow  = jlimit (0, jmax (0, numRows), lastRow);
 
-        selected.addRange ({ jmin (firstRow, lastRow),
-                             jmax (firstRow, lastRow) + 1 });
+        // SPECTROCRAFT PATCH (issue #161): whole items at both ends.
+        selected.addRange ({ groupOfRow (jmin (firstRow, lastRow)).getStart(),
+                             groupOfRow (jmax (firstRow, lastRow)).getEnd() });
 
-        selected.removeRange ({ lastRow, lastRow + 1 });
+        selected.removeRange (groupOfRow (lastRow));
     }
 
     selectRowInternal (lastRow, dontScrollToShowThisRange, false, true);
@@ -937,19 +953,23 @@ bool ListBox::keyPressed (const KeyPress& key)
                             && lastRowSelected >= 0
                             && key.getModifiers().isShiftDown();
 
+    // SPECTROCRAFT PATCH (issue #161): up / down move from item to item.
+    const int rowAbove = lastRowSelected >= 0 ? groupOfRow (lastRowSelected).getStart() - 1 : -1;
+    const int rowBelow = lastRowSelected >= 0 ? groupOfRow (lastRowSelected).getEnd() : 0;
+
     if (key.isKeyCode (KeyPress::upKey))
     {
         if (multiple)
-            selectRangeOfRows (lastRowSelected, lastRowSelected - 1);
+            selectRangeOfRows (lastRowSelected, jmax (0, rowAbove));
         else
-            selectRow (jmax (0, lastRowSelected - 1));
+            selectRow (jmax (0, rowAbove));
     }
     else if (key.isKeyCode (KeyPress::downKey))
     {
         if (multiple)
-            selectRangeOfRows (lastRowSelected, lastRowSelected + 1);
+            selectRangeOfRows (lastRowSelected, jmin (totalItems - 1, rowBelow));
         else
-            selectRow (jmin (totalItems - 1, jmax (0, lastRowSelected + 1)));
+            selectRow (jmin (totalItems - 1, jmax (0, rowBelow)));
     }
     else if (key.isKeyCode (KeyPress::pageUpKey))
     {

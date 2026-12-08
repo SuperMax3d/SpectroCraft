@@ -6195,7 +6195,31 @@ static bool groupAwareSoleSelection (const PanelT& p, int row)
 
 MarkerListPanel::Model::Model (MarkerListPanel* ownerIn) : owner (ownerIn) {}
 
-int MarkerListPanel::Model::getNumRows() { return (int) owner->app.markers().count(); }
+int MarkerListPanel::Model::getNumRows()
+{
+    owner->rebuildLines();   // a marker with several lines takes several rows (#161)
+    return owner->lines_.numRows();
+}
+
+void MarkerListPanel::rebuildLines()
+{
+    const auto& ms = app.markers().markers();
+    const bool multi = app.settings.markersMultiLine;
+    lines_.rebuild ((int) ms.size(), [&ms, multi] (int i)
+    {
+        if (! multi) return 1;
+        const auto& m = ms[(size_t) i];
+        return std::max (sc::ui::textLines (m.name).size(), sc::ui::textLines (m.comment).size());
+    });
+}
+
+juce::SparseSet<int> MarkerListPanel::rowsOfMarkers (int first, int last) const
+{
+    std::vector<int> items;
+    for (int i = std::min (first, last); i <= std::max (first, last); ++i)
+        items.push_back (i);
+    return lines_.rowsOf (items);
+}
 
 void MarkerListPanel::Model::paintRowBackground (juce::Graphics& g, int, int width, int height,
                                                  bool selected)
@@ -6210,39 +6234,47 @@ void MarkerListPanel::Model::paintRowBackground (juce::Graphics& g, int, int wid
 void MarkerListPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int columnId,
                                         int width, int height, bool)
 {
-    if (rowNumber < 0 || rowNumber >= getNumRows()) return;
-    const auto& m = owner->app.markers().markers()[(size_t) rowNumber];
+    // A row is one line of a marker (issue #161): the times on its first.
+    const int item = owner->lines_.itemOfRow (rowNumber);
+    if (item < 0 || item >= (int) owner->app.markers().count()) return;
+    const auto& m = owner->app.markers().markers()[(size_t) item];
+    const int line = owner->lines_.lineOfRow (rowNumber);
+    const bool multi = owner->app.settings.markersMultiLine;
+    auto textOf = [multi, line] (const juce::String& s) { return multi ? sc::ui::textLine (s, line) : s; };
 
     g.setFont (11.0f);
     if (columnId == 1)   // Title
     {
         g.setColour (juce::Colours::white);
-        g.drawText (m.name, 4, 0, width - 8, height, juce::Justification::centredLeft, false);
+        g.drawText (textOf (m.name), 4, 0, width - 8, height, juce::Justification::centredLeft, false);
     }
     else
     {
         g.setColour (juce::Colours::lightgrey);
-        const juce::String text = (columnId == 2) ? owner->markerTimeText (m.start, false)
-                                                  : (columnId == 3 ? (m.end < 0 ? "-" : owner->markerTimeText (m.end, false))
-                                                                   : m.comment);
+        const juce::String text = (columnId == 2) ? (line == 0 ? owner->markerTimeText (m.start, false) : juce::String())
+                                                  : (columnId == 3 ? (line > 0 ? juce::String()
+                                                                               : m.end < 0 ? "-" : owner->markerTimeText (m.end, false))
+                                                                   : textOf (m.comment));
         g.drawText (text, 4, 0, width - 8, height, juce::Justification::centredLeft, false);
     }
 }
 
 void MarkerListPanel::Model::cellClicked (int rowNumber, int columnId, const juce::MouseEvent& e)
 {
-    if (rowNumber >= 0 && rowNumber < getNumRows())
+    const int item = owner->lines_.itemOfRow (rowNumber);   // rows -> markers (#161)
+    if (item >= 0 && item < (int) owner->app.markers().count())
     {
         owner->cellEdit_.cellClicked (rowNumber, columnId, e);   // first: a slow second click edits (#94)
-        owner->onRowClicked (rowNumber, e);
+        owner->onRowClicked (item, e);
     }
 }
 
 void MarkerListPanel::Model::cellDoubleClicked (int rowNumber, int, const juce::MouseEvent&)
 {
     owner->cellEdit_.cellDoubleClicked();
-    if (rowNumber >= 0 && rowNumber < getNumRows())
-        owner->activateRow (rowNumber);
+    const int item = owner->lines_.itemOfRow (rowNumber);
+    if (item >= 0 && item < (int) owner->app.markers().count())
+        owner->activateRow (item);
 }
 
 void MarkerListPanel::activateRow (int row)
@@ -6300,6 +6332,8 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     // active selection (the context menu's Delete Selected removes rows).
     table.setMultipleSelectionEnabled (true);
     table.setSuppressShiftRangeSelection (true);   // we do the exact-range shift select ourselves
+    // A marker on several rows is selected whole (issue #161).
+    table.rowGroupOf = [this] (int row) { return lines_.groupOf (row); };
 
     addAndMakeVisible (&table);
     addAndMakeVisible (&addBtn);
@@ -6323,12 +6357,15 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     if (app.recentStore != nullptr)
         detailsCollapsed_ = app.recentStore->getBoolValue ("markers_details_collapsed", false);
     detailsBtn_.setCollapsed (detailsCollapsed_);
+    // The editor's rows are the table's: a marker may take several (#161).
     cellEdit_.canEdit = [this] (int row, int col)
     {
+        row = lines_.itemOfRow (row);
         return row >= 0 && row < (int) app.markers().count() && col >= 1 && col <= 4;
     };
     cellEdit_.textFor = [this] (int row, int col) -> juce::String
     {
+        row = lines_.itemOfRow (row);
         if (row < 0 || row >= (int) app.markers().count()) return {};
         const auto& m = app.markers().markers()[(size_t) row];
         switch (col)
@@ -6341,6 +6378,7 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     };
     cellEdit_.onCommit = [this] (int row, int col, const juce::String& text)
     {
+        row = lines_.itemOfRow (row);
         commitPendingEdits();            // whatever was typed below first
         if (row != selectedRow || row < 0 || row >= (int) app.markers().count())
             return false;
@@ -6481,9 +6519,9 @@ void MarkerListPanel::commitPendingEdits (bool followMarker)
                 {
                     selectedRow = r;
                     anchorRow = r;
-                    juce::SparseSet<int> sel;
-                    sel.addRange ({ r, r + 1 });
-                    table.setSelectedRows (sel, juce::dontSendNotification);
+                    rebuildLines();   // the edit may have changed its lines (#161)
+                    table.updateContent();
+                    table.setSelectedRows (rowsOfMarkers (r, r), juce::dontSendNotification);
                 }
                 break;
             }
@@ -6660,14 +6698,13 @@ void MarkerListPanel::selectRow (int row)
     }
 
     anchorRow = row;
-    juce::SparseSet<int> sel;
-    sel.addRange ({ row, row + 1 });
-    table.setSelectedRows (sel, juce::sendNotification); // -> onSelectionSetChanged
+    rebuildLines();
+    table.setSelectedRows (rowsOfMarkers (row, row), juce::sendNotification); // -> onSelectionSetChanged
 }
 
 int MarkerListPanel::primaryRow() const
 {
-    return table.getNumSelectedRows () > 0 ? table.getSelectedRow (0) : -1;
+    return table.getNumSelectedRows () > 0 ? lines_.itemOfRow (table.getSelectedRow (0)) : -1;
 }
 
 void MarkerListPanel::onSelectionSetChanged()
@@ -6682,7 +6719,7 @@ void MarkerListPanel::onSelectionSetChanged()
     const auto& ms = app.markers().markers();
     double t0 = 0.0, t1 = 0.0;
     bool any = false;
-    for (int r : sparseRows (table.getSelectedRows()))
+    for (int r : selectedRowIndices())
     {
         if (r < 0 || r >= (int) ms.size ()) continue;
         const auto& m = ms [(size_t) r];
@@ -6708,7 +6745,7 @@ void MarkerListPanel::onSelectionSetChanged()
 
 std::vector<int> MarkerListPanel::selectedRowIndices() const
 {
-    return sparseRows (table.getSelectedRows());
+    return lines_.itemsOf (table.getSelectedRows());   // markers, not rows (#161)
 }
 
 // Excel-style click handling. JUCE already applied the plain-click / Ctrl+click
@@ -6730,9 +6767,7 @@ void MarkerListPanel::onRowClicked (int row, const juce::MouseEvent& e)
         // shift behaviour unions instead), then fit everything selected.
         const int n = app.markers().count();
         const int a = (anchorRow >= 0 && anchorRow < n) ? anchorRow : row;
-        juce::SparseSet<int> sel;
-        sel.addRange ({ std::min (a, row), std::max (a, row) + 1 });
-        table.setSelectedRows (sel, juce::sendNotification);
+        table.setSelectedRows (rowsOfMarkers (a, row), juce::sendNotification);
         fitViewToSelected ();
     }
     else if (e.mods.isCommandDown () || e.mods.isCtrlDown ())
@@ -6745,9 +6780,7 @@ void MarkerListPanel::onRowClicked (int row, const juce::MouseEvent& e)
     {
         // Plain click: single selection and move the anchor.
         anchorRow = row;
-        juce::SparseSet<int> sel;
-        sel.addRange ({ row, row + 1 });
-        table.setSelectedRows (sel, juce::sendNotification);
+        table.setSelectedRows (rowsOfMarkers (row, row), juce::sendNotification);
     }
 }
 
@@ -6755,7 +6788,7 @@ void MarkerListPanel::deleteSelected ()
 {
     const int n = app.markers().count();
     std::vector<int> ids;
-    for (int r : sparseRows (table.getSelectedRows()))
+    for (int r : selectedRowIndices())
         if (r >= 0 && r < n)
             ids.push_back (app.markers().markers()[(size_t) r].id);
 
@@ -6776,7 +6809,7 @@ void MarkerListPanel::fitViewToSelected ()
     const int n = app.markers().count();
     double t0 = 0.0, t1 = 0.0;
     bool any = false;
-    for (int r : sparseRows (table.getSelectedRows()))
+    for (int r : selectedRowIndices())
     {
         if (r < 0 || r >= n) continue;
         const auto& m = app.markers().markers()[(size_t) r];
@@ -6829,32 +6862,57 @@ void MarkerListPanel::mouseDown (const juce::MouseEvent& e)
 
     // Right-clicking a row selects it only when nothing is selected yet - an
     // existing multi-selection is left alone so the menu can act on all of it.
-    if (row >= 0 && table.getNumSelectedRows () == 0)
+    const int item = lines_.itemOfRow (row);   // a marker may take several rows (#161)
+    if (item >= 0 && table.getNumSelectedRows () == 0)
     {
-        anchorRow = row;
-        juce::SparseSet<int> sel;
-        sel.addRange ({ row, row + 1 });
-        table.setSelectedRows (sel, juce::sendNotification); // -> onSelectionSetChanged
+        anchorRow = item;
+        table.setSelectedRows (rowsOfMarkers (item, item), juce::sendNotification); // -> onSelectionSetChanged
     }
 
     showMarkerContextMenu();
 }
 
-void MarkerListPanel::showMarkerContextMenu()
+void MarkerListPanel::setShowMultipleLines (bool on)
+{
+    if (app.settings.markersMultiLine == on) return;
+    commitPendingEdits (false);
+    const auto sel = selectedRowIndices();   // the same markers stay selected
+    app.settings.markersMultiLine = on;
+    app.saveSettings();
+    table.updateContent();                   // rebuilds the rows
+    table.setSelectedRows (lines_.rowsOf (sel), juce::dontSendNotification);
+    table.repaint();
+}
+
+juce::PopupMenu MarkerListPanel::buildContextMenu()
 {
     juce::PopupMenu m;
-    m.addItem (1, "Copy All Markers", app.markers().count() > 0);
-    m.addItem (2, "Paste Markers from Clipboard",
+    m.addItem (ctxCopyAll, "Copy All Markers", app.markers().count() > 0);
+    m.addItem (ctxPaste, "Paste Markers from Clipboard",
                !juce::SystemClipboard::getTextFromClipboard().trim().isEmpty());
-    m.addItem (4, "Export Markers as CSV...", app.markers().count() > 0);
-    m.addItem (5, "Import Markers from CSV...", app.audioEngine().isFileLoaded());
+    m.addItem (ctxExportCsv, "Export Markers as CSV...", app.markers().count() > 0);
+    m.addItem (ctxImportCsv, "Import Markers from CSV...", app.audioEngine().isFileLoaded());
     m.addSeparator();
-    m.addItem (9, "Delete Selected", table.getNumSelectedRows () > 0);
-    m.addItem (8, "Fit View to Selected", table.getNumSelectedRows () > 0);
-    m.addItem (3, "Find...\tCtrl+F");
+    m.addItem (ctxDeleteSelected, "Delete Selected", table.getNumSelectedRows () > 0);
+    m.addItem (ctxFit, "Fit View to Selected", table.getNumSelectedRows () > 0);
+    m.addItem (ctxFind, "Find...\tCtrl+F");
+    m.addSeparator();
+    // Issue #161: every line of a multi-line title or comment.
+    m.addItem (ctxMultiLine, "Show multiple lines", true, showMultipleLines());
+    return m;
+}
 
-    const int id = m.showMenu (juce::PopupMenu::Options().withMousePosition());
-    if (id == 1)
+void MarkerListPanel::showMarkerContextMenu()
+{
+    const int id = buildContextMenu().showMenu (juce::PopupMenu::Options().withMousePosition());
+    if (id != 0) runContextMenuItem (id);
+}
+
+void MarkerListPanel::runContextMenuItem (int id)
+{
+    if (id == ctxMultiLine)
+        setShowMultipleLines (! showMultipleLines());
+    else if (id == 1)
         copyAllMarkers();
     else if (id == 2)
         pasteMarkersFromClipboard();
@@ -6956,10 +7014,9 @@ bool MarkerListPanel::findInDirection (int dir)
                 || m.comment.containsIgnoreCase (searchNeedle);
         },
         [this] (int row) {
-            juce::SparseSet<int> sel;
-            sel.addRange ({ row, row + 1 });
-            table.setSelectedRows (sel, juce::sendNotification); // -> selectedRowsChanged
-            table.scrollToEnsureRowIsOnscreen (row);
+            rebuildLines();
+            table.setSelectedRows (rowsOfMarkers (row, row), juce::sendNotification); // -> selectedRowsChanged
+            table.scrollToEnsureRowIsOnscreen (lines_.firstRow (row));
 
             const Marker& m = app.markers().markers() [(size_t) row];
             app.setPlayhead (m.start);

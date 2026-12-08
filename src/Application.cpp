@@ -267,6 +267,9 @@ void Application::loadSettings ()
     settings.mediaTranscriptions = recentStore->getBoolValue ("media_transcriptions", true);
     settings.mediaCaseSensitive  = recentStore->getBoolValue ("media_case_sensitive", false);
     settings.mediaWholeWord      = recentStore->getBoolValue ("media_whole_word", false);
+    // Issue #161: every line of the entries, on for a new user.
+    settings.markersMultiLine    = recentStore->getBoolValue ("markers_multiline", true);
+    settings.mediaMultiLine      = recentStore->getBoolValue ("media_multiline", true);
     settings.metaExternalByDefault = recentStore->getIntValue ("meta_default_external", 0) != 0;   // issue #119
     FileDoc::setDefaultMetaMode (settings.metaExternalByDefault ? sc::MetaMode::External : sc::MetaMode::Embedded);
     // Resample presets (issue #103); a bad stored value falls back to the default.
@@ -407,6 +410,8 @@ void Application::saveSettings ()
     recentStore->setValue ("media_transcriptions", settings.mediaTranscriptions);
     recentStore->setValue ("media_case_sensitive", settings.mediaCaseSensitive);
     recentStore->setValue ("media_whole_word", settings.mediaWholeWord);
+    recentStore->setValue ("markers_multiline", settings.markersMultiLine);
+    recentStore->setValue ("media_multiline", settings.mediaMultiLine);
     recentStore->setValue ("meta_default_external", settings.metaExternalByDefault ? 1 : 0);
     for (size_t i = 0; i < 2; ++i)
     {
