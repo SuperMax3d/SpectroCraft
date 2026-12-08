@@ -6,6 +6,7 @@
 
 #include "WaveformView.h"
 #include "Diagnostics.h"
+#include "TrackIndicators.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -819,19 +820,20 @@ void WaveformView::mouseDoubleClick (const juce::MouseEvent& e)
     if (channelAtLabel (e.getPosition()) >= 0)
         return;
 
-    // Double-clicking a marker in the title band at the top of the plot sets
-    // the selection to its range (issue #124). Lower down, inside a marker's
-    // range or not, a double-click selects the whole file. A view that does
-    // not show the titles (the spectrogram under the waveform) has no band.
+    // Double-clicking a marker or a transcription segment in the title band
+    // at the top of the plot sets the selection to its range (issues #124,
+    // #154; where ranges overlap, the one whose title is the closest). Lower
+    // down, inside a range or not, a double-click selects the whole file. A
+    // view that does not show the titles (the spectrogram under the waveform)
+    // has no band.
     const auto pr = plotRect();
-    if (showMarkerTitles && markerList != nullptr && pr.contains ((int) e.x, (int) e.y)
-        && e.y < pr.getY() + kMarkerTitleBandH)
+    if (showMarkerTitles && pr.contains ((int) e.x, (int) e.y) && e.y < pr.getY() + kMarkerTitleBandH)
     {
-        if (const Marker* m = markerAtTitleBand (*markerList, e.x, [this] (double t) { return timeToX (t); }))
+        const auto items = sc::ind::forView (app, markerList);
+        if (const auto* m = sc::ind::pickInTitleBand (items, e.x, [this] (double t) { return timeToX (t); }))
         {
-            const double end = (m->end > m->start) ? m->end : m->start;
             app.selectionRow = -1;   // marker selections span all rows
-            app.setSelection ({ m->start, end });
+            app.setSelection ({ m->start, m->last() });
             setSelection (app.selection); // local copy for immediate repaint
             if (onChange) onChange (viewStart, viewEnd); // sync both views via MainWindow
             return;
@@ -1022,56 +1024,15 @@ void WaveformView::paint (juce::Graphics& g)
         g.drawVerticalLine ((float) x2, (float) selTop, (float) selBot);
     }
 
-    // Markers (same rendering as the spectral view). Clipped to the plot so
-    // lines and titles never paint over the left amplitude axis when a marker
-    // starts before the visible window.
-    if (markerList)
-    {
-        const juce::Graphics::ScopedSaveState save (g);
-        g.reduceClipRegion (pr);
-        const auto& ms = *markerList;   // kept sorted by start time
-        for (size_t i = 0; i < ms.size(); ++i)
-        {
-            const Marker& m = ms[i];
-            const double x = timeToX (m.start);
-            if (x < -50 || x > getWidth() + 50)
-                continue;
-            // The range bracket always sits at the top of the plot - just
-            // below the top edge - with the title underneath it, exactly
-            // like the spectral view's overlay. (Anchoring it to a bottom
-            // ruler instead made the title straddle the bracket line.)
-            const float brY = pr.getY() + 6.0f;
-            g.setColour (m.colour.withAlpha (0.8f));
-            if (m.end < 0)
-            {
-                g.drawVerticalLine ((int) x, (float) pr.getY(), (float) pr.getBottom());
-            }
-            else
-            {
-                const double x2 = timeToX (m.end);
-                g.drawLine ((float) x, brY, (float) x2, brY, 2.0f);
-                g.drawLine ((float) x, brY, (float) x, pr.getBottom(), 1.0f);
-                g.drawLine ((float) x2, brY, (float) x2, pr.getBottom(), 1.0f);
-            }
-            // Title: may run past this marker's own range, but must stop
-            // before the next marker starts so that marker's title has room.
-            // Suppressed while the spectrogram is stacked below (its copy of
-            // the titles is shown there instead); the lines stay in both.
-            if (showMarkerTitles)
-            {
-                g.setFont (10.0f);
-                g.setColour (m.colour);
-                const double textX = x + 4;
-                const double rightEdge = (i + 1 < ms.size())
-                    ? timeToX (ms[i + 1].start) - 2.0
-                    : (double) getWidth() + 50.0;
-                const double w = std::max (0.0, rightEdge - textX);
-                if (w > 0.0)
-                    g.drawText (m.name, (int) textX, pr.getY() + 8, (int) w, 14,
-                                juce::Justification::topLeft, true);
-            }
-        }
-    }
+    // Markers and transcription segments (issue #154; same rendering as the
+    // spectral view): the range bracket sits at the top of the plot, just
+    // below the top edge, with the title underneath it. Clipped to the plot
+    // so nothing paints over the amplitude axis. The titles are suppressed
+    // while the spectrogram is stacked below (its copy is shown there
+    // instead); the lines stay in both.
+    sc::ind::draw (g, sc::ind::forView (app, markerList), pr,
+                   [this] (double t) { return timeToX (t); },
+                   { true, showMarkerTitles });
 
     // Tables overlay (Overlay on Waveform mode): parameter curves mapped to
     // amplitude, drawn above the waveform but below the playhead line.

@@ -791,6 +791,15 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     lowest label and its lower border (~35.5 Hz) the lowest grid line. The first two default to on; **Show 1/3 Octave Grid**
     defaults to off. All three are remembered between sessions and leave the
     axis labels untouched when off.
+    **Marker Indicators** and **Transcription Indicators** (issue #154) show or
+    hide the ranges drawn over the data tracks (waveform, spectrogram and the
+    dedicated Tables track): the markers in their colour (yellow by default)
+    and the transcription segments in green, drawn alike - a bracket line at
+    the top of the plot over a range, a line down the plot at each end and the
+    title under the bracket. Where ranges overlap, each further bracket is
+    lifted 2 px (up to two lifts) so every range can be told apart. Both are on
+    for a new user and remembered between sessions. An exported spectrogram
+    (File > Spectrogram > Save Markers) still carries the markers only.
   - Main area: waveform view on top, spectral view below, separated by a
     **draggable divider** — drag it up/down to resize the two views. A time
     scrollbar runs along the bottom, aligned with the data region (inset by
@@ -1829,7 +1838,9 @@ plain counterparts, so JUCE's own click counter sees both presses:
 
 With that in place, double-clicking the waveform or spectrogram selects the
 whole file (and fits it to view); double-clicking a marker in the title band at
-the top of the plot selects just that marker's range (issue #124). Both right-click context menus also gained a
+the top of the plot selects just that marker's range (issue #124), and the same
+goes for a transcription segment (issue #154; where ranges overlap, the one whose
+title is the closest to the mouse). Both right-click context menus also gained a
 **Select All** item (same action as Ctrl+A).
 
 ### Camera without sound: `JUCE_CAMERA_RECORD_AUDIO` in vendored JUCE
@@ -2675,7 +2686,7 @@ Mouse (waveform *and* spectral views):
 | Mouse wheel over the plot / time ruler | Horizontal zoom around the cursor (both views) |
 | Mouse wheel over the amplitude/frequency axis strip (left or right; or Shift + wheel anywhere) | Vertical amplitude zoom (waveform) / frequency-range zoom around the cursor (spectral) — independent per view |
 | Drag the divider between the views | Resize waveform vs spectral area |
-| Double-click a marker in the title band (the strip at the top of the plot where the titles are, the full height of a title line) | Set the selection to that marker's range: over a region's range, on a point marker's line, or over a title. Only the view that shows the titles has the band (the spectrogram has none while the waveform is shown above it) |
+| Double-click a marker or a transcription segment in the title band (the strip at the top of the plot where the titles are, the full height of a title line) | Set the selection to its range: over a region's range, on a point marker's line, or over a title. Where several ranges hold the mouse, the one whose title is the closest to it (issue #154). Only the indicators the View menu shows count, and only the view that shows the titles has the band (the spectrogram has none while the waveform is shown above it) |
 | Double-click elsewhere, including lower down inside a marker's range | **Select the whole file** and fit it in both views |
 
 Selecting a time range in *either* view applies the selection to **both**

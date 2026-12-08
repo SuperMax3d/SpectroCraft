@@ -228,6 +228,9 @@ void Application::loadSettings ()
     // Off on first launch; the user's choice is persisted afterwards.
     settings.showThirdOctaveGrid = recentStore->getIntValue ("show_third_oct_grid", 0) != 0;
     settings.showDedicatedTrackGrid = recentStore->getIntValue ("show_ded_track_grid", 1) != 0;
+    // Marker / transcription indicators (issue #154): on for a new user.
+    settings.showMarkerIndicators = recentStore->getIntValue ("show_marker_indicators", 1) != 0;
+    settings.showTranscriptIndicators = recentStore->getIntValue ("show_transcript_indicators", 1) != 0;
     // Spectrogram harmonic markers (Spectral Controls panel).
     settings.specHarmVisible    = recentStore->getIntValue ("spec_harm_visible",
                                                             settings.specHarmVisible ? 1 : 0) != 0;
@@ -375,6 +378,8 @@ void Application::saveSettings ()
     recentStore->setValue ("show_freq_grid", settings.showFreqGrid ? 1 : 0);
     recentStore->setValue ("show_third_oct_grid", settings.showThirdOctaveGrid ? 1 : 0);
     recentStore->setValue ("show_ded_track_grid", settings.showDedicatedTrackGrid ? 1 : 0);
+    recentStore->setValue ("show_marker_indicators", settings.showMarkerIndicators ? 1 : 0);
+    recentStore->setValue ("show_transcript_indicators", settings.showTranscriptIndicators ? 1 : 0);
     recentStore->setValue ("spec_harm_visible", settings.specHarmVisible ? 1 : 0);
     recentStore->setValue ("spec_harm_max", settings.specHarmMaxK);
     recentStore->setValue ("spec_harm_n", settings.specHarmN);

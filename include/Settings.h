@@ -166,6 +166,10 @@ struct Settings
     bool showFreqGrid = true;     // "Show Frequency Grid"
     bool showThirdOctaveGrid = false; // "Show 1/3 Octave Grid" (off on first launch, persisted after)
     bool showDedicatedTrackGrid = true;   // "Show Dedicated Track Grid"
+    // Range indicators over the data tracks (View menu, issue #154), persisted:
+    // the markers (yellow) and the transcription segments (green).
+    bool showMarkerIndicators = true;      // "Marker Indicators"
+    bool showTranscriptIndicators = true;  // "Transcription Indicators"
 
     // Spectrogram harmonic markers (Spectral Controls panel), persisted between
     // sessions: while the mouse is over a channel row, small white circles mark
@@ -286,6 +290,8 @@ struct Settings
             && showFreqGrid == o.showFreqGrid
             && showThirdOctaveGrid == o.showThirdOctaveGrid
             && showDedicatedTrackGrid == o.showDedicatedTrackGrid
+            && showMarkerIndicators == o.showMarkerIndicators
+            && showTranscriptIndicators == o.showTranscriptIndicators
             && specHarmVisible == o.specHarmVisible
             && specHarmMaxK == o.specHarmMaxK
             && specHarmN == o.specHarmN

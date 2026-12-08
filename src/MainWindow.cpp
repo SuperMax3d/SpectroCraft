@@ -5835,6 +5835,18 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         if (app.onStateChange) app.onStateChange ();   // repaints + persists
         return;
     }
+    // Marker / transcription indicators over the data tracks (issue #154):
+    // syncSharedState() repaints the track views and persists the flags; the
+    // dedicated track draws their lines too.
+    if (menuItemID == ViewMarkerIndicators || menuItemID == ViewTranscriptIndicators)
+    {
+        bool& flag = (menuItemID == ViewMarkerIndicators) ? app.settings.showMarkerIndicators
+                                                          : app.settings.showTranscriptIndicators;
+        flag = ! flag;
+        if (tablesTrack) tablesTrack->repaint();
+        if (app.onStateChange) app.onStateChange ();
+        return;
+    }
     if (menuItemID == ViewShowDedTrackGrid)
     {
         app.settings.showDedicatedTrackGrid = !app.settings.showDedicatedTrackGrid;
@@ -11288,6 +11300,12 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
                       app.settings.showThirdOctaveGrid);
         menu.addItem (ViewShowDedTrackGrid, "Show Dedicated Track Grid", true,
                       app.settings.showDedicatedTrackGrid);
+        // Range indicators over the data tracks (issue #154): the markers in
+        // their colour, the transcription segments in green. Remembered.
+        menu.addItem (ViewMarkerIndicators, "Marker Indicators", true,
+                      app.settings.showMarkerIndicators);
+        menu.addItem (ViewTranscriptIndicators, "Transcription Indicators", true,
+                      app.settings.showTranscriptIndicators);
         // Sessions (issue #21): outlines and names of the files. A plain file
         // (no other file, no extra track) never shows them.
         {

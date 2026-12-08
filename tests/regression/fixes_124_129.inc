@@ -79,11 +79,17 @@ static void testMarkerTitleBandDoubleClick()
         ms[0].start = 0.0; ms[0].end = -1.0; ms[0].name = "A very long title that runs on";
         ms[1].start = 1.0; ms[1].end = -1.0; ms[1].name = "B";
         auto toX = [] (double t) { return 100.0 * t; };   // 100 px per second
-        CHECK (markerAtTitleBand (ms, 50.0, toX) == &ms[0], "#124: a long title is picked before the next marker");
-        CHECK (markerAtTitleBand (ms, 99.0, toX) == &ms[1], "#124: within 3 px of a line, that marker");
-        CHECK (markerAtTitleBand (ms, 250.0, toX) == nullptr, "#124: past every title, none");
+        auto pickAt = [&] (double x) -> int
+        {
+            const auto items = sc::ind::collect (&ms, nullptr);
+            const auto* it = sc::ind::pickInTitleBand (items, x, toX);
+            return it == nullptr ? -1 : it->index;
+        };
+        CHECK (pickAt (50.0) == 0, "#124: a long title is picked before the next marker");
+        CHECK (pickAt (99.0) == 1, "#124: within 3 px of a line, that marker");
+        CHECK (pickAt (250.0) == -1, "#124: past every title, none");
         ms[1].name.clear ();
-        CHECK (markerAtTitleBand (ms, 110.0, toX) == nullptr, "#124: a marker with no title has only its line");
+        CHECK (pickAt (110.0) == -1, "#124: a marker with no title has only its line");
     }
 
     // The spectrogram under the waveform shows no titles: no band, the whole file.

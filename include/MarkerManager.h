@@ -21,13 +21,8 @@ struct Marker
 // 14 px high.
 constexpr int kMarkerTitleBandH = 22;
 
-// The marker that a double-click at view x in the title band picks (issue
-// #124), or nullptr: a region marker over its range, a point marker on its
-// line, and either over its title as drawn (a title stops 2 px before the
-// next marker's start). `ms` is sorted by start time; timeToX maps a time to
-// the view's x.
-const Marker* markerAtTitleBand (const std::vector<Marker>& ms, double x,
-                                 const std::function<double (double)>& timeToX);
+// What a double-click in the band picks (markers and transcription segments,
+// issue #154): sc::ind::pickInTitleBand in TrackIndicators.h.
 
 class MarkerManager
 {

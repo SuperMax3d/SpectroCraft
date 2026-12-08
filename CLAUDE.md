@@ -139,6 +139,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   answer through `MainWindow::saveChoiceForTests`. Showing a file or folder in the system's file browser or a
   log in the text editor: `sc::files::revealInFileBrowser` / `openFolderInFileBrowser` / `openInTextEditor`
   (`include/FileDialogs.h`), never `juce::File ("explorer.exe")` (a relative path, issue #109).
+- Range indicators over the data tracks (markers in their colour, transcription segments in green; issue #154): one
+  list, lanes for overlapping brackets, drawing and the title band's double-click pick in `include/TrackIndicators.h` +
+  `src/TrackIndicators.cpp` (`sc::ind::forView` applies View > Marker Indicators / Transcription Indicators,
+  `Settings::showMarkerIndicators` / `showTranscriptIndicators`), used by `WaveformView`, `SpectralView` and
+  `TablesTrack`. Tests `tests/regression/indicators_154.inc` (`SC_IND154_SNAPSHOT=<folder>` writes pictures).
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip
