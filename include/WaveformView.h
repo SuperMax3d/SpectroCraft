@@ -5,6 +5,7 @@
 #include "SessionOverlay.h"
 #include "Application.h"
 #include "MarkerManager.h"
+#include "TablesTrack.h"   // sc::tables::CursorLabel (table value readouts, issue #155)
 #include "TimeFormat.h"   // time / ruler / scale-label text helpers (UI-free)
 #include <vector>
 #include <cstdint>
@@ -163,8 +164,14 @@ public:
 
     // Tables panel alignment flow: while set, a left click inside this view is
     // consumed as an alignment reference point and reported with its time and
-    // the clicked amplitude (overlay value units) for vertical mapping.
-    std::function<void(double tSecs, double value)> onAlignClick;
+    // the clicked height twice: as an amplitude (tied to the samples, it
+    // follows the vertical zoom / pan) and as a fraction of the row's height
+    // (the overlay's units when not tied) - the parameter's "Tied to
+    // samples" picks one (issue #155).
+    std::function<void(double tSecs, double tiedValue, double heightValue)> onAlignClick;
+    /** The alignment points clicked so far here (time, amplitude), drawn with
+        the round orange indicator while onAlignClick is set (issue #155). */
+    std::vector<std::pair<double, double>> alignMarks;
 
     /* While app.refClickTarget is armed for an amplitude axis, a left click
        inside the plot places the reference point instead of seeking: it is
@@ -374,6 +381,15 @@ private:
 
     void paintChannel (juce::Graphics& g, int ch, int chanY, int chanH, float center, float amp);
     void drawTablesOverlay (juce::Graphics& g);
+    /** Table overlay readouts (issue #155): the raw values of the curves near
+        the cursor, drawn next to it (sc::tables::drawCursorLabels). */
+    void collectTableHoverLabels (int mouseX, int mouseY);
+    std::vector<sc::tables::CursorLabel> tblHoverLabels;
+    float tblHoverX = -1.0f;
+    /** The y of overlay value v in a row centred at `center` of height rowH:
+        tied to the samples (amplitude, with the vertical zoom / pan) or to
+        the row's height (issue #155). */
+    float overlayY (double v, bool tied, float center, float rowH) const;
     void drawRuler (juce::Graphics& g);
     /** The amplitude grid lines alone, drawn BEFORE the waveforms so they sit
         behind the signal (the labels stay in drawAmplitudeAxis). */

@@ -39,6 +39,12 @@ struct ParamData
     bool normalized = false;     // map to [0,1] over the parameter's range
     bool inverted = false;       // negate
     bool absolute = false;       // absolute value
+    // Issue #155, Align > Waveform > Tied to samples / Spectrogram > Tied to
+    // frequencies: the overlay curve is placed in the view's data units
+    // (amplitude, Hz), so it stays aligned when the view zooms or pans
+    // vertically; off = placed against the track's height (the view's range).
+    // [0] = Waveform overlay, [1] = Spectrogram overlay.
+    bool tiedToData [2] = { true, true };
 
     /** Duration of this parameter in table time (seconds). */
     double duration (double sampleRate) const
@@ -59,6 +65,9 @@ struct TableData
     double sampleRate = 1000.0;  // rows per second (changed by Downsample)
     double offsetSecs = 0.0;     // table-level time alignment
     double scaleTime = 1.0;
+    // The Tables panel's fold (issue #160): the parameter rows are hidden.
+    // Display state only: not saved, every table opens expanded.
+    bool collapsed = false;
 
     std::vector<ParamData> params;
 
@@ -141,6 +150,18 @@ bool importTable (const juce::String& name, const juce::String& csvText,
                   double docDurationSecs = -1.0,
                   const std::function<bool (double)>& progress = {});
 
+/** "Set As Time Parameter" (issue #155): parameter `paramIdx` becomes the
+    table's time, whatever its name, exactly as an imported time column does:
+    its values must be finite and strictly increasing; the rows are taken as
+    evenly spaced from its first to its last value (sampleRate =
+    (rows-1)/span, offsetSecs = first value, shifted to 0 when it lies beyond
+    `docDurationSecs` >= 0), the table's time scale and the other parameters'
+    own time offsets / scales reset, and the parameter leaves the table.
+    Returns false (table untouched, reason in *errOut) when that cannot be
+    done, including when it is the table's only parameter. */
+bool setTimeParameter (TableData& t, int paramIdx, double docDurationSecs = -1.0,
+                       std::string* errOut = nullptr);
+
 /** Decimates every parameter so the table holds at most `newRateHz` rows per
     second: keeps every ceil(oldRate/newRate)th row - pure removal, no
     interpolation and no added data. The table's sample rate becomes exactly
@@ -182,6 +203,22 @@ double overlayValue (double v, const ParamData& p, double minV, double maxV,
     overlayValue() returns with scale=1 and offset=0 for `target`. Used by
     two-point alignment to solve the vertical mapping. */
 double fittedOverlayValue (double v, const ParamData& p, double minV, double maxV);
+
+/** Spectrogram overlay (issue #155): the frequency where a fitted value v
+    (overlayValue's result for target 1) is drawn. Tied to frequencies (the
+    default), [-1, +1] spans [0, nyquistHz] whatever the view shows, so the
+    curve keeps its frequencies through vertical zoom and pan; not tied, it
+    spans the view's current [viewLoHz, viewHiHz] (the track's height).
+    spectralOverlayFitted is the inverse (a click's frequency -> v). */
+double spectralOverlayHz (double v, bool tied, double viewLoHz, double viewHiHz, double nyquistHz);
+double spectralOverlayFitted (double hz, bool tied, double viewLoHz, double viewHiHz, double nyquistHz);
+
+/** Hover readouts next to the cursor (issue #155): labels of height `h`
+    wanted centred on `centres` (the curves' y) get top edges that never
+    overlap (`gap` pixels apart), each as close to its curve as possible,
+    kept inside [lo, hi] when they fit. Order and size are kept. */
+std::vector<float> spreadLabels (const std::vector<float>& centres, float h, float gap,
+                                 float lo, float hi);
 
 /** Value plotted on the dedicated track: the raw value through that mode's
     own linear map (valueScale[2]*v + valueOffset[2]). No fitting - the track

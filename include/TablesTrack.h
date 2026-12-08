@@ -8,6 +8,19 @@
 #include <JuceHeader.h>
 #include "Application.h"
 
+namespace sc::tables
+{
+    /** A value readout of a curve near the cursor: drawn at the curve's
+        height `y`. */
+    struct CursorLabel { juce::String text; float y; juce::Colour colour; };
+    /** Issue #155: the readouts of the curves near the cursor, next to it
+        (right of it, left near the right edge) at their curves' heights,
+        spread apart so they never overlap (spreadLabels), inside `area`.
+        The waveform, the spectrogram and the dedicated track share it. */
+    void drawCursorLabels (juce::Graphics& g, const std::vector<CursorLabel>& labels,
+                           float cursorX, juce::Rectangle<int> area);
+}
+
 class TablesTrackView : public juce::Component
 {
 public:
@@ -97,7 +110,7 @@ private:
     juce::Rectangle<int> plotRect() const;
     juce::Rectangle<int> axisStripRect() const;
     void applyValueWindow (double lo, double hi);
-    struct HoverLabel { juce::String text; float y; juce::Colour colour; };
+    using HoverLabel = sc::tables::CursorLabel;
     void collectHoverLabels (int mouseX, int mouseY);
     bool onAxisX (int x) const;
     void showTrackContextMenu (bool onAxis);

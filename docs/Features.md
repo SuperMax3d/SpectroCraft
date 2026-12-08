@@ -3165,13 +3165,49 @@ list: a table row followed by its parameter rows.
 - A **draggable separator** between the table list and the preview plot
   trades height between them; the plot height is remembered between sessions.
   Same bar as everywhere else in the app (6 px, three-line grip).
-- **Align** (parameter row): Waveform / Spectrogram / Dedicated submenus with
-  Manual / 1 Point / 2 Points options. *Manual* opens a dialog whose fields are
-  described by explanatory labels above them: the time offset/scale of the
-  parameter's *effective* map, plus value offset/scale and **Normalized**,
-  **Inverted**, **Absolute** transforms applied before them. 1/2 Points arm
-  click-picking — first on the panel's preview plot, then on the waveform/
-  spectrogram (two points also stretch the table's time axis).
+- **Align** (parameter row, issue #155): **Manual...**, then **Waveform** and
+  **Spectrogram** sub-menus, each with a checkable **Tied to samples** /
+  **Tied to frequencies** and **Select 2 points**. *Manual* opens a dialog
+  whose fields are described by explanatory labels above them: the time
+  offset/scale of the parameter's *effective* map, value offset/scale per
+  display mode with the **Normalized**, **Inverted**, **Absolute** transforms
+  applied before them, and the two Tied options; it leaves the view the
+  parameter is drawn in as it is. *Select 2 points* asks for two reference
+  points in the panel's preview graph (the footer says *Select reference 2
+  points in the Tables panel->Graph*; each chosen point gets a round orange
+  indicator on the curve), then the two matching points in the waveform or
+  the spectrogram (*Now select the 2 corresponding points in Waveform* /
+  *Spectrogram*; the first one gets the same indicator there). The time axis
+  is solved from the two pairs (it also stretches) and the vertical map so
+  both points land where they were clicked. Esc cancels.
+- **Tied to samples / frequencies** (on by default, saved with the file):
+  the overlay is placed in the view's data units - amplitude on the
+  waveform, Hz on the spectrogram (the fitted [-1, +1] range spans 0 Hz to
+  Nyquist) - so an alignment holds when the view is zoomed or panned
+  vertically. Unchecked, the curve is placed against the track's height (the
+  waveform row, or the spectrogram's visible frequency range), the earlier
+  behaviour for the spectrogram. The two-point alignment solves for
+  whichever the parameter uses.
+- **Set As Time Parameter** (parameter row, issue #155): that column becomes
+  the table's time whatever its name, exactly like an imported time column
+  (see below): its values must increase from row to row and have no empty
+  cell, the rows are spread evenly from its first to its last value, the
+  table's time scale and the other parameters' own time offsets reset, and
+  the column leaves the parameter list. A column that cannot be a time is
+  refused with the reason in the panel's status line.
+- **Align Data** (table row, issue #155): one reference point in the preview
+  graph (a dashed line with the round indicator), then its place in the
+  waveform or the spectrogram; the table's rows move so the two meet (its
+  time scale and its parameters' own offsets are kept).
+- **Folding** (issue #160): a triangle before each table's name folds or
+  unfolds its parameter rows; every table starts unfolded (the fold is not
+  saved). The right-click menu's **Expand All** / **Collapse All** do every
+  table at once. A selected parameter that a fold hides hands its selection to
+  its table.
+- **Readouts next to the cursor** (issue #155): over the waveform, the
+  spectrogram or the dedicated track, the values of the curves near the mouse
+  are written next to the cursor at their curves' heights (left of it near the
+  right edge), moved apart just enough never to overlap.
 - Time alignment is **shared at the table level**: aligning any parameter of a
   table re-aligns *every* parameter of that table to the same map (the
   per-parameter time fields are zeroed and the table carries the offset/scale).

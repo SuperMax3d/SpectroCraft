@@ -1927,6 +1927,11 @@ public:
     std::function<void(juce::Range<double>)> onSelectTimeRange;
     /** Set by the TablesPanel while a click-based alignment needs this plot. */
     void setAlignmentPending (bool p) { alignmentPending_ = p; }
+    /** The reference points chosen so far (table seconds): each is shown with
+        a round orange indicator on the focused parameter's curve, or on a
+        line through the plot for a whole table (issue #155). */
+    void setAlignMarks (std::vector<double> tableTimes) { alignMarks_ = std::move (tableTimes); repaint(); }
+    const std::vector<double>& alignMarks() const { return alignMarks_; }
 
     /** What the plot currently shows (tests, docs): the table-time window and
         the effective value range. With no pan/zoom these are the whole table
@@ -1985,6 +1990,7 @@ private:
     int shownPlayheadX_ = -1;          // column computed at the last paint (change detection)
     bool pointGesture_ = false;        // a left-button press reported through onPointClicked
     bool alignmentPending_ = false;    // a click-based alignment owns the plot's clicks
+    std::vector<double> alignMarks_;   // chosen reference points (table seconds, issue #155)
 
     // A left-drag that moved past this many pixels selects a time range
     // instead of scrubbing (the threshold the dedicated track uses too).
@@ -2215,21 +2221,60 @@ public:
         >= 0 also offers the value transforms + offset/scale fields. */
     void showManualAlignDialog (int scopeTable, int scopeParam, int targetView = -1);
     // targetView: 0=Waveform overlay, 1=Spectrogram overlay, 2=Dedicated only
-    // (-1 leaves the parameter's alignTarget unchanged; table-level calls).
+    // (-1 leaves the parameter's alignTarget unchanged: Align > Manual).
     /** Starts a click-based alignment: `numPoints` clicks on the preview plot
         followed by the same number in the target view (0=waveform,
-        1=spectrogram). Two points also stretch. */
+        1=spectrogram, 3=either one: Align Data, time only). Two points also
+        stretch. */
     void startPointAlign (int numPoints, int scopeTable, int scopeParam, int targetView);
+    /** A table row's "Align Data" (issue #155): one reference point in the
+        Tables graph, then the matching point in the waveform or the
+        spectrogram; the table's time offset moves so the two meet (its time
+        scale is kept). */
+    void startAlignData (int tableIdx) { startPointAlign (1, tableIdx, -1, 3); }
 
     bool hasPendingAlignment() const { return havePending_; }
     void cancelPendingAlignment();
+    /** What the footer shows while a click-based alignment waits (issue
+        #155): "Select reference 2 points in the Tables panel->Graph", then
+        "Now select the 2 corresponding points in Waveform" (or Spectrogram);
+        empty when none waits. */
+    juce::String alignmentHint() const;
     /** Clicks arriving from the preview plot / waveform / spectrogram while a
-        click-based alignment is pending. docValue is the clicked position in
-        the target view's value domain (amplitude units for the waveform,
-        fitted [-1,+1] units for the spectrogram) and drives the vertical
-        mapping of two-point alignments. */
+        click-based alignment is pending. The doc-side click carries the
+        clicked height in the view's two value domains: tied to the data
+        (amplitude / fitted [0, Nyquist]) and against the track's height;
+        the parameter's Tied option picks the one its overlay uses (issue
+        #155). fromView = the view clicked (0 waveform, 1 spectrogram). */
     void handlePlotClick (double tTableSecs);
-    void handleDocClick (double tDocSecs, double docValue);
+    void handleDocClick (double tDocSecs, double tiedValue, double heightValue, int fromView = -1);
+
+    /** Align > Waveform > Tied to samples / Spectrogram > Tied to frequencies
+        (issue #155): target 0 / 1. */
+    void setParamTied (int tableIdx, int paramIdx, int target, bool tied);
+    /** "Set As Time Parameter" (issue #155): sc::tables::setTimeParameter;
+        a refusal goes to the status line. Returns true when done. */
+    bool setTimeParameter (int tableIdx, int paramIdx);
+
+    /** Issue #160: folding a table hides its parameter rows. The selection
+        follows its items; a hidden parameter's selection moves to its table. */
+    void setTableCollapsed (int tableIdx, bool collapsed);
+    void setAllTablesCollapsed (bool collapsed);
+    bool isTableCollapsed (int tableIdx) const;
+    /** The fold triangle's area in a Name cell of a table row (cell coordinates). */
+    static constexpr int kFoldW = 16;
+
+    /** The right-click menu for `row` (-1 = empty area) and its items. */
+    enum ContextItem
+    {
+        ctxPaste = 1, ctxRemove = 2, ctxCopy = 3, ctxAutoAlign = 4, ctxRenameTable = 6,
+        ctxRenameParam = 7, ctxDownsample = 8, ctxFromSpectral = 9, ctxShowHideAll = 10,
+        ctxAlignManual = 21, ctxAlignWave2 = 23, ctxAlignSpec2 = 26,
+        ctxTiedSamples = 28, ctxTiedFrequencies = 29, ctxSetTime = 30, ctxAlignData = 31,
+        ctxExpandAll = 32, ctxCollapseAll = 33
+    };
+    juce::PopupMenu buildContextMenu (int row);
+    void runContextMenuItem (int itemId);
 
     // Right-click context menu on rows.
     void mouseDown (const juce::MouseEvent&) override;
@@ -2297,7 +2342,7 @@ private:
     {
         int numPoints = 0;
         int scopeTable = -1, scopeParam = -1;   // scopeParam<0 = table level
-        int targetView = 0;                     // 0=waveform 1=spectrogram
+        int targetView = 0;                     // 0=waveform 1=spectrogram 3=either (time only)
         std::vector<double> tablePts, docPts, docVals;
     };
     PendingAlign pending_;

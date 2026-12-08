@@ -28679,7 +28679,7 @@ static void testTablesAlignTarget()
     panel.startPointAlign (1, 0, 0, 1);
     CHECK (panel.hasPendingAlignment(), "pending after startPointAlign");
     panel.handlePlotClick (0.1);     // table time of the plot click
-    panel.handleDocClick (0.3, 0.5); // doc time + clicked value in the spectrogram
+    panel.handleDocClick (0.3, 0.5, 0.5); // doc time + clicked value (tied / track height) in the spectrogram
     CHECK (!panel.hasPendingAlignment(), "alignment completed");
     CHECK (p0.alignTarget == 1, "spectrogram alignment records alignTarget=1");
     const auto [effOff, effSc] = d->tables[0].effectiveTimeMap (p0);
@@ -28738,7 +28738,7 @@ static void testTablesAlignTarget()
     // --- Re-align to the waveform: it must leave the spectrogram overlay ----
     panel.startPointAlign (1, 0, 0, 0);
     panel.handlePlotClick (0.05);
-    panel.handleDocClick (0.1, 0.0);
+    panel.handleDocClick (0.1, 0.0, 0.0);
     CHECK (p0.alignTarget == 0, "waveform alignment records alignTarget=0");
 
     {
@@ -29642,7 +29642,7 @@ static void testTablesSharedAlignment()
     // effective offset = 0.3 - 1 * 0.1 = 0.2.
     panel.startPointAlign (1, 0, 0, 0);
     panel.handlePlotClick (0.1);
-    panel.handleDocClick (0.3, 0.0);
+    panel.handleDocClick (0.3, 0.0, 0.0);
 
     CHECK (!d->tables.empty (), "the table was added to the document");
     if (d->tables.empty ()) { wav.deleteFile (); return; }
@@ -29741,9 +29741,9 @@ static void testTablesTwoPointVerticalAlign()
     panel.handlePlotClick (0.05);
     panel.handlePlotClick (0.15);
     CHECK (panel.hasPendingAlignment(), "still pending after both plot clicks");
-    panel.handleDocClick (0.3, 0.2);
+    panel.handleDocClick (0.3, 0.2, 0.2);
     CHECK (panel.hasPendingAlignment(), "still pending after the first doc click");
-    panel.handleDocClick (0.6, 0.8);
+    panel.handleDocClick (0.6, 0.8, 0.8);
     CHECK (!panel.hasPendingAlignment(), "alignment completed");
 
     // Time part: shared table map sc=3, off=0.15.
@@ -31899,6 +31899,7 @@ static void testWriteDataToNewChannels()
 #include "regression/sessions.inc"       // sessions: referenced files on the timeline (issue #21)
 #include "regression/updates.inc"       // automatic updates: Ed25519/SHA, manifest, staging (docs/updates.md)
 #include "regression/model.inc"         // Model panel: sound model analysis / rendering (issue #40)
+#include "regression/tables_155_160.inc" // Tables: Set As Time, Align menu, Tied to data, Align Data (#155), folding (#160)
 #include "regression/readability.inc"   // Spectral Controls > Readability (issue #69)
 #include "regression/disk_changes.inc"  // files changed / deleted on disk (issue #70)
 #include "regression/file_info.inc"     // File Info panel: WAV text metadata, Markdown (issue #67)
@@ -32200,6 +32201,10 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("playhead line bottom ruler", testPlayheadLineBottomRuler);
     SC_RUN_TEST ("spectral view paint", testSpectralViewPaint);
     SC_RUN_TEST ("spectrogram readability: frequency / time balance (#69)", testSpectrogramReadability);
+    SC_RUN_TEST ("tables: time parameter, tied overlays, readout layout (#155)", testTablesModel155);
+    SC_RUN_TEST ("tables: Align menu, two-point flow, Align Data (#155)", testTablesPanel155);
+    SC_RUN_TEST ("tables: the views' alignment clicks (#155)", testTablesViews155);
+    SC_RUN_TEST ("tables: folding tables (#160)", testTablesCollapse160);
     SC_RUN_TEST ("marker axis clipping", testMarkerAxisClipping);
     SC_RUN_TEST ("spectral time ruler", testSpectralTimeRuler);
     SC_RUN_TEST ("spectral playhead into ruler", testSpectralPlayheadIntoRuler);
