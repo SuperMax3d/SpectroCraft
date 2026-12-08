@@ -22403,35 +22403,78 @@ static void testSelMoveScaleGesture()
           && std::abs (d->spectralSel.boundingBox().getY() - 200.0) < 1e-9,
           "applied move committed");
 
-    // ---- Scale gesture ---------------------------------------------------------
-    app.startSelGesture (true);   // bbox is now [1.5,2.5] x [200,400]: W=1 s, H=200 Hz
+    // ---- Scale gesture (issue #159) -------------------------------------------
+    // The reference point goes to the mouse: frequencies are multiplied by one
+    // factor about 0 Hz (no offset), times stretch from the selection start.
+    app.startSelGesture (true);   // bbox is now [1.5,2.5] x [200,400]
     CHECK (app.isSelGesturing () && app.selGestureIsScale (), "scale gesture started");
 
     CHECK (app.selGestureClick (1.75, 250.0, Application::AxisLock::None),
           "scale reference click accepted");
 
-    // +0.5 s / +100 Hz from the ref -> x1.5 on both axes about the anchor.
-    app.updateSelGesture (2.25, 350.0, Application::AxisLock::None);
+    // Reference (1.75 s, 250 Hz) dragged to (2.0 s, 500 Hz): x2 on both axes.
+    app.updateSelGesture (2.0, 500.0, Application::AxisLock::None);
     {
         const auto bb = d->spectralSel.boundingBox();
-        CHECK (std::abs (bb.getX() - 1.375) < 1e-9
-              && std::abs (bb.getRight() - 2.875) < 1e-9,
-              "scale stretched time about the anchor");
-        CHECK (std::abs (bb.getY() - 175.0) < 1e-9
-              && std::abs (bb.getBottom() - 475.0) < 1e-9,
-              "scale stretched frequency about the anchor");
+        CHECK (std::abs (bb.getX() - 1.5) < 1e-9
+              && std::abs (bb.getRight() - 3.5) < 1e-9,
+              "scale stretched time from the selection start (#159)");
+        CHECK (std::abs (bb.getY() - 400.0) < 1e-9
+              && std::abs (bb.getBottom() - 800.0) < 1e-9,
+              "scale multiplied every frequency, no offset (#159)");
     }
 
-    // X-locked: time x2.5, frequency untouched.
-    app.updateSelGesture (3.25, 100.0, Application::AxisLock::X);
+    // X-locked: time x2, frequency untouched.
+    app.updateSelGesture (2.0, 100.0, Application::AxisLock::X);
     {
         const auto bb = d->spectralSel.boundingBox();
-        CHECK (std::abs (bb.getX() - 1.125) < 1e-9
-              && std::abs (bb.getRight() - 3.625) < 1e-9,
+        CHECK (std::abs (bb.getX() - 1.5) < 1e-9
+              && std::abs (bb.getRight() - 3.5) < 1e-9,
               "x-locked scale stretched time only");
         CHECK (std::abs (bb.getY() - 200.0) < 1e-9
               && std::abs (bb.getBottom() - 400.0) < 1e-9,
               "x-locked scale kept the frequency");
+    }
+
+    // Y-locked, scaling down: frequency x0.5, time untouched.
+    app.updateSelGesture (3.0, 125.0, Application::AxisLock::Y);
+    {
+        const auto bb = d->spectralSel.boundingBox();
+        CHECK (std::abs (bb.getX() - 1.5) < 1e-9
+              && std::abs (bb.getRight() - 2.5) < 1e-9
+              && std::abs (bb.getY() - 100.0) < 1e-9
+              && std::abs (bb.getBottom() - 200.0) < 1e-9,
+              "y-locked scale halved every frequency and kept the time");
+    }
+
+    // The factors: the reference lands on the mouse; a reference at the
+    // selection start or at 0 Hz leaves that axis alone; extreme moves clamp.
+    {
+        using AL = Application::AxisLock;
+        auto fac = Application::scaleGestureFactors (1.0, 1.5, 300.0, 2.0, 450.0, AL::None);
+        CHECK (std::abs (fac.first - 2.0) < 1e-12 && std::abs (fac.second - 1.5) < 1e-12,
+              "factors put the reference on the mouse (#159)");
+        CHECK (std::abs ((1.0 + fac.first * (1.5 - 1.0)) - 2.0) < 1e-12
+              && std::abs (fac.second * 300.0 - 450.0) < 1e-9,
+              "the reference point maps exactly onto the mouse");
+        fac = Application::scaleGestureFactors (1.0, 1.0, 0.0, 3.0, 900.0, AL::None);
+        CHECK (fac.first == 1.0 && fac.second == 1.0,
+              "a reference on the start / at 0 Hz keeps both axes");
+        fac = Application::scaleGestureFactors (1.0, 1.5, 300.0, 0.5, -10.0, AL::None);
+        CHECK (fac.first == 0.02 && fac.second == 0.02, "factors never invert the selection");
+        fac = Application::scaleGestureFactors (1.0, 1.0001, 1.0, 900.0, 1e6, AL::None);
+        CHECK (fac.first == 50.0 && fac.second == 50.0, "factors are capped at x50");
+    }
+
+    // A band that starts at 0 Hz stays at 0 Hz.
+    {
+        SpectralSelection low;
+        low.addRect (1.0, 2.0, 0.0, 300.0, false);
+        const auto fac = Application::scaleGestureFactors (1.0, 1.5, 150.0, 1.5, 300.0,
+                                                           Application::AxisLock::None);
+        const auto bb = low.scaledAboutCopy (1.0, 0.0, fac.first, fac.second).boundingBox();
+        CHECK (std::abs (bb.getY()) < 1e-9 && std::abs (bb.getBottom() - 600.0) < 1e-9,
+              "a selection at 0 Hz keeps its 0 Hz edge (#159)");
     }
 
     // Cancel restores the session-start selection.
@@ -28679,7 +28722,7 @@ static void testTablesAlignTarget()
     panel.startPointAlign (1, 0, 0, 1);
     CHECK (panel.hasPendingAlignment(), "pending after startPointAlign");
     panel.handlePlotClick (0.1);     // table time of the plot click
-    panel.handleDocClick (0.3, 0.5); // doc time + clicked value in the spectrogram
+    panel.handleDocClick (0.3, 0.5, 0.5); // doc time + clicked value (tied / track height) in the spectrogram
     CHECK (!panel.hasPendingAlignment(), "alignment completed");
     CHECK (p0.alignTarget == 1, "spectrogram alignment records alignTarget=1");
     const auto [effOff, effSc] = d->tables[0].effectiveTimeMap (p0);
@@ -28738,7 +28781,7 @@ static void testTablesAlignTarget()
     // --- Re-align to the waveform: it must leave the spectrogram overlay ----
     panel.startPointAlign (1, 0, 0, 0);
     panel.handlePlotClick (0.05);
-    panel.handleDocClick (0.1, 0.0);
+    panel.handleDocClick (0.1, 0.0, 0.0);
     CHECK (p0.alignTarget == 0, "waveform alignment records alignTarget=0");
 
     {
@@ -29642,7 +29685,7 @@ static void testTablesSharedAlignment()
     // effective offset = 0.3 - 1 * 0.1 = 0.2.
     panel.startPointAlign (1, 0, 0, 0);
     panel.handlePlotClick (0.1);
-    panel.handleDocClick (0.3, 0.0);
+    panel.handleDocClick (0.3, 0.0, 0.0);
 
     CHECK (!d->tables.empty (), "the table was added to the document");
     if (d->tables.empty ()) { wav.deleteFile (); return; }
@@ -29741,9 +29784,9 @@ static void testTablesTwoPointVerticalAlign()
     panel.handlePlotClick (0.05);
     panel.handlePlotClick (0.15);
     CHECK (panel.hasPendingAlignment(), "still pending after both plot clicks");
-    panel.handleDocClick (0.3, 0.2);
+    panel.handleDocClick (0.3, 0.2, 0.2);
     CHECK (panel.hasPendingAlignment(), "still pending after the first doc click");
-    panel.handleDocClick (0.6, 0.8);
+    panel.handleDocClick (0.6, 0.8, 0.8);
     CHECK (!panel.hasPendingAlignment(), "alignment completed");
 
     // Time part: shared table map sc=3, off=0.15.
@@ -31899,6 +31942,7 @@ static void testWriteDataToNewChannels()
 #include "regression/sessions.inc"       // sessions: referenced files on the timeline (issue #21)
 #include "regression/updates.inc"       // automatic updates: Ed25519/SHA, manifest, staging (docs/updates.md)
 #include "regression/model.inc"         // Model panel: sound model analysis / rendering (issue #40)
+#include "regression/tables_155_160.inc" // Tables: Set As Time, Align menu, Tied to data, Align Data (#155), folding (#160)
 #include "regression/readability.inc"   // Spectral Controls > Readability (issue #69)
 #include "regression/disk_changes.inc"  // files changed / deleted on disk (issue #70)
 #include "regression/file_info.inc"     // File Info panel: WAV text metadata, Markdown (issue #67)
@@ -31907,10 +31951,12 @@ static void testWriteDataToNewChannels()
 #include "regression/reverb.inc"        // reverberation analysis: the window on a recorded sweep or impulse
 #include "regression/soundmap3d.inc"    // File > Open Sound Map...: a phone's sound map in 3D
 #include "regression/levels_85_90.inc"     // Amp vs Time Z / A levels (#85), calibrated model export (#90)
+#include "regression/analysis_156_158.inc" // 1/3 octave cursor on band centres (#156), Amp vs Freq over a parameter (#158)
 #include "regression/meta_default_119.inc" // File > Metadata with no file open: the default storage (#119)
 #include "regression/markers_folder.inc"  // Markers panel folder-wide search (issue #93)
 #include "regression/desktop_103_110.inc" // desktop issues #103-#110 (presets, unsaved question, footer, Markers - Folder)
 #include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
+#include "regression/lists_161.inc"        // Markers and Media lists: Show multiple lines (issue #161)
 #include "regression/media_117.inc"        // Media panel (#117), document tab header menu (#109, #117)
 #include "regression/workspace_bar_140.inc" // the workspace bar's separator (#140)
 #include "regression/media_142.inc"        // Media panel options chevrons, right-click menu (#142)
@@ -32165,6 +32211,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("media panel: options chevrons, defaults, settings (#142)", testMediaPanelOptions142);
     SC_RUN_TEST ("media panel: Close, Open Containing Folder, Run Action (#142)", testMediaPanelContextMenu142);
     SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);
+    SC_RUN_TEST ("lists: entries on several rows, the JUCE row groups (#161)", testLineRows161);
+    SC_RUN_TEST ("lists: Markers, Show multiple lines (#161)", testMarkersMultiLine161);
+    SC_RUN_TEST ("lists: Media, Show multiple lines (#161)", testMediaMultiLine161);
     SC_RUN_TEST ("view separator snaps a view shut and back (#89)", testViewSeparatorSnap);
     SC_RUN_TEST ("waveform filled at every zoom, zeros visible (#89)", testWaveformOutline);
     SC_RUN_TEST ("waveform band follows a DC offset, not filled to zero (#89)", testWaveformBandNotFilledToZero);
@@ -32194,6 +32243,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("spectral engine", testSpectral);
     SC_RUN_TEST ("amp vs time: Z / A-weighted levels (#85)", testAmpVsTimeLevels);
     SC_RUN_TEST ("model export in calibrated units (#90)", testModelCalibratedExport);
+    SC_RUN_TEST ("analysis: 1/3 octave cursor on the band centres (#156)", testThirdOctaveCursor156);
+    SC_RUN_TEST ("analysis: curve over a parameter's values (#158)", testCurveOverValues158);
+    SC_RUN_TEST ("analysis: Amp vs Freq over a table parameter (#158)", testAmpVsFreqParameter158);
     SC_RUN_TEST ("metadata default for new and plain files (#119)", testMetaDefault119);
     SC_RUN_TEST ("blind source separation: AuxIVA, ILRMA, cACGMM, FastMNMF2 (#68)", testBlindSeparation);
     SC_RUN_TEST ("blind source separation: the effect window (#68)", testBlindSeparationWindow);
@@ -32204,6 +32256,10 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("playhead line bottom ruler", testPlayheadLineBottomRuler);
     SC_RUN_TEST ("spectral view paint", testSpectralViewPaint);
     SC_RUN_TEST ("spectrogram readability: frequency / time balance (#69)", testSpectrogramReadability);
+    SC_RUN_TEST ("tables: time parameter, tied overlays, readout layout (#155)", testTablesModel155);
+    SC_RUN_TEST ("tables: Align menu, two-point flow, Align Data (#155)", testTablesPanel155);
+    SC_RUN_TEST ("tables: the views' alignment clicks (#155)", testTablesViews155);
+    SC_RUN_TEST ("tables: folding tables (#160)", testTablesCollapse160);
     SC_RUN_TEST ("marker axis clipping", testMarkerAxisClipping);
     SC_RUN_TEST ("spectral time ruler", testSpectralTimeRuler);
     SC_RUN_TEST ("spectral playhead into ruler", testSpectralPlayheadIntoRuler);

@@ -297,6 +297,19 @@ namespace sc::measures
                         const SpectralSelection* mask, std::vector<CurveData>& out,
                         const ProgressFn& progress = {});
 
+    /** Amp vs Freq over a table parameter (issue #158): every point of
+        `frames` (timeCurve's output, x = the frame's time in seconds) takes
+        the value `valueAt (time)` (NaN = no value there: the point is
+        dropped). The values are grouped into at most `maxBins` equal bins
+        over their range (about two frames per bin); each bin that holds
+        frames gives one point at the mean value of its frames, with the
+        highest amplitude of its frames (track 0, Max) or their mean linear
+        amplitude (Total, Weighted). x ascends; freqHz equals x. One output
+        per input curve (an empty one when no frame has a value). */
+    void curveOverValues (const std::vector<CurveData>& frames,
+                          const std::function<double (double)>& valueAt,
+                          int track, int maxBins, std::vector<CurveData>& out);
+
     /** Centred moving average (window in points; no-op for window < 2 or a
         series not longer than the window). Same as FFTAnalysisView::smoothSeries. */
     void smoothSeries (std::vector<float>& v, int window);

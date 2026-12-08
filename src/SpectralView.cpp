@@ -318,11 +318,15 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
     if (onAlignClick && e.mods.isLeftButtonDown() && !e.mods.isRightButtonDown()
         && !e.mods.isMiddleButtonDown())
     {
-        double val = 0.0;
         const double fHz = freqAtY ((int) e.y);
-        if (getFreqMax () > getFreqMin ())
-            val = 2.0 * (fHz - getFreqMin ()) / (getFreqMax () - getFreqMin ()) - 1.0;
-        onAlignClick (xToTime ((double) e.x), val);
+        const double nyq = app.audioEngine().sampleRate() * 0.5;
+        const double tied = sc::tables::spectralOverlayFitted (fHz, true, getFreqMin(), getFreqMax(), nyq);
+        const double height = sc::tables::spectralOverlayFitted (fHz, false, getFreqMin(), getFreqMax(), nyq);
+        const double t = xToTime ((double) e.x);
+        alignMarks.push_back ({ t, fHz });
+        repaint();
+        auto cb = onAlignClick;   // the panel may disarm (and clear it) inside
+        cb (t, tied, height);
         return;
     }
 
@@ -2755,6 +2759,22 @@ void SpectralView::drawOverlays (juce::Graphics& g)
         }
     }
 
+    // Tables alignment (issue #155): the points already clicked here, with
+    // the same round orange indicator.
+    if (onAlignClick)
+        for (const auto& [t, f] : alignMarks)
+        {
+            if (t < viewStart || t > viewEnd) continue;
+            const int x = timeToX (t);
+            g.setColour (juce::Colours::orange);
+            for (const auto& row : rowRects ())
+            {
+                const int y = freqToY (f, row.getHeight());
+                if (y < 0 || y >= row.getHeight()) continue;
+                g.drawEllipse ((float) x - 5.0f, (float) row.getY() + y - 5.0f, 10.0f, 10.0f, 1.5f);
+            }
+        }
+
     // Playhead: a plain red line spanning the plot and continuing into this
     // view's own time ruler strip when one is shown.
     const double px = timeToX (playhead);
@@ -3335,7 +3355,9 @@ void SpectralView::drawTablesOverlay (juce::Graphics& g)
                     const double v = sc::tables::overlayValue (
                         sc::tables::paramValueAt (t, p, tTab), p, mn, mx, 1);
                     if (!std::isfinite ((float) v)) { started = false; continue; }
-                    const double fHz = getFreqMin () + 0.5 * (v + 1.0) * (getFreqMax () - getFreqMin ());
+                    // Tied to frequencies (issue #155) or to the track's height.
+                    const double fHz = sc::tables::spectralOverlayHz (v, p.tiedToData[1], getFreqMin(), getFreqMax(),
+                                                                      app.audioEngine().sampleRate() * 0.5);
                     if (!(fHz >= 0.0)) { started = false; continue; }
                     const float y = rr.getY() + freqToY (fHz, rr.getHeight());
                     const float x = (float) (pr.getX() + i) + 0.5f;
@@ -3378,7 +3400,8 @@ void SpectralView::collectTableHoverLabels (int mouseX, int mouseY)
             const double vRaw = sc::tables::paramValueAt (t, p, tTab);
             const double vMap = sc::tables::overlayValue (vRaw, p, mn, mx, 1);
             if (!std::isfinite ((float) vMap)) continue;
-            const double fHz = getFreqMin () + 0.5 * (vMap + 1.0) * (getFreqMax () - getFreqMin ());
+            const double fHz = sc::tables::spectralOverlayHz (vMap, p.tiedToData[1], getFreqMin(), getFreqMax(),
+                                                              app.audioEngine().sampleRate() * 0.5);
             // The curve is drawn on every visible channel row: hit-test each.
             for (const auto& rr : rowRects ())
             {
@@ -3394,26 +3417,13 @@ void SpectralView::collectTableHoverLabels (int mouseX, int mouseY)
     std::sort (hits.begin(), hits.end (),
                [] (const Hit& a, const Hit& b) { return a.y < b.y; });
     for (const auto& h : hits)
-        tblHoverLabels.push_back ({ h.text, 4.0f, h.colour });   // y fixed in paint()
+        tblHoverLabels.push_back ({ h.text, h.y, h.colour });   // next to its curve (#155)
 }
 
 void SpectralView::drawTableHoverLabels (juce::Graphics& g)
 {
-    if (tblHoverLabels.empty ()) return;
-    const auto pr = plotRect();
-    g.setFont (12.0f);
-    const juce::Font f (12.0f);
-    int y = std::max (pr.getY () + 4, 4);
-    for (const auto& hl : tblHoverLabels)
-    {
-        const auto sz = (int) juce::GlyphArrangement::getStringWidth (f, hl.text);
-        juce::Rectangle<int> box ((int) tblHoverPos.x + 12, y, sz + 8, 15);
-        g.setColour (juce::Colour::fromRGBA (20, 20, 24, 200));
-        g.fillRoundedRectangle (box.toFloat (), 3.0f);
-        g.setColour (hl.colour);
-        g.drawText (hl.text, box, juce::Justification::centredLeft, true);
-        y += 17;   // fixed spacing keeps the labels from overlapping
-    }
+    // Next to the cursor at the curves' heights, never overlapping (#155).
+    sc::tables::drawCursorLabels (g, tblHoverLabels, tblHoverPos.x, plotRect());
 }
 
 // ------------------------------------------------- spectral selection tools

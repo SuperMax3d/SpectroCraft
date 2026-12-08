@@ -167,7 +167,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   Clipboard**, **Export Selected To CSV...** (a
   `File,Title,Comment,Begin,End,Duration` table) and **Export Selected as
   Trimmed WAV files...**, which writes each selected row's range (a whole file
-  for a file row) to a new file using a `{file}__{title}` naming pattern;
+  for a file row) to a new file using a `{file}__{title}` naming pattern, and
+  the checkable **Show multiple lines** (issue #161, as in the Markers list: a
+  result whose title or comment has several lines shows them all, one row
+  per line; on for a new user, remembered);
   double-clicking a row opens its file and selects the marker or segment there.
   **Ctrl+Shift+F** opens the panel (or brings it to the front); opening it
   starts on the open file's folder and puts the keyboard in the Titles /
@@ -236,7 +239,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     per visible channel, each band drawn as a flat-topped step across its
     frequency edges with vertical connectors at the boundaries — the classic
     1/3-octave band-plot look; every click replaces the curve instead of
-    adding another. When the file is calibrated in **Pascal**, this mode
+    adding another. The cursor's vertical line locks to the centre of the
+    band under the mouse and shows a small dot, in the curve's colour, where
+    it meets each curve drawn - the live channels and the shown stored
+    curves (issue #156). When the file is calibrated in **Pascal**, this mode
     switches to a dedicated dB-SPL pipeline that reproduces the numbers of
     classic reference analysers: fixed 65536-point symmetric-Hann frames at
     50% overlap, frame-averaged power spectrum, Butterworth band weighting and
@@ -253,7 +259,21 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     Pascal - or *A-weighted* - the same through the IEC 61672 A weighting, in
     dB-A; issue #85) and **Amp vs Freq** (a per-bin spectrum of the analysed
     region; it uses fixed 2048-point Hann frames, so the FFT size / window type
-    controls are hidden in that mode). The curve modes analyse the selection
+    controls are hidden in that mode). In Amp vs Freq, the right-click menu's
+    **Unit > Frequency** also lists each table of the file, with its
+    parameters: choosing one puts that **parameter's value on the horizontal
+    axis** instead of the frequency (issue #158). Each frame of the selection
+    gets its level as in Amp vs Time (with the current Track) and the
+    parameter's value at the frame's time (through the table's alignment);
+    frames without a value are left out. The values are grouped into equal
+    bins (up to 512, about two frames each), each giving one point at the
+    mean value of its frames with their highest level (Track Max) or their
+    mean amplitude (Total, Weighted). The axis then reads the parameter's own
+    numbers, zooming and panning stay inside its range, the cursor readout
+    shows `name = value`, Copy writes a column named after it, and the stored
+    curves of Amp vs Freq follow it (each from its own file's table of the
+    same name). The choice is kept by table and parameter name; choosing
+    **Hz** or a Scale form axis goes back to the frequency. The curve modes analyse the selection
     frame by frame with 2048-point Hann frames (capped at 2048 points per
     curve) and honour a spectral-selection mask — bins outside it do not count.
     For a spectral selection low enough that 2048-point bins are coarse for it
@@ -577,7 +597,12 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     Fit View to Selected or Find (Ctrl+F searches titles and comments, F3 /
     Ctrl+F3 jump to the next / previous match). A right-click only shows that
     menu — it never collapses an active multi-selection down to the clicked row
-    (with nothing selected it selects exactly that row first).
+    (with nothing selected it selects exactly that row first). Its checkable
+    **Show multiple lines** (issue #161; on for a new user, remembered) shows
+    every line of a title or comment written on several lines: the marker
+    takes one row per line (its times on the first), any of its lines selects
+    it whole and the arrow keys move from marker to marker. Unchecked, each
+    marker keeps a single row.
   - **Drawing**: a table of user annotations drawn over the spectrogram — text,
     arrows, rectangles, ovals and freehand strokes, in groups if you like, with per-item comments and
     visibility; see [Drawing panel](#drawing-panel) below.
@@ -2870,8 +2895,10 @@ on the current spectral selection and choose **Move Selection** or **Scale
 Selection**. The first click sets a reference point (shown with the same round
 orange indicator as Pick Points); moving the mouse — button held or not —
 updates the selection live: Move shifts it by the cursor's offset from the
-reference, Scale stretches it about the reference (moving one full span of the
-selection doubles that axis). Holding **Shift** locks to X-only or Y-only based
+reference; Scale stretches it so that the reference point follows the cursor:
+every frequency is multiplied by the same factor (a selection that touches
+0 Hz keeps touching it, there is no offset) and times stretch from the
+selection's start, which stays in place. Holding **Shift** locks to X-only or Y-only based
 on which direction the mouse has moved more. A second click applies the change;
 Esc or a right-click cancels and restores the original selection.
 
@@ -3182,13 +3209,49 @@ list: a table row followed by its parameter rows.
 - A **draggable separator** between the table list and the preview plot
   trades height between them; the plot height is remembered between sessions.
   Same bar as everywhere else in the app (6 px, three-line grip).
-- **Align** (parameter row): Waveform / Spectrogram / Dedicated submenus with
-  Manual / 1 Point / 2 Points options. *Manual* opens a dialog whose fields are
-  described by explanatory labels above them: the time offset/scale of the
-  parameter's *effective* map, plus value offset/scale and **Normalized**,
-  **Inverted**, **Absolute** transforms applied before them. 1/2 Points arm
-  click-picking — first on the panel's preview plot, then on the waveform/
-  spectrogram (two points also stretch the table's time axis).
+- **Align** (parameter row, issue #155): **Manual...**, then **Waveform** and
+  **Spectrogram** sub-menus, each with a checkable **Tied to samples** /
+  **Tied to frequencies** and **Select 2 points**. *Manual* opens a dialog
+  whose fields are described by explanatory labels above them: the time
+  offset/scale of the parameter's *effective* map, value offset/scale per
+  display mode with the **Normalized**, **Inverted**, **Absolute** transforms
+  applied before them, and the two Tied options; it leaves the view the
+  parameter is drawn in as it is. *Select 2 points* asks for two reference
+  points in the panel's preview graph (the footer says *Select reference 2
+  points in the Tables panel->Graph*; each chosen point gets a round orange
+  indicator on the curve), then the two matching points in the waveform or
+  the spectrogram (*Now select the 2 corresponding points in Waveform* /
+  *Spectrogram*; the first one gets the same indicator there). The time axis
+  is solved from the two pairs (it also stretches) and the vertical map so
+  both points land where they were clicked. Esc cancels.
+- **Tied to samples / frequencies** (on by default, saved with the file):
+  the overlay is placed in the view's data units - amplitude on the
+  waveform, Hz on the spectrogram (the fitted [-1, +1] range spans 0 Hz to
+  Nyquist) - so an alignment holds when the view is zoomed or panned
+  vertically. Unchecked, the curve is placed against the track's height (the
+  waveform row, or the spectrogram's visible frequency range), the earlier
+  behaviour for the spectrogram. The two-point alignment solves for
+  whichever the parameter uses.
+- **Set As Time Parameter** (parameter row, issue #155): that column becomes
+  the table's time whatever its name, exactly like an imported time column
+  (see below): its values must increase from row to row and have no empty
+  cell, the rows are spread evenly from its first to its last value, the
+  table's time scale and the other parameters' own time offsets reset, and
+  the column leaves the parameter list. A column that cannot be a time is
+  refused with the reason in the panel's status line.
+- **Align Data** (table row, issue #155): one reference point in the preview
+  graph (a dashed line with the round indicator), then its place in the
+  waveform or the spectrogram; the table's rows move so the two meet (its
+  time scale and its parameters' own offsets are kept).
+- **Folding** (issue #160): a triangle before each table's name folds or
+  unfolds its parameter rows; every table starts unfolded (the fold is not
+  saved). The right-click menu's **Expand All** / **Collapse All** do every
+  table at once. A selected parameter that a fold hides hands its selection to
+  its table.
+- **Readouts next to the cursor** (issue #155): over the waveform, the
+  spectrogram or the dedicated track, the values of the curves near the mouse
+  are written next to the cursor at their curves' heights (left of it near the
+  right edge), moved apart just enough never to overlap.
 - Time alignment is **shared at the table level**: aligning any parameter of a
   table re-aligns *every* parameter of that table to the same map (the
   per-parameter time fields are zeroed and the table carries the offset/scale).

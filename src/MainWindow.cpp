@@ -1101,18 +1101,29 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         resized();   // the dedicated track may appear or disappear
     };
 
-    // The Tables panel's 1/2-point alignment arms click capture on one of the
-    // data views; negative disarms both.
+    // The Tables panel's click-based alignment arms click capture on one of
+    // the data views (0 = waveform, 1 = spectrogram, 3 = either: Align Data);
+    // negative disarms both. Each (re)arming forgets the points shown there.
     app.onArmTableAlignClick = [this] (int view)
     {
-        if (waveformView) waveformView->onAlignClick =
-            (view == 0 && tablesPanel != nullptr)
-                ? std::function<void(double, double)> ([this] (double t, double v) { tablesPanel->handleDocClick (t, v); })
-                : std::function<void(double, double)> (nullptr);
-        if (spectralView) spectralView->onAlignClick =
-            (view == 1 && tablesPanel != nullptr)
-                ? std::function<void(double, double)> ([this] (double t, double v) { tablesPanel->handleDocClick (t, v); })
-                : std::function<void(double, double)> (nullptr);
+        using AlignFn = std::function<void (double, double, double)>;
+        auto toPanel = [this] (int fromView)
+        {
+            return AlignFn ([this, fromView] (double t, double tied, double height)
+                            { if (tablesPanel) tablesPanel->handleDocClick (t, tied, height, fromView); });
+        };
+        if (waveformView)
+        {
+            waveformView->alignMarks.clear();
+            waveformView->onAlignClick = ((view == 0 || view == 3) && tablesPanel != nullptr) ? toPanel (0) : AlignFn();
+            waveformView->repaint();
+        }
+        if (spectralView)
+        {
+            spectralView->alignMarks.clear();
+            spectralView->onAlignClick = ((view == 1 || view == 3) && tablesPanel != nullptr) ? toPanel (1) : AlignFn();
+            spectralView->repaint();
+        }
     };
     app.onSetSpectralFreqRange = [this] (double lo, double hi)
     { if (spectralView) spectralView->setFrequencyRange (lo, hi); };
@@ -3072,6 +3083,10 @@ juce::String MainWindow::applyModifierHint (const juce::String& mode,
 // holding SHIFT appends "Add Selection" and CTRL appends "Subtract Selection".
 juce::String MainWindow::currentModeText() const
 {
+    // A Tables alignment waiting for its points says what to click (issue #155).
+    if (tablesPanel != nullptr && tablesPanel->hasPendingAlignment ())
+        return tablesPanel->alignmentHint () + "  (Esc cancels)";
+
     // Armed drawing creation overrides every other tool indicator.
     if (spectralView != nullptr &&
         (spectralView->isPendingDraw () || spectralView->isDrawingNew ()))

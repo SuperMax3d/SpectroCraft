@@ -133,7 +133,10 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`include/CellEditor.h`): the model forwards `cellClicked` (first, before the panel changes the selection),
   `cellDoubleClicked` and `selectedRowsChanged`; the panel gives `canEdit` / `textFor` / `onCommit`. Every list
   handles DEL (`deleteKeyPressed`) on its selected items. The fold chevron is `sc::ui::CollapseChevron`
-  (`include/SplitterStyle.h`). Tests `tests/regression/lists_94.inc`.
+  (`include/SplitterStyle.h`). Tests `tests/regression/lists_94.inc`. An entry shown on several lines (Markers and
+  Media lists, "Show multiple lines", issue #161) takes one table row per line: `sc::ui::LineRows`
+  (`include/LineRows.h`) maps rows to entries, and the vendored JUCE's `ListBox::rowGroupOf` (a SPECTROCRAFT PATCH)
+  keeps the selection on whole entries; those panels' row APIs count entries, not table rows.
 - Unsaved changes (issue #105): Close and Quit ask "Save changes?" per file through
   `MainWindow::resolveUnsavedThen` (Yes saves with `runSaveAsync`'s completion callback, then goes on); tests
   answer through `MainWindow::saveChoiceForTests`. Showing a file or folder in the system's file browser or a

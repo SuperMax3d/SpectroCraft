@@ -21,6 +21,7 @@
 #include "FileMeta.h"        // sc::readFileMarkers (shared detection chain)
 #include "MarkerManager.h"   // Marker
 #include "SplitterStyle.h"   // sc::ui::CollapseChevron (the options chevrons, issue #142)
+#include "LineRows.h"        // results on several rows (issue #161)
 
 class Application;
 
@@ -227,8 +228,16 @@ public:
     enum ContextItem
     {
         ctxCopy = 1, ctxExportCsv = 2, ctxExportWav = 3, ctxClose = 4, ctxOpenFolder = 5,
+        ctxMultiLine = 6,         // Show multiple lines (issue #161)
         ctxRunActionBase = 1000   // + the action's index
     };
+    /** Issue #161, right-click > Show multiple lines (remembered, on by
+        default): a row whose title or comment has several lines takes one
+        table row per line. numResultRows / resultRow / selectedRowIndices
+        count results; the table's rows are mapped through lineRows(). */
+    void setShowMultipleLines (bool on);
+    bool showMultipleLines() const;
+    const sc::ui::LineRows& lineRows() const { return lines_; }
     juce::PopupMenu buildContextMenu();
     void showContextMenuAtMousePosition();
     /** Runs a right-click menu item (a ContextItem). */
@@ -306,6 +315,8 @@ private:
     Model model { this };
     juce::TableListBox table { "", &model };
     juce::Label statusLine;
+    sc::ui::LineRows lines_;   // table rows <-> results (issue #161)
+    void rebuildLines();
 
     juce::File folder;
     sc::markersfolder::Options opts;

@@ -7,6 +7,7 @@
 #include "Settings.h"
 #include "MarkerManager.h"
 #include "SelectionGain.h"   // the volume slider on a selection (issue #162)
+#include "TablesTrack.h"   // sc::tables::CursorLabel (table value readouts, issue #155)
 #include <array>
 #include <optional>
 #include <utility>
@@ -235,8 +236,13 @@ public:
 
     // Tables panel alignment flow: while set, a left click inside this view is
     // consumed as an alignment reference point and reported with its time and
-    // the clicked fitted value ([-1,+1] frequency domain) for vertical mapping.
-    std::function<void(double tSecs, double value)> onAlignClick;
+    // the clicked frequency as a fitted value ([-1,+1]) twice: tied to the
+    // frequencies ([0, Nyquist]) and against the track's height (the view's
+    // range) - the parameter's "Tied to frequencies" picks one (issue #155).
+    std::function<void(double tSecs, double tiedValue, double heightValue)> onAlignClick;
+    /** The alignment points clicked so far here (time, Hz), drawn with the
+        round orange indicator while onAlignClick is set (issue #155). */
+    std::vector<std::pair<double, double>> alignMarks;
 
     /** Issue #162: the small volume slider on the selection. Releasing a drag
         of it reports the chosen gain (MainWindow applies it with soft edges,
@@ -383,7 +389,7 @@ public:
     // Hover value labels for the table overlay curves (spectrogram mode):
     // raw parameter values of curves near the cursor, like the dedicated
     // track's hover readout.
-    struct TableHoverLabel { juce::String text; float y; juce::Colour colour; };
+    using TableHoverLabel = sc::tables::CursorLabel;
     void collectTableHoverLabels (int mouseX, int mouseY);
     void drawTableHoverLabels (juce::Graphics& g);
 

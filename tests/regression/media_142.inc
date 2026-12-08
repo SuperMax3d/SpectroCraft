@@ -160,7 +160,8 @@ static void testMediaPanelContextMenu142()
         const auto openMenu = panel->buildContextMenu ();
         CHECK (media142::menuItems (openMenu)
                    == "Close|Open Containing Folder|Run Action|Copy Selected To Clipboard|Export Selected To CSV..."
-                      "|Export Selected as Trimmed WAV files...",
+                      "|Export Selected as Trimmed WAV files..."
+                      "|Show multiple lines*",   // issue #161
                "#142: an open file's menu: " + media142::menuItems (openMenu));
         const auto* actions = media142::subMenu (openMenu, "Run Action");
         CHECK (actions != nullptr && media142::menuItems (*actions) == "Flip",

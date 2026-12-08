@@ -308,7 +308,7 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
     if (onAlignClick && e.mods.isLeftButtonDown() && !e.mods.isRightButtonDown()
         && !e.mods.isMiddleButtonDown())
     {
-        double val = 0.0;
+        double val = 0.0, height = 0.0;
         const auto pr = plotRect();
         const int chans = app.audioEngine().numChannels();
         int visCount = 0;
@@ -326,8 +326,14 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
             const float ampPx = rr.getHeight() * 0.45f * (float) vZoom;
             if (ampPx > 1e-6)
                 val = vOffset + ((double) center - e.y) / ampPx;
+            if (rr.getHeight() > 0)
+                height = ((double) center - e.y) / (rr.getHeight() * 0.45);
         }
-        onAlignClick (xToTime ((double) e.x), val);
+        const double t = xToTime ((double) e.x);
+        alignMarks.push_back ({ t, val });
+        repaint();
+        auto cb = onAlignClick;   // the panel may disarm (and clear it) inside
+        cb (t, val, height);
         return;
     }
 
@@ -725,6 +731,13 @@ void WaveformView::mouseMove (const juce::MouseEvent& e)
         if (h) setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     }
 
+    // Table overlay readouts next to the cursor (issue #155).
+    {
+        const bool had = !tblHoverLabels.empty();
+        collectTableHoverLabels (e.x, e.y);
+        if (had || !tblHoverLabels.empty()) repaint();
+    }
+
     if (!onCursorInfo) return;
     const auto pr = plotRect();
     if (e.x < pr.getX() || e.x >= pr.getRight()
@@ -821,6 +834,7 @@ void WaveformView::reportHoverTime (const juce::MouseEvent& e, bool dragging)
 
 void WaveformView::mouseExit (const juce::MouseEvent&)
 {
+    if (!tblHoverLabels.empty()) { tblHoverLabels.clear(); repaint(); }
     if (onHoverTime) onHoverTime (-1.0);
     if (onCursorInfo) onCursorInfo ("");
     if (dragMode != DragMode::SampleEdit)
@@ -1071,6 +1085,29 @@ void WaveformView::paint (juce::Graphics& g)
     // Tables overlay (Overlay on Waveform mode): parameter curves mapped to
     // amplitude, drawn above the waveform but below the playhead line.
     drawTablesOverlay (g);
+    sc::tables::drawCursorLabels (g, tblHoverLabels, tblHoverX, pr);   // issue #155
+
+    // Tables alignment (issue #155): the points already clicked here, with
+    // the round orange indicator of the other picking gestures.
+    if (onAlignClick && !alignMarks.empty())
+    {
+        int vis = 0;
+        for (int ch = 0; ch < chans; ++ch)
+            if (ch < (int) chanVis.size() && chanVis[ch]) ++vis;
+        g.setColour (juce::Colours::orange);
+        for (const auto& [t, a] : alignMarks)
+        {
+            const double x = timeToX (t);
+            if (x < pr.getX() || x > pr.getRight()) continue;
+            for (const auto& rr : channelRowRects (pr.getWidth(), pr.getHeight(), vis))
+            {
+                const float center = pr.getY() + rr.getY() + rr.getHeight() * 0.5f;
+                const float y = overlayY (a, true, center, (float) rr.getHeight());
+                if (y < pr.getY() + rr.getY() || y > pr.getY() + rr.getBottom()) continue;
+                g.drawEllipse ((float) x - 5.0f, y - 5.0f, 10.0f, 10.0f, 1.5f);
+            }
+        }
+    }
 
     // Playhead: a plain red line spanning the whole view height - it
     // continues into this view's own time ruler strip when one is shown.
@@ -1136,7 +1173,6 @@ void WaveformView::drawTablesOverlay (juce::Graphics& g)
     for (const auto& rr : rows)
     {
         const float center = pr.getY() + rr.getY() + rr.getHeight() * 0.5f;
-        const float ampPx = rr.getHeight() * 0.45f * (float) vZoom;
 
         for (const auto& t : tables)
         {
@@ -1161,7 +1197,7 @@ void WaveformView::drawTablesOverlay (juce::Graphics& g)
                         sc::tables::paramValueAt (t, p, tTab), p, mn, mx, 0);
                     // Empty cells break the curve: not drawn, never treated as zero.
                     if (!std::isfinite (v)) { started = false; continue; }
-                    const float y = center + (float) ((vOffset - v) * ampPx);
+                    const float y = overlayY (v, p.tiedToData[0], center, (float) rr.getHeight());
                     const float x = (float) (pr.getX() + i) + 0.5f;
                     if (!started) { path.startNewSubPath (x, y); started = true; }
                     else          path.lineTo (x, y);
@@ -1197,6 +1233,58 @@ juce::Rectangle<int> WaveformView::selectionGainHandle() const
     }
     const float x1 = (float) timeToX (selection.getStart()), x2 = (float) timeToX (selection.getEnd());
     return sc::selgain::handleRect ({ x1, top, x2 - x1, bottom - top }, pr);
+}
+
+float WaveformView::overlayY (double v, bool tied, float center, float rowH) const
+{
+    // Tied to the samples (issue #155, the default): v is an amplitude, drawn
+    // where the waveform draws that sample value, so the curve follows the
+    // vertical zoom and pan. Not tied: v is a fraction of the row's height.
+    if (tied) return center + (float) ((vOffset - v) * rowH * 0.45 * vZoom);
+    return center - (float) (v * rowH * 0.45);
+}
+
+void WaveformView::collectTableHoverLabels (int mouseX, int mouseY)
+{
+    tblHoverX = (float) mouseX;
+    tblHoverLabels.clear();
+    if (app.tablesMode() != sc::tables::kModeWaveform) return;
+    const auto pr = plotRect();
+    if (mouseX < pr.getX() || mouseX >= pr.getRight()) return;
+    const double tDoc = xToTime ((double) mouseX);
+
+    int visCount = 0;
+    const int chans = app.audioEngine().numChannels();
+    for (int ch = 0; ch < chans; ++ch)
+        if (ch < (int) chanVis.size() && chanVis[ch]) ++visCount;
+    const auto rows = channelRowRects (pr.getWidth(), pr.getHeight(), visCount);
+
+    for (const auto& t : app.activeTables())
+    {
+        if (!t.visible) continue;
+        for (const auto& p : t.params)
+        {
+            if (!p.visible || p.alignTarget != 0 || p.values.size() < 2) continue;
+            double mn = 0.0, mx = 0.0;
+            if (!sc::tables::finiteMinMax (p.values, mn, mx)) continue;
+            const auto [off, sc] = t.effectiveTimeMap (p);
+            const double tTab = (tDoc - off) / sc;
+            if (tTab < 0.0 || tTab > p.duration (t.sampleRate)) continue;
+            const double vRaw = sc::tables::paramValueAt (t, p, tTab);
+            const double v = sc::tables::overlayValue (vRaw, p, mn, mx, 0);
+            if (!std::isfinite (v)) continue;
+            // The curve is drawn on every visible channel row: hit-test each.
+            for (const auto& rr : rows)
+            {
+                const float center = pr.getY() + rr.getY() + rr.getHeight() * 0.5f;
+                const float y = overlayY (v, p.tiedToData[0], center, (float) rr.getHeight());
+                if (std::abs (y - (float) mouseY) <= 8.0f)
+                    tblHoverLabels.push_back ({ p.name + "  " + juce::String (vRaw, 4), y,
+                                                sc::tables::tableColourAt (p.colorIndex,
+                                                                           app.settings.tableCustomColours) });
+            }
+        }
+    }
 }
 
 // Fill the min/max envelope of one channel row: for every pixel column take

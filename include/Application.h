@@ -119,7 +119,7 @@ public:
     bool haveSelGestRef = false;
     double selGestRefT = 0.0, selGestRefF = 0.0;
     SpectralSelection selGestBase;        // snapshot of the selection at start
-    double selGestW = 1e-3, selGestH = 8.0;   // bbox spans (scale normalisation)
+    double selGestT0 = 0.0;               // Scale: the selection's start (fixed time, issue #159)
 
     // Current UI state - mirrors the active document (kept in sync on switch
     // and through setSelection()/setPlayhead()/toggleChannelVisible()).
@@ -687,6 +687,13 @@ public:
     /** Cancels the gesture, restoring the session-start selection. Returns
         true when a gesture was active. */
     bool cancelSelGesture ();
+    /** The Scale gesture's factors (time, frequency) for the mouse at (tSecs,
+        fHz) with the reference at (refT, refF) on a selection starting at t0
+        (issue #159): the reference lands on the mouse, frequencies scale
+        about 0 Hz and times about t0; `lock` keeps one axis at 1; each factor
+        is clamped to [0.02, 50]. */
+    static std::pair<double, double> scaleGestureFactors (double t0, double refT, double refF,
+                                                          double tSecs, double fHz, AxisLock lock);
     bool isSelGesturing () const { return selGesturing; }
     bool haveSelGestureRef () const { return selGesturing && haveSelGestRef; }
     bool selGestureIsScale () const { return selGestScale; }

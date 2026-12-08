@@ -632,7 +632,17 @@ public:
     // exact anchor..row range.
     void setSuppressShiftRangeSelection (bool shouldBeSuppressed) noexcept { suppressShiftRangeSelection = shouldBeSuppressed; }
 
+    // SPECTROCRAFT PATCH (issue #161): items that take several consecutive
+    // rows (a list entry shown on all its text lines). When set, it returns
+    // the rows [start, end) of the item that holds `row`; selecting,
+    // deselecting, flipping or range-selecting a row then acts on whole
+    // items, and the up / down keys move from item to item. Unset = one row
+    // per item, JUCE's own behaviour.
+    std::function<Range<int> (int row)> rowGroupOf;
+
 private:
+    /** SPECTROCRAFT PATCH: rowGroupOf (row), or just that row. */
+    Range<int> groupOfRow (int row) const;
     //==============================================================================
     JUCE_PUBLIC_IN_DLL_BUILD (class ListViewport)
     JUCE_PUBLIC_IN_DLL_BUILD (class RowComponent)

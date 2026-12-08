@@ -374,6 +374,78 @@ bool importTable (const juce::String& name, const juce::String& csvText,
     return true;
 }
 
+bool setTimeParameter (TableData& t, int paramIdx, double docDurationSecs, std::string* errOut)
+{
+    auto fail = [errOut] (const char* why) { if (errOut != nullptr) *errOut = why; return false; };
+    if (paramIdx < 0 || paramIdx >= (int) t.params.size()) return fail ("no such parameter");
+    if (t.params.size() < 2) return fail ("it is the table's only parameter");
+    const auto& v = t.params[(size_t) paramIdx].values;
+    const int n = (int) v.size();
+    if (n < 2) return fail ("it needs at least two values");
+    for (int i = 0; i < n; ++i)
+    {
+        if (! std::isfinite (v[(size_t) i])) return fail ("it has empty cells");
+        if (i > 0 && ! (v[(size_t) i] > v[(size_t) (i - 1)]))
+            return fail ("its values do not increase from row to row");
+    }
+
+    // The same fit as an imported time column (importTable).
+    const double tStart = v.front(), tEnd = v.back();
+    const double shift = (docDurationSecs >= 0.0 && tStart > docDurationSecs) ? tStart : 0.0;
+    t.sampleRate = (double) (n - 1) / (tEnd - tStart);
+    t.offsetSecs = tStart - shift;
+    t.scaleTime = 1.0;
+    t.params.erase (t.params.begin() + paramIdx);
+    for (auto& p : t.params)
+    {
+        p.offsetSecs = 0.0;   // the time values now place every row
+        p.scaleTime = 1.0;
+    }
+    return true;
+}
+
+double spectralOverlayHz (double v, bool tied, double viewLoHz, double viewHiHz, double nyquistHz)
+{
+    if (tied) return 0.5 * (v + 1.0) * nyquistHz;
+    return viewLoHz + 0.5 * (v + 1.0) * (viewHiHz - viewLoHz);
+}
+
+double spectralOverlayFitted (double hz, bool tied, double viewLoHz, double viewHiHz, double nyquistHz)
+{
+    if (tied) return nyquistHz > 0.0 ? 2.0 * hz / nyquistHz - 1.0 : 0.0;
+    return viewHiHz > viewLoHz ? 2.0 * (hz - viewLoHz) / (viewHiHz - viewLoHz) - 1.0 : 0.0;
+}
+
+std::vector<float> spreadLabels (const std::vector<float>& centres, float h, float gap,
+                                 float lo, float hi)
+{
+    const size_t n = centres.size();
+    std::vector<size_t> order (n);
+    for (size_t i = 0; i < n; ++i) order[i] = i;
+    std::stable_sort (order.begin(), order.end(),
+                      [&centres] (size_t a, size_t b) { return centres[a] < centres[b]; });
+    std::vector<float> top (n);
+    for (size_t i = 0; i < n; ++i) top[i] = centres[order[i]] - 0.5f * h;
+    // Down: each label below the previous one; then up from the bottom edge
+    // when the column ran out of room; then the top edge wins.
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (i > 0) top[i] = std::max (top[i], top[i - 1] + h + gap);
+        top[i] = std::max (top[i], lo);
+    }
+    for (size_t i = n; i-- > 0;)
+    {
+        const float limit = (i + 1 < n) ? top[i + 1] - h - gap : hi - h;
+        top[i] = std::min (top[i], limit);
+    }
+    for (size_t i = 0; i < n; ++i)
+        if (i == 0 ? top[i] < lo : top[i] < top[i - 1] + h + gap)
+            top[i] = (i == 0) ? lo : top[i - 1] + h + gap;
+    std::vector<float> out (n);
+    for (size_t i = 0; i < n; ++i) out[order[i]] = top[i];
+    return out;
+}
+
 void downsampleTable (TableData& t, double newRateHz)
 {
     if (!(newRateHz > 0.0)) return;
@@ -943,6 +1015,9 @@ juce::var serialiseTables (const std::vector<TableData>& tables, int mode)
             if (p.normalized)    po->setProperty ("norm", 1);
             if (p.inverted)      po->setProperty ("inv", 1);
             if (p.absolute)      po->setProperty ("abs", 1);
+            // Issue #155: tied to the data by default, only "off" is written.
+            if (!p.tiedToData[0]) po->setProperty ("untiedW", 1);
+            if (!p.tiedToData[1]) po->setProperty ("untiedS", 1);
 
             juce::Array<juce::var> vals;
             for (double v : p.values)
@@ -1024,6 +1099,8 @@ bool parseTables (const juce::var& v, std::vector<TableData>& out, int* mode)
             p.normalized  = static_cast<int> (pp.getWithDefault ("norm", 0)) != 0;
             p.inverted    = static_cast<int> (pp.getWithDefault ("inv", 0)) != 0;
             p.absolute    = static_cast<int> (pp.getWithDefault ("abs", 0)) != 0;
+            p.tiedToData[0] = static_cast<int> (pp.getWithDefault ("untiedW", 0)) == 0;
+            p.tiedToData[1] = static_cast<int> (pp.getWithDefault ("untiedS", 0)) == 0;
 
             const juce::var vv = pp.getWithDefault ("values", juce::var());
             const auto* vals = vv.isArray() ? vv.getArray() : nullptr;

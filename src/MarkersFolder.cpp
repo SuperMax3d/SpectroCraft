@@ -232,6 +232,8 @@ MarkerFolderPanel::MarkerFolderPanel (Application& appIn)
                            "above. Empty: every file is listed once. " + operators);
 
     table.setMultipleSelectionEnabled (true);
+    // A result on several rows is selected whole (issue #161).
+    table.rowGroupOf = [this] (int row) { return lines_.groupOf (row); };
     auto& hdr = table.getHeader ();
     hdr.addColumn ("File", 1, 200);
     hdr.addColumn ("Title", 2, 140);
@@ -714,13 +716,10 @@ void MarkerFolderPanel::mouseDown (const juce::MouseEvent& e)
 
     // Right-clicking a row outside the selection selects that row alone (the
     // menu acts on the file under the mouse, issue #142); a row inside the
-    // selection keeps it, so the menu can act on all of it.
+    // selection keeps it, so the menu can act on all of it. A result may
+    // take several rows (issue #161): all of them.
     if (row >= 0 && ! table.isRowSelected (row))
-    {
-        juce::SparseSet<int> sel;
-        sel.addRange ({ row, row + 1 });
-        table.setSelectedRows (sel, juce::sendNotification);
-    }
+        table.setSelectedRows (lines_.rowsOf ({ lines_.itemOfRow (row) }), juce::sendNotification);
 
     showContextMenuAtMousePosition ();
 }
@@ -774,7 +773,39 @@ juce::PopupMenu MarkerFolderPanel::buildContextMenu ()
     m.addItem (ctxCopy, "Copy Selected To Clipboard", sel > 0);
     m.addItem (ctxExportCsv, "Export Selected To CSV...", sel > 0);
     m.addItem (ctxExportWav, "Export Selected as Trimmed WAV files...", sel > 0);
+    m.addSeparator ();
+    // Issue #161: every line of a multi-line title or comment.
+    m.addItem (ctxMultiLine, "Show multiple lines", true, showMultipleLines ());
     return m;
+}
+
+bool MarkerFolderPanel::showMultipleLines () const
+{
+    return app.settings.mediaMultiLine;
+}
+
+void MarkerFolderPanel::setShowMultipleLines (bool on)
+{
+    if (app.settings.mediaMultiLine == on) return;
+    const auto sel = selectedRowIndices ();   // the same results stay selected
+    app.settings.mediaMultiLine = on;
+    app.saveSettings ();
+    table.updateContent ();                   // rebuilds the rows
+    table.setSelectedRows (lines_.rowsOf (sel), juce::dontSendNotification);
+    table.repaint ();
+}
+
+void MarkerFolderPanel::rebuildLines ()
+{
+    const bool multi = app.settings.mediaMultiLine;
+    lines_.rebuild ((int) rows.size (), [this, multi] (int i)
+    {
+        if (! multi) return 1;
+        const auto& r = rows[(size_t) i];
+        if (r.fileOnly) return 1;
+        return std::max (sc::ui::textLines (r.m.name).size (),
+                         r.transcription ? 1 : sc::ui::textLines (r.m.comment).size ());
+    });
 }
 
 void MarkerFolderPanel::showContextMenuAtMousePosition ()
@@ -791,7 +822,9 @@ void MarkerFolderPanel::showContextMenuAtMousePosition ()
 void MarkerFolderPanel::runContextMenuItem (int id)
 {
     const auto files = selectedFiles ();
-    if (id == ctxCopy)
+    if (id == ctxMultiLine)
+        setShowMultipleLines (! showMultipleLines ());
+    else if (id == ctxCopy)
         copySelectedToClipboard ();
     else if (id == ctxExportCsv)
         exportCsvDialog ();
@@ -868,12 +901,11 @@ void MarkerFolderPanel::exportWavDialog ()
 
 std::vector<int> MarkerFolderPanel::selectedRowIndices () const
 {
+    // Results, not table rows: one result may take several (issue #161).
     std::vector<int> out;
-    const auto sel = table.getSelectedRows ();
-    for (int i = 0; i < sel.getNumRanges (); ++i)
-        for (int r = sel.getRange (i).getStart (); r < sel.getRange (i).getEnd (); ++r)
-            if (r >= 0 && r < rows.size ())
-                out.push_back (r);
+    for (int r : lines_.itemsOf (table.getSelectedRows ()))
+        if (r >= 0 && r < (int) rows.size ())
+            out.push_back (r);
     return out;
 }
 
@@ -995,7 +1027,8 @@ MarkerFolderPanel::Model::Model (MarkerFolderPanel* ownerIn)
 
 int MarkerFolderPanel::Model::getNumRows ()
 {
-    return owner->numResultRows ();
+    owner->rebuildLines ();   // a result with several lines takes several rows (#161)
+    return owner->lines_.numRows ();
 }
 
 void MarkerFolderPanel::Model::paintRowBackground (juce::Graphics& g, int, int width, int height,
@@ -1011,16 +1044,24 @@ void MarkerFolderPanel::Model::paintRowBackground (juce::Graphics& g, int, int w
 void MarkerFolderPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int columnId,
                                            int width, int height, bool)
 {
-    if (rowNumber < 0 || rowNumber >= owner->numResultRows ())
+    // A row is one line of a result (issue #161): the file and the times on
+    // its first line.
+    const int item = owner->lines_.itemOfRow (rowNumber);
+    if (item < 0 || item >= owner->numResultRows ())
         return;
-    const auto& r = owner->resultRow (rowNumber);
+    const auto& r = owner->resultRow (item);
+    const int line = owner->lines_.lineOfRow (rowNumber);
+    const bool multi = owner->showMultipleLines ();
+    auto textOf = [multi, line] (const juce::String& s) { return multi ? sc::ui::textLine (s, line) : s; };
+    if (line > 0 && columnId != 2 && columnId != 3)
+        return;
 
     juce::String text;
     switch (columnId)
     {
         case 1:  text = r.file.getFileName (); break;
-        case 2:  text = r.m.name; break;
-        case 3:  text = r.m.comment; break;
+        case 2:  text = textOf (r.m.name); break;
+        case 3:  text = textOf (r.m.comment); break;
         case 4:  text = formatTimeCode (r.m.start); break;
         case 5:  text = r.m.end < 0 ? "-" : formatTimeCode (r.m.end); break;
         default: text = r.m.end < 0 ? "point" : formatTimeCode (r.m.end - r.m.start); break;
@@ -1036,6 +1077,8 @@ void MarkerFolderPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int 
         text << "  (open)";
         g.setColour (juce::Colour::fromRGB (0, 212, 170));
     }
+    if (columnId == 3 && r.transcription && line > 0)
+        return;
     if (columnId == 3 && r.transcription)
     {
         // A transcription segment (#108): its text is in the Title column.
@@ -1048,20 +1091,18 @@ void MarkerFolderPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int 
 
 void MarkerFolderPanel::Model::cellClicked (int rowNumber, int, const juce::MouseEvent& e)
 {
-    if (rowNumber < 0 || rowNumber >= owner->numResultRows ())
+    const int item = owner->lines_.itemOfRow (rowNumber);   // rows -> results (#161)
+    if (item < 0 || item >= owner->numResultRows ())
         return;
     // JUCE already applied ctrl/shift selection before this fires; a plain
-    // click selects exactly this row.
+    // click selects exactly this result (all its rows).
     if (!e.mods.isCommandDown () && !e.mods.isCtrlDown () && !e.mods.isShiftDown ())
-    {
-        juce::SparseSet<int> sel;
-        sel.addRange ({ rowNumber, rowNumber + 1 });
-        owner->table.setSelectedRows (sel, juce::sendNotification);
-    }
+        owner->table.setSelectedRows (owner->lines_.rowsOf ({ item }), juce::sendNotification);
 }
 
 void MarkerFolderPanel::Model::cellDoubleClicked (int rowNumber, int, const juce::MouseEvent&)
 {
-    if (rowNumber >= 0 && rowNumber < owner->numResultRows ())
-        owner->openRow (rowNumber);
+    const int item = owner->lines_.itemOfRow (rowNumber);
+    if (item >= 0 && item < owner->numResultRows ())
+        owner->openRow (item);
 }

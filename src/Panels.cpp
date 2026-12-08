@@ -981,7 +981,8 @@ bool FFTAnalysisView::curveCacheValid() const
         && cachedRate == eng.sampleRate() && cachedFile == eng.getFile()
         && cachedEngine_ == &eng && cachedContentVer_ == eng.contentVersion()
         && cachedCurveChans_ == liveChannels()
-        && cachedMaskHash_ == spectralMaskHash (d != nullptr ? &d->spectralSel : nullptr);
+        && cachedMaskHash_ == spectralMaskHash (d != nullptr ? &d->spectralSel : nullptr)
+        && cachedParamKey_ == xParamKey (d);
 }
 
 // Fit [lo, hi] to a data range with a total margin of +10% (5% above the max,
@@ -1126,6 +1127,8 @@ void FFTAnalysisView::fitHorizontalRange()
                 { dmin = std::min (dmin, cd.x.front()); dmax = std::max (dmax, cd.x.back()); }
         if (curveCacheValid() && dmax > dmin)
             { fLo_ = dmin; fHi_ = dmax; }
+        else if (parameterXAxis())
+            horizontalLimits (fLo_, fHi_);   // the parameter's range (issue #158)
         else
         {
             const double rate = app.audioEngine().sampleRate();
@@ -1194,6 +1197,18 @@ void FFTAnalysisView::zoomFreqAtX (int x, double factor)
 
     const double rate = app.audioEngine().sampleRate();
     const double nyq = rate * 0.5;
+    if (parameterXAxis())
+    {
+        // A parameter's values (issue #158): linear, inside its own range.
+        double lo = 0.0, hi = 0.0;
+        horizontalLimits (lo, hi);
+        const double c = std::clamp ((double) xToFreq (x), lo, hi);
+        const double nLo = std::clamp (c + (fLo_ - c) / factor, lo, hi);
+        const double nHi = std::clamp (c + (fHi_ - c) / factor, lo, hi);
+        if (nHi - nLo > (hi - lo) * 1e-6) { fLo_ = nLo; fHi_ = nHi; }
+        repaint();
+        return;
+    }
     const double fCursor = std::clamp ((double) xToFreq (x), 1e-9, nyq);
 
     if (axisMode_ == 1)
@@ -1594,7 +1609,7 @@ void FFTAnalysisView::recomputeCurve (double t0, double t1)
         && cachedRate == rate && cachedFile == file
         && liveCurves.size() == chans.size() && cachedCurveChans_ == chans
         && cachedEngine_ == &eng && cachedContentVer_ == contentVer
-        && cachedMaskHash_ == maskHash)
+        && cachedMaskHash_ == maskHash && cachedParamKey_ == xParamKey (d))
         return;
 
     // Throttle repeated expensive multi-frame computations (same policy as
@@ -1606,7 +1621,15 @@ void FFTAnalysisView::recomputeCurve (double t0, double t1)
         return;
 
     std::vector<CurveData> out;
-    if (axisMode_ == 5)
+    if (axisMode_ == 5 && parameterXAxis())
+    {
+        // Issue #158: a table parameter on the horizontal axis. No frame with
+        // a value still leaves one (empty) curve per channel, so the cache
+        // holds and the throttled work is not redone at every paint.
+        parameterCurve (d, eng, chans, t0, t1, mask, out);
+        out.resize (chans.size());
+    }
+    else if (axisMode_ == 5)
         // Fixed frame settings: the FFT size / window type combos are hidden in
         // this mode and no longer affect it.
         measures::spectrumCurve (eng, chans, t0, t1, kTimeModeFFT, 1, track_, mask, out);
@@ -1632,6 +1655,7 @@ void FFTAnalysisView::recomputeCurve (double t0, double t1)
     cachedEngine_ = &eng;
     cachedContentVer_ = contentVer;
     cachedMaskHash_ = maskHash;
+    cachedParamKey_ = xParamKey (d);
     cachedT0 = t0; cachedT1 = t1;
     cachedRate = rate;
     cachedFile = file;
@@ -2457,7 +2481,20 @@ void FFTAnalysisView::paintCursorReadout (juce::Graphics& g, const juce::Rectang
                                                 fullBounds.getWidth() - 8, readoutH),
                     juce::Justification::left);
 
-        // Cursor crosshair + snap marker
+        // Cursor crosshair + snap marker. In 1/3 Octave the line locks to
+        // the band centre with a small dot on each curve (issue #156).
+        BandCursor bc;
+        if (thirdOctaveCursor (cursorX, cursorY, bc))
+        {
+            g.setColour (juce::Colour::fromRGBA (255, 255, 255, 90));
+            g.drawVerticalLine ((int) std::lround (bc.x), (float) plot.getY(), (float) plot.getBottom());
+            for (const auto& [pt, col] : bc.dots)
+            {
+                g.setColour (col);
+                g.fillEllipse (pt.x - 2.0f, pt.y - 2.0f, 4.0f, 4.0f);
+            }
+            return;
+        }
         g.setColour (juce::Colour::fromRGBA (255, 255, 255, 90));
         g.drawVerticalLine ((float) cursorX, plot.getY(), plot.getBottom());
         if (snapped)
@@ -2740,8 +2777,12 @@ juce::String FFTAnalysisView::buildCurveCursorInfo (int x, int y, bool& snapped,
     else   // Amp vs Freq: cursor frequency + per-channel level at the nearest bin.
     {
         const double f = xToFreq ((float) x);
-        info = "Cursor:  " + juce::String (f >= 1000.0 ? f / 1000.0 : f, 2)
-             + (f >= 1000.0 ? " kHz" : " Hz");
+        const bool overParam = parameterXAxis();   // issue #158
+        if (overParam)
+            info = "Cursor:  " + xParamName_ + " = " + juce::String (f, 4);
+        else
+            info = "Cursor:  " + juce::String (f >= 1000.0 ? f / 1000.0 : f, 2)
+                 + (f >= 1000.0 ? " kHz" : " Hz");
         for (size_t c = 0; c < liveCurves.size() && c < 4; ++c)
         {
             const auto& cd = liveCurves[c];
@@ -2750,15 +2791,106 @@ juce::String FFTAnalysisView::buildCurveCursorInfo (int x, int y, bool& snapped,
                   + ScaleCalibration::formatSpectralLevel (cd.ampDb[nearest[c]], sc,
                                                           curveCh (c));
         }
-        info += altFreqSuffix (app, f);
+        if (!overParam)
+            info += altFreqSuffix (app, f);
     }
 
     return info;
 }
 
+// ------------------------------------- Amp vs Freq over a parameter (issue #158)
+void FFTAnalysisView::setFrequencyParameter (const juce::String& tableName, const juce::String& paramName)
+{
+    if (tableName == xParamTable_ && paramName == xParamName_) return;
+    xParamTable_ = paramName.isEmpty() ? juce::String() : tableName;
+    xParamName_ = tableName.isEmpty() ? juce::String() : paramName;
+    if (xParamName_.isNotEmpty()) freqUnitEntry_ = -1;   // one choice in Unit > Frequency
+    // Both the live curve and the stored ones follow the new axis.
+    liveCurves.clear();
+    cachedCurveMode = -1;
+    settingsGen++;
+    recomputeCurveSlots();
+    fitPending_ = true;
+    zoomFitAuto_ = true;
+    if (app.onStateChange) app.onStateChange();
+    repaint();
+}
+
+const sc::tables::ParamData* FFTAnalysisView::xParamIn (const FileDoc* d,
+                                                       const sc::tables::TableData** tableOut) const
+{
+    if (d == nullptr || xParamName_.isEmpty()) return nullptr;
+    for (const auto& t : d->tables)
+    {
+        if (t.name != xParamTable_) continue;
+        for (const auto& p : t.params)
+            if (p.name == xParamName_ && p.values.size() >= 2)
+            {
+                if (tableOut != nullptr) *tableOut = &t;
+                return &p;
+            }
+    }
+    return nullptr;
+}
+
+bool FFTAnalysisView::parameterXAxis() const
+{
+    return axisMode_ == 5 && xParamIn (app.doc(), nullptr) != nullptr;
+}
+
+juce::String FFTAnalysisView::xParamKey (const FileDoc* d) const
+{
+    if (axisMode_ != 5) return {};
+    const sc::tables::TableData* t = nullptr;
+    const auto* p = xParamIn (d, &t);
+    if (p == nullptr) return {};
+    // The values' identity (their address and count) and the time map: an
+    // alignment or an edit of the table gives new curves.
+    const auto [off, sc] = t->effectiveTimeMap (*p);
+    return t->name + "/" + p->name + "|" + juce::String (off, 9) + "|" + juce::String (sc, 9)
+         + "|" + juce::String (t->sampleRate, 9) + "|" + juce::String ((juce::int64) p->values.size())
+         + "|" + juce::String::toHexString ((juce::pointer_sized_int) p->values.data())
+         + "|" + juce::String (p->values.front(), 9) + "|" + juce::String (p->values.back(), 9);
+}
+
+void FFTAnalysisView::parameterCurve (const FileDoc* d, const AudioEngine& eng,
+                                      const std::vector<int>& chans, double t0, double t1,
+                                      const SpectralSelection* mask,
+                                      std::vector<CurveData>& out) const
+{
+    out.clear();
+    const sc::tables::TableData* t = nullptr;
+    const auto* p = xParamIn (d, &t);
+    if (p == nullptr) return;
+    // One level per frame, as Amp vs Time with the current Track...
+    std::vector<CurveData> frames;
+    measures::timeCurve (eng, chans, t0, t1, track_, mask, frames);
+    // ...placed at the parameter's value at that frame's time.
+    const auto [off, sc] = t->effectiveTimeMap (*p);
+    const double dur = p->duration (t->sampleRate);
+    measures::curveOverValues (frames, [t, p, off = off, sc = sc, dur] (double tDoc)
+    {
+        const double tTab = (tDoc - off) / sc;
+        if (!(tTab >= 0.0 && tTab <= dur)) return std::numeric_limits<double>::quiet_NaN();
+        return sc::tables::paramValueAt (*t, *p, tTab);
+    }, track_, 512, out);
+}
+
+void FFTAnalysisView::horizontalLimits (double& lo, double& hi) const
+{
+    lo = 0.0;
+    hi = app.audioEngine().sampleRate() * 0.5;
+    const sc::tables::TableData* t = nullptr;
+    const auto* p = axisMode_ == 5 ? xParamIn (app.doc(), &t) : nullptr;
+    double mn = 0.0, mx = 0.0;
+    if (p == nullptr || !sc::tables::finiteMinMax (p->values, mn, mx)) return;
+    sc::tables::paddedValueRange (mn, mx, lo, hi);   // 10% on each side
+}
+
 // ---------------------------------------------------- Unit > Frequency / Amplitude
 const sc::axes::Entry* FFTAnalysisView::freqUnitEntry() const
 {
+    if (parameterXAxis()) return nullptr;   // the parameter's own values label the axis
     const auto& es = app.axisEntries;
     if (freqUnitEntry_ < 0 || freqUnitEntry_ >= (int) es.size()) return nullptr;
     const auto& e = es[(size_t) freqUnitEntry_];
@@ -2784,6 +2916,8 @@ double FFTAnalysisView::freqUnitK() const
 
 juce::String FFTAnalysisView::freqTickLabel (double fHz) const
 {
+    if (parameterXAxis())
+        return sc::axes::formatTickNumber (fHz);   // the parameter's value, as is
     const double k = freqUnitK();
     const double d = fHz * k;
     if (freqUnitEntry() != nullptr && axisMode_ != 2)
@@ -2835,6 +2969,67 @@ juce::String FFTAnalysisView::altFreqSuffix (Application& appIn, double freqHz)
     return s;
 }
 
+int FFTAnalysisView::thirdOctBandAt (double f) const
+{
+    if (thirdOctMags.empty()) return -1;
+    int b = -1;
+    double bestD = 1e30;
+    const double* centres = bandCentres();
+    for (int i = 0; i < numBands() && i < (int) thirdOctMags[0].size(); ++i)
+    {
+        const double fc = centres[(size_t) i];
+        const double lo = fc * std::pow (2.0, -1.0 / 6.0);
+        const double hi = fc * std::pow (2.0,  1.0 / 6.0);
+        if (f >= lo && f <= hi) return i;
+        const double d = std::abs (f - fc);
+        if (d < bestD) { bestD = d; b = i; }
+    }
+    return b;
+}
+
+bool FFTAnalysisView::thirdOctaveCursor (int x, int y, BandCursor& out) const
+{
+    out = BandCursor {};
+    if (axisMode_ != 2 || thirdOctMags.empty()) return false;
+    const auto plot = plotBounds();
+    if (x < plot.getX() || x > plot.getRight() || y < plot.getY() || y > plot.getBottom())
+        return false;
+
+    const int b = thirdOctBandAt (xToFreq (x));
+    if (b < 0) return false;
+    out.band = b;
+    out.centreHz = bandCentres()[(size_t) b];
+    out.x = (float) freqToX (out.centreHz);
+
+    auto addDot = [&] (double relDb, juce::Colour col)
+    {
+        const float yy = levelToY (relDb);
+        if (std::isfinite (yy) && yy >= (float) plot.getY() && yy <= (float) plot.getBottom())
+            out.dots.push_back ({ { out.x, yy }, col });
+    };
+    // The stored curves first, the live ones last (on top), as they are drawn.
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto& sn = snapshots[i];
+        if (!(sn.shown && sn.n > 1) || sn.bands.empty()) continue;
+        // A stored curve may come from the other pipeline (its own centres):
+        // its dot goes on its band with the same centre, if it has one.
+        const double* cs = sn.dbSpl ? thirdOptCentresRef() : thirdOctCentres();
+        const int nb = sn.dbSpl ? numThirdOptBandsRef() : numThirdOctBands();
+        int j = -1;
+        for (int k = 0; k < nb; ++k)
+            if (std::abs (cs[(size_t) k] - out.centreHz) <= out.centreHz * 0.01) { j = k; break; }
+        if (j < 0) continue;
+        for (size_t c = 0; c < sn.bands.size() && c < 4; ++c)
+            if (j < (int) sn.bands[c].size())
+                addDot ((double) sn.bands[c][(size_t) j], snapColours[i]);
+    }
+    for (size_t c = 0; c < thirdOctMags.size() && c < 4; ++c)
+        if (b < (int) thirdOctMags[c].size())
+            addDot ((double) thirdOctMags[c][(size_t) b], fftColours[c]);
+    return true;
+}
+
 juce::String FFTAnalysisView::buildCursorInfo (int x, int y, bool& snapped,
                                                float& snapDotX, float& snapDotY) const
 {
@@ -2865,18 +3060,8 @@ juce::String FFTAnalysisView::buildCursorInfo (int x, int y, bool& snapped,
     if (axisMode_ == 2 && !thirdOctMags.empty())
     {
         // Report the band containing the cursor frequency (or nearest centre).
-        int b = -1;
-        double bestD = 1e30;
+        const int b = thirdOctBandAt (f);
         const double* centres = bandCentres();
-        for (int i = 0; i < numBands() && i < (int) thirdOctMags[0].size(); ++i)
-        {
-            const double fc = centres[(size_t) i];
-            const double lo = fc * std::pow (2.0, -1.0 / 6.0);
-            const double hi = fc * std::pow (2.0,  1.0 / 6.0);
-            if (f >= lo && f <= hi) { b = i; break; }
-            const double d = std::abs (f - fc);
-            if (d < bestD) { bestD = d; b = i; }
-        }
         if (b >= 0)
         {
             info = "Cursor:  ~" + juce::String ((int) std::lround (centres[(size_t) b])) + " Hz band"
@@ -3187,7 +3372,11 @@ void FFTAnalysisView::recomputeCurveSlot (int i)
         mask = &cs.source->spectralSel;
 
     std::vector<CurveData> out;
-    if (cs.mode == 5)
+    if (cs.mode == 5 && xParamName_.isNotEmpty())
+        // Over the chosen parameter (issue #158): the stored file's own table
+        // of that name; nothing when it has none.
+        parameterCurve (cs.source, cs.source->engine, cs.chans, cs.t0, cs.t1, mask, out);
+    else if (cs.mode == 5)
         measures::spectrumCurve (cs.source->engine, cs.chans, cs.t0, cs.t1,
                                  kTimeModeFFT, 1, track_, mask, out);
     else
@@ -3628,9 +3817,10 @@ void FFTAnalysisView::showContextMenu (bool onLevelAxis, bool onFreqAxis, int cl
     // Unit (issue #54): which axis of the Scale form labels the graphs - the
     // frequency labels and the level labels.
     constexpr int kUnitFreqBase = 7000, kUnitAmpBase = 8000;
+    constexpr int kUnitParamBase = 100000, kUnitParamStride = 1000, kUnitParamMaxTables = 100;
     {
         juce::PopupMenu freqM, ampM;
-        freqM.addItem (kUnitFreqBase, "Hz", true, freqUnitEntry() == nullptr);
+        freqM.addItem (kUnitFreqBase, "Hz", true, freqUnitEntry() == nullptr && !parameterXAxis());
         ampM.addItem (kUnitAmpBase, "File calibration (" + app.scale().unitTitle() + ")",
                       true, ampUnitEntry() == nullptr);
         for (int i = 0; i < (int) app.axisEntries.size() && i < 900; ++i)
@@ -3645,6 +3835,27 @@ void FFTAnalysisView::showContextMenu (bool onLevelAxis, bool onFreqAxis, int cl
             else if (e.kind == sc::axes::Kind::Amplitude)
                 ampM.addItem (kUnitAmpBase + 1 + i, text, true, ampUnitEntry() == &e);
         }
+        // Amp vs Freq: a table's parameter as the horizontal axis (issue #158),
+        // one sub-menu per table of the active file.
+        if (axisMode_ == 5)
+            if (const FileDoc* d = app.doc(); d != nullptr && !d->tables.empty())
+            {
+                freqM.addSeparator();
+                for (int ti = 0; ti < (int) d->tables.size() && ti < kUnitParamMaxTables; ++ti)
+                {
+                    const auto& t = d->tables[(size_t) ti];
+                    juce::PopupMenu tm;
+                    for (int pi = 0; pi < (int) t.params.size() && pi < kUnitParamStride; ++pi)
+                    {
+                        const auto& p = t.params[(size_t) pi];
+                        tm.addItem (kUnitParamBase + ti * kUnitParamStride + pi, p.name,
+                                    p.values.size() >= 2,
+                                    t.name == xParamTable_ && p.name == xParamName_);
+                    }
+                    freqM.addSubMenu (t.name, tm, tm.getNumItems() > 0,
+                                      juce::Image(), t.name == xParamTable_ && xParamName_.isNotEmpty());
+                }
+            }
         juce::PopupMenu unitM;
         unitM.addSubMenu ("Frequency", freqM, axisMode_ != 2);   // 1/3 octave: band centres in Hz
         unitM.addSubMenu ("Amplitude", ampM);
@@ -3653,8 +3864,19 @@ void FFTAnalysisView::showContextMenu (bool onLevelAxis, bool onFreqAxis, int cl
     }
 
     const int sel = m.showMenu (juce::PopupMenu::Options ().withMousePosition());
+    if (sel >= kUnitParamBase)
+    {
+        const int ti = (sel - kUnitParamBase) / kUnitParamStride;
+        const int pi = (sel - kUnitParamBase) % kUnitParamStride;
+        if (const FileDoc* d = app.doc(); d != nullptr && ti < (int) d->tables.size()
+                                          && pi < (int) d->tables[(size_t) ti].params.size())
+            setFrequencyParameter (d->tables[(size_t) ti].name,
+                                   d->tables[(size_t) ti].params[(size_t) pi].name);
+        return;
+    }
     if (sel >= kUnitFreqBase && sel < kUnitAmpBase)
     {
+        setFrequencyParameter ({}, {});   // Hz or a Scale form axis replaces the parameter
         setFrequencyUnitEntry (sel - kUnitFreqBase - 1);
         return;
     }
@@ -4012,9 +4234,10 @@ void FFTAnalysisView::panHorizontalByCursorX (int x)
             const double d = kPanSpeedFactor * (xToFreq (panLastX) - xToFreq (x));
             fLo_ += d;
             fHi_ += d;
-            const double nyq = app.audioEngine().sampleRate() * 0.5;
-            if (fLo_ < 0.0) { fHi_ -= fLo_; fLo_ = 0.0; }
-            if (fHi_ > nyq) { fLo_ -= (fHi_ - nyq); fHi_ = nyq; }
+            double lo = 0.0, hi = 0.0;   // [0, Nyquist], or a parameter's range (#158)
+            horizontalLimits (lo, hi);
+            if (fLo_ < lo) { fHi_ += (lo - fLo_); fLo_ = lo; }
+            if (fHi_ > hi) { fLo_ -= (fHi_ - hi); fHi_ = hi; }
             userChangedDisplayRange ();
         }
     }
@@ -4116,10 +4339,11 @@ void FFTAnalysisView::mouseDrag (const juce::MouseEvent& e)
                 const double d = f0 - f1;
                 fLo_ += d; fHi_ += d;
             }
-            // Keep the window inside [0, Nyquist].
-            const double nyq = app.audioEngine().sampleRate() * 0.5;
-            if (fLo_ < 0.0) { fHi_ -= fLo_; fLo_ = 0.0; }
-            if (fHi_ > nyq) { fLo_ -= (fHi_ - nyq); fHi_ = nyq; }
+            // Keep the window inside [0, Nyquist] (a parameter's range, #158).
+            double lo = 0.0, hi = 0.0;
+            horizontalLimits (lo, hi);
+            if (fLo_ < lo) { fHi_ += (lo - fLo_); fLo_ = lo; }
+            if (fHi_ > hi) { fLo_ -= (fHi_ - hi); fHi_ = hi; }
             userChangedDisplayRange ();
             repaint();
             break;
@@ -4232,7 +4456,18 @@ void FFTAnalysisView::mouseUp (const juce::MouseEvent& e)
                 {
                     const double fA = xToFreq (std::clamp (zoomRect.getX(), plot.getX(), plot.getRight()));
                     const double fB = xToFreq (std::clamp (zoomRect.getRight() - 1, plot.getX(), plot.getRight()));
-                    if (fB > fA * 1.0001)
+                    if (parameterXAxis())
+                    {
+                        // A parameter's values (issue #158) may be negative.
+                        double lo = 0.0, hi = 0.0;
+                        horizontalLimits (lo, hi);
+                        if (fB - fA > (hi - lo) * 1e-6)
+                        {
+                            fLo_ = std::clamp (fA, lo, hi);
+                            fHi_ = std::clamp (fB, lo, hi);
+                        }
+                    }
+                    else if (fB > fA * 1.0001)
                     {
                         const double nyq = app.audioEngine().sampleRate() * 0.5;
                         if (axisMode_ == 1)
@@ -4386,8 +4621,10 @@ void FFTAnalysisView::copySpectrumToClipboard()
 
         juce::StringArray lines;
         const int nCh = std::min ((int) lv.size(), 4);
-        juce::String header = isTimeAxisMode() ? "time_s" : "freq_Hz";
-        if (!isTimeAxisMode())
+        const bool overParam = parameterXAxis();   // issue #158: a parameter's values
+        juce::String header = isTimeAxisMode() ? "time_s"
+                            : (overParam ? xParamName_.replaceCharacters (" \t,;", "____") : "freq_Hz");
+        if (!isTimeAxisMode() && !overParam)
             appendAltHeaders (header, "");   // Amp vs Freq: shared frequency axis
         for (int c = 0; c < nCh; ++c)
         {
@@ -4434,8 +4671,8 @@ void FFTAnalysisView::copySpectrumToClipboard()
         {
             const size_t i = idxs[k];
             juce::String line = isTimeAxisMode() ? juce::String (lv[0].x[i], 6)
-                                                 : juce::String (lv[0].x[i], 3);
-            if (!isTimeAxisMode())
+                                                 : juce::String (lv[0].x[i], overParam ? 6 : 3);
+            if (!isTimeAxisMode() && !overParam)
                 appendAlts (line, lv[0].x[i]);   // Amp vs Freq: shared axis
             for (int c = 0; c < nCh; ++c)
             {
@@ -5958,7 +6195,31 @@ static bool groupAwareSoleSelection (const PanelT& p, int row)
 
 MarkerListPanel::Model::Model (MarkerListPanel* ownerIn) : owner (ownerIn) {}
 
-int MarkerListPanel::Model::getNumRows() { return (int) owner->app.markers().count(); }
+int MarkerListPanel::Model::getNumRows()
+{
+    owner->rebuildLines();   // a marker with several lines takes several rows (#161)
+    return owner->lines_.numRows();
+}
+
+void MarkerListPanel::rebuildLines()
+{
+    const auto& ms = app.markers().markers();
+    const bool multi = app.settings.markersMultiLine;
+    lines_.rebuild ((int) ms.size(), [&ms, multi] (int i)
+    {
+        if (! multi) return 1;
+        const auto& m = ms[(size_t) i];
+        return std::max (sc::ui::textLines (m.name).size(), sc::ui::textLines (m.comment).size());
+    });
+}
+
+juce::SparseSet<int> MarkerListPanel::rowsOfMarkers (int first, int last) const
+{
+    std::vector<int> items;
+    for (int i = std::min (first, last); i <= std::max (first, last); ++i)
+        items.push_back (i);
+    return lines_.rowsOf (items);
+}
 
 void MarkerListPanel::Model::paintRowBackground (juce::Graphics& g, int, int width, int height,
                                                  bool selected)
@@ -5973,39 +6234,47 @@ void MarkerListPanel::Model::paintRowBackground (juce::Graphics& g, int, int wid
 void MarkerListPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int columnId,
                                         int width, int height, bool)
 {
-    if (rowNumber < 0 || rowNumber >= getNumRows()) return;
-    const auto& m = owner->app.markers().markers()[(size_t) rowNumber];
+    // A row is one line of a marker (issue #161): the times on its first.
+    const int item = owner->lines_.itemOfRow (rowNumber);
+    if (item < 0 || item >= (int) owner->app.markers().count()) return;
+    const auto& m = owner->app.markers().markers()[(size_t) item];
+    const int line = owner->lines_.lineOfRow (rowNumber);
+    const bool multi = owner->app.settings.markersMultiLine;
+    auto textOf = [multi, line] (const juce::String& s) { return multi ? sc::ui::textLine (s, line) : s; };
 
     g.setFont (11.0f);
     if (columnId == 1)   // Title
     {
         g.setColour (juce::Colours::white);
-        g.drawText (m.name, 4, 0, width - 8, height, juce::Justification::centredLeft, false);
+        g.drawText (textOf (m.name), 4, 0, width - 8, height, juce::Justification::centredLeft, false);
     }
     else
     {
         g.setColour (juce::Colours::lightgrey);
-        const juce::String text = (columnId == 2) ? owner->markerTimeText (m.start, false)
-                                                  : (columnId == 3 ? (m.end < 0 ? "-" : owner->markerTimeText (m.end, false))
-                                                                   : m.comment);
+        const juce::String text = (columnId == 2) ? (line == 0 ? owner->markerTimeText (m.start, false) : juce::String())
+                                                  : (columnId == 3 ? (line > 0 ? juce::String()
+                                                                               : m.end < 0 ? "-" : owner->markerTimeText (m.end, false))
+                                                                   : textOf (m.comment));
         g.drawText (text, 4, 0, width - 8, height, juce::Justification::centredLeft, false);
     }
 }
 
 void MarkerListPanel::Model::cellClicked (int rowNumber, int columnId, const juce::MouseEvent& e)
 {
-    if (rowNumber >= 0 && rowNumber < getNumRows())
+    const int item = owner->lines_.itemOfRow (rowNumber);   // rows -> markers (#161)
+    if (item >= 0 && item < (int) owner->app.markers().count())
     {
         owner->cellEdit_.cellClicked (rowNumber, columnId, e);   // first: a slow second click edits (#94)
-        owner->onRowClicked (rowNumber, e);
+        owner->onRowClicked (item, e);
     }
 }
 
 void MarkerListPanel::Model::cellDoubleClicked (int rowNumber, int, const juce::MouseEvent&)
 {
     owner->cellEdit_.cellDoubleClicked();
-    if (rowNumber >= 0 && rowNumber < getNumRows())
-        owner->activateRow (rowNumber);
+    const int item = owner->lines_.itemOfRow (rowNumber);
+    if (item >= 0 && item < (int) owner->app.markers().count())
+        owner->activateRow (item);
 }
 
 void MarkerListPanel::activateRow (int row)
@@ -6063,6 +6332,8 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     // active selection (the context menu's Delete Selected removes rows).
     table.setMultipleSelectionEnabled (true);
     table.setSuppressShiftRangeSelection (true);   // we do the exact-range shift select ourselves
+    // A marker on several rows is selected whole (issue #161).
+    table.rowGroupOf = [this] (int row) { return lines_.groupOf (row); };
 
     addAndMakeVisible (&table);
     addAndMakeVisible (&addBtn);
@@ -6086,12 +6357,15 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     if (app.recentStore != nullptr)
         detailsCollapsed_ = app.recentStore->getBoolValue ("markers_details_collapsed", false);
     detailsBtn_.setCollapsed (detailsCollapsed_);
+    // The editor's rows are the table's: a marker may take several (#161).
     cellEdit_.canEdit = [this] (int row, int col)
     {
+        row = lines_.itemOfRow (row);
         return row >= 0 && row < (int) app.markers().count() && col >= 1 && col <= 4;
     };
     cellEdit_.textFor = [this] (int row, int col) -> juce::String
     {
+        row = lines_.itemOfRow (row);
         if (row < 0 || row >= (int) app.markers().count()) return {};
         const auto& m = app.markers().markers()[(size_t) row];
         switch (col)
@@ -6104,6 +6378,7 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     };
     cellEdit_.onCommit = [this] (int row, int col, const juce::String& text)
     {
+        row = lines_.itemOfRow (row);
         commitPendingEdits();            // whatever was typed below first
         if (row != selectedRow || row < 0 || row >= (int) app.markers().count())
             return false;
@@ -6244,9 +6519,9 @@ void MarkerListPanel::commitPendingEdits (bool followMarker)
                 {
                     selectedRow = r;
                     anchorRow = r;
-                    juce::SparseSet<int> sel;
-                    sel.addRange ({ r, r + 1 });
-                    table.setSelectedRows (sel, juce::dontSendNotification);
+                    rebuildLines();   // the edit may have changed its lines (#161)
+                    table.updateContent();
+                    table.setSelectedRows (rowsOfMarkers (r, r), juce::dontSendNotification);
                 }
                 break;
             }
@@ -6423,14 +6698,13 @@ void MarkerListPanel::selectRow (int row)
     }
 
     anchorRow = row;
-    juce::SparseSet<int> sel;
-    sel.addRange ({ row, row + 1 });
-    table.setSelectedRows (sel, juce::sendNotification); // -> onSelectionSetChanged
+    rebuildLines();
+    table.setSelectedRows (rowsOfMarkers (row, row), juce::sendNotification); // -> onSelectionSetChanged
 }
 
 int MarkerListPanel::primaryRow() const
 {
-    return table.getNumSelectedRows () > 0 ? table.getSelectedRow (0) : -1;
+    return table.getNumSelectedRows () > 0 ? lines_.itemOfRow (table.getSelectedRow (0)) : -1;
 }
 
 void MarkerListPanel::onSelectionSetChanged()
@@ -6445,7 +6719,7 @@ void MarkerListPanel::onSelectionSetChanged()
     const auto& ms = app.markers().markers();
     double t0 = 0.0, t1 = 0.0;
     bool any = false;
-    for (int r : sparseRows (table.getSelectedRows()))
+    for (int r : selectedRowIndices())
     {
         if (r < 0 || r >= (int) ms.size ()) continue;
         const auto& m = ms [(size_t) r];
@@ -6471,7 +6745,7 @@ void MarkerListPanel::onSelectionSetChanged()
 
 std::vector<int> MarkerListPanel::selectedRowIndices() const
 {
-    return sparseRows (table.getSelectedRows());
+    return lines_.itemsOf (table.getSelectedRows());   // markers, not rows (#161)
 }
 
 // Excel-style click handling. JUCE already applied the plain-click / Ctrl+click
@@ -6493,9 +6767,7 @@ void MarkerListPanel::onRowClicked (int row, const juce::MouseEvent& e)
         // shift behaviour unions instead), then fit everything selected.
         const int n = app.markers().count();
         const int a = (anchorRow >= 0 && anchorRow < n) ? anchorRow : row;
-        juce::SparseSet<int> sel;
-        sel.addRange ({ std::min (a, row), std::max (a, row) + 1 });
-        table.setSelectedRows (sel, juce::sendNotification);
+        table.setSelectedRows (rowsOfMarkers (a, row), juce::sendNotification);
         fitViewToSelected ();
     }
     else if (e.mods.isCommandDown () || e.mods.isCtrlDown ())
@@ -6508,9 +6780,7 @@ void MarkerListPanel::onRowClicked (int row, const juce::MouseEvent& e)
     {
         // Plain click: single selection and move the anchor.
         anchorRow = row;
-        juce::SparseSet<int> sel;
-        sel.addRange ({ row, row + 1 });
-        table.setSelectedRows (sel, juce::sendNotification);
+        table.setSelectedRows (rowsOfMarkers (row, row), juce::sendNotification);
     }
 }
 
@@ -6518,7 +6788,7 @@ void MarkerListPanel::deleteSelected ()
 {
     const int n = app.markers().count();
     std::vector<int> ids;
-    for (int r : sparseRows (table.getSelectedRows()))
+    for (int r : selectedRowIndices())
         if (r >= 0 && r < n)
             ids.push_back (app.markers().markers()[(size_t) r].id);
 
@@ -6539,7 +6809,7 @@ void MarkerListPanel::fitViewToSelected ()
     const int n = app.markers().count();
     double t0 = 0.0, t1 = 0.0;
     bool any = false;
-    for (int r : sparseRows (table.getSelectedRows()))
+    for (int r : selectedRowIndices())
     {
         if (r < 0 || r >= n) continue;
         const auto& m = app.markers().markers()[(size_t) r];
@@ -6592,32 +6862,57 @@ void MarkerListPanel::mouseDown (const juce::MouseEvent& e)
 
     // Right-clicking a row selects it only when nothing is selected yet - an
     // existing multi-selection is left alone so the menu can act on all of it.
-    if (row >= 0 && table.getNumSelectedRows () == 0)
+    const int item = lines_.itemOfRow (row);   // a marker may take several rows (#161)
+    if (item >= 0 && table.getNumSelectedRows () == 0)
     {
-        anchorRow = row;
-        juce::SparseSet<int> sel;
-        sel.addRange ({ row, row + 1 });
-        table.setSelectedRows (sel, juce::sendNotification); // -> onSelectionSetChanged
+        anchorRow = item;
+        table.setSelectedRows (rowsOfMarkers (item, item), juce::sendNotification); // -> onSelectionSetChanged
     }
 
     showMarkerContextMenu();
 }
 
-void MarkerListPanel::showMarkerContextMenu()
+void MarkerListPanel::setShowMultipleLines (bool on)
+{
+    if (app.settings.markersMultiLine == on) return;
+    commitPendingEdits (false);
+    const auto sel = selectedRowIndices();   // the same markers stay selected
+    app.settings.markersMultiLine = on;
+    app.saveSettings();
+    table.updateContent();                   // rebuilds the rows
+    table.setSelectedRows (lines_.rowsOf (sel), juce::dontSendNotification);
+    table.repaint();
+}
+
+juce::PopupMenu MarkerListPanel::buildContextMenu()
 {
     juce::PopupMenu m;
-    m.addItem (1, "Copy All Markers", app.markers().count() > 0);
-    m.addItem (2, "Paste Markers from Clipboard",
+    m.addItem (ctxCopyAll, "Copy All Markers", app.markers().count() > 0);
+    m.addItem (ctxPaste, "Paste Markers from Clipboard",
                !juce::SystemClipboard::getTextFromClipboard().trim().isEmpty());
-    m.addItem (4, "Export Markers as CSV...", app.markers().count() > 0);
-    m.addItem (5, "Import Markers from CSV...", app.audioEngine().isFileLoaded());
+    m.addItem (ctxExportCsv, "Export Markers as CSV...", app.markers().count() > 0);
+    m.addItem (ctxImportCsv, "Import Markers from CSV...", app.audioEngine().isFileLoaded());
     m.addSeparator();
-    m.addItem (9, "Delete Selected", table.getNumSelectedRows () > 0);
-    m.addItem (8, "Fit View to Selected", table.getNumSelectedRows () > 0);
-    m.addItem (3, "Find...\tCtrl+F");
+    m.addItem (ctxDeleteSelected, "Delete Selected", table.getNumSelectedRows () > 0);
+    m.addItem (ctxFit, "Fit View to Selected", table.getNumSelectedRows () > 0);
+    m.addItem (ctxFind, "Find...\tCtrl+F");
+    m.addSeparator();
+    // Issue #161: every line of a multi-line title or comment.
+    m.addItem (ctxMultiLine, "Show multiple lines", true, showMultipleLines());
+    return m;
+}
 
-    const int id = m.showMenu (juce::PopupMenu::Options().withMousePosition());
-    if (id == 1)
+void MarkerListPanel::showMarkerContextMenu()
+{
+    const int id = buildContextMenu().showMenu (juce::PopupMenu::Options().withMousePosition());
+    if (id != 0) runContextMenuItem (id);
+}
+
+void MarkerListPanel::runContextMenuItem (int id)
+{
+    if (id == ctxMultiLine)
+        setShowMultipleLines (! showMultipleLines());
+    else if (id == 1)
         copyAllMarkers();
     else if (id == 2)
         pasteMarkersFromClipboard();
@@ -6719,10 +7014,9 @@ bool MarkerListPanel::findInDirection (int dir)
                 || m.comment.containsIgnoreCase (searchNeedle);
         },
         [this] (int row) {
-            juce::SparseSet<int> sel;
-            sel.addRange ({ row, row + 1 });
-            table.setSelectedRows (sel, juce::sendNotification); // -> selectedRowsChanged
-            table.scrollToEnsureRowIsOnscreen (row);
+            rebuildLines();
+            table.setSelectedRows (rowsOfMarkers (row, row), juce::sendNotification); // -> selectedRowsChanged
+            table.scrollToEnsureRowIsOnscreen (lines_.firstRow (row));
 
             const Marker& m = app.markers().markers() [(size_t) row];
             app.setPlayhead (m.start);
@@ -10754,6 +11048,30 @@ void TablesPlotView::paint (juce::Graphics& g)
         }
     }
 
+    // Click-based alignment (issue #155): a round orange indicator on each
+    // reference point already chosen - on the focused parameter's curve, or
+    // on a dashed line through the plot for a whole table (Align Data).
+    for (double tt : alignMarks_)
+    {
+        if (tt < viewT0 || tt > viewT1) continue;
+        const float x = tableTimeToX (tt);
+        float y = (float) pr.getCentreY();
+        const bool onCurve = focusParam_ >= 0 && focusParam_ < (int) t.params.size();
+        if (onCurve)
+        {
+            const double v = sc::tables::paramValueAt (t, t.params[(size_t) focusParam_], tt);
+            if (std::isfinite (v))
+                y = pr.getY() + (float) ((mx - v) / (mx - mn)) * (float) pr.getHeight();
+        }
+        g.setColour (juce::Colours::orange);
+        if (! onCurve)
+        {
+            const float dashes[] = { 4.0f, 3.0f };
+            g.drawDashedLine ({ x, (float) pr.getY(), x, (float) pr.getBottom() }, dashes, 2, 1.0f);
+        }
+        g.drawEllipse (x - 5.0f, y - 5.0f, 10.0f, 10.0f, 1.5f);
+    }
+
     // Delicate white vertical cursor line, like the Frequency Analysis graph.
     if (hoverPos_.x >= pr.getX() && hoverPos_.x <= pr.getRight())
     {
@@ -11275,8 +11593,20 @@ void TablesPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int column
         const juce::String name = isTable ? t.name
                                           : (ref.paramIdx < (int) t.params.size()
                                              ? t.params[(size_t) ref.paramIdx].name : "");
+        if (isTable)
+        {
+            // The fold triangle before the table's name (issue #160): pointing
+            // down while its parameters show, right while they are folded.
+            const float cx = kFoldW * 0.5f + 1.0f, cy = height * 0.5f;
+            juce::Path tri;
+            if (t.collapsed) tri.addTriangle (cx - 2.5f, cy - 4.0f, cx - 2.5f, cy + 4.0f, cx + 3.5f, cy);
+            else             tri.addTriangle (cx - 4.0f, cy - 2.5f, cx + 4.0f, cy - 2.5f, cx, cy + 3.5f);
+            g.setColour (juce::Colours::white.withAlpha (0.8f));
+            g.fillPath (tri);
+        }
         g.setColour (isTable ? juce::Colours::white : juce::Colours::lightgrey);
-        g.drawText (name, isTable ? 4 : 20, 0, width - (isTable ? 8 : 24), height,
+        const int indent = isTable ? kFoldW + 2 : kFoldW + 14;
+        g.drawText (name, indent, 0, width - indent - 4, height,
                     juce::Justification::centredLeft, false);
     }
     else if (columnId == 4)   // comment (edited in place, issue #94)
@@ -11293,6 +11623,18 @@ void TablesPanel::Model::cellClicked (int rowNumber, int columnId, const juce::M
     if (rowNumber < 0 || rowNumber >= getNumRows ()) return;
     auto* d = owner->app.doc ();
     if (d == nullptr) return;
+    // The fold triangle before a table's name (issue #160) folds or unfolds it.
+    if (columnId == 3 && !e.mods.isPopupMenu() && owner->isTableRow (rowNumber))
+    {
+        const auto cell = owner->table.getCellPosition (columnId, rowNumber, true);
+        const int xInCell = e.getEventRelativeTo (&owner->table).getPosition().x - cell.getX();
+        if (xInCell >= 0 && xInCell < kFoldW)
+        {
+            const int ti = owner->rows_[(size_t) rowNumber].tableIdx;
+            owner->setTableCollapsed (ti, ! owner->isTableCollapsed (ti));
+            return;
+        }
+    }
     // A slow second click on a Name or Comment edits it in place (#94); the
     // eye and the colour square never do.
     if (columnId >= 3)
@@ -11569,6 +11911,7 @@ void TablesPanel::refresh()
         for (int ti = 0; ti < (int) d->tables.size(); ++ti)
         {
             rows_.push_back ({ ti, -1 });
+            if (d->tables[(size_t) ti].collapsed) continue;   // folded (issue #160)
             for (int pi = 0; pi < (int) d->tables[(size_t) ti].params.size(); ++pi)
                 rows_.push_back ({ ti, pi });
         }
@@ -12065,6 +12408,15 @@ void TablesPanel::showManualAlignDialog (int scopeTable, int scopeParam, int tar
                        juce::String (mi.name) + ": multiplied with every fitted value after the transforms.",
                        juce::String (p->valueScale[mi.target], 4));
         }
+        // Issue #155: what the overlay follows when the view zooms vertically.
+        w->addRow ("Waveform: tied to samples (0/1)",
+                   "1: the curve is placed in amplitude and follows the waveform's vertical zoom and pan. "
+                   "0: it is placed against the track's height.",
+                   p->tiedToData[0] ? "1" : "0");
+        w->addRow ("Spectrogram: tied to frequencies (0/1)",
+                   "1: the curve is placed in Hz and follows the spectrogram's vertical zoom and pan. "
+                   "0: it is placed against the track's height (the frequencies shown).",
+                   p->tiedToData[1] ? "1" : "0");
     }
 
     // Size the window from its rows: message area + row pitch per field + buttons.
@@ -12115,8 +12467,10 @@ void TablesPanel::showManualAlignDialog (int scopeTable, int scopeParam, int tar
         if (paramLevel && p != nullptr)
         {
             // The chosen Align target decides which overlay view shows this
-            // parameter (waveform / spectrogram) or only the dedicated track.
-            p->alignTarget = std::clamp (targetView, 0, 2);
+            // parameter (waveform / spectrogram) or only the dedicated track;
+            // Align > Manual (-1) leaves it where it is (issue #155).
+            if (targetView >= 0)
+                p->alignTarget = std::clamp (targetView, 0, 2);
             double v = 0.0;
             tablesParseDouble (w->rowText (2), v); p->normalized = v != 0.0;
             tablesParseDouble (w->rowText (3), v); p->inverted   = v != 0.0;
@@ -12133,6 +12487,9 @@ void TablesPanel::showManualAlignDialog (int scopeTable, int scopeParam, int tar
                 if (tablesParseDouble (w->rowText (6 + i * 2), vs))
                     p->valueScale[i] = vs;
             }
+            tablesParseDouble (w->rowText (11), v); p->tiedToData[0] = v != 0.0;
+            v = 1.0;
+            tablesParseDouble (w->rowText (12), v); p->tiedToData[1] = v != 0.0;
         }
     }
     delete w;
@@ -12148,41 +12505,47 @@ void TablesPanel::startPointAlign (int numPoints, int scopeTable, int scopeParam
     if (d == nullptr || scopeTable < 0 || scopeTable >= (int) d->tables.size ()) return;
     if (numPoints != 1 && numPoints != 2) return;
 
+    if (app.onArmTableAlignClick) app.onArmTableAlignClick (-1);   // a previous gesture's views
     pending_ = PendingAlign {};
     pending_.numPoints = numPoints;
     pending_.scopeTable = scopeTable;
     pending_.scopeParam = scopeParam;
-    pending_.targetView = targetView == 1 ? 1 : 0;
+    pending_.targetView = (targetView == 1 || targetView == 3) ? targetView : 0;
     havePending_ = true;
 
     plot.setFocusTableIndex (scopeTable);
     plot.setFocusParamIndex (scopeParam);
+    plot.setAlignMarks ({});
     plot.setAlignmentPending (true);   // the plot's clicks belong to this gesture
     updateStatus ();
 }
 
+juce::String TablesPanel::alignmentHint() const
+{
+    if (!havePending_) return {};
+    const int n = pending_.numPoints;
+    const juce::String views = pending_.targetView == 0 ? "Waveform"
+                             : pending_.targetView == 1 ? "Spectrogram" : "Waveform or Spectrogram";
+    // Issue #155: the footer's words for each step.
+    if ((int) pending_.tablePts.size() < n)
+        return n == 1 ? juce::String ("Select the reference point in the Tables panel->Graph")
+                      : "Select reference " + juce::String (n) + " points in the Tables panel->Graph";
+    return n == 1 ? "Now select the corresponding point in " + views
+                  : "Now select the " + juce::String (n) + " corresponding points in " + views;
+}
+
 void TablesPanel::updateStatus()
 {
-    if (!havePending_)
-    {
-        statusLabel.setText ("", juce::dontSendNotification);
-        return;
-    }
-    const char* viewName = pending_.targetView == 0 ? "waveform" : "spectrogram";
-    if ((int) pending_.tablePts.size() < pending_.numPoints)
-        statusLabel.setText ("Click " + juce::String (pending_.numPoints)
-                             + " point(s) on the table plot below...",
-                             juce::dontSendNotification);
-    else
-        statusLabel.setText ("Now click " + juce::String ((size_t) pending_.numPoints - pending_.docPts.size())
-                             + " in the " + viewName + "...",
-                             juce::dontSendNotification);
+    // The footer shows the same hint: MainWindow's timer polls alignmentHint()
+    // (currentModeText), so nothing is pushed from here.
+    statusLabel.setText (alignmentHint(), juce::dontSendNotification);
 }
 
 void TablesPanel::handlePlotClick (double tTableSecs)
 {
-    if (!havePending_) return;
+    if (!havePending_ || (int) pending_.tablePts.size() >= pending_.numPoints) return;
     pending_.tablePts.push_back (tTableSecs);
+    plot.setAlignMarks (pending_.tablePts);   // a round indicator on each chosen point
     if ((int) pending_.tablePts.size() < pending_.numPoints)
     {
         updateStatus ();
@@ -12194,11 +12557,20 @@ void TablesPanel::handlePlotClick (double tTableSecs)
     updateStatus ();
 }
 
-void TablesPanel::handleDocClick (double tDocSecs, double docValue)
+void TablesPanel::handleDocClick (double tDocSecs, double tiedValue, double heightValue, int)
 {
     if (!havePending_ || pending_.tablePts.size() < (size_t) pending_.numPoints) return;
+    // The value in the units the parameter's overlay uses (issue #155).
+    bool tied = true;
+    if (auto* d0 = app.doc(); d0 != nullptr && pending_.targetView <= 1
+        && pending_.scopeTable >= 0 && pending_.scopeTable < (int) d0->tables.size())
+    {
+        const auto& t0 = d0->tables[(size_t) pending_.scopeTable];
+        if (pending_.scopeParam >= 0 && pending_.scopeParam < (int) t0.params.size())
+            tied = t0.params[(size_t) pending_.scopeParam].tiedToData[pending_.targetView];
+    }
     pending_.docPts.push_back (tDocSecs);
-    pending_.docVals.push_back (docValue);
+    pending_.docVals.push_back (tied ? tiedValue : heightValue);
     if ((int) pending_.docPts.size() < pending_.numPoints)
     {
         updateStatus ();
@@ -12208,7 +12580,15 @@ void TablesPanel::handleDocClick (double tDocSecs, double docValue)
     // Complete: compute the mapping and apply it to the scope.
     auto* d = app.doc ();
     const int ti = pending_.scopeTable, pi = pending_.scopeParam;
-    if (d != nullptr && ti >= 0 && ti < (int) d->tables.size())
+    if (d != nullptr && ti >= 0 && ti < (int) d->tables.size() && pending_.targetView == 3)
+    {
+        // Align Data (issue #155): the table's rows move so the chosen point
+        // lands on the clicked time; its time scale and the parameters' own
+        // offsets are kept.
+        auto& t = d->tables[(size_t) ti];
+        t.offsetSecs = pending_.docPts[0] - t.scaleTime * pending_.tablePts[0];
+    }
+    else if (d != nullptr && ti >= 0 && ti < (int) d->tables.size())
     {
         auto& t = d->tables[(size_t) ti];
         double off = 0.0, sc = 1.0;
@@ -12264,6 +12644,7 @@ void TablesPanel::handleDocClick (double tDocSecs, double docValue)
     havePending_ = false;
     pending_ = PendingAlign {};
     plot.setAlignmentPending (false);   // the plot selects again
+    plot.setAlignMarks ({});
     if (app.onArmTableAlignClick) app.onArmTableAlignClick (-1);   // disarm the views
     if (d != nullptr) d->metaDirty = true;   // alignment persists with the metadata
     refresh ();
@@ -12275,8 +12656,95 @@ void TablesPanel::cancelPendingAlignment()
     havePending_ = false;
     pending_ = PendingAlign {};
     plot.setAlignmentPending (false);
+    plot.setAlignMarks ({});
     if (app.onArmTableAlignClick) app.onArmTableAlignClick (-1);   // disarm the views
     updateStatus ();
+}
+
+void TablesPanel::setParamTied (int ti, int pi, int target, bool tied)
+{
+    auto* d = app.doc ();
+    if (d == nullptr || ti < 0 || ti >= (int) d->tables.size() || target < 0 || target > 1) return;
+    auto& t = d->tables[(size_t) ti];
+    if (pi < 0 || pi >= (int) t.params.size()) return;
+    auto& p = t.params[(size_t) pi];
+    if (p.tiedToData[target] == tied) return;
+    p.tiedToData[target] = tied;
+    d->metaDirty = true;   // persists with the metadata
+    refresh ();
+    if (app.onTablesChanged) app.onTablesChanged ();
+}
+
+bool TablesPanel::setTimeParameter (int ti, int pi)
+{
+    auto* d = app.doc ();
+    if (d == nullptr || ti < 0 || ti >= (int) d->tables.size()) return false;
+    std::string err;
+    auto& t = d->tables[(size_t) ti];
+    const juce::String name = pi >= 0 && pi < (int) t.params.size() ? t.params[(size_t) pi].name : juce::String();
+    if (! sc::tables::setTimeParameter (t, pi, app.audioEngine().isFileLoaded() ? app.audioEngine().duration() : -1.0, &err))
+    {
+        statusLabel.setText ("Cannot use " + name + " as time: " + juce::String (err), juce::dontSendNotification);
+        return false;
+    }
+    d->metaDirty = true;
+    refresh ();
+    if (app.onTablesChanged) app.onTablesChanged ();
+    statusLabel.setText (name + " is now the time of " + t.name, juce::dontSendNotification);
+    return true;
+}
+
+bool TablesPanel::isTableCollapsed (int ti) const
+{
+    const auto* d = app.doc ();
+    return d != nullptr && ti >= 0 && ti < (int) d->tables.size() && d->tables[(size_t) ti].collapsed;
+}
+
+void TablesPanel::setTableCollapsed (int ti, bool c)
+{
+    auto* d = app.doc ();
+    if (d == nullptr || ti < 0 || ti >= (int) d->tables.size()) return;
+    if (d->tables[(size_t) ti].collapsed == c) return;
+
+    // The selection follows its items through the new rows; a parameter
+    // that disappears hands its selection to its table.
+    std::vector<RowRef> sel;
+    for (int r : selectedRowIndices()) sel.push_back (rows_[(size_t) r]);
+    const RowRef primary = rowRef (primaryRow());
+    d->tables[(size_t) ti].collapsed = c;
+    refresh ();
+    juce::SparseSet<int> rows;
+    bool moved = false;
+    auto rowOf = [this] (RowRef ref) -> int
+    {
+        for (int r = 0; r < (int) rows_.size(); ++r)
+            if (rows_[(size_t) r].tableIdx == ref.tableIdx && rows_[(size_t) r].paramIdx == ref.paramIdx) return r;
+        return -1;
+    };
+    for (auto ref : sel)
+    {
+        int r = rowOf (ref);
+        if (r < 0) { r = rowOf ({ ref.tableIdx, -1 }); moved = true; }
+        if (r >= 0) rows.addRange ({ r, r + 1 });
+    }
+    table.setSelectedRows (rows, moved ? juce::sendNotification : juce::dontSendNotification);
+    if (moved)
+    {
+        const int pr = primaryRow();
+        plot.setFocusTableIndex (pr >= 0 ? rows_[(size_t) pr].tableIdx : -1);
+        plot.setFocusParamIndex (pr >= 0 ? rows_[(size_t) pr].paramIdx : -1);
+    }
+    else if (primary.tableIdx >= 0)
+        anchorRow = rowOf (primary);
+    table.repaint ();
+}
+
+void TablesPanel::setAllTablesCollapsed (bool c)
+{
+    auto* d = app.doc ();
+    if (d == nullptr) return;
+    for (int ti = 0; ti < (int) d->tables.size(); ++ti)
+        setTableCollapsed (ti, c);
 }
 
 void TablesPanel::mouseDown (const juce::MouseEvent& e)
@@ -12473,36 +12941,45 @@ void TablesPanel::renamePrimaryParameter ()
 
 void TablesPanel::showContextMenu (int row)
 {
+    const int id = buildContextMenu (row).showMenu (juce::PopupMenu::Options ().withMousePosition ());
+    if (id != 0) runContextMenuItem (id);
+}
+
+juce::PopupMenu TablesPanel::buildContextMenu (int)
+{
     const int nSel = table.getNumSelectedRows ();
     const auto prRef = rowRef (primaryRow());
     const bool haveTableScope  = prRef.tableIdx >= 0 && prRef.paramIdx < 0;
     const bool haveParamScope  = prRef.tableIdx >= 0 && prRef.paramIdx >= 0;
+    const auto* d = app.doc ();
 
     juce::PopupMenu m;
-    m.addItem (1, "Paste to new table");
+    m.addItem (ctxPaste, "Paste to new table");
     // Frequency Analysis > Freq vs Time (Absolute) of the spectral selection,
     // straight into a new table: no panel, no clipboard.
-    m.addItem (9, "Table from Spectral Selection", app.hasSpectralSelection ());
+    m.addItem (ctxFromSpectral, "Table from Spectral Selection", app.hasSpectralSelection ());
     m.addSeparator ();
     // Replaces the old master eye's shift-click (issue #25 removed the eye).
     {
-        const auto* d = app.doc ();
         const bool any = d != nullptr && !d->tables.empty ();
         const bool all = any && everythingVisible (*d);
-        m.addItem (10, all ? "Hide All Tables" : "Show All Tables", any);
+        m.addItem (ctxShowHideAll, all ? "Hide All Tables" : "Show All Tables", any);
     }
-    m.addItem (2, "Remove Selected", nSel > 0);
+    m.addItem (ctxRemove, "Remove Selected", nSel > 0);
     if (nSel > 0)
-        m.addItem (3, "Copy", true);
+        m.addItem (ctxCopy, "Copy", true);
 
     // Rename the item under the mouse (primary row).
     if (haveTableScope)
     {
-        m.addItem (6, "Rename Table...");
-        m.addItem (8, "Down sample...");
+        m.addItem (ctxRenameTable, "Rename Table...");
+        m.addItem (ctxDownsample, "Down sample...");
+        // Issue #155: one reference point in the graph, then its place in the
+        // waveform or the spectrogram moves the table's rows.
+        m.addItem (ctxAlignData, "Align Data");
     }
     else if (haveParamScope)
-        m.addItem (7, "Rename Parameter...");
+        m.addItem (ctxRenameParam, "Rename Parameter...");
 
     // Auto align: exactly two parameters from different tables selected. The
     // parameter under the mouse is aligned onto the other by correlation.
@@ -12511,54 +12988,62 @@ void TablesPanel::showContextMenu (int row)
         if (sel.size() == 2)
         {
             const auto a = rowRef (sel[0]), b = rowRef (sel[1]);
-            if (a.paramIdx >= 0 && b.paramIdx >= 0 && a.tableIdx != b.tableIdx)
+            if (a.paramIdx >= 0 && b.paramIdx >= 0 && a.tableIdx != b.tableIdx
+                && d != nullptr
+                && a.tableIdx < (int) d->tables.size() && b.tableIdx < (int) d->tables.size())
             {
-                auto* d = app.doc ();
-                if (d != nullptr
-                    && a.tableIdx < (int) d->tables.size() && b.tableIdx < (int) d->tables.size())
-                {
-                    const juce::String label = "Auto Align " + d->tables[(size_t) a.tableIdx].name
-                                              + " / " + d->tables[(size_t) a.tableIdx].params[(size_t) a.paramIdx].name
-                                              + " with " + d->tables[(size_t) b.tableIdx].name
-                                              + " / " + d->tables[(size_t) b.tableIdx].params[(size_t) b.paramIdx].name;
-                    m.addItem (4, label);
-                }
+                const juce::String label = "Auto Align " + d->tables[(size_t) a.tableIdx].name
+                                          + " / " + d->tables[(size_t) a.tableIdx].params[(size_t) a.paramIdx].name
+                                          + " with " + d->tables[(size_t) b.tableIdx].name
+                                          + " / " + d->tables[(size_t) b.tableIdx].params[(size_t) b.paramIdx].name;
+                m.addItem (ctxAutoAlign, label);
             }
         }
     }
 
     // Time alignment is shared at the table level: right-clicking a parameter
-    // row offers it (and re-aligns the whole table). Table rows themselves no
-    // longer carry an Align menu.
-    if (haveParamScope)
+    // row offers it (and re-aligns the whole table). Issue #155: Manual, then
+    // per view its "Tied to ..." option and the two-point alignment.
+    if (haveParamScope && d != nullptr && prRef.tableIdx < (int) d->tables.size()
+        && prRef.paramIdx < (int) d->tables[(size_t) prRef.tableIdx].params.size())
     {
-        juce::PopupMenu align;
-        auto makeTarget = [] (int baseId) -> juce::PopupMenu
-        {
-            juce::PopupMenu s;
-            s.addItem (baseId + 0, "Manual");
-            s.addItem (baseId + 1, "1 Point");
-            s.addItem (baseId + 2, "2 Points");
-            return s;
-        };
-        align.addSubMenu ("Waveform", makeTarget (21));
-        align.addSubMenu ("Spectrogram", makeTarget (24));
-        juce::PopupMenu ded;
-        ded.addItem (27, "Manual");   // dedicated track: value mapping only
-        align.addSubMenu ("Dedicated", ded);
+        const auto& p = d->tables[(size_t) prRef.tableIdx].params[(size_t) prRef.paramIdx];
+        juce::PopupMenu align, wave, spec;
+        align.addItem (ctxAlignManual, "Manual...");
+        wave.addItem (ctxTiedSamples, "Tied to samples", true, p.tiedToData[0]);
+        wave.addItem (ctxAlignWave2, "Select 2 points");
+        align.addSubMenu ("Waveform", wave);
+        spec.addItem (ctxTiedFrequencies, "Tied to frequencies", true, p.tiedToData[1]);
+        spec.addItem (ctxAlignSpec2, "Select 2 points");
+        align.addSubMenu ("Spectrogram", spec);
         m.addSubMenu ("Align", align);
+        // Issue #155: this column becomes the table's time, whatever its name.
+        m.addItem (ctxSetTime, "Set As Time Parameter",
+                   d->tables[(size_t) prRef.tableIdx].params.size() >= 2);
     }
 
+    // Issue #160: fold or unfold every table at once.
+    if (d != nullptr && !d->tables.empty())
+    {
+        bool anyOpen = false, anyFolded = false;
+        for (const auto& t : d->tables) (t.collapsed ? anyFolded : anyOpen) = true;
+        m.addSeparator ();
+        m.addItem (ctxExpandAll, "Expand All", anyFolded);
+        m.addItem (ctxCollapseAll, "Collapse All", anyOpen);
+    }
+    return m;
+}
 
-
-    const int id = m.showMenu (juce::PopupMenu::Options ().withMousePosition ());
+void TablesPanel::runContextMenuItem (int id)
+{
+    const auto prRef = rowRef (primaryRow());
     switch (id)
     {
-        case 1: pasteToNewTable (); break;
-        case 9: tableFromSpectralSelection (); break;
-        case 10: toggleAllVisibility (); break;
-        case 2: removeSelected (); break;
-        case 3: copySelection (); break;
+        case ctxPaste: pasteToNewTable (); break;
+        case ctxFromSpectral: tableFromSpectralSelection (); break;
+        case ctxShowHideAll: toggleAllVisibility (); break;
+        case ctxRemove: removeSelected (); break;
+        case ctxCopy: copySelection (); break;
         case 4:
         {
             // Correlate the two selected parameters and shift the one under
@@ -12608,22 +13093,29 @@ void TablesPanel::showContextMenu (int row)
             }
             break;
         }
-        case 6: renamePrimaryTable (); break;
-        case 7: renamePrimaryParameter (); break;
-        case 8: downsamplePrimaryTable (); break;
+        case ctxRenameTable: renamePrimaryTable (); break;
+        case ctxRenameParam: renamePrimaryParameter (); break;
+        case ctxDownsample: downsamplePrimaryTable (); break;
+        case ctxAlignData: startAlignData (prRef.tableIdx); break;
 
-        // Parameter-level Align submenu: Waveform = 21..23, Spectrogram = 24..26.
-        case 21: showManualAlignDialog (prRef.tableIdx, prRef.paramIdx, 0); break;
-        case 22: startPointAlign (1, prRef.tableIdx, prRef.paramIdx, 0); break;
-        case 23: startPointAlign (2, prRef.tableIdx, prRef.paramIdx, 0); break;
-        case 24: showManualAlignDialog (prRef.tableIdx, prRef.paramIdx, 1); break;
-        case 25: startPointAlign (1, prRef.tableIdx, prRef.paramIdx, 1); break;
-        case 26: startPointAlign (2, prRef.tableIdx, prRef.paramIdx, 1); break;
-
-        // Dedicated > Manual: value mapping; routes the parameter to the
-        // dedicated track only (hidden from both overlays).
-        case 27: showManualAlignDialog (prRef.tableIdx, prRef.paramIdx, 2); break;
-
+        // Parameter-level Align submenu (issue #155).
+        case ctxAlignManual: showManualAlignDialog (prRef.tableIdx, prRef.paramIdx, -1); break;
+        case ctxAlignWave2: startPointAlign (2, prRef.tableIdx, prRef.paramIdx, 0); break;
+        case ctxAlignSpec2: startPointAlign (2, prRef.tableIdx, prRef.paramIdx, 1); break;
+        case ctxTiedSamples:
+        case ctxTiedFrequencies:
+        {
+            const int target = id == ctxTiedSamples ? 0 : 1;
+            const auto* d = app.doc ();
+            if (d != nullptr && prRef.tableIdx >= 0 && prRef.tableIdx < (int) d->tables.size()
+                && prRef.paramIdx >= 0 && prRef.paramIdx < (int) d->tables[(size_t) prRef.tableIdx].params.size())
+                setParamTied (prRef.tableIdx, prRef.paramIdx, target,
+                              ! d->tables[(size_t) prRef.tableIdx].params[(size_t) prRef.paramIdx].tiedToData[target]);
+            break;
+        }
+        case ctxSetTime: setTimeParameter (prRef.tableIdx, prRef.paramIdx); break;
+        case ctxExpandAll: setAllTablesCollapsed (false); break;
+        case ctxCollapseAll: setAllTablesCollapsed (true); break;
         default: break;
     }
 }
