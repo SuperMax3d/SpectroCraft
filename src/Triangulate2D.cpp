@@ -583,7 +583,7 @@ bool BoundaryIndex::inside (P2 p) const
     return in;
 }
 
-bool BoundaryIndex::near (P2 p, double d) const
+bool BoundaryIndex::nearSide (P2 p, double d) const
 {
     const int c0 = std::clamp ((int) std::floor ((p.x - d - x0_) / cellW_), 0, nx_ - 1);
     const int c1 = std::clamp ((int) std::floor ((p.x + d - x0_) / cellW_), 0, nx_ - 1);

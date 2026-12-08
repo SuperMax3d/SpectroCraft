@@ -38,7 +38,7 @@ public:
     explicit BoundaryIndex (const std::vector<std::vector<P2>>& loops);
     bool inside (P2 p) const;
     /** True when a side passes within `d` of p. */
-    bool near (P2 p, double d) const;
+    bool nearSide (P2 p, double d) const;
     double minX() const noexcept { return x0_; }
     double minY() const noexcept { return y0_; }
     double maxX() const noexcept { return x1_; }

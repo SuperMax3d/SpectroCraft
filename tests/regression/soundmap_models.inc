@@ -232,7 +232,7 @@ static Stats statsOf (const sc::mesh3d::Mesh& m, double scale = 1.0)
     return s;
 }
 
-static bool near (const Vec3& a, const Vec3& b, double tol) { return (a - b).norm() <= tol; }
+static bool closeTo (const Vec3& a, const Vec3& b, double tol) { return (a - b).norm() <= tol; }
 static bool same (double a, double b) { return std::abs (a - b) <= 1e-12 * std::max (1.0, std::abs (b)); }
 static juce::String str (const Vec3& v) { return "(" + juce::String (v.x, 4) + ", " + juce::String (v.y, 4) + ", " + juce::String (v.z, 4) + ")"; }
 
@@ -311,7 +311,7 @@ static void testSoundMapModels()
         CHECK (std::abs (s.area - 2200.0) < 1e-3 && std::abs (s.volume - 6000.0) < 1e-3 && s.againstNormals == 0,
                "models STEP: its area and volume, every face outward (the inward plane too): " + juce::String (s.area, 6) + " mm2, "
                    + juce::String (s.volume, 6) + " mm3, " + juce::String (s.againstNormals) + " turned in");
-        CHECK (near (s.lo, {}, 1e-5) && near (s.hi, { 10, 20, 30 }, 1e-5), "models STEP: its box " + str (s.lo) + " " + str (s.hi));
+        CHECK (closeTo (s.lo, {}, 1e-5) && closeTo (s.hi, { 10, 20, 30 }, 1e-5), "models STEP: its box " + str (s.lo) + " " + str (s.hi));
     }
     // ---- a cylinder (r 5, h 12) and a sphere (r 4), each closed on its seam
     {
@@ -328,7 +328,7 @@ static void testSoundMapModels()
         CHECK (std::abs (s.area / area - 1.0) < 0.01 && std::abs (s.volume / volume - 1.0) < 0.01 && s.againstNormals == 0,
                "models STEP: their area and volume within 1 %: " + juce::String (s.area) + " / " + juce::String (area) + " mm2, "
                    + juce::String (s.volume) + " / " + juce::String (volume) + " mm3");
-        CHECK (near (s.lo, { -5, -5, 0 }, 0.05) && near (s.hi, { 24, 5, 12 }, 0.05), "models STEP: their box " + str (s.lo) + " " + str (s.hi));
+        CHECK (closeTo (s.lo, { -5, -5, 0 }, 0.05) && closeTo (s.hi, { 24, 5, 12 }, 0.05), "models STEP: their box " + str (s.lo) + " " + str (s.hi));
     }
     // ---- inches, and a cone whose angle is in degrees
     {
@@ -347,7 +347,7 @@ static void testSoundMapModels()
         const double volume = 6.0 + juce::MathConstants<double>::pi * 2.0 / 3.0;
         CHECK (r.error.empty() && std::abs (r.lengthUnit - 0.0254) < 1e-12 && r.failedFaces == 0,
                "models STEP: a file in inches (unit " + juce::String (r.lengthUnit, 6) + " m)");
-        CHECK (std::abs (s.volume / volume - 1.0) < 0.01 && near (s.hi, { 6, 2, 3 }, 0.01) && near (s.lo, { 0, -1, 0 }, 0.01),
+        CHECK (std::abs (s.volume / volume - 1.0) < 0.01 && closeTo (s.hi, { 6, 2, 3 }, 0.01) && closeTo (s.lo, { 0, -1, 0 }, 0.01),
                "models STEP: a box and a cone in degrees: " + juce::String (s.volume) + " / " + juce::String (volume) + " in3, " + str (s.lo) + " " + str (s.hi));
     }
     // ---- an assembly: one part placed twice (moved; moved and turned), a red face, a blue solid
@@ -379,7 +379,7 @@ static void testSoundMapModels()
         CHECK (r.error.empty() && r.instances == 2 && r.mesh.numTriangles() == 24 && std::abs (s.volume - 12000.0) < 1e-2,
                "models STEP: an assembly places its part twice (" + juce::String (r.instances) + " instances, "
                    + juce::String ((int) r.mesh.numTriangles()) + " triangles, " + juce::String (s.volume, 6) + " mm3)");
-        CHECK (near (s.lo, { -20, 0, 0 }, 1e-4) && near (s.hi, { 110, 110, 30 }, 1e-4),
+        CHECK (closeTo (s.lo, { -20, 0, 0 }, 1e-4) && closeTo (s.hi, { 110, 110, 30 }, 1e-4),
                "models STEP: moved, and moved and turned a quarter about z: " + str (s.lo) + " " + str (s.hi));
         CHECK (s.coloured (0xffff0000u) == 4 && s.coloured (0xff0000ffu) == 20,
                "models STEP: the red face (twice 2 triangles) over the blue solid (" + juce::String ((int) s.colours.size()) + " colours)");
@@ -419,8 +419,8 @@ static void testSoundMapModels()
             if (q.y < 4.0) continue;
             for (int k = 0; k < 3; ++k) { lo[k] = std::min (lo[k], q[k]); hi[k] = std::max (hi[k], q[k]); }
         }
-        CHECK (r.error.empty() && r.mesh.numTriangles() == 24 && std::abs (s.volume - 12.0) < 1e-4 && near (s.lo, { 0, 0, 0 }, 1e-4)
-                   && near (s.hi, { 6, 6, 3 }, 1e-4) && near (lo, { 0, 5, 0 }, 1e-4) && near (hi, { 3, 6, 2 }, 1e-4),
+        CHECK (r.error.empty() && r.mesh.numTriangles() == 24 && std::abs (s.volume - 12.0) < 1e-4 && closeTo (s.lo, { 0, 0, 0 }, 1e-4)
+                   && closeTo (s.hi, { 6, 6, 3 }, 1e-4) && closeTo (lo, { 0, 5, 0 }, 1e-4) && closeTo (hi, { 3, 6, 2 }, 1e-4),
                "models STEP: mapped items place a part twice, the second turned: " + str (s.lo) + " " + str (s.hi) + ", " + str (lo) + " " + str (hi));
     }
     // ---- a torus (two seams) and a B-spline patch bounded by a rational arc
@@ -533,14 +533,14 @@ static void testSoundMapModels()
         }
         CHECK (roundTrip, "models placement: angles from a turn give that turn back");
         const auto rz = m3::rotationFromDegrees ({ 0, 0, 90 });
-        CHECK (near (rz * Vec3 { 1, 0, 0 }, { 0, 1, 0 }, 1e-12) && near (m3::rotationFromDegrees ({ 90, 0, 0 }) * Vec3 { 0, 1, 0 }, { 0, 0, 1 }, 1e-12),
+        CHECK (closeTo (rz * Vec3 { 1, 0, 0 }, { 0, 1, 0 }, 1e-12) && closeTo (m3::rotationFromDegrees ({ 90, 0, 0 }) * Vec3 { 0, 1, 0 }, { 0, 0, 1 }, 1e-12),
                "models placement: about z, x goes to y; about x, y goes to z (an OBJ's y up becomes z up)");
         m3::Placement p;
         p.position = { 1, 2, 3 };
         p.rotationDeg = { 10, -20, 30 };
         p.scale = 2.0;
         p.unitM = 0.001;
-        CHECK (near (p.toModel (p.apply ({ 100, 200, 300 })), { 100, 200, 300 }, 1e-9) && near (p.apply ({}), p.position, 1e-12),
+        CHECK (closeTo (p.toModel (p.apply ({ 100, 200, 300 })), { 100, 200, 300 }, 1e-9) && closeTo (p.apply ({}), p.position, 1e-12),
                "models placement: a model's point placed and back");
 
         // a true placement, then its points seen in the map
@@ -556,12 +556,12 @@ static void testSoundMapModels()
         start.unitM = 0.001;
         double rms = 1.0;
         const auto one = m3::fitPlacement ({ model[0] }, { map[0] }, false, start, &rms);
-        CHECK (one && near (one->position, map[0], 1e-12) && std::abs (one->rotationDeg.z) < 1e-12 && rms < 1e-12, "models fit: one pair moves the model");
+        CHECK (one && closeTo (one->position, map[0], 1e-12) && std::abs (one->rotationDeg.z) < 1e-12 && rms < 1e-12, "models fit: one pair moves the model");
         const auto three = m3::fitPlacement (model, map, false, start, &rms, false);
         bool all = three.has_value();
         if (three)
-            for (size_t i = 0; i < model.size(); ++i) all = all && near (three->apply (model[i]), map[i], 1e-9);
-        CHECK (all && rms < 1e-9 && three && near (three->rotationDeg, truth.rotationDeg, 1e-6),
+            for (size_t i = 0; i < model.size(); ++i) all = all && closeTo (three->apply (model[i]), map[i], 1e-9);
+        CHECK (all && rms < 1e-9 && three && closeTo (three->rotationDeg, truth.rotationDeg, 1e-6),
                "models fit: five pairs give the turn back: " + (three ? str (three->rotationDeg) : juce::String ("none")));
         // upright: the tilt is kept (none here), the turn about z found
         m3::Placement flat = truth;
@@ -572,7 +572,7 @@ static void testSoundMapModels()
         CHECK (up && std::abs (up->rotationDeg.z + 40.0) < 1e-6 && std::abs (up->rotationDeg.x) < 1e-9 && rms < 1e-9,
                "models fit: Upright turns about the vertical only");
         const auto two = m3::fitPlacement ({ model[0], model[1] }, { flatMap[0], flatMap[1] }, false, start, &rms);
-        CHECK (two && near (two->apply (model[1]), flatMap[1], 1e-9), "models fit: two pairs move and turn about the vertical");
+        CHECK (two && closeTo (two->apply (model[1]), flatMap[1], 1e-9), "models fit: two pairs move and turn about the vertical");
         // its scale: the same points twice as far apart
         std::vector<Vec3> big;
         for (const auto& q : flatMap) big.push_back (flatMap[0] + (q - flatMap[0]) * 2.0);
@@ -629,7 +629,7 @@ static void testSoundMapModels()
         {
             const auto& e = back[0];
             CHECK (e.name == "part" && e.placement == entries[0].placement && e.colour == entries[0].colour && std::abs (e.opacity - 0.4f) < 1e-6f
-                       && e.pairs.size() == 2 && e.pairs[0].complete() && near (*e.pairs[0].map, { 4, 5, 6 }, 0) && ! e.pairs[1].map
+                       && e.pairs.size() == 2 && e.pairs[0].complete() && closeTo (*e.pairs[0].map, { 4, 5, 6 }, 0) && ! e.pairs[1].map
                        && e.fitScale && ! e.upright && e.visible,
                    "models.json: a model's placement, colour, opacity and pairs come back");
             CHECK (! back[1].visible && back[1].upright && m3::fileOf (mapDir, back[1]) == obj && m3::fileOf (mapDir, e) == mapDir.getChildFile ("models/part.stl"),
@@ -662,7 +662,7 @@ static void testSoundMapModels()
         CHECK (frame.triangles == 12 && std::abs (frame.depth[(size_t) centre] - 4.0f) < 1e-3f && frame.anyId[(size_t) centre] == 7
                    && frame.pixels[(size_t) centre] != 0u && frame.pixels[(size_t) frame.index (2, 2)] == 0u && frame.anyId[(size_t) frame.index (2, 2)] == -1,
                "models raster: a cube seen from above: its top 4 m away in the middle, nothing in the corner");
-        CHECK (near (view.unproject (100.0, 100.0, frame.depth[(size_t) centre]), { 0.5, 0.5, 1.0 }, 1e-3),
+        CHECK (closeTo (view.unproject (100.0, 100.0, frame.depth[(size_t) centre]), { 0.5, 0.5, 1.0 }, 1e-3),
                "models raster: a pixel and its depth give the point back");
         CHECK (frame.drawnX0 >= 70 && frame.drawnX1 <= 130 && ! frame.empty(), "models raster: the part drawn is kept");
         // a see-through cube in front: the opaque one stays in the depth, the nearest in anyDepth
@@ -715,7 +715,7 @@ static void testSoundMapModels()
                "models panel: its summary: " + pane.summaryOf (0));
         const auto* pl = pane.placement();
         CHECK (pl != nullptr && same (pl->unitM, 0.001) && same (pl->scale, 1.0) && pl->rotationDeg.norm() < 1e-12
-                   && std::abs (pane.lowestZ() - view.scene().floorZ) < 1e-9 && near (pane.centre(), { 0.5, 0.5, 0.4 }, 1e-9),
+                   && std::abs (pane.lowestZ() - view.scene().floorZ) < 1e-9 && closeTo (pane.centre(), { 0.5, 0.5, 0.4 }, 1e-9),
                "models panel: at its file's unit, standing on the floor in the middle of the takes: " + str (pane.centre()));
         CHECK (view.models().size() == 1 && view.chosenModel() == pane.idOf (0), "models panel: given to the view, chosen there too");
 
@@ -737,11 +737,11 @@ static void testSoundMapModels()
         const auto corner = pane.placement()->apply ({ 1000, 500, 800 });
         const auto at = view.camera().project (corner, (float) view.getWidth(), (float) view.getHeight());
         const auto hit = at ? view.modelAt (*at + juce::Point<float> (3.0f, -2.0f), 10.0f) : std::nullopt;
-        CHECK (hit && hit->id == pane.idOf (0) && hit->vertex && near (hit->local, { 1000, 500, 800 }, 1e-9),
+        CHECK (hit && hit->id == pane.idOf (0) && hit->vertex && closeTo (hit->local, { 1000, 500, 800 }, 1e-9),
                "models panel: a click near a corner snaps to it: " + (hit ? str (hit->local) : juce::String ("none")));
         const auto mid = view.camera().project ({ 0.5, 0.5, 0.8 }, (float) view.getWidth(), (float) view.getHeight());
         const auto onTop = mid ? view.modelAt (*mid) : std::nullopt;
-        CHECK (onTop && ! onTop->vertex && near (onTop->world, { 0.5, 0.5, 0.8 }, 0.02),
+        CHECK (onTop && ! onTop->vertex && closeTo (onTop->world, { 0.5, 0.5, 0.8 }, 0.02),
                "models panel: a click on a face gives its point: " + (onTop ? str (onTop->world) : juce::String ("none")));
         pane.choose (-1);
         CHECK (pane.chosen() == -1 && view.chosenModel() == -1, "models panel: none chosen");
@@ -750,12 +750,12 @@ static void testSoundMapModels()
 
         // its controls: centre, turn about its middle, scale on the floor, the unit, undo
         pane.setCentre ({ 2.0, 1.0, 0.4 });
-        CHECK (near (pane.centre(), { 2.0, 1.0, 0.4 }, 1e-9), "models panel: Centre moves its middle");
+        CHECK (closeTo (pane.centre(), { 2.0, 1.0, 0.4 }, 1e-9), "models panel: Centre moves its middle");
         pane.setRotation ({ 0, 0, 90 });
-        CHECK (near (pane.centre(), { 2.0, 1.0, 0.4 }, 1e-9) && std::abs (pane.placement()->rotationDeg.z - 90.0) < 1e-9,
+        CHECK (closeTo (pane.centre(), { 2.0, 1.0, 0.4 }, 1e-9) && std::abs (pane.placement()->rotationDeg.z - 90.0) < 1e-9,
                "models panel: Rotation turns it about its middle");
         pane.setScale (2.0);
-        CHECK (std::abs (pane.lowestZ()) < 1e-9 && std::abs (pane.centre().z - 0.8) < 1e-9 && near (pane.centre(), { 2.0, 1.0, 0.8 }, 1e-9),
+        CHECK (std::abs (pane.lowestZ()) < 1e-9 && std::abs (pane.centre().z - 0.8) < 1e-9 && closeTo (pane.centre(), { 2.0, 1.0, 0.8 }, 1e-9),
                "models panel: Scale 2 about its middle, still on the floor");
         pane.setUnit (0.0005);   // as if its file were in half millimetres
         CHECK (std::abs (pane.lowestZ()) < 1e-9 && std::abs (pane.centre().z - 0.4) < 1e-9 && same (pane.placement()->unitM, 0.0005),
@@ -763,13 +763,13 @@ static void testSoundMapModels()
         CHECK (pane.undo() && same (pane.placement()->unitM, 0.001) && pane.undo() && same (pane.placement()->scale, 1.0),
                "models panel: Undo goes back change by change");
         pane.turnQuarter();
-        CHECK (std::abs (std::abs (pane.placement()->rotationDeg.z) - 180.0) < 1e-6 && near (pane.centre(), { 2.0, 1.0, 0.4 }, 1e-9),
+        CHECK (std::abs (std::abs (pane.placement()->rotationDeg.z) - 180.0) < 1e-6 && closeTo (pane.centre(), { 2.0, 1.0, 0.4 }, 1e-9),
                "models panel: Turn 90 about its middle: " + str (pane.placement()->rotationDeg));
         pane.setCentre ({ 2.0, 1.0, 1.5 });
         pane.putOnFloor();
         CHECK (std::abs (pane.lowestZ()) < 1e-9, "models panel: On Floor");
         pane.centreInMap();
-        CHECK (near (pane.centre(), { 0.5, 0.5, 0.4 }, 1e-9), "models panel: Centre puts it in the middle of the takes, on the floor");
+        CHECK (closeTo (pane.centre(), { 0.5, 0.5, 0.4 }, 1e-9), "models panel: Centre puts it in the middle of the takes, on the floor");
 
         // Ctrl + drag: across the floor, then up
         {
@@ -778,17 +778,17 @@ static void testSoundMapModels()
             const auto before = *pane.placement();
             CHECK (from && to && view.dragModel (*from, *to, false), "models panel: Ctrl + drag grabs the model");
             const auto moved = *pane.placement();
-            CHECK (near (moved.position - before.position, { 1.0, 0.0, 0.0 }, 0.01),
+            CHECK (closeTo (moved.position - before.position, { 1.0, 0.0, 0.0 }, 0.01),
                    "models panel: it moves across the floor with the mouse: " + str (moved.position - before.position));
             std::vector<m3::Entry> saved;
             juce::String err;
-            CHECK (m3::loadEntries (mapFolder, saved, err) && saved.size() == 1 && near (saved[0].placement.position, moved.position, 1e-9),
+            CHECK (m3::loadEntries (mapFolder, saved, err) && saved.size() == 1 && closeTo (saved[0].placement.position, moved.position, 1e-9),
                    "models panel: models.json holds where the move ended");
             const auto from2 = view.camera().project ({ 1.5, 0.5, 0.8 }, (float) view.getWidth(), (float) view.getHeight());
             const auto up = view.camera().project ({ 1.5, 0.5, 1.3 }, (float) view.getWidth(), (float) view.getHeight());
             CHECK (from2 && up && view.dragModel (*from2, *up, true) && std::abs (pane.placement()->position.z - moved.position.z - 0.5) < 0.02,
                    "models panel: with Shift, up and down: " + juce::String (pane.placement()->position.z - moved.position.z, 3));
-            CHECK (pane.undo() && pane.undo() && near (pane.placement()->position, before.position, 1e-12), "models panel: and undone");
+            CHECK (pane.undo() && pane.undo() && closeTo (pane.placement()->position, before.position, 1e-12), "models panel: and undone");
         }
 
         // Align by points, typed: three corners where the model must stand (turned a quarter)
@@ -798,7 +798,7 @@ static void testSoundMapModels()
             const int a = pane.addPair (false);
             pane.setPairModelPoint (a, Vec3 { 0, 0, 0 });
             pane.setPairMapPoint (a, origin);
-            CHECK (near (pane.placement()->apply ({ 0, 0, 0 }), origin, 1e-9) && pane.pairError (a) < 1e-9,
+            CHECK (closeTo (pane.placement()->apply ({ 0, 0, 0 }), origin, 1e-9) && pane.pairError (a) < 1e-9,
                    "models align: one complete pair moves the model onto it");
             const int b = pane.addPair (false);
             pane.setPairModelPoint (b, Vec3 { 1000, 0, 0 });
@@ -830,11 +830,11 @@ static void testSoundMapModels()
             const auto corner2 = pane.placement()->apply ({ 1000, 0, 800 });
             const auto at2 = view.camera().project (corner2, (float) view.getWidth(), (float) view.getHeight());
             if (at2) clickAt (view, *at2 + juce::Point<float> (2.0f, 2.0f));
-            CHECK (pane.pair (n).model && near (*pane.pair (n).model, { 1000, 0, 800 }, 1e-9) && view.pickMode() == SoundMap3DView::PickMode::MapPoint,
+            CHECK (pane.pair (n).model && closeTo (*pane.pair (n).model, { 1000, 0, 800 }, 1e-9) && view.pickMode() == SoundMap3DView::PickMode::MapPoint,
                    "models align: the corner clicked (snapped), then the map's point is asked for");
             const auto take = view.screenPositionOf (2);   // P2 at (1, 0, 1.2)
             if (take) clickAt (view, *take);
-            CHECK (pane.pair (n).map && near (*pane.pair (n).map, { 1.0, 0.0, 1.2 }, 1e-9) && view.pickMode() == SoundMap3DView::PickMode::None
+            CHECK (pane.pair (n).map && closeTo (*pane.pair (n).map, { 1.0, 0.0, 1.2 }, 1e-9) && view.pickMode() == SoundMap3DView::PickMode::None
                        && ! pane.isPicking(),
                    "models align: a take clicked gives its position");
             CHECK (view.pairMarks().size() == 2 && view.pairMarks()[1].onModel && view.pairMarks()[1].inMap,
@@ -848,7 +848,7 @@ static void testSoundMapModels()
             pane.pickMapPoint();
             const auto floorSpot = view.camera().project ({ -1.0, -1.5, 0.0 }, (float) view.getWidth(), (float) view.getHeight());
             if (floorSpot) clickAt (view, *floorSpot);
-            CHECK (pane.pair (n).map && near (*pane.pair (n).map, { -1.0, -1.5, 0.0 }, 0.02),
+            CHECK (pane.pair (n).map && closeTo (*pane.pair (n).map, { -1.0, -1.5, 0.0 }, 0.02),
                    "models align: or a spot of the floor: " + (pane.pair (n).map ? str (*pane.pair (n).map) : juce::String ("none")));
         }
         pane.saveNow();

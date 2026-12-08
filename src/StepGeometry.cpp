@@ -2037,12 +2037,12 @@ bool curvedFace (const Surface& s, const std::vector<BoundaryLoop>& loops, bool 
     if (! gu.empty() && ! gv.empty())
     {
         const tri::BoundaryIndex index (scaled);
-        const double near = 0.3 * std::min (lenU / (double) (gu.size() + 1), lenV / (double) (gv.size() + 1));
+        const double nearDist = 0.3 * std::min (lenU / (double) (gu.size() + 1), lenV / (double) (gv.size() + 1));
         for (double u : gu)
             for (double v : gv)
             {
                 const P2 p { u * su, v * sv };
-                if (index.inside (p) && ! index.near (p, near))
+                if (index.inside (p) && ! index.nearSide (p, nearDist))
                 {
                     extra.push_back (p);
                     params.push_back ({ u, v });
