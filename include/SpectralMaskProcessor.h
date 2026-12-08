@@ -42,6 +42,35 @@ namespace SpectralMask
                           const std::vector<int>* channels = nullptr,
                           std::string* errOut = nullptr);
 
+    /** Issue #162: the selection with soft edges, as if it were blurred in
+        time and frequency. weight (t, f) is 1 well inside the selection, 0
+        well outside, and goes smoothly from one to the other across about
+        `featherSecs` / `featherHz` centred on its edges (0.5 on the edge
+        itself). Built once on a grid of the STFT's hop and bin size between
+        [t0, t1] (coarser in time when that grid would be very large). */
+    class SoftMask
+    {
+    public:
+        SoftMask (const SpectralSelection& sel, double t0, double t1, double rate,
+                  double featherSecs, double featherHz);
+        float weight (double tSecs, double fHz) const;
+    private:
+        double t0_ = 0.0, tStep_ = 1.0, fStep_ = 1.0;
+        int nT_ = 0, nF_ = 0;
+        std::vector<float> w_;   // nT_ x nF_, row-major by time
+    };
+
+    /** Issue #162: multiplies the content of `sel` by 10^(gainDb/20) with
+        soft edges (SoftMask): each (t, f) bin gets 10^(gainDb * weight / 20).
+        `range` must take in the feather around the selection. One undo step
+        (replaceSamples). channels = nullptr: every channel. */
+    bool applySoftMaskedGain (AudioEngine& eng, juce::Range<int64_t> range,
+                              const SpectralSelection& sel, double gainDb,
+                              double featherSecs, double featherHz,
+                              const juce::String& description,
+                              const std::vector<int>* channels = nullptr,
+                              std::string* errOut = nullptr);
+
     /** Extracts the part of the signal inside `sel` over [range] into outA
         (one vector per channel, each of length range.getLength()). The
         complement is original - A. Read-only; works on streamed engines too

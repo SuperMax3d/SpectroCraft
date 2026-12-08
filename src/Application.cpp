@@ -3738,6 +3738,70 @@ bool Application::boostSelectionGain (double gainDb, std::string* errOut)
     return true;
 }
 
+double Application::softTimeTransition (double lengthSecs)
+{
+    return std::min (std::max (0.0, lengthSecs), std::clamp (0.1 * lengthSecs, 0.005, 0.1));
+}
+
+double Application::softTimeWeight (double t, double t0, double t1, double transition)
+{
+    if (! (transition > 0.0)) return (t >= t0 && t <= t1) ? 1.0 : 0.0;
+    auto rise = [transition] (double x)   // 0 before -T/2, 1 after +T/2
+    {
+        const double u = std::clamp (x / transition + 0.5, 0.0, 1.0);
+        return 0.5 - 0.5 * std::cos (juce::MathConstants<double>::pi * u);
+    };
+    return std::min (rise (t - t0), rise (t1 - t));
+}
+
+bool Application::applySoftSelectionGain (double gainDb, std::string* errOut)
+{
+    // A tiny move of the slider leaves the file bit-exact: no edit, no undo.
+    if (! std::isfinite (gainDb) || std::abs (gainDb) < 0.05) return true;
+    if (! audioEngine().isFileLoaded ()) return false;
+    AudioEngine& eng = audioEngine ();
+    const double rate = eng.sampleRate ();
+
+    if (hasSpectralSelection ())
+    {
+        const auto& sel = doc ()->spectralSel;
+        const auto bb = sel.boundingBox ();
+        const double featherT = std::clamp (0.1 * bb.getWidth (), 0.01, 0.2);
+        const double featherF = std::clamp (0.1 * bb.getHeight (),
+                                            2.0 * rate / SpectralMask::fftSize (), 300.0);
+        const auto ext = sel.timeExtent ();
+        const juce::Range<int64_t> range {
+            std::max<int64_t> (0, (int64_t) std::floor ((ext.getStart () - featherT) * rate)),
+            std::min<int64_t> (eng.numSamples (), (int64_t) std::ceil ((ext.getEnd () + featherT) * rate)) };
+        if (range.getLength () <= 0) return false;
+        if (! SpectralMask::applySoftMaskedGain (eng, range, sel, gainDb, featherT, featherF,
+                                                 "Changed the spectral selection's gain",
+                                                 &visibleChannels, errOut))
+            return false;
+        eng.rebuildMipmaps ();   // replaceSamples leaves the waveform's levels as they were
+        return true;
+    }
+
+    if (selection.getLength () <= 0) return false;
+    const double t0 = selection.getStart (), t1 = selection.getEnd ();
+    const double T = softTimeTransition (t1 - t0);
+    const juce::Range<int64_t> range {
+        std::max<int64_t> (0, (int64_t) std::floor ((t0 - 0.5 * T) * rate)),
+        std::min<int64_t> (eng.numSamples (), (int64_t) std::ceil ((t1 + 0.5 * T) * rate)) };
+    if (range.getLength () <= 0) return false;
+    const double full = std::pow (10.0, gainDb / 20.0);
+    const int64_t first = range.getStart ();
+    applyPerSample (eng, range,
+                    [=] (float v, int i, int)
+                    {
+                        const double w = softTimeWeight ((double) (first + i) / rate, t0, t1, T);
+                        const double g = w >= 1.0 ? full : std::pow (10.0, gainDb * w / 20.0);
+                        return (float) (v * g);
+                    },
+                    &visibleChans (*this), "Changed the selection's gain");
+    return true;
+}
+
 bool Application::setSampleValue (int channel, int64_t sampleIndex, float value,
                                   std::string* errOut)
 {

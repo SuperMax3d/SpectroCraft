@@ -31917,6 +31917,7 @@ static void testWriteDataToNewChannels()
 #include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
 #include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
 #include "regression/fixes_124_129.inc"   // marker title band (#124), undoable resample (#127), Stereo Pan for 2 channels (#128), Ctrl+N and Y / N (#129)
+#include "regression/selection_gain_162.inc" // the volume slider on a selection, soft edges (#162)
 #include "regression/indicators_154.inc"   // transcription indicators, lanes, View toggles, closest title (#154)
 #include "regression/large_file_126.inc"   // large files: sparse spectrogram reads, open bench (#126)
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
@@ -32172,6 +32173,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("playback at another device rate keeps the pitch (#118)", testPlaybackAtOtherDeviceRate);
     SC_RUN_TEST ("stem separation model folders, Download and Run (#98)", testStemModelFolders);
     SC_RUN_TEST ("marker double-click in the titles' band only (#124)", testMarkerTitleBandDoubleClick);
+    SC_RUN_TEST ("selection gain: slider, soft edges in time and frequency (#162)", testSelectionGainMaths162);
+    SC_RUN_TEST ("selection gain: applied to a time / spectral selection (#162)", testSelectionGainApply162);
+    SC_RUN_TEST ("selection gain: the sliders in the waveform and the spectrogram (#162)", testSelectionGainViews162);
     SC_RUN_TEST ("indicators: markers and transcription, lanes, closest title (#154)", testIndicatorsModel154);
     SC_RUN_TEST ("indicators: drawn in the tracks, View toggles, double-click (#154)", testIndicatorsInViews154);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);

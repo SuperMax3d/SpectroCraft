@@ -1432,6 +1432,14 @@ void MainWindow::setupViews()
     {
         if (statusBar) statusBar->setMouseInfo (s);
     };
+    // Issue #162: the volume slider on a selection; released, its gain is
+    // applied with soft edges as one undoable edit.
+    auto onSelectionGain = [this] (double db)
+    {
+        runDestructiveEdit ([this, db] (std::string* e) { return app.applySoftSelectionGain (db, e); });
+    };
+    waveformView->onSelectionGain = onSelectionGain;
+    spectralView->onSelectionGain = onSelectionGain;
 
     // The views report the time under the mouse over either view; kept for
     // the status-bar probes and the tests (the Video window no longer follows it).

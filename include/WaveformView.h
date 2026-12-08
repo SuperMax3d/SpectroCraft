@@ -5,6 +5,7 @@
 #include "SessionOverlay.h"
 #include "Application.h"
 #include "MarkerManager.h"
+#include "SelectionGain.h"   // the volume slider on a selection (issue #162)
 #include "TimeFormat.h"   // time / ruler / scale-label text helpers (UI-free)
 #include <vector>
 #include <cstdint>
@@ -166,6 +167,14 @@ public:
     // the clicked amplitude (overlay value units) for vertical mapping.
     std::function<void(double tSecs, double value)> onAlignClick;
 
+    /** Issue #162: the small volume slider on the selection. Releasing a drag
+        of it reports the chosen gain (MainWindow applies it with soft edges,
+        Application::applySoftSelectionGain). */
+    std::function<void (double gainDb)> onSelectionGain;
+    /** Where the small slider is drawn (empty when there is none). */
+    juce::Rectangle<int> selectionGainHandle() const;
+    const sc::selgain::Drag& selectionGainDrag() const { return gainDrag_; }
+
     /* While app.refClickTarget is armed for an amplitude axis, a left click
        inside the plot places the reference point instead of seeking: it is
        reported as (time, clicked amplitude) so the Scale form can turn it into
@@ -322,6 +331,8 @@ private:
     double vOffset = 0;   // amplitude value at each row's centre (vertical pan)
     int tablesTopInset = 0;   // reserved strip below the top ruler (tables track)
     juce::Range<double> selection{ 0, 0 };
+    sc::selgain::Drag gainDrag_;   // the volume slider being dragged (issue #162)
+    bool gainHover_ = false;
     double playhead = 0;
     const std::vector<Marker>* markerList = nullptr;   // same overlay as the spectral view
     std::vector<uint8_t> chanVis;
