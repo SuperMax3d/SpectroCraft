@@ -2853,8 +2853,10 @@ on the current spectral selection and choose **Move Selection** or **Scale
 Selection**. The first click sets a reference point (shown with the same round
 orange indicator as Pick Points); moving the mouse — button held or not —
 updates the selection live: Move shifts it by the cursor's offset from the
-reference, Scale stretches it about the reference (moving one full span of the
-selection doubles that axis). Holding **Shift** locks to X-only or Y-only based
+reference; Scale stretches it so that the reference point follows the cursor:
+every frequency is multiplied by the same factor (a selection that touches
+0 Hz keeps touching it, there is no offset) and times stretch from the
+selection's start, which stays in place. Holding **Shift** locks to X-only or Y-only based
 on which direction the mouse has moved more. A second click applies the change;
 Esc or a right-click cancels and restores the original selection.
 

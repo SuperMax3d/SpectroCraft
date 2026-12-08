@@ -22403,35 +22403,78 @@ static void testSelMoveScaleGesture()
           && std::abs (d->spectralSel.boundingBox().getY() - 200.0) < 1e-9,
           "applied move committed");
 
-    // ---- Scale gesture ---------------------------------------------------------
-    app.startSelGesture (true);   // bbox is now [1.5,2.5] x [200,400]: W=1 s, H=200 Hz
+    // ---- Scale gesture (issue #159) -------------------------------------------
+    // The reference point goes to the mouse: frequencies are multiplied by one
+    // factor about 0 Hz (no offset), times stretch from the selection start.
+    app.startSelGesture (true);   // bbox is now [1.5,2.5] x [200,400]
     CHECK (app.isSelGesturing () && app.selGestureIsScale (), "scale gesture started");
 
     CHECK (app.selGestureClick (1.75, 250.0, Application::AxisLock::None),
           "scale reference click accepted");
 
-    // +0.5 s / +100 Hz from the ref -> x1.5 on both axes about the anchor.
-    app.updateSelGesture (2.25, 350.0, Application::AxisLock::None);
+    // Reference (1.75 s, 250 Hz) dragged to (2.0 s, 500 Hz): x2 on both axes.
+    app.updateSelGesture (2.0, 500.0, Application::AxisLock::None);
     {
         const auto bb = d->spectralSel.boundingBox();
-        CHECK (std::abs (bb.getX() - 1.375) < 1e-9
-              && std::abs (bb.getRight() - 2.875) < 1e-9,
-              "scale stretched time about the anchor");
-        CHECK (std::abs (bb.getY() - 175.0) < 1e-9
-              && std::abs (bb.getBottom() - 475.0) < 1e-9,
-              "scale stretched frequency about the anchor");
+        CHECK (std::abs (bb.getX() - 1.5) < 1e-9
+              && std::abs (bb.getRight() - 3.5) < 1e-9,
+              "scale stretched time from the selection start (#159)");
+        CHECK (std::abs (bb.getY() - 400.0) < 1e-9
+              && std::abs (bb.getBottom() - 800.0) < 1e-9,
+              "scale multiplied every frequency, no offset (#159)");
     }
 
-    // X-locked: time x2.5, frequency untouched.
-    app.updateSelGesture (3.25, 100.0, Application::AxisLock::X);
+    // X-locked: time x2, frequency untouched.
+    app.updateSelGesture (2.0, 100.0, Application::AxisLock::X);
     {
         const auto bb = d->spectralSel.boundingBox();
-        CHECK (std::abs (bb.getX() - 1.125) < 1e-9
-              && std::abs (bb.getRight() - 3.625) < 1e-9,
+        CHECK (std::abs (bb.getX() - 1.5) < 1e-9
+              && std::abs (bb.getRight() - 3.5) < 1e-9,
               "x-locked scale stretched time only");
         CHECK (std::abs (bb.getY() - 200.0) < 1e-9
               && std::abs (bb.getBottom() - 400.0) < 1e-9,
               "x-locked scale kept the frequency");
+    }
+
+    // Y-locked, scaling down: frequency x0.5, time untouched.
+    app.updateSelGesture (3.0, 125.0, Application::AxisLock::Y);
+    {
+        const auto bb = d->spectralSel.boundingBox();
+        CHECK (std::abs (bb.getX() - 1.5) < 1e-9
+              && std::abs (bb.getRight() - 2.5) < 1e-9
+              && std::abs (bb.getY() - 100.0) < 1e-9
+              && std::abs (bb.getBottom() - 200.0) < 1e-9,
+              "y-locked scale halved every frequency and kept the time");
+    }
+
+    // The factors: the reference lands on the mouse; a reference at the
+    // selection start or at 0 Hz leaves that axis alone; extreme moves clamp.
+    {
+        using AL = Application::AxisLock;
+        auto fac = Application::scaleGestureFactors (1.0, 1.5, 300.0, 2.0, 450.0, AL::None);
+        CHECK (std::abs (fac.first - 2.0) < 1e-12 && std::abs (fac.second - 1.5) < 1e-12,
+              "factors put the reference on the mouse (#159)");
+        CHECK (std::abs ((1.0 + fac.first * (1.5 - 1.0)) - 2.0) < 1e-12
+              && std::abs (fac.second * 300.0 - 450.0) < 1e-9,
+              "the reference point maps exactly onto the mouse");
+        fac = Application::scaleGestureFactors (1.0, 1.0, 0.0, 3.0, 900.0, AL::None);
+        CHECK (fac.first == 1.0 && fac.second == 1.0,
+              "a reference on the start / at 0 Hz keeps both axes");
+        fac = Application::scaleGestureFactors (1.0, 1.5, 300.0, 0.5, -10.0, AL::None);
+        CHECK (fac.first == 0.02 && fac.second == 0.02, "factors never invert the selection");
+        fac = Application::scaleGestureFactors (1.0, 1.0001, 1.0, 900.0, 1e6, AL::None);
+        CHECK (fac.first == 50.0 && fac.second == 50.0, "factors are capped at x50");
+    }
+
+    // A band that starts at 0 Hz stays at 0 Hz.
+    {
+        SpectralSelection low;
+        low.addRect (1.0, 2.0, 0.0, 300.0, false);
+        const auto fac = Application::scaleGestureFactors (1.0, 1.5, 150.0, 1.5, 300.0,
+                                                           Application::AxisLock::None);
+        const auto bb = low.scaledAboutCopy (1.0, 0.0, fac.first, fac.second).boundingBox();
+        CHECK (std::abs (bb.getY()) < 1e-9 && std::abs (bb.getBottom() - 600.0) < 1e-9,
+              "a selection at 0 Hz keeps its 0 Hz edge (#159)");
     }
 
     // Cancel restores the session-start selection.
