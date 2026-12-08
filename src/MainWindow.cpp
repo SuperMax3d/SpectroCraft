@@ -904,6 +904,8 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
 
     splitter = std::make_unique<ViewSplitter>();
     splitter->onDrag = [this] (const juce::MouseEvent& e) { handleSplitterDrag (e); };
+    splitter->onRelease = [this] { saveViewLayout (); };   // issue #173
+    restoreViewLayout ();
     splitter->setTooltip ("Drag to adjust the height of the waveform and spectrogram views.");
     editorPanel_->addAndMakeVisible (splitter.get());
 
@@ -2431,7 +2433,36 @@ void MainWindow::applySplitterRatio (double r)
             splitRatio = std::clamp (r, kMin, 1.0 - kMin);
         }
     }
+    saveViewLayout (false);   // the divider's release writes the file
     resized();
+}
+
+// Issue #173: the views shown and the divider's ratio survive a restart.
+// 0 = both, 1 = waveform only, 2 = spectrogram only (as cycleViewVisibility).
+void MainWindow::saveViewLayout (bool flush)
+{
+    if (app.recentStore == nullptr)
+        return;
+    const int state = (showWaveformView && showSpectralView) ? 0 : (showWaveformView ? 1 : 2);
+    app.recentStore->setValue ("view_layout", state);
+    app.recentStore->setValue ("view_split_ratio", splitRatio);
+    if (flush)
+        app.recentStore->save ();
+}
+
+void MainWindow::restoreViewLayout()
+{
+    if (app.recentStore == nullptr)
+        return;
+    const int state = app.recentStore->getIntValue ("view_layout", 0);
+    showWaveformView = (state != 2);
+    showSpectralView = (state != 1);
+    // The same limits as a drag (applySplitterRatio); anything else (a
+    // missing or damaged value) keeps the default split.
+    constexpr double kMin = 0.15;
+    const double r = app.recentStore->getDoubleValue ("view_split_ratio", splitRatio);
+    if (std::isfinite (r) && r >= kMin && r <= 1.0 - kMin)
+        splitRatio = r;
 }
 
 void MainWindow::closeButtonPressed()
@@ -5824,6 +5855,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
     {
         if (!showSpectralView) return; // hiding both is not allowed
         showWaveformView = !showWaveformView;
+        saveViewLayout ();
         resized();
         return;
     }
@@ -5831,6 +5863,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
     {
         if (!showWaveformView) return; // hiding both is not allowed
         showSpectralView = !showSpectralView;
+        saveViewLayout ();
         resized();
         return;
     }
@@ -6871,6 +6904,7 @@ void MainWindow::cycleViewVisibility (bool forward)
 
     showWaveformView = (state != 2);
     showSpectralView = (state != 1);
+    saveViewLayout ();
     resized();
 }
 
@@ -12062,6 +12096,7 @@ bool MainWindow::setViewVisible (const juce::String& what, bool visible)
         if (!visible && !(wave ? showSpectralView : showWaveformView))
             return false;
         (wave ? showWaveformView : showSpectralView) = visible;
+        saveViewLayout ();
         resized();
         return true;
     }
