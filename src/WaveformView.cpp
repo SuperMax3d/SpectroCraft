@@ -7,6 +7,7 @@
 #include "WaveformView.h"
 #include "Diagnostics.h"
 #include "TrackIndicators.h"
+#include "BikeGame.h"   // the hidden bike game (Ctrl+Shift+B)
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -44,12 +45,9 @@ WaveformView::WaveformView (Application& appIn)
     // widgets (combo boxes, text fields, ...). The view itself never consumes
     // key events, so they bubble up to MainWindow's KeyListener.
     setWantsKeyboardFocus (true);
-    // Always on: while the game is off the timer only watches for the
-    // Ctrl+Shift+B chord (see pollBikeToggle).
-    startTimerHz (60);
 }
 
-WaveformView::~WaveformView() { stopTimer(); }
+WaveformView::~WaveformView() = default;   // here: BikeRun is complete in this file
 
 double WaveformView::xToTime (int x) const
 {
@@ -229,22 +227,13 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
     if (!app.audioEngine().isFileLoaded()) return;
     // The hidden bike game (Ctrl+Shift+B): a left click in the plot places
     // the bike there instead of moving the playhead.
-    if (bikeGameOn && e.mods.isLeftButtonDown() && !e.mods.isPopupMenu())
+    if (bike_ != nullptr && e.mods.isLeftButtonDown() && !e.mods.isPopupMenu())
     {
         const auto prGame = plotRect();
         if (e.x >= prGame.getX() && e.x < prGame.getRight()
             && e.y >= prGame.getY() && e.y < prGame.getBottom())
         {
-            bikeState.t = xToTime (e.x);
-            bikeState.vx = 0;
-            bikeState.h = 0;
-            bikeState.vy = 0;
-            bikeState.airborne = false;
-            bikeState.pitch = 0;
-            bikeState.crashed = false;
-            bikeState.hasGround = false;   // snap onto the new terrain
-            bikeState.y = bikeTerrainY (bikeState.t);
-            bikeState.groundY = bikeState.y;
+            placeBikeAt (xToTime (e.x));
             repaint();
             return;
         }
@@ -1173,7 +1162,7 @@ void WaveformView::paint (juce::Graphics& g)
     else                  sc::selgain::drawHandle (g, selectionGainHandle(), gainHover_);
 
     // The hidden bike game rides on top of everything (Ctrl+Shift+B).
-    if (bikeGameOn) paintBikeGame (g);
+    if (bike_ != nullptr) paintBikeGame (g);
 }
 
 // Tables overlay (Overlay on Waveform mode): one curve per visible parameter
@@ -1959,133 +1948,173 @@ void WaveformView::drawRuler (juce::Graphics& g)
 // Camera follow: proportional gain (1/s) on how far outside its dead band the
 // bike is, and a slide-speed cap as a fraction of the plot width per second.
 // The cap must stay above kMaxSpeedF so the camera can always keep up with a
-// top-speed bike; the gain sets where the bike settles while moving (about
-// 45% + kMaxSpeedF / kCamGain from the left).
+// top-speed bike; the gain sets where the bike settles while moving.
 static constexpr double kCamGain = 6.0;
 static constexpr double kCamMaxF = 0.5;
 
+// Everything the game needs while it runs (issue #190: nothing of it exists,
+// and no timer runs, while it is off).
+struct WaveformView::BikeRun : private juce::Timer
+{
+    explicit BikeRun (WaveformView& v) : view (v)
+    {
+        terrain.setReader ([this] (int64_t first, int count, double pps, std::vector<float>& tops)
+                           { view.readBikeColumns (first, count, pps, tops); });
+    }
+    ~BikeRun() override { stopTimer(); }
+
+    WaveformView& view;
+    sc::bike::State state;
+    sc::bike::Terrain terrain;
+    double lastTick = 0.0;      // s (hi-res counter) of the last step
+    double prevT = 0.0;         // the bike's position at the last step (wrap detection)
+    int64_t samples = -1;       // the file's length the terrain was read for
+
+    void start() { startTimerHz (60); }
+    bool running() const { return isTimerRunning(); }
+
+    /** The single visible channel's row: its centre and its amplitude scale. */
+    bool rowMapping (double& centre, double& amp) const
+    {
+        const auto pr = view.plotRect();
+        const auto rows = WaveformView::channelRowRects (pr.getWidth(), pr.getHeight(), 1);
+        if (rows.empty()) return false;
+        const auto& rr = rows.front();
+        centre = pr.getY() + rr.getY() + rr.getHeight() * 0.5;
+        amp = rr.getHeight() * 0.45 * view.vZoom;
+        return true;
+    }
+
+    double groundY (double t)
+    {
+        double centre = 0.0, amp = 0.0;
+        if (! rowMapping (centre, amp)) return (double) view.plotRect().getCentreY();
+        const double pps = pxPerSec();
+        return centre + (view.vOffset - terrain.topAt (t * pps, pps, amp)) * amp;   // as paintChannel maps it
+    }
+
+    double pxPerSec() const
+    {
+        return (double) std::max (1, view.plotRect().getWidth()) / std::max (1e-9, view.viewEnd - view.viewStart);
+    }
+
+    sc::bike::Env env()
+    {
+        // The file changed under the game (an edit, an undo): read it again.
+        const int64_t n = view.app.audioEngine().numSamples();
+        if (n != samples) { samples = n; terrain.invalidate(); }
+        sc::bike::Env e;
+        e.groundYAt = [this] (double t) { return groundY (t); };
+        const auto pr = view.plotRect();
+        e.pxPerSec = pxPerSec();
+        e.fileDur = view.app.audioEngine().duration();
+        e.plotW = (double) std::max (1, pr.getWidth());
+        e.plotH = (double) std::max (1, pr.getHeight());
+        return e;
+    }
+
+    void timerCallback() override
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+        const double dt = lastTick > 0 ? std::clamp (now - lastTick, 1.0 / 240.0, 0.05) : 1.0 / 60.0;
+        lastTick = now;
+        view.bikeGameTick (dt);   // may stop the game and delete this object: nothing after it
+    }
+};
+
 void WaveformView::startBikeGame()
 {
-    bikeState = {};
-    bikeState.t = viewStart + 0.08 * (viewEnd - viewStart);
-    bikeState.groundY = bikeTerrainY (bikeState.t);
-    bikeState.y = bikeState.groundY;
-    bikeState.hasGround = true;
-    bikeGameOn = true;
-    bikeLastTick = 0;
-    bikePrevT = bikeState.t;
-    startTimerHz (60);
-    grabKeyboardFocus();
+    bike_ = std::make_unique<BikeRun> (*this);
+    bike_->state.t = viewStart + 0.08 * (viewEnd - viewStart);
+    const auto env = bike_->env();
+    sc::bike::place (bike_->state, env);
+    bike_->prevT = bike_->state.t;
+    bike_->start();
+    if (isShowing()) grabKeyboardFocus();
     repaint();
 }
 
 void WaveformView::stopBikeGame()
 {
-    if (!bikeGameOn) return;
-    bikeGameOn = false;
-    bikeToggleHeld = false;
+    if (bike_ == nullptr) return;
+    bike_.reset();   // its timer stops with it
     repaint();
 }
 
-double WaveformView::bikeTerrainY (double t) const
+bool WaveformView::bikeGameTimerRunning() const
 {
+    return bike_ != nullptr && bike_->running();
+}
+
+const sc::bike::State& WaveformView::bikeGameState() const
+{
+    static const sc::bike::State none;
+    return bike_ != nullptr ? bike_->state : none;
+}
+
+double WaveformView::bikeGroundY (double t)
+{
+    return bike_ != nullptr ? bike_->groundY (t) : (double) plotRect().getCentreY();
+}
+
+void WaveformView::placeBikeAt (double t)
+{
+    if (bike_ == nullptr) return;
+    auto& s = bike_->state;
+    s.t = std::clamp (t, 0.0, app.audioEngine().duration());
+    s.crashed = false;
+    sc::bike::place (s, bike_->env());
+    bike_->prevT = s.t;
+}
+
+void WaveformView::readBikeColumns (int64_t first, int count, double pps, std::vector<float>& tops) const
+{
+    tops.assign ((size_t) std::max (0, count), 0.0f);
     const auto& eng = app.audioEngine();
-    const auto pr = plotRect();
-    // Exactly one visible channel (the game's entry condition): that row's
-    // geometry, the same mapping paintChannel uses.
     int visCount = 0, visCh = -1;
     for (int ch = 0; ch < eng.numChannels(); ++ch)
-        if (ch < (int) chanVis.size() && chanVis[ch]) { ++visCount; visCh = ch; }
-    if (visCount != 1 || visCh < 0)
-        return (double) pr.getCentreY();
-
-    const auto rows = channelRowRects (pr.getWidth(), pr.getHeight(), 1);
-    const auto& rr = rows[(size_t) 0];
-    const double center = pr.getY() + rr.getY() + rr.getHeight() * 0.5;
-    const double amp = rr.getHeight() * 0.45 * vZoom;
-
-    const double span = std::max (1e-9, viewEnd - viewStart);
-    const int w = std::max (1, pr.getWidth());
-    const double sr = eng.sampleRate();
+        if (ch < (int) chanVis.size() && chanVis[(size_t) ch]) { ++visCount; visCh = ch; }
     const int64_t n = eng.numSamples();
-    if (n < 2)
-        return center + vOffset * amp;
+    const double sr = eng.sampleRate();
+    if (visCount != 1 || visCh < 0 || n < 2 || sr <= 0.0 || pps <= 0.0 || count <= 0)
+        return;
 
-    // The same rule paintChannel uses to pick its render mode: at a tight
-    // zoom it draws the samples as one connected polyline, so the terrain is
-    // that exact curve - linearly interpolated at t, continuous in time and
-    // signed (the bike rides the negative half of the wave too).
-    const int64_t sv0 = std::clamp ((int64_t) std::floor (viewStart * sr), (int64_t) 0, n - 1);
-    const int64_t sv1 = std::clamp ((int64_t) std::ceil (viewEnd * sr), sv0 + 1, n);
-    if ((double) (sv1 - sv0) / w <= kPolylineSamplesPerColumn)
-    {
-        const double pos = std::clamp (t * sr, 0.0, (double) (n - 2));
-        float buf[2] = { 0.0f, 0.0f };
-        if (!eng.readSamples (visCh, (int64_t) std::floor (pos), 2, buf))
-            return center + vOffset * amp;
-        const double frac = pos - std::floor (pos);
-        const double top = buf[0] * (1.0 - frac) + buf[1] * frac;
-        return center + (vOffset - top) * amp;   // same mapping as paintChannel
-    }
-
-    // Wider views: the biggest edge of each pixel column under the bike's
-    // wheelbase (the drawn silhouette), then the biggest such edge over the
-    // span, interpolated between columns so the terrain stays continuous in
-    // t - a per-column step made the chord slope flip sign at every pixel and
-    // rattled the bike left/right.
-    const int col = std::clamp ((int) std::floor ((t - viewStart) / span * w), 0, w - 1);
-    const int rc = 10;   // ~ the wheelbase half, in px (columns are 1 px)
-    const int c0 = std::clamp (col - rc, 0, w - 1);
-    const int c1 = std::clamp (col + rc, 0, w - 1);
-    const double t0 = viewStart + (double) c0 / w * span;
-    const double t1 = viewStart + (double) (c1 + 1) / w * span;
-    const int64_t s0 = std::clamp ((int64_t) std::floor (t0 * sr), (int64_t) 0, n - 1);
-    const int64_t s1 = std::clamp ((int64_t) std::ceil (t1 * sr), s0 + 1, n);
-
+    // The samples under the columns (one read), then each column's highest
+    // value: the samples inside it and the line between samples at its edges
+    // (at a tight zoom paintChannel draws the samples as a polyline).
+    const double a0 = (double) first / pps * sr, a1 = (double) (first + count) / pps * sr;
+    if (a1 < 0.0 || a0 > (double) (n - 1))
+        return;
+    const int64_t s0 = std::clamp ((int64_t) std::floor (a0) - 1, (int64_t) 0, n - 1);
+    const int64_t s1 = std::clamp ((int64_t) std::ceil (a1) + 2, s0 + 1, n);
     std::vector<float> buf ((size_t) (s1 - s0));
-    if (!eng.readSamples (visCh, s0, s1 - s0, buf.data()))
-        return center + vOffset * amp;
-
-    const auto colBounds = [&] (int cc)
+    if (! eng.readSamples (visCh, s0, s1 - s0, buf.data()))
+        return;
+    auto at = [&] (double pos) -> double
     {
-        const int64_t a = std::clamp ((int64_t) std::floor ((viewStart + (double) cc / w * span) * sr),
-                                      s0, s1 - 1);
-        const int64_t b = std::clamp ((int64_t) std::ceil ((viewStart + (double) (cc + 1) / w * span) * sr),
-                                      a + 1, s1);
-        return std::make_pair (a, b);
+        if (pos < 0.0 || pos > (double) (n - 1)) return 0.0;
+        const int64_t i = std::clamp ((int64_t) std::floor (pos), s0, s1 - 2);
+        const double fr = std::clamp (pos - (double) i, 0.0, 1.0);
+        return buf[(size_t) (i - s0)] * (1.0 - fr) + buf[(size_t) (i + 1 - s0)] * fr;
     };
-
-    // Ride the waveform on both sides: the top edge of a positive column, but
-    // the lower edge of a negative-only one.
-    const auto colValue = [&] (int cc) -> double
+    for (int k = 0; k < count; ++k)
     {
-        const auto [a, b] = colBounds (cc);
-        if (b <= a) return 0.0;
-        double mx = 0.0, mn = 0.0;
-        for (int64_t i = a; i < b; ++i)
-        {
-            const double v = buf [(size_t) (i - s0)];
-            mx = std::max (mx, v);
-            mn = std::min (mn, v);
-        }
-        return mx > 0.0 ? mx : mn;
-    };
-
-    const double fcol = std::clamp ((t - viewStart) / span * w, (double) c0, (double) c1);
-    const int i0 = std::min (c1, (int) std::floor (fcol));
-    const int i1 = std::min (c1, i0 + 1);
-    const double frac = fcol - (double) i0;
-    const double top = colValue (i0) * (1.0 - frac) + colValue (i1) * frac;
-    return center + (vOffset - top) * amp;   // same mapping as paintChannel
+        const double pa = (double) (first + k) / pps * sr, pb = (double) (first + k + 1) / pps * sr;
+        if (pb < 0.0 || pa > (double) (n - 1)) continue;   // beyond the file: the centre line
+        double top = std::max (at (pa), at (pb));
+        const int64_t i0 = std::max (s0, (int64_t) std::ceil (pa)), i1 = std::min (s1 - 1, (int64_t) std::floor (pb));
+        for (int64_t i = i0; i <= i1; ++i)
+            top = std::max (top, (double) buf[(size_t) (i - s0)]);
+        tops[(size_t) k] = (float) top;
+    }
 }
 
 void WaveformView::bikeGameTick (double dt)
 {
-    const auto held = [] (int code)
-    { return juce::KeyPress::isKeyCurrentlyDown (code); };
+    const auto held = [] (int code) { return juce::KeyPress::isKeyCurrentlyDown (code); };
     sc::bike::Controls c;
-    c.gas = held (juce::KeyPress::rightKey) || held ('d');
-    c.brake = held (juce::KeyPress::leftKey) || held ('a');
+    c.right = held (juce::KeyPress::rightKey) || held ('d');
+    c.left = held (juce::KeyPress::leftKey) || held ('a');
     c.leanUp = held (juce::KeyPress::upKey) || held ('w');
     c.leanDown = held (juce::KeyPress::downKey) || held ('s');
     bikeGameTick (dt, c);
@@ -2093,43 +2122,37 @@ void WaveformView::bikeGameTick (double dt)
 
 void WaveformView::bikeGameTick (double dt, const sc::bike::Controls& c)
 {
-    if (!bikeGameOn) return;
-    if (bikeGameAllowed != nullptr && !bikeGameAllowed()) { stopBikeGame(); return; }
-    if (!app.audioEngine().isFileLoaded()) { stopBikeGame(); return; }
-
-    sc::bike::Env env;
-    env.groundYAt = [this] (double t) { return bikeTerrainY (t); };
-    const auto pr = plotRect();
-    env.pxPerSec = (double) std::max (1, pr.getWidth())
-                 / std::max (1e-9, viewEnd - viewStart);
-    env.fileDur = app.audioEngine().duration();
-    env.plotW = (double) std::max (1, pr.getWidth());
-    env.plotH = (double) std::max (1, pr.getHeight());
-    env.viewSpan = viewEnd - viewStart;
-    sc::bike::step (bikeState, dt, c, env);
-
-    // The camera follows the bike. Past the end of the file the position
-    // wraps, so the window goes back to the start with the bike.
-    const double bx = timeToX (bikeState.t);
-    if (env.fileDur > 0 && bikePrevT > 0 && bikeState.vx > 0.0
-        && bikeState.t < bikePrevT - 1e-9)
+    if (bike_ == nullptr) return;
+    if ((bikeGameAllowed != nullptr && ! bikeGameAllowed()) || ! app.audioEngine().isFileLoaded())
     {
-        // Forward wrap only: reversing past the start jumps t to the end, and
-        // treating that as a wrap would snap the window to the start and
-        // flicker left and right.
-        const double span = viewEnd - viewStart;
-        setWindow (0.0, std::min (span, env.fileDur));
+        stopBikeGame();
+        return;
     }
-    bikePrevT = bikeState.t;
+    auto& s = bike_->state;
+    const auto env = bike_->env();
+    sc::bike::step (s, dt, c, env);
 
-    // Smooth follow: while the bike is inside the dead band [20%, 45%] of the
-    // plot the window does not move at all, so a manual wheel zoom behaves
-    // exactly like normal. Outside it the window slides proportionally to how
-    // far outside (capped above the bike's top speed), so the view glides
+    // The camera follows the bike. Past either end of the file the position
+    // wraps, and the window goes to that end with it.
+    const double span = viewEnd - viewStart;
+    if (env.fileDur > 0.0 && std::abs (s.t - bike_->prevT) > 0.5 * env.fileDur)
+    {
+        if (s.t < bike_->prevT) setWindow (0.0, std::min (span, env.fileDur));
+        else setWindow (std::max (0.0, env.fileDur - span), env.fileDur);
+    }
+    bike_->prevT = s.t;
+
+    // Smooth follow: while the bike is inside the dead band the window does not
+    // move at all, so a manual wheel zoom behaves exactly like normal. The band
+    // leaves more room ahead of the bike ([20%, 45%] of the plot riding right,
+    // [55%, 80%] riding left). Outside it the window slides proportionally to
+    // how far outside (capped above the bike's top speed), so the view glides
     // instead of snapping back and forth every time the bike crosses an edge.
+    const auto pr = plotRect();
+    const double bx = timeToX (s.t);
     const double wpx = (double) pr.getWidth();
-    const double deadLo = (double) pr.getX() + 0.20 * wpx;
-    const double deadHi = (double) pr.getX() + 0.45 * wpx;
+    const double deadLo = (double) pr.getX() + (s.facing > 0 ? 0.20 : 0.55) * wpx;
+    const double deadHi = (double) pr.getX() + (s.facing > 0 ? 0.45 : 0.80) * wpx;
     if (bx < deadLo || bx > deadHi)
     {
         const double overshoot = (bx < deadLo) ? (deadLo - bx) : (bx - deadHi);
@@ -2137,7 +2160,6 @@ void WaveformView::bikeGameTick (double dt, const sc::bike::Controls& c)
         const double shiftT = slidePx / env.pxPerSec;
         if (shiftT > 0.0)
         {
-            const double span = viewEnd - viewStart;
             const double ns = std::clamp (viewStart + ((bx < deadLo) ? -shiftT : shiftT),
                                           0.0, std::max (0.0, env.fileDur - span));
             if (ns != viewStart)
@@ -2147,93 +2169,52 @@ void WaveformView::bikeGameTick (double dt, const sc::bike::Controls& c)
     repaint();
 }
 
-void WaveformView::timerCallback()
-{
-    pollBikeToggle ();
-    if (!bikeGameOn)
-        return;
-
-    const double now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
-    const double dt = bikeLastTick > 0 ? std::clamp (now - bikeLastTick,
-                                                     1.0 / 240.0, 0.05)
-                                       : 1.0 / 60.0;
-    bikeLastTick = now;
-    bikeGameTick (dt);
-}
-
-#if JUCE_WINDOWS
-#include <windows.h>
-namespace
-{
-    // Ctrl+Shift+B is polled like the arrows: the event path dies whenever a
-    // panel owns the keyboard focus. Only while our window is the foreground
-    // one, so other apps keep their own Ctrl+Shift+B.
-    bool scForegroundIsOurs ()
-    {
-        const HWND fg = ::GetForegroundWindow ();
-        if (fg == nullptr) return false;
-        DWORD pid = 0;
-        ::GetWindowThreadProcessId (fg, &pid);
-        return pid == ::GetCurrentProcessId ();
-    }
-}
-#endif
-
-void WaveformView::pollBikeToggle ()
-{
-#if JUCE_WINDOWS
-    // Raw virtual keys: juce's isKeyCurrentlyDown runs VkKeyScan, which maps
-    // character codes through the keyboard layout (on a French layout the
-    // Ctrl / Shift "characters" resolve to other keys).
-    const auto vkDown = [] (int vk)
-    { return (::GetAsyncKeyState (vk) & 0x8000) != 0; };
-    // 0xA1 is VK_RSHIFT (right Shift only): a left Shift would never match.
-    // 0x10 (VK_SHIFT) is true for either side; Ctrl is polled on both VKs.
-    const bool chord = scForegroundIsOurs ()
-                    && vkDown (0x42)            // B
-                    && (vkDown (0xA2) || vkDown (0xA3))   // Ctrl, left or right
-                    && vkDown (0x10);           // Shift, left or right
-    if (chord && !bikeToggleHeld)
-    {
-        // Route through MainWindow so a denied gate explains itself in the
-        // status bar, exactly like the key-event path on other platforms.
-        if (bikeGameToggle != nullptr)
-            bikeGameToggle ();
-        else if (bikeGameOn)
-            stopBikeGame ();
-        else if (bikeGameAllowed == nullptr || bikeGameAllowed ())
-            startBikeGame ();
-    }
-    bikeToggleHeld = chord;
-#endif
-}
-
 bool WaveformView::keyPressed (const juce::KeyPress& k)
 {
     // While the game runs the arrows and WASD steer the bike, not the playhead.
-    if (!bikeGameOn) return false;
+    if (bike_ == nullptr) return false;
     const int code = k.getKeyCode();
     return code == juce::KeyPress::leftKey || code == juce::KeyPress::upKey
         || code == juce::KeyPress::downKey || code == juce::KeyPress::rightKey
-        || code == 'a' || code == 'd' || code == 'w' || code == 's';
+        || code == 'a' || code == 'd' || code == 'w' || code == 's'
+        || code == 'A' || code == 'D' || code == 'W' || code == 'S';
 }
 
 void WaveformView::paintBikeGame (juce::Graphics& g)
 {
-    const auto& s = bikeState;
+    const auto& s = bike_->state;
     const auto pr = plotRect();
     const double bxRaw = timeToX (s.t);
     // Keep the whole sprite inside the plot: at the very edges of the file the
-    // camera cannot shift any further, so the bike is drawn a little off the
-    // playhead instead of being cut in half by the plot border.
+    // camera cannot shift any further, so the bike is drawn a little off its
+    // place instead of being cut in half by the plot border.
     const double bx = std::clamp (bxRaw, pr.getX() + 26.0, pr.getRight() - 26.0);
     const float by = (float) s.y;
+
+    // The track the bike rides: the waveform's top edge, rounded, no steeper
+    // than 45 degrees (issue #190), as a faint line over the waveform.
+    {
+        juce::Path track;
+        const double t0 = viewStart, span = std::max (1e-9, viewEnd - viewStart);
+        const int w = std::max (1, pr.getWidth());
+        for (int x = 0; x <= w; x += 2)
+        {
+            const float yy = (float) bike_->groundY (t0 + span * x / w);
+            if (x == 0) track.startNewSubPath ((float) (pr.getX() + x), yy);
+            else track.lineTo ((float) (pr.getX() + x), yy);
+        }
+        g.saveState();
+        g.reduceClipRegion (pr);
+        g.setColour (juce::Colours::white.withAlpha (0.35f));
+        g.strokePath (track, juce::PathStrokeType (1.2f));
+        g.restoreState();
+    }
 
     if (bxRaw >= pr.getX() - 40.0 && bxRaw <= pr.getRight() + 40.0)
         sc::bike::draw (g, s, (float) bx, by);
 
     // The score, top right of the track.
-    g.setFont (juce::Font (15.0f, juce::Font::bold));
+    g.setFont (juce::Font (juce::FontOptions (15.0f, juce::Font::bold)));
     g.setColour (juce::Colour::fromRGB (0, 212, 170));
     g.drawText ("SCORE " + juce::String (s.score),
                 pr.getRight() - 170, pr.getY() + 6, 160, 20,
@@ -2243,16 +2224,15 @@ void WaveformView::paintBikeGame (juce::Graphics& g)
     if (s.gainTimer > 0 && s.lastGain > 0)
     {
         const float a = (float) std::clamp (s.gainTimer / 1.4, 0.0, 1.0);
-        g.setColour (juce::Colour::fromRGBA (120, 255, 140,
-                                             (juce::uint8) (255.0f * a)));
+        g.setColour (juce::Colour::fromRGBA (120, 255, 140, (juce::uint8) (255.0f * a)));
         g.drawText ("+" + juce::String ((int) std::lround (s.lastGain)),
-                    (int) bx - 40, (int) by - 70, 80, 20,
+                    (int) bx - 40, (int) by - 60, 80, 20,
                     juce::Justification::centred, false);
     }
 
     if (s.crashed)
     {
-        g.setFont (juce::Font (22.0f, juce::Font::bold));
+        g.setFont (juce::Font (juce::FontOptions (22.0f, juce::Font::bold)));
         g.setColour (juce::Colour::fromRGB (255, 90, 70));
         g.drawText ("CRASHED!", pr.getX(), pr.getCentreY() - 60,
                     pr.getWidth(), 30, juce::Justification::centred, false);
@@ -2261,12 +2241,10 @@ void WaveformView::paintBikeGame (juce::Graphics& g)
     if (s.hintTimer > 0)
     {
         const float a = (float) std::clamp (s.hintTimer / 1.5, 0.0, 1.0);
-        g.setFont (12.5f);
-        g.setColour (juce::Colour::fromRGBA (220, 220, 220,
-                                             (juce::uint8) (220.0f * a)));
-        g.drawText ("D / RIGHT gas - A / LEFT brake then reverse"
-                    " - W / S lean (wheelie, air rotation)"
-                    " - CLICK places the bike - Ctrl+Shift+B quits",
+        g.setFont (juce::Font (juce::FontOptions (12.5f)));
+        g.setColour (juce::Colour::fromRGBA (220, 220, 220, (juce::uint8) (220.0f * a)));
+        g.drawText ("D / RIGHT ride right - A / LEFT ride left (brakes first) - W / S lean"
+                    " (wheelie, flips) - CLICK places the bike - Ctrl+Shift+B quits",
                     pr.getX() + 8, pr.getBottom() - 22, pr.getWidth() - 16, 16,
                     juce::Justification::left, false);
     }

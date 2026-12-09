@@ -1446,7 +1446,6 @@ void MainWindow::setupViews()
     // The hidden bike game (Ctrl+Shift+B) stops itself when its display
     // condition lapses (spectrogram shown back, channels changed, ...).
     waveformView->bikeGameAllowed = [this] { return bikeGameDisplayOk(); };
-    waveformView->bikeGameToggle = [this] { toggleBikeGame(); };
     // Issue #162: the volume slider on a selection; released, its gain is
     // applied with soft edges as one undoable edit.
     auto onSelectionGain = [this] (double db)
@@ -11722,13 +11721,11 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     if (key == juce::KeyPress ('r', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { repeatLastEffect(); return true; }
     // Ctrl+Shift+F opens Window > Markers - Folder, or raises it (issue #108).
     if (key == juce::KeyPress ('f', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { showMarkersFolderPanel(); return true; }
-    // Ctrl+Shift+B: the hidden bike game (waveform alone, one channel).
-    // On Windows the waveform view polls the chord instead (like the arrows):
-    // the event path dies whenever a panel owns the keyboard focus.
-#if !JUCE_WINDOWS
+    // Ctrl+Shift+B: the hidden bike game (waveform alone, one channel). Issue
+    // #190: through the key events on every platform, like the other
+    // shortcuts - no timer polls the keyboard while the game is off.
     if (key == juce::KeyPress ('b', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
     { toggleBikeGame(); return true; }
-#endif
     // Ctrl+Shift+C: Edit > Copy to New File (issue #104).
     if (key == juce::KeyPress ('c', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
     {
@@ -12655,7 +12652,7 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "cmd+shift+g", "Change Gain" }, { "cmd+shift+n", "Normalize" }, { "cmd+shift+i", "Fade In" },
             { "cmd+shift+o", "Fade Out" }, { "cmd+shift+e", "Filter EQ" }, { "cmd+shift+t", "Time Stretch" },
             { "cmd+shift+r", "Repeat the last effect" }, { "cmd+shift+p", "Run the selected action" },
-            { "cmd+shift+f", "Media" }, { "cmd+shift+c", "Copy to New File" },
+            { "cmd+shift+f", "Media" }, { "cmd+shift+c", "Copy to New File" }, { "cmd+shift+b", "the bike game" },
             { "alt+shift+=", "FFT size up" }, { "alt+shift++", "FFT size up" }, { "alt+shift+-", "FFT size down" },
             { "=", "Raise the selection by 6 dB" }, { "+", "Raise the selection by 6 dB" },
             { "-", "Lower the selection by 6 dB" }, { "shift+=", "Raise the selection by 1 dB" },

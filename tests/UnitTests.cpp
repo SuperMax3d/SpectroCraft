@@ -32223,6 +32223,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("bike game: physics, crest launch, landing scores and crashes", testBikeGamePhysics);
     SC_RUN_TEST ("bike game: in a single-channel waveform view", testBikeGameInView);
     SC_RUN_TEST ("bike game: camera follows without zooming", testBikeCameraFollows);
+    SC_RUN_TEST ("bike game: rides the hills smoothly, never sinks (#190)", testBikeRidesHillsSmoothly);
+    SC_RUN_TEST ("bike game: the same physics both ways (#190)", testBikeMirrorSymmetry);
+    SC_RUN_TEST ("bike game: trace (SC_BIKE_TRACE=1 only)", traceBikeRides190);
     SC_RUN_TEST ("waveform band follows a DC offset, not filled to zero (#89)", testWaveformBandNotFilledToZero);
     SC_RUN_TEST ("stereo pan colour maps (#97)", testStereoPanColours);
     SC_RUN_TEST ("stereo pan legend: level and pan bars, Color Map (#97)", testPanLegend);
