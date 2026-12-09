@@ -151,7 +151,8 @@ Outcome selectionToolCmd (Context& ctx)
     const juce::String t = ctx.str ("tool");
     const SpectralSelMode m = t == "marquee" ? SpectralSelMode::Marquee
                             : t == "lasso" ? SpectralSelMode::Lasso
-                            : t == "paintbrush" ? SpectralSelMode::Paintbrush : SpectralSelMode::TimeRange;
+                            : t == "paintbrush" ? SpectralSelMode::Paintbrush
+                            : t == "line" ? SpectralSelMode::Line : SpectralSelMode::TimeRange;
     ctx.app.setSelectionTool (m);
     if (ctx.app.onStateChange) ctx.app.onStateChange();
     return Outcome::success (obj ({ { "tool", t }, { "brushPct", ctx.app.brushPctValue() } }));
@@ -463,7 +464,7 @@ void registerEditCommands (CommandRegistry& r)
                P ("durationSec", PType::Number).range (0, 86400).def (0) },
              {}, NoDocSwitch, {}, docNewCmd });
     r.add ({ "selection.tool", "Spectral selection tool", "selection",
-             { P ("tool", PType::String).req().oneOf ({ "timeRange", "marquee", "lasso", "paintbrush" }) },
+             { P ("tool", PType::String).req().oneOf ({ "timeRange", "marquee", "lasso", "paintbrush", "line" }) },
              {}, None, {}, selectionToolCmd });
     r.add ({ "selection.clearSpectral", "Clear the spectral selection", "selection", {}, {}, NeedsDoc, {}, clearSpectralCmd });
     r.add ({ "selection.brush", "Paintbrush size (% of cursor frequency; snaps to the 1/2/4/8/16/32 ladder)", "selection",

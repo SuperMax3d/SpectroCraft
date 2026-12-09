@@ -154,6 +154,12 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   The same views mark the time segments of the Frequency Analysis panel's shown stored curves in their buttons'
   colours (issue #171): `FFTAnalysisView::shownStoredRanges` through `app.storedCurveRanges` (set by MainWindow, empty
   while the panel is closed), drawn by `sc::ind::drawStoredRanges`; tests `tests/regression/analysis_171.inc`.
+- Line selection (issue #179; Selection > Line, Shift+L, toolbar `tool.line`): `SpectralShape::Kind::Line` keeps its
+  `bars` (`LineBar`: t, f, lo, hi) and their outline in `pts` (`rebuildLineOutline`; contains / bounds as a polygon);
+  every transform goes through `mapLineBars`, so Scale scales the bars' heights; a cut through a line leaves plain
+  polygons. Saved as kind `poly` plus `bars` (older readers see the polygon). The view's side (points placed, double-click
+  / Enter / Esc, the bars' handles `lineHandleAt`, `DragMode::LineEdit`) is in `SpectralView` (`lineMouseDown`,
+  `finishLineDraft`, `drawLineBars`). Tests `tests/regression/line_179.inc` (`SC_LINE179_SNAPSHOT=<folder>` writes pictures).
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

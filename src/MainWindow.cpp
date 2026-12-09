@@ -823,6 +823,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         if (id == "tool.marquee")    return ! moving && app.selMode == SpectralSelMode::Marquee;
         if (id == "tool.lasso")      return ! moving && app.selMode == SpectralSelMode::Lasso;
         if (id == "tool.paintbrush") return ! moving && app.selMode == SpectralSelMode::Paintbrush;
+        if (id == "tool.line")       return ! moving && app.selMode == SpectralSelMode::Line;
         if (id == "tool.move")       return moving;
         // Issue #138: the transport lights what it is doing.
         if (id == "transport.play")   return app.audioEngine ().isPlaying ();
@@ -855,7 +856,8 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     {
         static const std::map<juce::String, juce::String> keys {
             { "undo", "cmd+z" }, { "redo", "cmd+y" }, { "tool.timeRange", "s" }, { "tool.marquee", "m" },
-            { "tool.lasso", "l" }, { "tool.paintbrush", "p" }, { "tool.move", "v" }, { "view.toggle", "f9" },
+            { "tool.lasso", "l" }, { "tool.paintbrush", "p" }, { "tool.line", "shift+l" }, { "tool.move", "v" },
+            { "view.toggle", "f9" },
             { "marker.add", "f8" }, { "draw.freehand", "d" }, { "draw.text", "t" }, { "draw.arrow", "a" },
             { "draw.rectangle", "r" }, { "draw.oval", "o" }, { "transport.play", "space" },
             { "transport.pause", "space" }, { "transport.stop", "cmd+." }, { "transport.record", "shift+f10" },
@@ -3170,6 +3172,12 @@ juce::String MainWindow::currentModeText() const
         case SpectralSelMode::Paintbrush:
             mode = juce::String ("Paintbrush ") +
                    juce::String (app.brushPctValue ()) + "%";
+            break;
+        case SpectralSelMode::Line:   // issue #179: [ / ] size the next bar
+            mode = juce::String ("Line ") + juce::String (app.brushPctValue ()) + "%";
+            if (spectralView != nullptr && spectralView->isLineDrafting ())
+                mode += "  " + juce::String (spectralView->lineDraftPoints ())
+                        + " point(s): click the next one, double-click or Enter ends the line (Esc cancels)";
             break;
         default: break;
     }
@@ -5848,6 +5856,9 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case SelectionToolPaintbrush:
             app.setSelectionTool (SpectralSelMode::Paintbrush);
             break;
+        case SelectionToolLine:
+            app.setSelectionTool (SpectralSelMode::Line);
+            break;
         case SelectionClear:
             app.clearSpectralSelection ();
             break;
@@ -5859,7 +5870,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
             break;
         default: break;
     }
-    if (menuItemID >= SelectionToolTimeRange && menuItemID <= SelectionBrushLarger)
+    if (menuItemID >= SelectionToolTimeRange && menuItemID <= SelectionToolLine)
     {
         syncSharedState ();
         return;
@@ -11345,6 +11356,10 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
                       juce::String ("Paintbrush (") +
                           juce::String (app.brushPctValue ()) + "%\tP",
                       hasFile, !moving && app.selMode == SpectralSelMode::Paintbrush);
+        // Line (issue #179): clicked points, a bar on each, sized by [ / ].
+        menu.addItem (SelectionToolLine,
+                      juce::String ("Line (") + juce::String (app.brushPctValue ()) + "%)\tShift+L",
+                      hasFile, !moving && app.selMode == SpectralSelMode::Line);
         // Move (issue #41): the tool that selects, moves and resizes the
         // drawings; in a session (issue #21) it also drags the files along
         // the timeline.
@@ -11901,6 +11916,22 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
         spectralView->cancelPendingDraw();
         return true;
     }
+    // Line tool (issue #179): Esc drops the line being placed, Enter ends it.
+    if (spectralView != nullptr && spectralView->isLineDrafting ())
+    {
+        if (key.getKeyCode() == juce::KeyPress::escapeKey)
+        {
+            spectralView->cancelLineDraft ();
+            syncSharedState ();
+            return true;
+        }
+        if (key.getKeyCode() == juce::KeyPress::returnKey && ! key.getModifiers().isCommandDown())
+        {
+            spectralView->finishLineDraft ();
+            syncSharedState ();
+            return true;
+        }
+    }
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
         app.recordActionStep (sc::actionTypes::kDelete);
@@ -12004,7 +12035,8 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     // Ctrl+0 = Zoom Out Full: resets the shared time window AND both views'
     // vertical ranges (amplitude / frequency) back to their defaults.
     if (key == juce::KeyPress ('0', juce::ModifierKeys::commandModifier, 0)) { zoomOutFull(); return true; }
-    // Selection tools: S = Time Range, M = Marquee, L = Lasso, P = Paintbrush.
+    // Selection tools: S = Time Range, M = Marquee, L = Lasso, P = Paintbrush,
+    // Shift+L = Line.
     // (M and L were reassigned from "add marker" / "loop", which moved to
     // F2/F8 and Ctrl+L respectively.)
     if (!mods.isCommandDown() && !mods.isAltDown())
@@ -12016,7 +12048,9 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
         {
             case 's': app.setSelectionTool (SpectralSelMode::TimeRange); syncSharedState(); return true;
             case 'm': app.setSelectionTool (SpectralSelMode::Marquee);   syncSharedState(); return true;
-            case 'l': app.setSelectionTool (SpectralSelMode::Lasso);     syncSharedState(); return true;
+            case 'l':   // Shift+L: Line (issue #179)
+                app.setSelectionTool (mods.isShiftDown() ? SpectralSelMode::Line : SpectralSelMode::Lasso);
+                syncSharedState(); return true;
             case 'p': app.setSelectionTool (SpectralSelMode::Paintbrush);syncSharedState(); return true;
             case 'v':   // Move: drawings, and the files of a session (issues #41, #21)
                 if (app.audioEngine().isFileLoaded())
@@ -12574,6 +12608,7 @@ void MainWindow::runToolbarCommand (const juce::String& id)
     else if (id == "tool.marquee")    menuItemSelected (SelectionToolMarquee, selIdx);
     else if (id == "tool.lasso")      menuItemSelected (SelectionToolLasso, selIdx);
     else if (id == "tool.paintbrush") menuItemSelected (SelectionToolPaintbrush, selIdx);
+    else if (id == "tool.line")       menuItemSelected (SelectionToolLine, selIdx);
     else if (id == "tool.move")
     {
         // A tool button arms its tool (it does not toggle like V does).
@@ -12705,7 +12740,8 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "t", "New Text" }, { "a", "New Arrow" }, { "r", "New Rectangle" }, { "d", "New Free Drawing" },
             { "o", "New Oval" }, { "cmd+=", "Zoom In" }, { "cmd+-", "Zoom Out" }, { "cmd+shift+=", "Vertical Zoom In" },
             { "cmd+shift+>", "Vertical Zoom In" }, { "cmd+shift+-", "Vertical Zoom Out" }, { "cmd+0", "Zoom Out Full" },
-            { "s", "Time Range" }, { "m", "Marquee" }, { "l", "Lasso" }, { "p", "Paintbrush" }, { "v", "Move" },
+            { "s", "Time Range" }, { "m", "Marquee" }, { "l", "Lasso" }, { "p", "Paintbrush" }, { "shift+l", "Line" },
+            { "v", "Move" },
             { "[", "Brush Smaller" }, { "]", "Brush Larger" }, { "f3", "Find Next" }, { "cmd+f3", "Find Previous" },
             { "cmd+l", "Loop" }, { "f2", "Add Marker" }, { "f8", "Add Marker" }, { "f9", "Waveform / Spectrogram" },
             { "shift+f9", "Waveform / Spectrogram" } };

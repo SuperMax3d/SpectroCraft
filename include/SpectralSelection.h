@@ -15,7 +15,9 @@
 #include <utility>
 #include <memory>
 
-enum class SpectralSelMode { TimeRange, Marquee, Lasso, Paintbrush };
+// Line (issue #179): clicked points joined by a line, each with a vertical
+// bar; the selection is the shape through the bars' ends.
+enum class SpectralSelMode { TimeRange, Marquee, Lasso, Paintbrush, Line };
 
 inline const char* spectralSelModeName (SpectralSelMode m)
 {
@@ -24,6 +26,7 @@ inline const char* spectralSelModeName (SpectralSelMode m)
         case SpectralSelMode::Marquee:   return "Marquee";
         case SpectralSelMode::Lasso:     return "Lasso";
         case SpectralSelMode::Paintbrush:return "Paintbrush";
+        case SpectralSelMode::Line:      return "Line";
         default:                         return "Time Range";
     }
 }
@@ -31,14 +34,28 @@ inline const char* spectralSelModeName (SpectralSelMode m)
 // One region of the selection.
 struct SpectralShape
 {
-    enum class Kind { Rect, Polygon, Stroke };
+    enum class Kind { Rect, Polygon, Stroke, Line };
     Kind kind = Kind::Rect;
     bool subtract = false;   // drawn while holding Ctrl (removes from earlier shapes)
+
+    // Line (issue #179): one point the user clicked and its vertical bar,
+    // from lo to hi Hz (lo <= f <= hi). The bars stay editable; the area is
+    // the polygon through the tops of the bars, then back through their
+    // bottoms, kept in pts (straight lines in linear frequency between two
+    // bars, like the lasso's edges).
+    struct LineBar
+    {
+        double t = 0.0, f = 0.0, lo = 0.0, hi = 0.0;
+        bool operator== (const LineBar& o) const
+        { return t == o.t && f == o.f && lo == o.lo && hi == o.hi; }
+    };
+    std::vector<LineBar> bars;
 
     // Rect: axis-aligned box in (t,f) space.
     double t0 = 0.0, t1 = 0.0, f0 = 0.0, f1 = 0.0;
 
-    // Polygon: closed loop of (timeSecs, freqHz) points (lasso).
+    // Polygon: closed loop of (timeSecs, freqHz) points (lasso). Line: the
+    // same loop, built from the bars by rebuildLineOutline().
     std::vector<std::pair<double, double>> pts;
 
     // Stroke: rasterised paint path. The grid covers [t0,t1] x [f0,f1] with
@@ -60,6 +77,33 @@ struct SpectralShape
     // stamps a disc whose half-width is radiusPct * its own frequency (floored
     // at 1 Hz). Needed before contains() can answer for a stroke.
     void rasteriseStroke (double radiusPct);
+
+    /** Polygon or Line: an area bounded by the closed loop pts. */
+    bool isPolygonal() const noexcept { return kind == Kind::Polygon || kind == Kind::Line; }
+
+    /** Line only: rebuilds pts from the bars (tops in order, then the
+        bottoms in reverse). */
+    void rebuildLineOutline();
+
+    /** Line only: maps every bar's time through ft and its three
+        frequencies through ff, then rebuilds the outline. A frequency
+        scaling therefore scales the bars' heights by the same factor. */
+    template <typename FT, typename FF>
+    void mapLineBars (FT ft, FF ff)
+    {
+        for (auto& b : bars)
+        {
+            b.t = ft (b.t);
+            b.f = ff (b.f);
+            b.lo = ff (b.lo);
+            b.hi = ff (b.hi);
+        }
+        rebuildLineOutline();
+    }
+
+    /** Line only: the bar for a point at (t, f) whose half-height is
+        radiusPct of f (floored at 1 Hz, as the paintbrush), never below 0 Hz. */
+    static LineBar lineBarFor (double t, double f, double radiusPct);
 };
 
 // Sample points along a straight line between two (timeSecs, freqHz) positions.
@@ -120,6 +164,18 @@ public:
     // width tapers with local frequency.
     void addStroke (std::vector<std::pair<double, double>> pts,
                     double radiusPct, bool subtract, bool replace = true);
+
+    /** Adds a Line shape (issue #179) from its bars, in the order they were
+        placed. Each bar is put in order (lo <= f <= hi, lo >= 0). Fewer than
+        two bars select nothing: nothing is added. Same replace/subtract
+        semantics as the other shapes. */
+    void addLine (std::vector<SpectralShape::LineBar> bars,
+                  bool subtract, bool replace = true);
+
+    /** Replaces bar `bar` of the Line shape `shape` (the bars' handles in the
+        spectrogram) and rebuilds its outline. The bar is put in order as in
+        addLine(). Returns false when the indices do not name a Line bar. */
+    bool setLineBar (int shape, int bar, SpectralShape::LineBar b);
 
     /** Returns a copy of this selection with every frequency multiplied by m
         (time coordinates unchanged). Stroke brush radii are percentages of

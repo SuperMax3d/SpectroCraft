@@ -683,7 +683,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       say, or the **>>** chevron alone at the far right. The names left out
       stay in the chevron's menu, and the count is remembered.
     - **Toolbar** (issues #43, #50, #138), in the menu bar row right after the
-      menus: **Undo, Redo | Time Range, Marquee, Lasso, Paintbrush, Move |
+      menus: **Undo, Redo | Time Range, Marquee, Lasso, Paintbrush, Line, Move |
       Waveform / Spectrogram** (like F9), **Add Marker** (like F8) **| Free
       Drawing, Text, Arrow, Rectangle, Oval | Play, Pause, Stop, Record | Go
       to Start, Rewind, Fast Forward, Go to End |** your custom buttons, then
@@ -2606,9 +2606,10 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Find previous match | Ctrl+F3 |
 | Go to Time... (jump the playhead by time, sample count or any alternative-scale value) | Ctrl+G |
 | Add marker (region if selected, else point at cursor) | F2 / F8 |
-| Selection tool: Time Range / Marquee / Lasso / Paintbrush | S / M / L / P |
+| Selection tool: Time Range / Marquee / Lasso / Paintbrush / Line | S / M / L / P / Shift+L |
 | Move tool: select, move and resize drawings; drag the files of a session | V |
-| Brush size smaller / larger (Paintbrush only; % of cursor frequency) | [ / ] |
+| Brush size smaller / larger (Paintbrush, and the Line tool's next bar; % of cursor frequency) | [ / ] |
+| Line tool: end the line being placed / drop it | Double-click or Enter / Esc |
 | Paintbrush: straight line from the last stroke's end point to the click position (straight in linear-frequency space) | Alt+click |
 | New drawing on the spectrogram: Text / Arrow / Rectangle / Free Drawing / Oval | T / A / R / D / O |
 | Cancel a pending drawing creation (otherwise clears the active spectral selection) | Esc |
@@ -2882,6 +2883,7 @@ time/frequency plane and apply edits to exactly that content. The
 | Marquee | M | Left-drag a rectangle in either view's plot area |
 | Lasso | L | Hold and drag through the vertices of the region; releasing closes the polygon (≥3 points) |
 | Paintbrush | P | Drag a freehand stroke; its half-width is a percentage of each point's own frequency, so it tapers along the path and stays fine at low frequencies |
+| Line | Shift+L | Click point after point; a double-click (or Enter) ends the line. Each point gets a vertical bar; the selection is the shape joining the bars' ends (see below) |
 
 Modifier keys while dragging: **plain = replace** the current selection,
 **Shift = add** to it, **Ctrl = subtract** from it (subtractive shapes are
@@ -2892,6 +2894,24 @@ appears slightly curved (switching the view to a linear scale shows it as a
 perfectly straight line). Shift/Ctrl combine with Alt for add/subtract lines. The active tool and brush size are shown in the
 status bar; while holding **Shift** or **Ctrl**, it additionally shows "Add Selection" / "Subtract Selection", so you can always see how the next drag will edit the selection. `[` / `]` step the brush size through 1/2/4/8/16/32 % of the cursor's own frequency (default 4 %), and **Esc**
 clears the spectral selection without touching the time selection.
+
+**Line** (issue #179; **Selection > Line**, **Shift+L**, the toolbar's Line
+button): each left click places a point, and the points are joined by a line.
+Every point gets a **vertical bar** whose half-height is the brush size of the
+point's frequency, as with the paintbrush: **`[` / `]`** change it for the next
+point before you click it (the bar under the mouse shows it). A **double-click**
+on the last point (or a click on it, or **Enter**) ends the line; **Esc**
+drops it. The selection is the shape that joins the tops of the bars, then
+their bottoms - straight lines in linear frequency between two bars, like the
+lasso's edges, so they look slightly curved on a logarithmic axis. Shift or
+Ctrl at the first click adds or subtracts the line, as with the other tools; a
+lone point selects nothing. With the Line tool, the finished lines keep their
+handles: drag the **top or bottom end** of a bar up or down to change it, or
+drag its **point** (up, down, left, right) to move it - its bar moves with it
+and keeps its proportions. **Scale Selection** (and Clone & Multiply) scale the
+bars' heights by the same factor as the frequencies. Lines are saved with the
+named selections; older versions read them as plain polygons. A deletion or
+insertion that cuts through a line leaves plain polygons (no handles).
 
 Releasing the drag commits the shape, mirrors its time extent into the normal
 time selection (so time-based effects apply to exactly that stretch) and moves
@@ -3048,7 +3068,7 @@ the spectrogram: **Text**, **Arrow**, **Rectangle** and **Free Drawing**.
   undo step per move or resize. A click elsewhere, or **Esc**, drops the
   selection. Picking drawings in the spectrogram selects their rows without
   moving the view. The selection tools (Time Range, Marquee, Lasso,
-  Paintbrush) only make selections, over drawings too: a drawing picked in the
+  Paintbrush, Line) only make selections, over drawings too: a drawing picked in the
   list then shows its dashed box without handles.
 - **Groups**: select two or more drawings and right-click → **Group**. The group
   shows as one row (its eye, its fold arrow and name, how many drawings) with

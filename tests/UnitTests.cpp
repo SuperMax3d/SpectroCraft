@@ -25416,7 +25416,7 @@ static void testMainToolbar()
         CHECK (bar->getY () == 0 && win->workspaceBarComp () != nullptr
                    && bar->getRight () <= win->workspaceBarComp ()->getX (),
                "toolbar: in the menu bar row, left of the workspace presets");
-        CHECK (bar->numButtons () == 22 + tb::kNumCustom, "toolbar: 14 tools, 8 transport buttons (#138) and 9 shortcuts");
+        CHECK (bar->numButtons () == 23 + tb::kNumCustom, "toolbar: 15 tools (Line: #179), 8 transport buttons (#138) and 9 shortcuts");
         bool allShown = true, allTips = true, emptyHidden = true;
         for (int i = 0; i < bar->numButtons (); ++i)
         {
@@ -31980,6 +31980,7 @@ static void testWriteDataToNewChannels()
 #include "regression/indicators_154.inc"   // transcription indicators, lanes, View toggles, closest title (#154)
 #include "regression/large_file_126.inc"   // large files: sparse spectrogram reads, open bench (#126)
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
+#include "regression/line_179.inc"          // Selection > Line: points with bars, handles, scaled heights (#179)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32243,6 +32244,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("selection gain: the sliders in the waveform and the spectrogram (#162)", testSelectionGainViews162);
     SC_RUN_TEST ("indicators: markers and transcription, lanes, closest title (#154)", testIndicatorsModel154);
     SC_RUN_TEST ("indicators: drawn in the tracks, View toggles, double-click (#154)", testIndicatorsInViews154);
+    SC_RUN_TEST ("line selection: shape, scaled heights, cuts, saved (#179)", testLineSelectionModel179);
+    SC_RUN_TEST ("line selection: clicks, double-click, handles, Scale (#179)", testLineSelectionInView179);
+    SC_RUN_TEST ("line selection: Shift+L, toolbar, Esc / Enter (#179)", testLineSelectionMenusAndKeys179);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
