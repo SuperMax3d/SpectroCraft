@@ -9,6 +9,7 @@
 #include "SplitterStyle.h"   // the shared 6 px separator bar with its 3-line grip
 #include "CellEditor.h"      // edit a list cell in place (issue #94)
 #include "LineRows.h"        // list entries on several rows (issue #161)
+#include "ColumnWidths.h"    // resizable list columns, the last one filling the rest (issue #183)
 
 #include <array>
 #include <atomic>
@@ -1352,6 +1353,7 @@ public:
     int numSelectedRows() const { return table.getNumSelectedRows (); }
     std::vector<int> selectedRowIndices() const;
     juce::TableListBox& listTable() { return table; }
+    sc::ui::FillLastColumn& listColumns() { return columns_; }   // issue #183
     juce::TextButton& addMarkerButton() { return addBtn; }
     juce::TextButton& deleteMarkerButton() { return deleteBtn; }
     // Detail section layout (#42). Begin / End / Length sit on one line when
@@ -1434,6 +1436,7 @@ private:
     Model model { this };
     juce::TableListBox table { "", &model };
     sc::ui::TableCellEditor cellEdit_ { table };   // issue #94
+    sc::ui::FillLastColumn columns_ { table };      // resizable columns, Comment fills the rest (#183)
     sc::ui::CollapseChevron detailsBtn_;           // issue #94
     bool detailsCollapsed_ = false;
     sc::ui::LineRows lines_;                       // table rows <-> markers (issue #161)
@@ -1732,6 +1735,7 @@ public:
     int numSelectedRows() const { return table.getNumSelectedRows (); }
     std::vector<int> selectedRowIndices() const;
     juce::TableListBox& listTable() { return table; }
+    sc::ui::FillLastColumn& listColumns() { return columns_; }   // issue #183
     sc::ui::TableCellEditor& cellEditor() { return cellEdit_; }
     void simulateCellClick (int row, int columnId, const juce::MouseEvent& e)
     {
@@ -1784,6 +1788,7 @@ private:
     Model model { this };
     juce::TableListBox table { "", &model };
     sc::ui::TableCellEditor cellEdit_ { table };   // Name / Comment in place (issue #94)
+    sc::ui::FillLastColumn columns_ { table };      // resizable columns, Comment fills the rest (#183)
 
     juce::TextButton saveBtn, recallBtn, deleteBtn;
     juce::Label savedLab;

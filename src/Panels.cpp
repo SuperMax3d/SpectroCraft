@@ -6366,13 +6366,21 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     : app (appIn), addBtn ("Add Marker (F8)"), deleteBtn ("Delete"), folderBtn ("Folder...")
 {
     auto& header = table.getHeader();
-    // JUCE TableHeaderComponent column IDs must be non-zero. The Comment
-    // column is not resizable: resized() stretches it to fill the remainder.
-    const int fixedFlags = juce::TableHeaderComponent::notResizableOrSortable;
-    header.addColumn ("Title", 1, 120, 60, -1, fixedFlags);
-    header.addColumn ("Begin", 2, 75, 40, -1, fixedFlags);
-    header.addColumn ("End", 3, 75, 40, -1, fixedFlags);
-    header.addColumn ("Comment", 4, 120, 40, -1, fixedFlags);
+    // JUCE TableHeaderComponent column IDs must be non-zero. Every column is
+    // resized by dragging the edges of its title (issue #183); the last one
+    // (Comment) also fills the room the others leave, and the widths the user
+    // chose are remembered.
+    const int sizeFlags = juce::TableHeaderComponent::notSortable;
+    header.addColumn ("Title", 1, 120, 60, -1, sizeFlags);
+    header.addColumn ("Begin", 2, 75, 40, -1, sizeFlags);
+    header.addColumn ("End", 3, 75, 40, -1, sizeFlags);
+    header.addColumn ("Comment", 4, 120, 40, -1, sizeFlags);
+    columns_.begin (app.recentStore != nullptr ? app.recentStore->getValue ("markers_column_widths") : juce::String());
+    columns_.onUserResize = [this]
+    {
+        if (app.recentStore != nullptr)
+            app.recentStore->setValue ("markers_column_widths", columns_.toString());
+    };
 
     // Excel-style multi-selection: Ctrl/Cmd+click toggles rows, Shift+click
     // range-selects from the anchor row. DEL deletes the audio data of the
@@ -7267,13 +7275,8 @@ void MarkerListPanel::resized()
     auto buttons    = b.removeFromBottom (kMarkerButtonsH);
     table.setBounds (b);
 
-    // The Comment column fills whatever width is left of the fixed columns.
-    auto& hdr = table.getHeader();
-    const int fixedW = 120 + 75 + 75;
-    hdr.setColumnWidth (1, 120);
-    hdr.setColumnWidth (2, 75);
-    hdr.setColumnWidth (3, 75);
-    hdr.setColumnWidth (4, std::max (40, table.getWidth () - fixedW));
+    // The last column (Comment) fills whatever width the others leave (#183).
+    columns_.layout();
 
     const juce::Font btnFont = getLookAndFeel().getTextButtonFont (addBtn, kMarkerButtonsH);
     // The fold chevron (#94) keeps its room even in a narrow panel: the
@@ -8817,11 +8820,19 @@ SelectionPanel::SelectionPanel (Application& appIn)
     recallBtn.setComponentID ("sel-recall-btn");
     deleteBtn.setComponentID ("sel-delete-btn");
     auto& header = table.getHeader();
-    // JUCE TableHeaderComponent column IDs must be non-zero. The Comment
-    // column is not resizable: resized() stretches it to fill the remainder.
-    const int fixedFlags = juce::TableHeaderComponent::notResizableOrSortable;
-    header.addColumn ("Name", 1, 120, 60, -1, fixedFlags);
-    header.addColumn ("Comment", 2, 95, 40, -1, fixedFlags);
+    // JUCE TableHeaderComponent column IDs must be non-zero. Both columns are
+    // resized by dragging the edges of their titles (issue #183); the last one
+    // (Comment) also fills the room Name leaves, and the widths the user chose
+    // are remembered.
+    const int sizeFlags = juce::TableHeaderComponent::notSortable;
+    header.addColumn ("Name", 1, 120, 60, -1, sizeFlags);
+    header.addColumn ("Comment", 2, 95, 40, -1, sizeFlags);
+    columns_.begin (app.recentStore != nullptr ? app.recentStore->getValue ("selections_column_widths") : juce::String());
+    columns_.onUserResize = [this]
+    {
+        if (app.recentStore != nullptr)
+            app.recentStore->setValue ("selections_column_widths", columns_.toString());
+    };
 
     // Issue #94: a slow second click edits a Name or a Comment in place; a
     // group's row has only its name.
@@ -8966,11 +8977,8 @@ void SelectionPanel::resized()
     table.setBounds (b.getX (), savedLab.getBottom () + 4,
                     b.getWidth (), std::max (60, btnRow.getY () - savedLab.getBottom () - 8));
 
-    // The Comment column fills whatever width is left of the Name column.
-    auto& hdr = table.getHeader();
-    const int nameW = std::min (140, std::max (60, table.getWidth () / 3));
-    hdr.setColumnWidth (1, nameW);
-    hdr.setColumnWidth (2, std::max (40, table.getWidth () - nameW));
+    // The last column (Comment) fills whatever width Name leaves (#183).
+    columns_.layout();
 
     const int gap = 8;
     const int bw = std::max (52, (btnRow.getWidth () - gap * 2) / 3);
