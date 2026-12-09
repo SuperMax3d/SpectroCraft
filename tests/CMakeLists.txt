@@ -29,6 +29,8 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/PythonScripts.cpp
         ${CMAKE_SOURCE_DIR}/src/Actions.cpp     # recorded actions (record/replay/batch)
         ${CMAKE_SOURCE_DIR}/src/WaveformView.cpp
+        ${CMAKE_SOURCE_DIR}/src/BikeGame.cpp       # the hidden bike game (Ctrl+Shift+B)
+        ${CMAKE_SOURCE_DIR}/src/SelectionGain.cpp  # the volume slider on a selection (#162)
         ${CMAKE_SOURCE_DIR}/src/SpectralView.cpp
         ${CMAKE_SOURCE_DIR}/src/Panels.cpp
         ${CMAKE_SOURCE_DIR}/src/Docking.cpp       # Adobe-style docking workspace

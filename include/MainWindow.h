@@ -163,6 +163,10 @@ public:
     void takeSpectrogramSnapshot();                         // File > Spectrogram > Take snapshot
     void refreshSpectrogram();                              // Spectral Controls > Refresh / F5: clear the tile cache and force a full re-render
     void toggleHarmonicMarkers();                           // Spectral Controls > "Show harmonics" / Ctrl+H
+    void toggleBikeGame();                                  // Ctrl+Shift+B: the hidden bike game
+    /** The bike game's display condition: the waveform stands alone (no
+        spectrogram) with exactly one visible channel of a plain file. */
+    bool bikeGameDisplayOk() const;
     /** Timestamped snapshot path next to the WAV: <name>_snapshot_<yyyy-mm-dd>_<hh-mm-ss>.png,
         with a numeric suffix if that exact file already exists. `when` is
         injectable for unit tests (defaults to now). */

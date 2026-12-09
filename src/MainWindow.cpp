@@ -1443,6 +1443,10 @@ void MainWindow::setupViews()
     {
         if (statusBar) statusBar->setMouseInfo (s);
     };
+    // The hidden bike game (Ctrl+Shift+B) stops itself when its display
+    // condition lapses (spectrogram shown back, channels changed, ...).
+    waveformView->bikeGameAllowed = [this] { return bikeGameDisplayOk(); };
+    waveformView->bikeGameToggle = [this] { toggleBikeGame(); };
     // Issue #162: the volume slider on a selection; released, its gain is
     // applied with soft edges as one undoable edit.
     auto onSelectionGain = [this] (double db)
@@ -11617,6 +11621,29 @@ void MainWindow::handleFindPrevious ()
 #endif
 }
 
+bool MainWindow::bikeGameDisplayOk() const
+{
+    return waveformVisible() && !spectrogramVisible()
+        && app.visibleChannels.size() == 1
+        && app.audioEngine().isFileLoaded()
+        && (app.doc() == nullptr || !app.doc()->session.active());
+}
+
+void MainWindow::toggleBikeGame()
+{
+    if (waveformView == nullptr) return;
+    if (waveformView->bikeGameActive()) { waveformView->stopBikeGame(); return; }
+    if (!bikeGameDisplayOk())
+    {
+        if (statusBar)
+            statusBar->setMouseInfo ("Bike game: needs the waveform alone"
+                                     " (F9 hides the spectrogram) and one visible channel");
+        return;
+    }
+    waveformView->startBikeGame();
+    if (statusBar) statusBar->setMouseInfo (juce::String {});
+}
+
 bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
 {
     // The custom toolbar shortcuts' own keys (issue #43) come first: they
@@ -11695,6 +11722,13 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     if (key == juce::KeyPress ('r', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { repeatLastEffect(); return true; }
     // Ctrl+Shift+F opens Window > Markers - Folder, or raises it (issue #108).
     if (key == juce::KeyPress ('f', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { showMarkersFolderPanel(); return true; }
+    // Ctrl+Shift+B: the hidden bike game (waveform alone, one channel).
+    // On Windows the waveform view polls the chord instead (like the arrows):
+    // the event path dies whenever a panel owns the keyboard focus.
+#if !JUCE_WINDOWS
+    if (key == juce::KeyPress ('b', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
+    { toggleBikeGame(); return true; }
+#endif
     // Ctrl+Shift+C: Edit > Copy to New File (issue #104).
     if (key == juce::KeyPress ('c', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
     {

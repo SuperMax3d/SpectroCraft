@@ -32,6 +32,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/ScaleForm.cpp     # the Scale form (modeless, always-on-top)
         ${CMAKE_CURRENT_SOURCE_DIR}/SpectralView.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/WaveformView.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/BikeGame.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/MarkerManager.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/TrackIndicators.cpp   # markers / transcription over the data tracks (issue #154)
         ${CMAKE_CURRENT_SOURCE_DIR}/SelectionGain.cpp     # the small volume slider on a selection (issue #162)

@@ -31966,6 +31966,7 @@ static void testWriteDataToNewChannels()
 #include "regression/fixes_124_129.inc"   // marker title band (#124), undoable resample (#127), Stereo Pan for 2 channels (#128), Ctrl+N and Y / N (#129)
 #include "regression/selection_gain_162.inc" // the volume slider on a selection, soft edges (#162)
 #include "regression/indicators_154.inc"   // transcription indicators, lanes, View toggles, closest title (#154)
+#include "regression/bike_game.inc"       // the hidden bike game (Ctrl+Shift+B)
 #include "regression/large_file_126.inc"   // large files: sparse spectrogram reads, open bench (#126)
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
 
@@ -32219,6 +32220,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("lists: right-click on the column titles is left to the header (#164)", testListHeadersRightClick164);
     SC_RUN_TEST ("view separator snaps a view shut and back (#89)", testViewSeparatorSnap);
     SC_RUN_TEST ("waveform filled at every zoom, zeros visible (#89)", testWaveformOutline);
+    SC_RUN_TEST ("bike game: physics, crest launch, landing scores and crashes", testBikeGamePhysics);
+    SC_RUN_TEST ("bike game: in a single-channel waveform view", testBikeGameInView);
+    SC_RUN_TEST ("bike game: camera follows without zooming", testBikeCameraFollows);
     SC_RUN_TEST ("waveform band follows a DC offset, not filled to zero (#89)", testWaveformBandNotFilledToZero);
     SC_RUN_TEST ("stereo pan colour maps (#97)", testStereoPanColours);
     SC_RUN_TEST ("stereo pan legend: level and pan bars, Color Map (#97)", testPanLegend);
