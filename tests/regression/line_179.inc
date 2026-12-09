@@ -107,6 +107,19 @@ static void testLineSelectionModel179()
         CHECK (!rect.setLineBar (0, 0, b), "#179: a box has no bars");
     }
 
+    // Resizing a bar keeps it symmetric about its point (Max, PR #180); its
+    // bottom stops at 0 Hz.
+    {
+        const Bar b { 1.0, 1000.0, 950.0, 1100.0 };
+        const auto s = SpectralShape::lineBarWithHalfHeight (b, 200.0);
+        CHECK (approxEq (s.t, 1.0) && approxEq (s.f, 1000.0) && approxEq (s.lo, 800.0) && approxEq (s.hi, 1200.0),
+               "#179: both ends 200 Hz from the point");
+        const auto z = SpectralShape::lineBarWithHalfHeight (b, -5.0);
+        CHECK (approxEq (z.lo, 1000.0) && approxEq (z.hi, 1000.0), "#179: a negative half-height shrinks the bar to its point");
+        const auto f = SpectralShape::lineBarWithHalfHeight (b, 1500.0);
+        CHECK (approxEq (f.lo, 0.0) && approxEq (f.hi, 2500.0), "#179: the bottom stops at 0 Hz");
+    }
+
     // Edits of the file's time: a line wholly after a cut moves and stays a
     // Line; one cut through becomes plain polygons.
     {
@@ -286,7 +299,8 @@ static void testLineSelectionInView179()
                "#179: a flat bar: its point, then its ends just above and below");
         d->spectralSel.setLineBar (0, 0, keep);
     }
-    // Drag the top up: only the top moves.
+    // Drag the top up: the bottom goes down as much (a symmetric bar, Max on
+    // PR #180), the point stays.
     {
         const auto b = bar1();
         const int y0 = yAt (b.hi);
@@ -295,11 +309,13 @@ static void testLineSelectionInView179()
         snapshot (view, "dragging-top");
         view.mouseUp   (mkMouse (view, xAt (b.t), y0 - 25, lmb));
         const auto a = bar1();
-        CHECK (a.hi > b.hi * 1.05 && a.lo == b.lo && a.f == b.f && a.t == b.t,
-               "#179: dragging a bar's top raises it, the rest stays");
+        CHECK (a.hi > b.hi * 1.05 && a.f == b.f && a.t == b.t,
+               "#179: dragging a bar's top raises it, the point stays");
+        CHECK (a.lo < b.lo && std::abs ((a.hi - a.f) - (a.f - a.lo)) < 1e-6,
+               "#179: the bottom goes down as much as the top went up");
         CHECK (d->spectralSel.contains (a.t, 0.5 * (a.hi + b.hi)), "#179: the selection follows the bar");
     }
-    // Drag the bottom down.
+    // Drag the bottom down: the top goes up as much.
     {
         const auto b = bar1();
         const int y0 = yAt (b.lo);
@@ -307,7 +323,32 @@ static void testLineSelectionInView179()
         view.mouseDrag (mkMouse (view, xAt (b.t), y0 + 20, lmb));
         view.mouseUp   (mkMouse (view, xAt (b.t), y0 + 20, lmb));
         const auto a = bar1();
-        CHECK (a.lo < b.lo * 0.97 && a.hi == b.hi && a.f == b.f, "#179: dragging a bar's bottom lowers it");
+        CHECK (a.lo < b.lo * 0.97 && a.f == b.f, "#179: dragging a bar's bottom lowers it");
+        CHECK (a.hi > b.hi && std::abs ((a.hi - a.f) - (a.f - a.lo)) < 1e-6,
+               "#179: the top goes up as much as the bottom went down");
+    }
+    // Drag the bottom back up past the point: the bar shrinks to its point.
+    {
+        const auto b = bar1();
+        view.mouseDown (mkMouse (view, xAt (b.t), yAt (b.lo), lmb));
+        view.mouseDrag (mkMouse (view, xAt (b.t), yAt (b.hi) - 10, lmb));
+        view.mouseUp   (mkMouse (view, xAt (b.t), yAt (b.hi) - 10, lmb));
+        const auto a = bar1();
+        CHECK (a.lo == a.f && a.hi == a.f, "#179: a bottom pulled past its point closes the bar");
+        d->spectralSel.setLineBar (0, 1, b);
+    }
+    // Drag the point straight up: the bar scales as Scale Selection would by
+    // the point's frequency ratio (Max on PR #180).
+    {
+        const auto b = bar1();
+        view.mouseDown (mkMouse (view, xAt (b.t), yAt (b.f), lmb));
+        view.mouseDrag (mkMouse (view, xAt (b.t), yAt (b.f) - 30, lmb));
+        view.mouseUp   (mkMouse (view, xAt (b.t), yAt (b.f) - 30, lmb));
+        const auto a = bar1();
+        const double k = a.f / b.f;
+        CHECK (k > 1.05 && std::abs (a.t - b.t) < 1e-9, "#179: the point moved up only");
+        CHECK (std::abs ((a.hi - a.lo) - k * (b.hi - b.lo)) < 1e-6 && std::abs (a.lo - k * b.lo) < 1e-6,
+               "#179: its bar's height scaled by the same factor, as Scale Selection");
     }
     // Drag the point right and up: the bar moves with it, in proportion.
     {

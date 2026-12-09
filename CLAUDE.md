@@ -158,7 +158,8 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `bars` (`LineBar`: t, f, lo, hi) and their outline in `pts` (`rebuildLineOutline`; contains / bounds as a polygon);
   every transform goes through `mapLineBars`, so Scale scales the bars' heights; a cut through a line leaves plain
   polygons. Saved as kind `poly` plus `bars` (older readers see the polygon). The view's side (points placed, double-click
-  / Enter / Esc, the bars' handles `lineHandleAt`, `DragMode::LineEdit`) is in `SpectralView` (`lineMouseDown`,
+  / Enter / Esc, the bars' handles `lineHandleAt`, `DragMode::LineEdit`: an end drag keeps the bar symmetric through
+  `SpectralShape::lineBarWithHalfHeight`, a point drag scales the bar by the frequency ratio) is in `SpectralView` (`lineMouseDown`,
   `finishLineDraft`, `drawLineBars`). Tests `tests/regression/line_179.inc` (`SC_LINE179_SNAPSHOT=<folder>` writes pictures).
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`

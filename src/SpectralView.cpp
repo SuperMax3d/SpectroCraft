@@ -3994,8 +3994,9 @@ void SpectralView::lineEditDrag (const juce::MouseEvent& e)
     switch (lineEdit_.part)
     {
         case LinePart::centre:
-            // The point follows the mouse; its bar keeps its proportions (the
-            // ends are percentages of the point's frequency, as placed).
+            // The point follows the mouse; its bar scales in proportion, as
+            // Scale Selection does (the ends are percentages of the point's
+            // frequency, as placed).
             b.t = b0.t + dt;
             b.f = std::max (0.0, b0.f + df);
             if (b0.f > 1e-6)
@@ -4010,8 +4011,10 @@ void SpectralView::lineEditDrag (const juce::MouseEvent& e)
                 b.hi = b0.hi + df;
             }
             break;
-        case LinePart::top:    b.hi = std::max (b.f, b0.hi + df);            break;
-        case LinePart::bottom: b.lo = std::clamp (b0.lo + df, 0.0, b.f);     break;
+        // An end follows the mouse and the other end mirrors it about the
+        // point (issue #179: the bar stays symmetric, in Hz as placed).
+        case LinePart::top:    b = SpectralShape::lineBarWithHalfHeight (b0, b0.hi + df - b0.f); break;
+        case LinePart::bottom: b = SpectralShape::lineBarWithHalfHeight (b0, b0.f - (b0.lo + df)); break;
         default:               return;
     }
     if (d->spectralSel.setLineBar (lineEdit_.shape, lineEdit_.bar, b))

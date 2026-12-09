@@ -97,6 +97,15 @@ SpectralShape::LineBar SpectralShape::lineBarFor (double t, double f, double rad
     return b;
 }
 
+SpectralShape::LineBar SpectralShape::lineBarWithHalfHeight (LineBar b, double halfHeight)
+{
+    const double h = std::isfinite (halfHeight) ? std::max (0.0, halfHeight) : 0.0;
+    b.f = std::max (0.0, b.f);
+    b.lo = std::max (0.0, b.f - h);
+    b.hi = b.f + h;
+    return b;
+}
+
 void SpectralShape::rebuildLineOutline()
 {
     pts.clear();

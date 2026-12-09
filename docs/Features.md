@@ -2906,9 +2906,11 @@ their bottoms - straight lines in linear frequency between two bars, like the
 lasso's edges, so they look slightly curved on a logarithmic axis. Shift or
 Ctrl at the first click adds or subtracts the line, as with the other tools; a
 lone point selects nothing. With the Line tool, the finished lines keep their
-handles: drag the **top or bottom end** of a bar up or down to change it, or
-drag its **point** (up, down, left, right) to move it - its bar moves with it
-and keeps its proportions. **Scale Selection** (and Clone & Multiply) scale the
+handles: drag the **top or bottom end** of a bar up or down to change it - the
+bar stays symmetric about its point, so the other end moves as much the other
+way (the bottom stops at 0 Hz) - or drag its **point** (up, down, left, right)
+to move it - its bar moves with it and its height scales in proportion to the
+point's frequency, as Scale Selection would. **Scale Selection** (and Clone & Multiply) scale the
 bars' heights by the same factor as the frequencies. Lines are saved with the
 named selections; older versions read them as plain polygons. A deletion or
 insertion that cuts through a line leaves plain polygons (no handles).

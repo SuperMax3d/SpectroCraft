@@ -104,6 +104,11 @@ struct SpectralShape
     /** Line only: the bar for a point at (t, f) whose half-height is
         radiusPct of f (floored at 1 Hz, as the paintbrush), never below 0 Hz. */
     static LineBar lineBarFor (double t, double f, double radiusPct);
+
+    /** Line only: bar b made symmetric about its point with the given
+        half-height (issue #179: dragging one end moves the other end the
+        same way); the bottom stops at 0 Hz. */
+    static LineBar lineBarWithHalfHeight (LineBar b, double halfHeight);
 };
 
 // Sample points along a straight line between two (timeSecs, freqHz) positions.
