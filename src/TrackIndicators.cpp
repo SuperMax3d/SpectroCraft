@@ -1,6 +1,7 @@
 // SpectroCraft - range indicators over the data tracks (issues #124, #154).
+// No Application here: the mobile app draws its markers with it too (issue
+// #174). The desktop's view helpers are in TrackIndicatorsApp.cpp.
 #include "TrackIndicators.h"
-#include "Application.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -84,13 +85,6 @@ std::vector<Indicator> collect (const std::vector<Marker>* markers,
         it.lane = (int) k;
     }
     return out;
-}
-
-std::vector<Indicator> forView (const Application& app, const std::vector<Marker>* markers)
-{
-    const FileDoc* d = app.doc();
-    return collect (app.settings.showMarkerIndicators ? markers : nullptr,
-                    (app.settings.showTranscriptIndicators && d != nullptr) ? &d->sctt.segments : nullptr);
 }
 
 // The title box's right edge: 2 px before the next item's start (none for the
@@ -194,10 +188,6 @@ void draw (juce::Graphics& g, const std::vector<Indicator>& items, juce::Rectang
     }
 }
 
-std::vector<StoredRange> storedRangesForView (const Application& app)
-{
-    return app.storedCurveRanges ? app.storedCurveRanges() : std::vector<StoredRange> {};
-}
 
 void drawStoredRanges (juce::Graphics& g, const std::vector<StoredRange>& ranges, juce::Rectangle<int> area,
                        const std::function<double (double)>& timeToX)

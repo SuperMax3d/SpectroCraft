@@ -1022,6 +1022,13 @@ public:
                 expect (std::find (g.begin(), g.end(), t) != g.end());
             }
             expectEquals ((int) (s::tabsOfGroup (0).size() + s::tabsOfGroup (1).size()), (int) s::NumTabs);
+            // issue #174: Markers is a tab (next to Edit, as Markers sits with Spectral Controls on the
+            // desktop), and the analysis tab is "Analyze"; the phone bar shows every tab once
+            expect (s::groupOf (s::Markers) == 1 && s::tabsOfGroup (1)[1] == s::Markers);
+            expectEquals (juce::String (s::kTabNames[s::Analysis]), juce::String ("Analyze"));
+            expectEquals (juce::String (s::kTabNames[s::Markers]), juce::String ("Markers"));
+            for (int t = 0; t < s::NumTabs; ++t)
+                expectEquals ((int) std::count (std::begin (s::kPhoneTabOrder), std::end (s::kPhoneTabOrder), t), 1);
             s::TabletState st;
             st.panelsVisible = false;
             s::tapTab (st, s::Generator);
@@ -1053,6 +1060,8 @@ public:
             expect (s::commandForKey (K ('-', cmd, 0)) == C::ZoomOut);
             expect (s::commandForKey (K ('0', cmd, 0)) == C::ZoomAll);
             expect (s::commandForKey (K (K::returnKey, cmd | shift, 0)) == C::TogglePanels);
+            expect (s::commandForKey (K (K::F2Key)) == C::Marker && s::commandForKey (K (K::F8Key)) == C::Marker,
+                    "#174: F2 / F8 add a marker, as on the desktop");
             expect (s::commandForKey (K ('z', 0, 'z')) == C::None, "a plain letter does nothing");
             expect (s::commandForKey (K (K::spaceKey, shift, 0)) == C::None);
             expect (s::commandForKey (K ('s', cmd | juce::ModifierKeys::altModifier, 0)) == C::None);

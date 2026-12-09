@@ -6,6 +6,7 @@
 #include "MobileDocument.h"
 #include "PreciseTouch.h"
 #include "TimeViewport.h"
+#include "MarkerTake.h"
 #include <atomic>
 #include <set>
 
@@ -30,6 +31,15 @@ public:
     void contentChanged();
     /** Loop recording: the write head, drawn as a marker. */
     void setWriteHead (double t, bool show);
+    /** Issue #174: the markers to draw (in their colour, yellow, as on the
+        desktop), and a tap on one's title band (its id; the tap then does not
+        move the playhead). */
+    std::function<std::vector<Marker>()> markersToShow;
+    std::function<void (int id)> onMarkerTapped;
+    /** The marker whose edges a finger can drag, and the drag (as in WaveformPane). */
+    std::function<int()> draggableMarker;
+    std::function<markers::Edge (int id, markers::Edge, double t)> onMarkerEdgeDrag;
+    std::function<void (int id)> onMarkerEdgeDragEnd;
 
     /** Frequency range shown (Hz); log or linear axis. */
     void setFrequencyRange (double lo, double hi);
@@ -122,6 +132,7 @@ private:
     bool logAxis = true;
     double writeHead = -1.0;
     bool axisPress = false;   // the current touch started on the scale
+    markers::EdgeDrag edgeDrag;   // a finger on the draggable marker's edge (issue #174)
     int axisTapSerial = 0;    // a second tap cancels the first one's menu
 
     // pinch start state

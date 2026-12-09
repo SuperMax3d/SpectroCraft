@@ -18,7 +18,7 @@ int groupOf (int tab)
 const std::vector<int>& tabsOfGroup (int group)
 {
     static const std::vector<int> upper { Files, Analysis, Map };
-    static const std::vector<int> lower { Edit, Generator, Calibrate, Input };
+    static const std::vector<int> lower { Edit, Markers, Generator, Calibrate, Input };
     return group == 0 ? upper : lower;
 }
 
@@ -163,6 +163,7 @@ Command commandForKey (const juce::KeyPress& key)
         if (code == juce::KeyPress::endKey)       return Command::GoToEnd;
         if (code == juce::KeyPress::escapeKey)    return Command::ClearSelection;
         if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) return Command::Delete;
+        if (code == juce::KeyPress::F2Key || code == juce::KeyPress::F8Key) return Command::Marker;
     }
     if (mods == shift && code == juce::KeyPress::F10Key) return Command::Record;
     if (mods == cmd)

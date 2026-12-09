@@ -82,6 +82,7 @@ set (SC_ENGINE_SOURCES
     ${SC_ROOT}/src/Tables.cpp
     ${SC_ROOT}/src/TimeFormat.cpp
     ${SC_ROOT}/src/TimeStretch.cpp
+    ${SC_ROOT}/src/TrackIndicators.cpp   # the markers drawn over the views, as on the desktop (issue #174)
     ${SC_ROOT}/src/UndoManager.cpp
     ${SC_ROOT}/src/VideoAudio.cpp
     ${SC_ROOT}/src/VideoFrames.cpp)
@@ -179,6 +180,8 @@ set (SC_MOBILE_SOURCES
     src/TimeViewport.cpp
     src/SpectrogramPane.cpp
     src/WaveformPane.cpp
+    src/MarkerTake.cpp
+    src/MarkersPane.cpp
     src/LiveAudio.cpp
     src/Recorder.cpp
     src/SignalSource.cpp
@@ -329,12 +332,20 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_SYSTEM_NAME STREQUAL "And
         src/AudioRoute_generic.cpp
         src/ScreenLayout.cpp
         src/LoopBuffer.h
+        tests/MarkerTests.cpp
+        src/MarkerTake.cpp
+        src/MarkersPane.cpp     # the Markers tab (issue #174), driven by MarkerTests
+        src/TimeViewport.cpp    # and the waveform view, where a finger drags a marker's edge
+        src/WaveformPane.cpp
+        src/TouchControls.cpp
+        src/MobileStyle.cpp
+        src/SafeArea_generic.cpp
         ${SC_ENGINE_SOURCES})
     juce_generate_juce_header (SpectroCraftMobileTests)
     target_include_directories (SpectroCraftMobileTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${SC_ROOT}/include)
     target_link_libraries (SpectroCraftMobileTests PRIVATE
-        sc_apriltag soxr soundtouch
+        sc_apriltag soxr soundtouch sc_mobile_fonts
         juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats juce::juce_core
         juce::juce_data_structures juce::juce_dsp juce::juce_events juce::juce_graphics juce::juce_gui_basics
         juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

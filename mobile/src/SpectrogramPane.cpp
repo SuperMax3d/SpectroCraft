@@ -149,8 +149,15 @@ SpectrogramPane::SpectrogramPane (MobileDocument& d, TimeViewport& v) : document
     };
     gestures.onTap = [this] (juce::Point<float> at)
     {
+        const auto plot = plotArea();
+        if (onMarkerTapped && markersToShow)
+            if (const int id = markers::pick (markersToShow(), at, plot, [this, plot] (double t) { return view.timeToX (t, plot); }); id > 0)
+            {
+                onMarkerTapped (id);
+                return;
+            }
         document.setSelection ({});
-        document.setPlayhead (view.xToTime (at.x, plotArea()));
+        document.setPlayhead (view.xToTime (at.x, plot));
         repaint();
     };
     gestures.onDoubleTap = [this] (juce::Point<float>)
@@ -406,6 +413,15 @@ void SpectrogramPane::paint (juce::Graphics& g)
             g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
         }
     }
+    if (markersToShow)   // issue #174: as the desktop's marker indicators
+    {
+        const auto toX = [this, plot] (double t) { return view.timeToX (t, plot); };
+        const auto markerList = markersToShow();
+        markers::draw (g, markerList, plot, toX);
+        if (const int id = draggableMarker ? draggableMarker() : 0; id > 0)   // its edges' handles
+            for (const auto& m : markerList)
+                if (m.id == id) { markers::drawHandles (g, m, plot, toX); break; }
+    }
     if (writeHead >= 0.0)
     {
         const auto x = (float) view.timeToX (writeHead, plot);
@@ -585,8 +601,20 @@ void SpectrogramPane::drawRuler (juce::Graphics& g, juce::Rectangle<float> plot)
 
 void SpectrogramPane::mouseDown (const juce::MouseEvent& e)
 {
+    if (edgeDrag.active()) return;   // a finger holds a marker's edge: the others wait
     axisPress = e.position.x < kAxisW && e.position.y > (showRuler ? kRulerH : 0);
     if (axisPress) return;
+    // the draggable marker's edge under a first finger (issue #174)
+    if (touches.empty() && ! fine.active() && draggableMarker && markersToShow)
+    {
+        const auto plot = plotArea();
+        if (edgeDrag.begin (e.source.getIndex(), draggableMarker(), markersToShow(), e.position, plot,
+                            [this, plot] (double t) { return view.timeToX (t, plot); }))
+        {
+            if (lens != nullptr) endPrecise();
+            return;
+        }
+    }
     touches.insert (e.source.getIndex());
     if (touches.size() == 1)
     {
@@ -615,6 +643,17 @@ void SpectrogramPane::mouseDown (const juce::MouseEvent& e)
 
 void SpectrogramPane::mouseDrag (const juce::MouseEvent& e)
 {
+    if (edgeDrag.active())
+    {
+        if (! edgeDrag.owns (e.source.getIndex())) return;
+        if (! edgeDrag.moved && e.position.getDistanceFrom (edgeDrag.down) < 4.0f) return;
+        edgeDrag.moved = true;
+        const double t = view.xToTime (e.position.x, plotArea());
+        if (onMarkerEdgeDrag) edgeDrag.edge = onMarkerEdgeDrag (edgeDrag.id, edgeDrag.edge, t);
+        if (edgeDrag.edge == markers::Edge::None) edgeDrag.reset();   // the marker went
+        repaint();
+        return;
+    }
     if (axisPress) return;
     fingerNow = e.position;
     if (fine.fingerDown())
@@ -679,6 +718,16 @@ void SpectrogramPane::visibilityChanged()
 
 void SpectrogramPane::mouseUp (const juce::MouseEvent& e)
 {
+    if (edgeDrag.active())
+    {
+        if (! edgeDrag.owns (e.source.getIndex())) return;
+        const auto drag = edgeDrag;
+        edgeDrag.reset();
+        if (drag.moved) { if (onMarkerEdgeDragEnd) onMarkerEdgeDragEnd (drag.id); }
+        else if (onMarkerTapped) onMarkerTapped (drag.id);   // a tap on a handle: the marker
+        repaint();
+        return;
+    }
     if (axisPress)
     {
         axisPress = false;

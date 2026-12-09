@@ -1,4 +1,4 @@
-// SpectroCraft Mobile - the part of the file the Analyse tab measures.
+// SpectroCraft Mobile - the part of the file the Analyze tab measures.
 #pragma once
 #include <JuceHeader.h>
 #include <algorithm>

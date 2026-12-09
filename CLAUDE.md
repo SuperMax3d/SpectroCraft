@@ -147,7 +147,8 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`include/FileDialogs.h`), never `juce::File ("explorer.exe")` (a relative path, issue #109).
 - Range indicators over the data tracks (markers in their colour, transcription segments in green; issue #154): one
   list, lanes for overlapping brackets, drawing and the title band's double-click pick in `include/TrackIndicators.h` +
-  `src/TrackIndicators.cpp` (`sc::ind::forView` applies View > Marker Indicators / Transcription Indicators,
+  `src/TrackIndicators.cpp` (no `Application`: the mobile app compiles it, issue #174; `sc::ind::forView` in
+  `src/TrackIndicatorsApp.cpp` applies View > Marker Indicators / Transcription Indicators,
   `Settings::showMarkerIndicators` / `showTranscriptIndicators`), used by `WaveformView`, `SpectralView` and
   `TablesTrack`. Tests `tests/regression/indicators_154.inc` (`SC_IND154_SNAPSHOT=<folder>` writes pictures).
   The same views mark the time segments of the Frequency Analysis panel's shown stored curves in their buttons'
@@ -182,13 +183,19 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   and the hardware keyboard's shortcuts: `mobile/src/ScreenLayout.{h,cpp}` (no components, tested),
   applied by `MainScreen::layoutPhone` / `layoutTablet`. Numbers are typed on the app's number pad
   (`mobile/src/TouchControls.h`: `TouchSlider`, `NumberField`), never in a `TextEditor` (the system keyboard).
+  Markers (issue #174): the Markers tab is `mobile/src/MarkersPane.{h,cpp}` (Add Marker; Start / Stop Marker while
+  recording; Start / End / Length, title, Delete), the headless part `mobile/src/MarkerTake.{h,cpp}` (`scm::markers`:
+  names, the open marker, a loop take's times, drawing and tap pick through `sc::ind`, the selected marker's edges
+  dragged in the views: `hitEdge` / `moveEdge` / `EdgeDrag`, not while recording); the markers are `FileDoc::markers`,
+  saved in the WAV (cue / adtl + SCMD). As on the desktop, marker changes are not undo steps; Delete / Crop record the
+  markers in their step (`MobileDocument::recordSideState`, `Patch::hasSideState`). Tests `mobile/tests/MarkerTests.cpp`.
   Share files through `sharesheet::shareFiles` (`mobile/src/ShareSheet.h`), never `juce::ContentSharer` directly: on iOS
   JUCE leaves an invisible component over the button after the sheet closes (the button stops working, the sheet comes
   back when the tab is shown again) until the ScopedMessageBox is let go.
   Files written by the app: `videoTracks[].relFile` (resolved next to the WAV, `sc::resolveVideoTracks`),
   `storedPlots`, `soundMapPoint` (a take's position in its sound map) and `micCompensation` (the recording microphone's
   correction against a reference, issue #80: `mobile/src/MicCompensation.{h,cpp}`, CSV files in the recordings folder's
-  `Calibrations`, applied by the Analyse curves; all three carried by the desktop). Crash reports (Sentry) and statistics (PostHog) live in
+  `Calibrations`, applied by the Analyze curves; all three carried by the desktop). Crash reports (Sentry) and statistics (PostHog) live in
   `mobile/src/Telemetry*`, compiled in only with keys (`SC_SENTRY_DSN`, `SC_POSTHOG_KEY`); never send
   file names, paths or device names in events or error texts. Details: `mobile/README.md`.
 - Sound map (mobile Map tab: positions of takes from printed AprilTag markers, a level map per band): the headless

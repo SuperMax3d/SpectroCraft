@@ -1,4 +1,4 @@
-// SpectroCraft Mobile - the Analyse tab's Level vs Time (issue #85): the level
+// SpectroCraft Mobile - the Analyze tab's Level vs Time (issue #85): the level
 // of the analysed range over time, flat (dB-SPL when calibrated in Pascal) or
 // A-weighted (dB-A), computed by the desktop's sc::measures::timeCurve (its
 // Amp vs Time "Z (flat)" / "A-weighted" levels), so both apps give the same
