@@ -101,6 +101,7 @@ void VideoCapture::reportCameraError (const juce::CameraDevice* from, const juce
 {
     // only the camera open now: a closed one's late error is not this camera's
     if (from == nullptr || from != camera.get()) return;
+    if (recording) failedWhileRecording = true;
     lastError = text.isNotEmpty() ? text : juce::String ("The camera stopped working.");
     if (onCameraError) onCameraError (lastError);
 }
@@ -201,8 +202,9 @@ bool VideoCapture::start (const juce::File& movie)
     movieFile = movie;
     startCall = juce::Time::getCurrentTime();
     firstFrame = {};
+    failedWhileRecording = false;
+    recording = true;   // first: a failure reported at once belongs to this take
     camera->startRecordingToFile (movie, 2);
-    recording = true;
     return true;
 }
 
@@ -212,6 +214,12 @@ juce::File VideoCapture::stop()
     camera->stopRecording();
     recording = false;
     firstFrame = camera->getTimeOfFirstRecordedFrame();
+    if (std::exchange (failedWhileRecording, false) && movieFile.getSize() == 0)
+    {
+        // nothing was filmed (Sentry SPECTROCRAFT-MOBILE-A): no empty movie with the take
+        movieFile.deleteFile();
+        return {};
+    }
     return movieFile;
 }
 

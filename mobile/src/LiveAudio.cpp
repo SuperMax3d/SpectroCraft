@@ -81,9 +81,11 @@ void LiveAudio::ensureMeasurementMode()
     if (d == nullptr) return;
     if (route::platformHasRoutes())
     {
-        // iOS: one session for the app; only switch when it is not in
-        // measurement mode already (the call blocks while the server reroutes).
-        if (route::measurementModeNeeded()) d->setAudioPreprocessingEnabled (false);
+        // iOS: one session for the app, set off the message thread: setMode is
+        // a synchronous call to the audio server that hung the app for 2.4 -
+        // 3.2 s after launch (Sentry), and the queue skips it when the session
+        // is in measurement mode already.
+        route::requestMeasurementMode();
         return;
     }
     const auto id = d->getTypeName() + "|" + d->getName();

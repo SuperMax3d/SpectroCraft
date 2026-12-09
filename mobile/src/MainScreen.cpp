@@ -1,4 +1,5 @@
 #include "MainScreen.h"
+#include "AudioRoute.h"
 #include "LiveAudio.h"
 #include "MobileDocument.h"
 #include "MobileStyle.h"
@@ -243,6 +244,13 @@ MainScreen::MainScreen (AppContext& c)
         selectTab (screen::Analysis);
     };
     inputPane->onInputChanged = [this] { calibrationPane->refresh(); };
+    // iOS: the inputs are read off the message thread (AudioRoute.h); a new
+    // reading lists them again (a plugged-in microphone, the input in use)
+    route::setChangeCallback ([this]
+    {
+        inputPane->refresh();
+        calibrationPane->refresh();
+    });
     editPane->onChannelChanged = [this] (int ch) { waveform.setChannel (ch); spectrogram.setChannel (ch); };
     editPane->onLogFrequencyChanged = [this] (bool log) { spectrogram.setLogFrequency (log); };
     spectrogram.onFrequencyScaleChosen = [this] (double lo, double hi)
@@ -317,6 +325,7 @@ MainScreen::MainScreen (AppContext& c)
 
 MainScreen::~MainScreen()
 {
+    route::setChangeCallback (nullptr);
     ctx.video.onCameraError = nullptr;
     // the pane first, while the rest of the screen is whole (it releases its camera through us)
     if (soundMapPane != nullptr)
@@ -454,7 +463,37 @@ void MainScreen::toggleRecord()
     juce::Component::SafePointer<MainScreen> safe (this);
     filesPane->confirmDiscard ([safe]
     {
-        if (safe != nullptr && ! safe->ctx.recorder.isRecording()) safe->startRecording();
+        if (safe == nullptr || safe->ctx.recorder.isRecording()) return;
+        if (safe->ctx.audio.isOpen()) { safe->startRecording(); return; }
+        // The microphone did not open at launch (access refused then allowed,
+        // the audio system busy, none on an emulated phone): every Record then
+        // failed until the app restarted (Sentry: "recording: could not start").
+        safe->reopenMicrophoneThen ([safe]
+        {
+            if (safe != nullptr && ! safe->ctx.recorder.isRecording()) safe->startRecording();
+        });
+    });
+}
+
+void MainScreen::reopenMicrophoneThen (std::function<void()> then)
+{
+    if (reopeningMicrophone) return;   // a second tap while the first open is pending
+    reopeningMicrophone = true;
+    juce::Component::SafePointer<MainScreen> safe (this);
+    ctx.audio.open (ctx.props.getIntValue ("inputChannels", 1), [safe, then] (juce::String err)
+    {
+        if (safe == nullptr) return;
+        safe->reopeningMicrophone = false;
+        safe->inputPane->refresh();
+        safe->calibrationPane->refresh();
+        safe->updateTransport();
+        if (err.isNotEmpty() || ! safe->ctx.audio.isOpen())
+        {
+            telemetry::reportError ("recording: the microphone did not open");   // not the text: no device names
+            showMessage ("Recording", err.isNotEmpty() ? err : juce::String ("The microphone is not available."));
+            return;
+        }
+        if (then) then();
     });
 }
 
@@ -468,7 +507,9 @@ bool MainScreen::startRecording (const juce::File& saveTo, bool withVideoIfOn)
     const auto cal = ctx.currentInputCalibration();
     if (! ctx.recorder.start (cal.toScale(), err, saveTo))
     {
-        telemetry::reportError ("recording: could not start");
+        // which of Recorder::start's reasons, without its text
+        telemetry::reportError (ctx.audio.isOpen() ? "recording: could not start"
+                                                   : "recording: could not start, the microphone is not open");
         showMessage ("Recording", err);
         return false;
     }

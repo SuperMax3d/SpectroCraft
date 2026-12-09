@@ -6,9 +6,11 @@ namespace scm::route
 bool platformHasRoutes() { return false; }
 std::vector<Input> availableInputs() { return {}; }
 juce::String currentInputId() { return {}; }
-bool selectInput (const juce::String&) { return false; }
+void refresh() {}
+void setChangeCallback (std::function<void()>) {}
+void selectInput (const juce::String&, std::function<void (bool)> done) { if (done) done (false); }
 
-bool measurementModeNeeded() { return true; }
+void requestMeasurementMode() {}
 juce::String currentOutputName() { return {}; }
 std::unique_ptr<juce::Component> createOutputPicker() { return nullptr; }
 

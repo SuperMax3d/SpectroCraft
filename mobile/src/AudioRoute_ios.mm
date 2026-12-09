@@ -3,6 +3,7 @@
 // juce::AudioBuffer (the desktop's .mm files do the same).
 #define DONT_SET_USING_JUCE_NAMESPACE 1
 #include "AudioRoute.h"
+#include <mutex>
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
 
@@ -25,45 +26,146 @@ juce::String str (NSString* s) { return s != nil ? juce::String::fromUTF8 ([s UT
 
 bool platformHasRoutes() { return true; }
 
+namespace
+{
+/** The last reading of the routes, filled on the session queue. */
+struct Reading
+{
+    std::mutex lock;
+    std::vector<Input> inputs;
+    juce::String inputId, outputName;
+    bool read = false;
+    std::function<void()> onChange;   // message thread only
+};
+
+Reading& reading()
+{
+    static Reading r;
+    return r;
+}
+
+/** Every AVAudioSession call goes through this serial queue (see AudioRoute.h). */
+dispatch_queue_t sessionQueue()
+{
+    static dispatch_queue_t q = dispatch_queue_create ("com.spectrocraft.audio-session", DISPATCH_QUEUE_SERIAL);
+    return q;
+}
+
+/** On the session queue: reads the routes; tells the message thread when they changed. */
+void readRoutes()
+{
+    auto* session = [AVAudioSession sharedInstance];
+    std::vector<Input> inputs;
+    for (AVAudioSessionPortDescription* p in [session availableInputs])
+        inputs.push_back ({ str (p.UID), str (p.portName), kindOf (p.portType) });
+    juce::String inputId, outputName;
+    auto* route = [session currentRoute];
+    for (AVAudioSessionPortDescription* p in route.inputs) { inputId = str (p.UID); break; }
+    for (AVAudioSessionPortDescription* p in route.outputs) { outputName = str (p.portName); break; }
+
+    bool changed = false;
+    {
+        auto& r = reading();
+        const std::lock_guard<std::mutex> l (r.lock);
+        changed = ! r.read || r.inputs != inputs || r.inputId != inputId || r.outputName != outputName;
+        r.inputs = std::move (inputs);
+        r.inputId = inputId;
+        r.outputName = outputName;
+        r.read = true;
+    }
+    if (changed)
+        juce::MessageManager::callAsync ([]
+        {
+            if (auto& f = reading().onChange) f();
+        });
+}
+
+/** The first use reads the routes and listens to the system's route changes. */
+void startReading()
+{
+    static std::once_flag once;
+    std::call_once (once, []
+    {
+        // the observers live as long as the app (the tokens are kept)
+        [[maybe_unused]] static id routeChange = nil;
+        [[maybe_unused]] static id servicesReset = nil;
+        auto* centre = [NSNotificationCenter defaultCenter];
+        auto reread = ^(NSNotification*) { dispatch_async (sessionQueue(), ^{ readRoutes(); }); };
+        routeChange = [centre addObserverForName: AVAudioSessionRouteChangeNotification
+                                          object: nil queue: nil usingBlock: reread];
+        servicesReset = [centre addObserverForName: AVAudioSessionMediaServicesWereResetNotification
+                                            object: nil queue: nil usingBlock: reread];
+        dispatch_async (sessionQueue(), ^{ readRoutes(); });
+    });
+}
+} // namespace
+
 std::vector<Input> availableInputs()
 {
-    std::vector<Input> out;
-    for (AVAudioSessionPortDescription* p in [[AVAudioSession sharedInstance] availableInputs])
-        out.push_back ({ str (p.UID), str (p.portName), kindOf (p.portType) });
-    return out;
+    startReading();
+    auto& r = reading();
+    const std::lock_guard<std::mutex> l (r.lock);
+    return r.inputs;
 }
 
 juce::String currentInputId()
 {
-    auto* route = [[AVAudioSession sharedInstance] currentRoute];
-    for (AVAudioSessionPortDescription* p in route.inputs)
-        return str (p.UID);
-    return {};
-}
-
-bool selectInput (const juce::String& id)
-{
-    auto* session = [AVAudioSession sharedInstance];
-    for (AVAudioSessionPortDescription* p in [session availableInputs])
-        if (str (p.UID) == id)
-        {
-            NSError* err = nil;
-            const bool ok = [session setPreferredInput: p error: &err];
-            return ok && err == nil;
-        }
-    return false;
-}
-
-bool measurementModeNeeded()
-{
-    return ! [[[AVAudioSession sharedInstance] mode] isEqualToString: AVAudioSessionModeMeasurement];
+    startReading();
+    auto& r = reading();
+    const std::lock_guard<std::mutex> l (r.lock);
+    return r.inputId;
 }
 
 juce::String currentOutputName()
 {
-    for (AVAudioSessionPortDescription* p in [[AVAudioSession sharedInstance] currentRoute].outputs)
-        return str (p.portName);
-    return {};
+    startReading();
+    auto& r = reading();
+    const std::lock_guard<std::mutex> l (r.lock);
+    return r.outputName;
+}
+
+void refresh()
+{
+    startReading();
+    dispatch_async (sessionQueue(), ^{ readRoutes(); });
+}
+
+void setChangeCallback (std::function<void()> callback)
+{
+    reading().onChange = std::move (callback);
+}
+
+void selectInput (const juce::String& wanted, std::function<void (bool)> done)
+{
+    startReading();
+    const juce::String id (wanted);
+    auto answer = std::move (done);
+    dispatch_async (sessionQueue(), ^{
+        bool ok = false;
+        auto* session = [AVAudioSession sharedInstance];
+        for (AVAudioSessionPortDescription* p in [session availableInputs])
+            if (str (p.UID) == id)
+            {
+                NSError* err = nil;
+                ok = [session setPreferredInput: p error: &err] && err == nil;
+                break;
+            }
+        readRoutes();
+        if (answer != nullptr)
+            juce::MessageManager::callAsync ([answer, ok] { answer (ok); });
+    });
+}
+
+void requestMeasurementMode()
+{
+    dispatch_async (sessionQueue(), ^{
+        auto* session = [AVAudioSession sharedInstance];
+        if (! [[session mode] isEqualToString: AVAudioSessionModeMeasurement])
+        {
+            NSError* err = nil;
+            [session setMode: AVAudioSessionModeMeasurement error: &err];
+        }
+    });
 }
 
 namespace

@@ -604,6 +604,19 @@ struct CameraDevice::Pimpl : private ActivityLifecycleCallbacks
         mediaRecorder.reset (new MediaRecorder (file.getFullPathName(), videoSize.getWidth(), videoSize.getHeight(),
                                                 getCameraSensorOrientation(), getCameraLensFacing()));
 
+        // SPECTROCRAFT PATCH (Sentry SPECTROCRAFT-MOBILE-A): a recorder that could not
+        // be prepared has no surface to give the capture session (getSurface would
+        // throw too): the preview goes on and the failure is reported. One that fails
+        // to start later reports it the same way.
+        mediaRecorder->onFailure = [this] { cameraDeviceError ("The camera could not start filming."); };
+
+        if (mediaRecorder->hasFailed())
+        {
+            mediaRecorder.reset();
+            cameraDeviceError ("The camera could not start filming.");
+            return;
+        }
+
         firstRecordedFrameTimeMs = Time::getCurrentTime();
 
         currentCaptureSessionMode.reset();
@@ -1356,13 +1369,25 @@ private:
         {
             auto* env = getEnv();
 
-            env->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setOnInfoListener,
-                                 CreateJavaInterface (&onInfoListener,
-                                                      "android/media/MediaRecorder$OnInfoListener").get());
+            // SPECTROCRAFT PATCH (Sentry SPECTROCRAFT-MOBILE-A): MediaRecorder throws
+            // when the device refuses the stream (an emulated phone's encoder did, in
+            // start()). A Java exception left pending by a JNI call closed the app as
+            // soon as the call returned to Java. Each call is checked and cleared: the
+            // recorder is then marked failed and start() reports it instead.
+            const auto call = [this, env] (jmethodID method, auto... args)
+            {
+                if (failed) return;
+                env->CallVoidMethod (mediaRecorder, method, args...);
+                failed = jniCheckHasExceptionOccurredAndClear();
+            };
 
-            env->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setOnErrorListener,
-                                 CreateJavaInterface (&onErrorListener,
-                                                      "android/media/MediaRecorder$OnErrorListener").get());
+            call (AndroidMediaRecorder.setOnInfoListener,
+                  CreateJavaInterface (&onInfoListener,
+                                       "android/media/MediaRecorder$OnInfoListener").get());
+
+            call (AndroidMediaRecorder.setOnErrorListener,
+                  CreateJavaInterface (&onErrorListener,
+                                       "android/media/MediaRecorder$OnErrorListener").get());
 
             // NB: the order of function calls here is enforced, and exceptions will be thrown if
             //     the order is changed.
@@ -1372,36 +1397,36 @@ private:
             // it for the input. Default 1 keeps JUCE's behaviour.
            #if ! defined (JUCE_CAMERA_RECORD_AUDIO) || JUCE_CAMERA_RECORD_AUDIO
             static constexpr int audioSourceMic = 1;
-            env->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setAudioSource, (jint) audioSourceMic);
+            call (AndroidMediaRecorder.setAudioSource, (jint) audioSourceMic);
            #endif
 
             static constexpr int videoSourceSurface = 2;
-            env->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setVideoSource, (jint) videoSourceSurface);
+            call (AndroidMediaRecorder.setVideoSource, (jint) videoSourceSurface);
 
             static constexpr int outputFormatMPEG4 = 2;
-            env->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setOutputFormat, (jint) outputFormatMPEG4);
+            call (AndroidMediaRecorder.setOutputFormat, (jint) outputFormatMPEG4);
 
            #if ! defined (JUCE_CAMERA_RECORD_AUDIO) || JUCE_CAMERA_RECORD_AUDIO
             static constexpr int audioEncoderAAC = 3;
-            env->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setAudioEncoder, (jint) audioEncoderAAC);
+            call (AndroidMediaRecorder.setAudioEncoder, (jint) audioEncoderAAC);
            #endif
 
             static constexpr int videoEncoderH264 = 2;
-            env->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setVideoEncoder, (jint) videoEncoderH264);
+            call (AndroidMediaRecorder.setVideoEncoder, (jint) videoEncoderH264);
 
-            env->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setVideoEncodingBitRate, (jint) 10000000);
-            env->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setVideoFrameRate, (jint) 30);
+            call (AndroidMediaRecorder.setVideoEncodingBitRate, (jint) 10000000);
+            call (AndroidMediaRecorder.setVideoFrameRate, (jint) 30);
 
             auto frontFacing = cameraLensFacing == 0;
 
             auto useInverseDegrees = frontFacing && sensorOrientation == 90;
 
             int orientationHint = getOrientationHint (useInverseDegrees, sensorOrientation);
-            env->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setOrientationHint, (jint) orientationHint);
+            call (AndroidMediaRecorder.setOrientationHint, (jint) orientationHint);
 
-            getEnv()->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setVideoSize, (jint) videoWidth, (jint) videoHeight);
-            getEnv()->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.setOutputFile, javaString (outputFilePath).get());
-            getEnv()->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.prepare);
+            call (AndroidMediaRecorder.setVideoSize, (jint) videoWidth, (jint) videoHeight);
+            call (AndroidMediaRecorder.setOutputFile, javaString (outputFilePath).get());
+            call (AndroidMediaRecorder.prepare);
         }
 
         ~MediaRecorder() override
@@ -1416,12 +1441,32 @@ private:
 
         void start()
         {
+            // SPECTROCRAFT PATCH (Sentry SPECTROCRAFT-MOBILE-A): see the constructor.
+            if (failed)
+            {
+                NullCheckedInvocation::invoke (onFailure);
+                return;
+            }
+
             lockScreenOrientation();
 
             getEnv()->CallVoidMethod (mediaRecorder, AndroidMediaRecorder.start);
 
+            if (jniCheckHasExceptionOccurredAndClear())
+            {
+                failed = true;
+                unlockScreenOrientation();
+                NullCheckedInvocation::invoke (onFailure);
+                return;
+            }
+
             hasStartedRecording = true;
         }
+
+        /** SPECTROCRAFT PATCH: true once a call threw (see the constructor). */
+        bool hasFailed() const noexcept { return failed; }
+        /** SPECTROCRAFT PATCH: called on the message thread when start() failed. */
+        std::function<void()> onFailure;
 
         void stop()
         {
@@ -1448,6 +1493,7 @@ private:
         MediaRecorderOnErrorListener onErrorListener;
         GlobalRef mediaRecorder;
         bool hasStartedRecording = false;
+        bool failed = false;   // SPECTROCRAFT PATCH (see the constructor)
         int orientationsEnabled = -1;
 
         void lockScreenOrientation()

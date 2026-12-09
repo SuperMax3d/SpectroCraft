@@ -64,7 +64,9 @@ public:
 
     bool start (const juce::File& movie);
     /** Stops; returns the movie file (or {}). The camera finishes writing it
-        a little later. */
+        a little later. A take whose filming failed (the camera reported an
+        error and wrote nothing, e.g. Android's MediaRecorder refused to start)
+        returns {} and its empty file is deleted. */
     juce::File stop();
     bool isRecording() const noexcept { return recording; }
     /** Wall-clock time of the first frame (after stop), or of the start call. */
@@ -90,6 +92,7 @@ private:
     StillCallback stillDone;
     juce::File movieFile;
     bool recording = false;
+    bool failedWhileRecording = false;   // a camera error during this take
     juce::Time startCall, firstFrame;
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 

@@ -101,8 +101,8 @@ void InputPane::refresh()
         adapterSeen = true;
         if (ids[adapter] != currentId)
         {
-            choose (adapter, false);   // lists the inputs again
-            return;
+            choose (adapter, false);   // lists the inputs again (iOS: once the system switched)
+            if (! route::platformHasRoutes()) return;   // listed already by choose()
         }
     }
     for (int i = 0; i < names.size(); ++i)
@@ -166,14 +166,20 @@ void InputPane::choose (int index, bool byUser)
     telemetry::capture ("input_changed", { { "kind", kind }, { "auto", ! byUser } });
     if (route::platformHasRoutes())
     {
-        if (! route::selectInput (ids[index]) && byUser)
-            showMessage ("Microphone", "The system did not switch to this input.");
+        // iOS: switched off the message thread (AudioRoute.h), answered later
+        juce::Component::SafePointer<InputPane> safe (this);
+        route::selectInput (ids[index], [safe, byUser] (bool ok)
+        {
+            if (! ok && byUser)
+                showMessage ("Microphone", "The system did not switch to this input.");
+            if (safe == nullptr) return;
+            safe->refresh();
+            if (safe->onInputChanged) safe->onInputChanged();
+        });
+        return;
     }
-    else
-    {
-        const auto err = ctx.audio.selectInputDevice (ids[index], channelsBox.getSelectedId());
-        if (err.isNotEmpty() && byUser) showMessage ("Microphone", err);
-    }
+    const auto err = ctx.audio.selectInputDevice (ids[index], channelsBox.getSelectedId());
+    if (err.isNotEmpty() && byUser) showMessage ("Microphone", err);
     refresh();
     if (onInputChanged) onInputChanged();
 }
