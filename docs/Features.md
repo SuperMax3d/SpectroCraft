@@ -587,7 +587,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     full scale). The labels follow both the dB-range slider and calibration
     changes.
     **Markers** (table with
-    a Comment column; select rows Excel-style — plain click selects one row,
+    a Comment column; drag the edges of the column titles to resize Title,
+    Begin, End or Comment, as in the Transcription list - Comment still fills
+    the room the others leave, can be dragged wider than the list (which then
+    scrolls sideways), and the widths are remembered (issue #183); select rows Excel-style — plain click selects one row,
     Ctrl/Cmd+click toggles additional rows, Shift+click range-selects from the
     anchor — any change of the selected set makes their union the time
     selection and fits both views to it with the usual 10% margin); edit Title,
@@ -2962,7 +2965,10 @@ for the active file and provides **Clone Harmonics**, a tool for picking out
 harmonics of whatever is currently selected.
 
 - The table lists each saved selection with its **Name** and a free-text
-  **Comment** (which fills the remaining width). Right-clicking a row offers
+  **Comment** (which fills the remaining width). Drag the edges of the column
+  titles to resize Name or Comment (issue #183, as in the Markers and
+  Transcription lists; Comment never ends short of the list's edge, may be made
+  wider than the list, and the widths are remembered). Right-clicking a row offers
   **Edit...** — a dialog to change name and comment at once; comments travel
   with the file via [per-file metadata](#per-file-metadata).
 - **Store / Recall / Delete** buttons below the table: Store saves the current

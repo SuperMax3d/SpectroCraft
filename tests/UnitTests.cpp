@@ -31972,6 +31972,7 @@ static void testWriteDataToNewChannels()
 #include "regression/workspace_bar_140.inc" // the workspace bar's separator (#140)
 #include "regression/media_142.inc"        // Media panel options chevrons, right-click menu (#142)
 #include "regression/media_164.inc"        // Media panel search chevron on the right, column titles' menu (#164)
+#include "regression/columns_183.inc"      // Markers and Selection lists: resizable columns, Comment fills the rest (#183)
 #include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
 #include "regression/view_layout_173.inc"   // the views shown and their ratio survive a restart (#173)
 #include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
@@ -32228,6 +32229,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("lists: Markers, Show multiple lines (#161)", testMarkersMultiLine161);
     SC_RUN_TEST ("lists: Media, Show multiple lines (#161)", testMediaMultiLine161);
     SC_RUN_TEST ("media panel: search chevron on the right, column titles' menu alone (#164)", testMediaPanel164);
+    SC_RUN_TEST ("lists: Markers columns resized by their titles' edges, Comment fills the rest (#183)", testMarkerColumns183);
+    SC_RUN_TEST ("lists: Selection columns resized by their titles' edges (#183)", testSelectionColumns183);
     SC_RUN_TEST ("lists: right-click on the column titles is left to the header (#164)", testListHeadersRightClick164);
     SC_RUN_TEST ("view separator snaps a view shut and back (#89)", testViewSeparatorSnap);
     SC_RUN_TEST ("view layout and split ratio remembered after a restart (#173)", testViewLayoutRemembered173);

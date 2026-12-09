@@ -139,7 +139,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   keeps the selection on whole entries; those panels' row APIs count entries, not table rows. A panel that shows its
   right-click menu from its table's mouse events (`table.addMouseListener (this, true)`) returns early when
   `sc::ui::isOnTableHeader (table, e.eventComponent)` (`include/CellEditor.h`): the column titles keep only JUCE's
-  column menu (issue #164; tests `tests/regression/media_164.inc`).
+  column menu (issue #164; tests `tests/regression/media_164.inc`). The Markers and Selection lists' columns are
+  resized by dragging their titles' edges while the last one fills the rest: `sc::ui::FillLastColumn`
+  (`include/ColumnWidths.h`; call `begin (saved)` after adding the columns, `layout()` from `resized()`, never set
+  their widths by hand; settings keys `markers_column_widths` / `selections_column_widths`; issue #183, tests
+  `tests/regression/columns_183.inc`).
 - Unsaved changes (issue #105): Close and Quit ask "Save changes?" per file through
   `MainWindow::resolveUnsavedThen` (Yes saves with `runSaveAsync`'s completion callback, then goes on); tests
   answer through `MainWindow::saveChoiceForTests`. Showing a file or folder in the system's file browser or a
