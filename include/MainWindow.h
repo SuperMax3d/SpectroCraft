@@ -592,6 +592,17 @@ public:
     void showGenerateSilenceDialog(std::function<void(bool)> onApplied = nullptr);
     void showGenerateNoiseDialog(std::function<void(bool)> onApplied = nullptr);
     void showGenerateToneDialog(std::function<void(bool)> onApplied = nullptr);
+    /** The Generate dialogs with no file open (issue #181): asks for a new file
+        first (the New File dialog, with a line saying why). True when a file is
+        open, or was just made; `madeNew` tells which. */
+    bool ensureFileForGenerator (const juce::String& what, bool& madeNew);
+    /** Closes the empty file ensureFileForGenerator just made when the
+        Generate dialog is then cancelled (madeNew), so Cancel leaves nothing. */
+    void dropNewFileOnCancel (bool madeNew);
+    /** Tests answer the modal New File and Generate dialogs instead of running
+        them: given the dialog (its fields can be filled), returns the button's
+        result (1 = OK, 2 = Cancel). */
+    std::function<int (juce::AlertWindow&)> dialogAnswerForTests;
     /** Build (but do not run modally) the generation dialogs. The caller owns
         and must delete them; used by the show* functions and tests. */
     juce::AlertWindow* createGenerateSilenceDialog();
@@ -740,8 +751,15 @@ public:
         and must delete it; used by showResampleDialog() and tests. */
     juce::AlertWindow* createResampleDialog();
     /** "New File" dialog: asks for channel count and sample rate, then calls
-        Application::newFile(). */
-    void showNewFileDialog();
+        Application::newFile(). `intro` replaces its first line (issue #181: why
+        a file is asked for). Returns true when the new file was made. */
+    bool showNewFileDialog (const juce::String& intro = {});
+    /** Builds (but does not run modally) the New File dialog; the caller owns
+        and must delete it. */
+    juce::AlertWindow* createNewFileDialog (const juce::String& intro = {});
+    /** The New File dialog's text: `intro` (or "Create a new empty audio
+        file.") above its fields' labels. */
+    static juce::String newFileDialogText (const juce::String& intro);
     /** Effects > Stem Separation... - opens (or brings to front) the
         non-modal window that drives the external stem-separation CLI. */
     void showStemSeparationWindow();

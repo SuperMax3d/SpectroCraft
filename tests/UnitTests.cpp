@@ -31974,6 +31974,7 @@ static void testWriteDataToNewChannels()
 #include "regression/media_164.inc"        // Media panel search chevron on the right, column titles' menu (#164)
 #include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
 #include "regression/view_layout_173.inc"   // the views shown and their ratio survive a restart (#173)
+#include "regression/generate_181.inc"      // Generate Silence / Noise / Tone with no file open: a new file first (#181)
 #include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
 #include "regression/fixes_124_129.inc"   // marker title band (#124), undoable resample (#127), Stereo Pan for 2 channels (#128), Ctrl+N and Y / N (#129)
 #include "regression/selection_gain_162.inc" // the volume slider on a selection, soft edges (#162)
@@ -32269,6 +32270,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("analysis: curve colours (#171)", testAnalysisPalette171);
     SC_RUN_TEST ("analysis: stored curves' ranges (#171)", testStoredRangesModel171);
     SC_RUN_TEST ("analysis: stored curves' ranges in the tracks (#171)", testStoredRangesInTracks171);
+    SC_RUN_TEST ("generate silence / noise / tone with no file open: new file first (#181)", testGenerateWithoutFile181);
     SC_RUN_TEST ("metadata default for new and plain files (#119)", testMetaDefault119);
     SC_RUN_TEST ("blind source separation: AuxIVA, ILRMA, cACGMM, FastMNMF2 (#68)", testBlindSeparation);
     SC_RUN_TEST ("blind source separation: the effect window (#68)", testBlindSeparationWindow);

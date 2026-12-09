@@ -1537,7 +1537,10 @@ void MainWindow::refreshAfterEdit()
     const double dur = app.audioEngine().duration();
     auto r = [&] (double a, double b) -> std::pair<double, double>
     {
-        if (b <= 0.0 || dur <= 0.0) return { 0.0, dur };
+        // An empty file's window (Application::activate floors it at 1 us)
+        // widens to the whole file once something is in it (issue #181: a
+        // sound generated into a new file; a paste into one too).
+        if (b <= 0.0 || dur <= 0.0 || b - a <= 1e-6) return { 0.0, dur };
         a = std::clamp (a, 0.0, dur);
         b = std::clamp (b, a, dur);
         return { a, b };
@@ -8470,7 +8473,35 @@ juce::String genTargetMessage (Application& app, const juce::String& what)
     return "Inserts generated " + what + " at the playhead position.";
 }
 
+/** Runs a dialog modally with the keyboard focus on `focus`, or lets a test
+    answer it (MainWindow::dialogAnswerForTests). Returns the button's result. */
+int runDialogOrTestAnswer (const std::function<int (juce::AlertWindow&)>& answer,
+                           juce::AlertWindow& w, juce::Component* focus)
+{
+    if (answer) return answer (w);
+    w.enterModalState (false);
+    if (focus != nullptr) focus->grabKeyboardFocus();
+    return w.runModalLoop();
+}
+
 } // namespace
+
+bool MainWindow::ensureFileForGenerator (const juce::String& what, bool& madeNew)
+{
+    madeNew = false;
+    if (app.audioEngine().isFileLoaded()) return true;
+    // Issue #181: with no file open, the generated sound goes into a new one.
+    madeNew = showNewFileDialog ("No file is open. Create a new file for the generated " + what + ".")
+              && app.audioEngine().isFileLoaded();
+    return madeNew;
+}
+
+void MainWindow::dropNewFileOnCancel (bool madeNew)
+{
+    // Only the file made for this dialog, and only while it is still empty.
+    if (madeNew && app.audioEngine().isFileLoaded() && app.audioEngine().numSamples() == 0)
+        app.closeFile();
+}
 
 /** Returns nullptr when a target already exists (time or spectral selection):
     silence has nothing to configure, so the edit runs without any popup. */
@@ -8501,22 +8532,19 @@ juce::AlertWindow* MainWindow::createGenerateSilenceDialog()
 
 void MainWindow::showGenerateSilenceDialog(std::function<void(bool)> onApplied)
 {
-    if (!app.audioEngine().isFileLoaded())
+    bool madeNew = false;
+    if (!ensureFileForGenerator ("silence", madeNew))
     { if (onApplied) onApplied (false); return; }
 
     auto* w = createGenerateSilenceDialog();
     double dur = 1.0;
     if (w != nullptr)
     {
-        w->enterModalState (false);
-        if (auto* editor = findNamedEditor (*w, "genDuration"))
-            editor->grabKeyboardFocus();
-
-        const int result = w->runModalLoop();
+        const int result = runDialogOrTestAnswer (dialogAnswerForTests, *w, findNamedEditor (*w, "genDuration"));
         if (auto* editor = findNamedEditor (*w, "genDuration"))
             dur = editor->getText().trim().getDoubleValue ();
         delete w;
-        if (result != 1) { if (onApplied) onApplied (false); return; }
+        if (result != 1) { dropNewFileOnCancel (madeNew); if (onApplied) onApplied (false); return; }
     }
 
     app.recordActionStep (sc::actionTypes::kGenSilence,
@@ -8636,15 +8664,12 @@ juce::AlertWindow* MainWindow::createGenerateNoiseDialog()
 
 void MainWindow::showGenerateNoiseDialog(std::function<void(bool)> onApplied)
 {
-    if (!app.audioEngine().isFileLoaded())
+    bool madeNew = false;
+    if (!ensureFileForGenerator ("noise", madeNew))
     { if (onApplied) onApplied (false); return; }
 
     auto* w = createGenerateNoiseDialog();
-    w->enterModalState (false);
-    if (auto* editor = findNamedEditor (*w, "genDuration"))
-        editor->grabKeyboardFocus();
-
-    const int result = w->runModalLoop();
+    const int result = runDialogOrTestAnswer (dialogAnswerForTests, *w, findNamedEditor (*w, "genDuration"));
     double dur = 1.0;
     if (auto* editor = findNamedEditor (*w, "genDuration"))
         dur = editor->getText().trim().getDoubleValue ();
@@ -8673,7 +8698,7 @@ void MainWindow::showGenerateNoiseDialog(std::function<void(bool)> onApplied)
     if (auto* slider = findSlider (*w))
         intensity = (float) slider->getValue ();
     delete w;
-    if (result != 1) { if (onApplied) onApplied (false); return; }
+    if (result != 1) { dropNewFileOnCancel (madeNew); if (onApplied) onApplied (false); return; }
 
     const sc::NoiseType type = typeId == 2 ? sc::NoiseType::Pink
                               : (typeId == 3 ? sc::NoiseType::Brown : sc::NoiseType::White);
@@ -8740,22 +8765,20 @@ juce::AlertWindow* MainWindow::createGenerateToneDialog()
 
 void MainWindow::showGenerateToneDialog(std::function<void(bool)> onApplied)
 {
-    if (!app.audioEngine().isFileLoaded())
+    bool madeNew = false;
+    if (!ensureFileForGenerator ("tone", madeNew))
     { if (onApplied) onApplied (false); return; }
 
     auto* w = createGenerateToneDialog();
-    w->enterModalState (false);
 
     ToneListEditor* tonesPtr = nullptr;
     for (int i = 0; i < w->getNumChildComponents (); ++i)
         if (auto* tl = dynamic_cast<ToneListEditor*> (w->getChildComponent (i)))
             tonesPtr = tl;
-    if (tonesPtr != nullptr && tonesPtr->firstFreqEditor() != nullptr)
-        tonesPtr->firstFreqEditor()->grabKeyboardFocus();
-    else if (auto* editor = findNamedEditor (*w, "genDuration"))
-        editor->grabKeyboardFocus();
-
-    const int result = w->runModalLoop();
+    juce::Component* focus = tonesPtr != nullptr && tonesPtr->firstFreqEditor() != nullptr
+                                 ? static_cast<juce::Component*> (tonesPtr->firstFreqEditor())
+                                 : static_cast<juce::Component*> (findNamedEditor (*w, "genDuration"));
+    const int result = runDialogOrTestAnswer (dialogAnswerForTests, *w, focus);
     double dur = 1.0;
     if (auto* editor = findNamedEditor (*w, "genDuration"))
         dur = editor->getText().trim().getDoubleValue ();
@@ -8776,10 +8799,11 @@ void MainWindow::showGenerateToneDialog(std::function<void(bool)> onApplied)
         }
     }
     delete w;
-    if (result != 1) { if (onApplied) onApplied (false); return; }
+    if (result != 1) { dropNewFileOnCancel (madeNew); if (onApplied) onApplied (false); return; }
 
     if (tones.empty())
     {
+        dropNewFileOnCancel (madeNew);
         sc::alert::showMessageBox (juce::AlertWindow::WarningIcon,
                                             "Invalid tone list",
                                             "Please enter at least one tone with a positive frequency.",
@@ -10124,7 +10148,15 @@ void MainWindow::runSplitExecute()
         { return app.splitSpectralSelectionConfigured (e); });
 }
 
-void MainWindow::showNewFileDialog()
+juce::String MainWindow::newFileDialogText (const juce::String& intro)
+{
+    return (intro.isNotEmpty() ? intro : juce::String ("Create a new empty audio file."))
+           + "\n"
+             "Number of channels:\n"
+             "Sample rate (Hz):";
+}
+
+juce::AlertWindow* MainWindow::createNewFileDialog (const juce::String& intro)
 {
     // Defaults follow the active document when one is open, so "New" makes a
     // twin of what you are looking at; otherwise 2ch / 44.1 kHz.
@@ -10136,10 +10168,7 @@ void MainWindow::showNewFileDialog()
         defRate = app.audioEngine().sampleRate();
     }
 
-    auto* w = new OwningAlertWindow ("New File",
-                                     "Create a new empty audio file.\n"
-                                     "Number of channels:\n"
-                                     "Sample rate (Hz):",
+    auto* w = new OwningAlertWindow ("New File", newFileDialogText (intro),
                                      juce::AlertWindow::QuestionIcon, this);
     w->addTextEditor ("channels", juce::String (defChans));
     w->addTextEditor ("rate", sampleRateText (defRate));
@@ -10163,17 +10192,18 @@ void MainWindow::showNewFileDialog()
         editor->setWantsKeyboardFocus (true);
         editor->selectAll();
     }
+    return w;
+}
 
+bool MainWindow::showNewFileDialog (const juce::String& intro)
+{
+    auto* w = createNewFileDialog (intro);
     // Enter modal state WITHOUT taking keyboard focus (see showChangeGainDialog).
-    w->enterModalState (false);
-    if (auto* editor = w->getTextEditor ("channels"))
-        editor->grabKeyboardFocus();
-
-    const int result = w->runModalLoop();
+    const int result = runDialogOrTestAnswer (dialogAnswerForTests, *w, w->getTextEditor ("channels"));
     const juce::String chText = w->getTextEditorContents ("channels");
     const juce::String rateText = w->getTextEditorContents ("rate");
     delete w;
-    if (result != 1) return;
+    if (result != 1) return false;
 
     const int chans = chText.trim().getIntValue();
     const double rate = rateText.trim().getDoubleValue();
@@ -10183,7 +10213,7 @@ void MainWindow::showNewFileDialog()
                                             "Invalid channel count",
                                             "Please enter a channel count between 1 and 512.",
                                             "", this);
-        return;
+        return false;
     }
     if (!std::isfinite (rate) || rate <= 0.0)
     {
@@ -10191,10 +10221,10 @@ void MainWindow::showNewFileDialog()
                                             "Invalid rate",
                                             "Please enter a positive sample rate in Hz.",
                                             "", this);
-        return;
+        return false;
     }
 
-    app.newFile (chans, rate);
+    return app.newFile (chans, rate);
 }
 
 // Resample (+ optional channel remix) on a background thread with a progress
@@ -11538,11 +11568,12 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
 
         // Generation: replaces the spectral selection region if one is active,
         // else the time selection; with neither present a dialog asks for a
-        // duration and inserts at the playhead.
+        // duration and inserts at the playhead. With no file open they first
+        // ask for a new file (issue #181).
         menu.addSeparator();
-        menu.addItem (ToolsGenSilence, "Generate Silence...", app.audioEngine().isFileLoaded(), false);
-        menu.addItem (ToolsGenNoise,   "Generate Noise...",   app.audioEngine().isFileLoaded(), false);
-        menu.addItem (ToolsGenTone,    "Generate Tone...",    app.audioEngine().isFileLoaded(), false);
+        menu.addItem (ToolsGenSilence, "Generate Silence...", true, false);
+        menu.addItem (ToolsGenNoise,   "Generate Noise...",   true, false);
+        menu.addItem (ToolsGenTone,    "Generate Tone...",    true, false);
         // Issue #131: sound effects or music from a description (audio.cpp
         // CLI; the first use downloads the tool and the model). Works without
         // an open file: the result then becomes a new one.
