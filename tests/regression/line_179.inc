@@ -21,7 +21,7 @@ namespace line179
         if (out.openedOk()) { out.setPosition (0); out.truncate(); juce::PNGImageFormat().writeImageToStream (img, out); }
     }
 
-    static bool near (double a, double b, double tol = 1e-6) { return std::abs (a - b) <= tol; }
+    static bool approxEq (double a, double b, double tol = 1e-6) { return std::abs (a - b) <= tol; }
 
     static std::vector<SpectralShape::LineBar> threeBars()
     {
@@ -38,10 +38,10 @@ static void testLineSelectionModel179()
 
     // A bar's half-height is the brush percentage of its point's frequency.
     const Bar b0 = SpectralShape::lineBarFor (0.5, 1000.0, 0.04);
-    CHECK (near (b0.t, 0.5) && near (b0.f, 1000.0) && near (b0.lo, 960.0) && near (b0.hi, 1040.0),
+    CHECK (approxEq (b0.t, 0.5) && approxEq (b0.f, 1000.0) && approxEq (b0.lo, 960.0) && approxEq (b0.hi, 1040.0),
            "#179: a bar is the brush's % of its point's frequency");
     const Bar low = SpectralShape::lineBarFor (0.5, 10.0, 0.04);
-    CHECK (near (low.lo, 9.0) && near (low.hi, 11.0), "#179: at least 1 Hz each side, as the paintbrush");
+    CHECK (approxEq (low.lo, 9.0) && approxEq (low.hi, 11.0), "#179: at least 1 Hz each side, as the paintbrush");
 
     // One point is no area: nothing is added.
     SpectralSelection one;
@@ -55,7 +55,7 @@ static void testLineSelectionModel179()
     if (sel.count() != 1) return;
     const auto& s = sel.shapes()[0];
     CHECK (s.bars.size() == 3 && s.pts.size() == 6 && s.isPolygonal(), "#179: its outline goes through the 6 bar ends");
-    CHECK (near (s.pts[0].second, 1100.0) && near (s.pts[1].second, 2200.0) && near (s.pts[5].second, 900.0),
+    CHECK (approxEq (s.pts[0].second, 1100.0) && approxEq (s.pts[1].second, 2200.0) && approxEq (s.pts[5].second, 900.0),
            "#179: the tops in order, then the bottoms back");
 
     // The area joins the bars' ends with straight lines (linear frequency).
@@ -67,27 +67,27 @@ static void testLineSelectionModel179()
     CHECK (sel.contains (2.0, 2150.0) && !sel.contains (2.0, 2250.0), "#179: up to the middle bar's top");
     CHECK (!sel.contains (0.9, 1000.0) && !sel.contains (3.1, 1000.0), "#179: nothing before the first or after the last point");
     const auto bb = sel.boundingBox();
-    CHECK (near (bb.getX(), 1.0) && near (bb.getRight(), 3.0) && near (bb.getY(), 900.0) && near (bb.getBottom(), 2200.0),
+    CHECK (approxEq (bb.getX(), 1.0) && approxEq (bb.getRight(), 3.0) && approxEq (bb.getY(), 900.0) && approxEq (bb.getBottom(), 2200.0),
            "#179: its bounds are the bars' ends");
-    CHECK (near (sel.timeExtent().getStart(), 1.0) && near (sel.timeExtent().getEnd(), 3.0), "#179: its time extent");
+    CHECK (approxEq (sel.timeExtent().getStart(), 1.0) && approxEq (sel.timeExtent().getEnd(), 3.0), "#179: its time extent");
 
     // Scaling the selection scales the bars' heights by the same factor.
     {
         const auto x2 = sel.scaledAboutCopy (1.0, 0.0, 1.0, 2.0);   // the Scale gesture: about 0 Hz
         const auto& sb = x2.shapes()[0];
         CHECK (sb.kind == SpectralShape::Kind::Line && sb.bars.size() == 3, "#179: still a Line after Scale");
-        CHECK (near (sb.bars[1].f, 4000.0) && near (sb.bars[1].hi - sb.bars[1].lo, 2.0 * 400.0),
+        CHECK (approxEq (sb.bars[1].f, 4000.0) && approxEq (sb.bars[1].hi - sb.bars[1].lo, 2.0 * 400.0),
                "#179: Scale x2 doubles the bars' heights");
         CHECK (x2.contains (2.0, 4350.0) && !x2.contains (2.0, 4450.0), "#179: the scaled area follows the bars");
         const auto t2 = sel.scaledAboutCopy (1.0, 0.0, 2.0, 1.0);
-        CHECK (near (t2.shapes()[0].bars[2].t, 5.0) && near (t2.shapes()[0].bars[2].hi - t2.shapes()[0].bars[2].lo, 200.0),
+        CHECK (approxEq (t2.shapes()[0].bars[2].t, 5.0) && approxEq (t2.shapes()[0].bars[2].hi - t2.shapes()[0].bars[2].lo, 200.0),
                "#179: a time stretch moves the points, the heights stay");
         const auto c15 = sel.scaledCopy (1.5);   // Clone & Multiply
-        CHECK (near (c15.shapes()[0].bars[0].hi - c15.shapes()[0].bars[0].lo, 300.0),
+        CHECK (approxEq (c15.shapes()[0].bars[0].hi - c15.shapes()[0].bars[0].lo, 300.0),
                "#179: a frequency multiple scales the heights too");
         const auto mv = sel.translatedCopy (0.5, 100.0);   // Move
-        CHECK (near (mv.shapes()[0].bars[0].t, 1.5) && near (mv.shapes()[0].bars[0].f, 1100.0)
-                   && near (mv.shapes()[0].bars[0].hi - mv.shapes()[0].bars[0].lo, 200.0),
+        CHECK (approxEq (mv.shapes()[0].bars[0].t, 1.5) && approxEq (mv.shapes()[0].bars[0].f, 1100.0)
+                   && approxEq (mv.shapes()[0].bars[0].hi - mv.shapes()[0].bars[0].lo, 200.0),
                "#179: Move shifts the bars, the heights stay");
     }
 
@@ -96,11 +96,11 @@ static void testLineSelectionModel179()
         SpectralSelection ed = sel;
         Bar b = ed.shapes()[0].bars[1];
         b.hi = 2600.0;
-        CHECK (ed.setLineBar (0, 1, b) && near (ed.shapes()[0].pts[1].second, 2600.0)
+        CHECK (ed.setLineBar (0, 1, b) && approxEq (ed.shapes()[0].pts[1].second, 2600.0)
                    && ed.contains (2.0, 2500.0),
                "#179: a bar's top raised, the area follows");
         b.hi = 1500.0;   // below its point: raised to it
-        CHECK (ed.setLineBar (0, 1, b) && near (ed.shapes()[0].bars[1].hi, 2000.0), "#179: a top never goes below its point");
+        CHECK (ed.setLineBar (0, 1, b) && approxEq (ed.shapes()[0].bars[1].hi, 2000.0), "#179: a top never goes below its point");
         CHECK (!ed.setLineBar (0, 3, b) && !ed.setLineBar (1, 0, b), "#179: wrong indices are refused");
         SpectralSelection rect;
         rect.addRect (0.0, 1.0, 100.0, 200.0, false);
@@ -112,7 +112,7 @@ static void testLineSelectionModel179()
     {
         SpectralSelection del = sel;
         CHECK (del.adjustForDeletion (0.2, 0.7) && del.shapes()[0].kind == SpectralShape::Kind::Line
-                   && near (del.shapes()[0].bars[0].t, 0.5),
+                   && approxEq (del.shapes()[0].bars[0].t, 0.5),
                "#179: a deletion before the line moves it, still editable");
         SpectralSelection cut = sel;
         CHECK (cut.adjustForDeletion (1.8, 2.2), "#179: a deletion through the line changes it");
@@ -123,10 +123,10 @@ static void testLineSelectionModel179()
                "#179: cut through, it becomes two polygons that keep the area");
         SpectralSelection ins = sel;
         CHECK (ins.adjustForInsertion (0.5, 1.0) && ins.shapes()[0].kind == SpectralShape::Kind::Line
-                   && near (ins.shapes()[0].bars[2].t, 4.0),
+                   && approxEq (ins.shapes()[0].bars[2].t, 4.0),
                "#179: an insertion before the line moves it");
         SpectralSelection st = sel;
-        CHECK (st.adjustForStretch (0.0, 4.0, 8.0) && near (st.shapes()[0].bars[1].t, 4.0)
+        CHECK (st.adjustForStretch (0.0, 4.0, 8.0) && approxEq (st.shapes()[0].bars[1].t, 4.0)
                    && st.shapes()[0].kind == SpectralShape::Kind::Line,
                "#179: a time stretch moves its points");
         SpectralSelection inside = sel;
@@ -154,7 +154,7 @@ static void testLineSelectionModel179()
         {
             const auto& a = back[0].data.shapes()[0];
             const auto& c = back[0].data.shapes()[1];
-            CHECK (a.kind == SpectralShape::Kind::Line && a.bars.size() == 3 && near (a.bars[1].hi, 2200.0)
+            CHECK (a.kind == SpectralShape::Kind::Line && a.bars.size() == 3 && approxEq (a.bars[1].hi, 2200.0)
                        && !a.subtract && c.kind == SpectralShape::Kind::Line && c.subtract,
                    "#179: their bars and their add / subtract come back");
         }
@@ -170,7 +170,7 @@ static void testLineSelectionModel179()
         if (bb2.selections.size() == 1 && bb2.selections[0].data.count() == 2)
             CHECK (bb2.selections[0].data.shapes()[0].kind == SpectralShape::Kind::Line
                        && bb2.selections[0].data.shapes()[0].bars.size() == 3
-                       && near (bb2.selections[0].data.shapes()[0].bars[0].lo, 900.0),
+                       && approxEq (bb2.selections[0].data.shapes()[0].bars[0].lo, 900.0),
                    "#179: the bundle keeps the bars");
 
         // What an older version sees: the polygon (no "bars").
