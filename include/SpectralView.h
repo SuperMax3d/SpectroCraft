@@ -176,6 +176,33 @@ public:
     bool isDrawingNew() const { return drawingNew_; }
     DrawingItem::Kind pendingDrawKind() const { return pendingDraw_; }
 
+    // ---- Line selection tool (Selection > Line, Shift+L; issue #179) -------
+    // Each click places a point with a vertical bar whose half-height is the
+    // brush size ([ / ]) of the point's frequency; a double-click (or a click
+    // on the last point, or Enter) ends the line. The selection is the shape
+    // through the bars' ends. With no line being placed, the bars of the
+    // finished lines show handles: drag a bar's end up or down to change it,
+    // its centre point to move the point (the bar keeps its proportions).
+    /** Points placed so far in the line being made (0 = none). */
+    int lineDraftPoints() const noexcept { return (int) lineDraft_.size(); }
+    bool isLineDrafting() const noexcept { return ! lineDraft_.empty(); }
+    /** Ends the line being placed: two points or more become a Line shape in
+        the selection (Shift at the first click adds, Ctrl subtracts); fewer
+        select nothing (a plain one clears the selection, like a click with
+        the other tools). False when no line was being placed. */
+    bool finishLineDraft();
+    /** Drops the line being placed. False when there was none. */
+    bool cancelLineDraft();
+
+    enum class LinePart { none, centre, top, bottom };
+    struct LineHit { int shape = -1, bar = -1; LinePart part = LinePart::none; };
+    /** The handle of a finished Line's bar under p (the selection's Line
+        shapes, mapped through the channel row under p): its centre point or
+        one of its ends. part == none when there is none. */
+    LineHit lineHandleAt (juce::Point<int> p) const;
+    /** Handles are this many pixels around their point. */
+    static constexpr int kLineHandlePx = 6;
+
     // Arrowhead geometry shared by the renderer and the unit tests: returns
     // the two barb endpoints for an arrow whose tip is at (x0, y0) and tail
     // at (x1, y1). Each barb sits `headLen` pixels behind the tip.
@@ -468,7 +495,8 @@ private:
 
     // Interaction state
     enum class DragMode { None, Select, Pan, TimePan, VPan, ZoomDrag,
-                          Marquee, Lasso, Paint, LineDrag };
+                          Marquee, Lasso, Paint, LineDrag,
+                          LineEdit };   // a finished Line's bar handle (#179)
     DragMode dragMode = DragMode::None;
     int dragStartX = 0;
     int dragStartY = 0;
@@ -494,6 +522,29 @@ private:
     double lineAnchorT = 0.0, lineAnchorF = 0.0;
     double lineEndT = 0.0, lineEndF = 0.0;   // live end point while LineDrag
     int probeX = -1, probeY = -1;   // last cursor position (status-bar probe / brush)
+
+    // Line tool (issue #179): the points placed so far, the channel row the
+    // line is drawn in, the mouse (for the bar that follows it), and the bar
+    // handle being dragged (its bar when the drag started).
+    std::vector<SpectralShape::LineBar> lineDraft_;
+    int lineRow_ = -1;
+    bool lineSubtract_ = false, lineReplace_ = true;   // Ctrl / no Shift at the first click
+    int lineMouseX_ = -1, lineMouseY_ = -1;
+    LineHit lineEdit_, lineHover_;
+    SpectralShape::LineBar lineEditStart_;
+    double lineEditGrabT_ = 0.0, lineEditGrabF_ = 0.0;
+    void lineMouseDown (const juce::MouseEvent& e);
+    void lineEditDrag (const juce::MouseEvent& e);
+    /** The bar the next click would place (the mouse in the line's row);
+        false when the mouse is outside the plot. */
+    bool lineCursorBar (SpectralShape::LineBar& out) const;
+    /** The line being placed as a shape: its points plus, with withCursor,
+        the bar under the mouse. kind stays Rect (nothing) below two bars. */
+    SpectralShape lineDraftShape (bool withCursor) const;
+    void syncLineDraftExtent();
+    /** The finished Lines' bars with their handles and the line being placed
+        (with the Line tool only). */
+    void drawLineBars (juce::Graphics& g);
 
     // Harmonic markers (Spectral Controls panel): last mouseMove position while the
     // feature is active (-1 = mouse outside). Small white circles are drawn at the

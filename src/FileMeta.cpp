@@ -234,7 +234,10 @@ static void appendSelectionObjects (const std::vector<SavedSpectralSelection>& l
             switch (sh.kind)
             {
                 case SpectralShape::Kind::Rect:    so->setProperty ("kind", "rect");   break;
-                case SpectralShape::Kind::Polygon: so->setProperty ("kind", "poly");   break;
+                // A Line (issue #179) is saved as its polygon plus its bars:
+                // older versions read the polygon and ignore the bars.
+                case SpectralShape::Kind::Polygon:
+                case SpectralShape::Kind::Line:    so->setProperty ("kind", "poly");   break;
                 default:                           so->setProperty ("kind", "stroke"); break;
             }
             so->setProperty ("sub", sh.subtract ? 1 : 0);
@@ -249,6 +252,18 @@ static void appendSelectionObjects (const std::vector<SavedSpectralSelection>& l
                     break;
                 case SpectralShape::Kind::Polygon:
                     break;   // pts added by the common block below
+                case SpectralShape::Kind::Line:
+                {
+                    juce::Array<juce::var> bars;   // [[t, f, lo, hi], ...]
+                    for (const auto& b : sh.bars)
+                    {
+                        juce::Array<juce::var> q;
+                        q.add (b.t); q.add (b.f); q.add (b.lo); q.add (b.hi);
+                        bars.add (q);
+                    }
+                    so->setProperty ("bars", bars);
+                    break;
+                }
                 default:   // Stroke - brush size as % of local frequency.
                     so->setProperty ("pct", sh.strokeRadiusPct);
                     break;
@@ -293,6 +308,26 @@ static bool readPtsArray (const juce::NamedValueSet& p, std::vector<std::pair<do
     return true;
 }
 
+/** Reads the "bars" array of a Line (issue #179): [[t, f, lo, hi], ...].
+    False when absent or malformed (the shape is then read as its polygon). */
+static bool readLineBars (const juce::NamedValueSet& p, std::vector<SpectralShape::LineBar>& out)
+{
+    const juce::var barsVar = p.getWithDefault ("bars", juce::var());
+    const auto* bars = barsVar.isArray () ? barsVar.getArray() : nullptr;
+    if (bars == nullptr) return false;
+    auto isNum = [] (const juce::var& x) { return x.isDouble() || x.isInt() || x.isInt64(); };
+    for (int i = 0; i < bars->size(); ++i)
+    {
+        const auto* q = (*bars)[i].isArray () ? (*bars)[i].getArray() : nullptr;
+        if (q == nullptr || q->size() != 4) return false;
+        for (int k = 0; k < 4; ++k)
+            if (!isNum ((*q)[k])) return false;
+        out.push_back ({ static_cast<double> ((*q)[0]), static_cast<double> ((*q)[1]),
+                         static_cast<double> ((*q)[2]), static_cast<double> ((*q)[3]) });
+    }
+    return out.size() >= 2;
+}
+
 static bool readSelectionObjects (const juce::var& v, std::vector<SavedSpectralSelection>& out)
 {
     const auto* arr = v.isArray () ? v.getArray() : nullptr;
@@ -331,7 +366,10 @@ static bool readSelectionObjects (const juce::var& v, std::vector<SavedSpectralS
                 std::vector<std::pair<double, double>> pts;
                 if (!readPtsArray (sp, pts) || pts.size() < 3)
                     return false;
-                sel.data.addPolygon (std::move (pts), subtract, false);
+                if (std::vector<SpectralShape::LineBar> bars; readLineBars (sp, bars))
+                    sel.data.addLine (std::move (bars), subtract, false);
+                else
+                    sel.data.addPolygon (std::move (pts), subtract, false);
             }
             else if (kind == "stroke")
             {

@@ -2,7 +2,7 @@
 // SpectroCraft - the toolbar in the menu bar row, right after the menus
 // (issues #43, #50):
 //
-//   Undo, Redo | Time Range, Marquee, Lasso, Paintbrush, Move |
+//   Undo, Redo | Time Range, Marquee, Lasso, Paintbrush, Line, Move |
 //   Waveform / Spectrogram (F9), Add Marker (F8) |
 //   Free Drawing, Text, Arrow, Rectangle, Oval |
 //   Play, Pause, Stop, Record | Go to Start, Rewind, Fast Forward, Go to End |
@@ -40,7 +40,7 @@ namespace sc::toolbar
 enum class Icon
 {
     none,
-    undo, redo, timeRange, marquee, lasso, paintbrush, move, toggleViews, addMarker,
+    undo, redo, timeRange, marquee, lasso, paintbrush, line, move, toggleViews, addMarker,
     freehand, text, arrow, rectangle, oval,
     // The transport (issue #138; Play is the library's play).
     pause, stop, record, toStart, rewind, fastForward, toEnd,
@@ -267,7 +267,8 @@ public:
         again, faster and faster (Rewind, Fast Forward). */
     struct Spec { juce::String id; Icon icon; juce::String name; bool repeats = false; };
     /** The fixed groups, in order: "undo", "redo" | "tool.timeRange",
-        "tool.marquee", "tool.lasso", "tool.paintbrush", "tool.move" |
+        "tool.marquee", "tool.lasso", "tool.paintbrush", "tool.line" (issue
+        #179), "tool.move" |
         "view.toggle", "marker.add" | "draw.freehand", "draw.text",
         "draw.arrow", "draw.rectangle", "draw.oval" | "transport.play",
         "transport.pause", "transport.stop", "transport.record" |

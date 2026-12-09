@@ -915,7 +915,7 @@ public:
         ViewColourMap,
         SelectionToolTimeRange = 3500, SelectionToolMarquee, SelectionToolLasso,
         SelectionToolPaintbrush, SelectionClear, SelectionBrushSmaller,
-        SelectionBrushLarger,
+        SelectionBrushLarger, SelectionToolLine,   // Line: issue #179
         TransportPlay = 4000, TransportStop, TransportPause, TransportLoop,
         TransportPlaySpectralSel,
         TransportRecord,          // start/stop recording (plugin-based capture; Shift+F10)

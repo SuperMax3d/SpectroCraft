@@ -58,7 +58,10 @@ juce::String serialiseSavedSelections (const std::vector<SavedSpectralSelection>
             switch (sh.kind)
             {
                 case SpectralShape::Kind::Rect:    s += "rect";   break;
-                case SpectralShape::Kind::Polygon: s += "poly";   break;
+                // A Line (issue #179) is saved as its polygon plus its bars:
+                // older versions read the polygon and ignore the bars.
+                case SpectralShape::Kind::Polygon:
+                case SpectralShape::Kind::Line:    s += "poly";   break;
                 default:                           s += "stroke"; break;
             }
             s += "\", \"sub\": " + juce::String (sh.subtract ? 1 : 0);
@@ -72,6 +75,7 @@ juce::String serialiseSavedSelections (const std::vector<SavedSpectralSelection>
                        + ", \"f1\": " + num (sh.f1);
                     break;
                 case SpectralShape::Kind::Polygon:
+                case SpectralShape::Kind::Line:
                     s += ", \"pts\": [";
                     for (size_t p = 0; p < sh.pts.size(); ++p)
                     {
@@ -81,6 +85,18 @@ juce::String serialiseSavedSelections (const std::vector<SavedSpectralSelection>
                         s += num (sh.pts[p].second);
                     }
                     s += "]";
+                    if (sh.kind == SpectralShape::Kind::Line)
+                    {
+                        // Flat [t, f, lo, hi, ...], one group of four per bar.
+                        s += ", \"bars\": [";
+                        for (size_t b = 0; b < sh.bars.size(); ++b)
+                        {
+                            const auto& bar = sh.bars[b];
+                            if (b > 0) s += ",";
+                            s += num (bar.t) + "," + num (bar.f) + "," + num (bar.lo) + "," + num (bar.hi);
+                        }
+                        s += "]";
+                    }
                     break;
                 default:   // Stroke: re-stamped from pts at load time. The
                           // brush size is a percentage of local frequency.
@@ -162,6 +178,36 @@ bool deserialiseSavedSelections (const juce::String& json,
         return true;
     };
 
+    // "bars" of a Line (issue #179): flat [t, f, lo, hi, ...] (this format)
+    // or [[t, f, lo, hi], ...]. Absent or malformed: the shape stays a polygon.
+    auto lineBars = [&isNum] (const juce::NamedValueSet& p, std::vector<SpectralShape::LineBar>& bars) -> bool
+    {
+        const juce::var x = p.getWithDefault ("bars", juce::var());
+        const auto* a = x.isArray() ? x.getArray() : nullptr;
+        if (a == nullptr) return false;
+        std::vector<double> v;
+        for (int i = 0; i < a->size(); ++i)
+        {
+            if (const auto* q = (*a)[i].isArray() ? (*a)[i].getArray() : nullptr)
+            {
+                if (q->size() != 4) return false;
+                for (int k = 0; k < 4; ++k)
+                {
+                    if (!isNum ((*q)[k])) return false;
+                    v.push_back (static_cast<double> ((*q)[k]));
+                }
+            }
+            else if (isNum ((*a)[i]))
+                v.push_back (static_cast<double> ((*a)[i]));
+            else
+                return false;
+        }
+        if (v.size() % 4 != 0) return false;
+        for (size_t i = 0; i + 3 < v.size(); i += 4)
+            bars.push_back ({ v[i], v[i + 1], v[i + 2], v[i + 3] });
+        return bars.size() >= 2;
+    };
+
     std::vector<SavedSpectralSelection> list;
     for (int i = 0; i < sels->size(); ++i)
     {
@@ -215,7 +261,10 @@ bool deserialiseSavedSelections (const juce::String& json,
                 std::vector<std::pair<double, double>> pts;
                 if (!points (sp, pts) || pts.size() < 3)
                     return false;
-                sel.data.addPolygon (pts, subtract, false);
+                if (std::vector<SpectralShape::LineBar> bars; lineBars (sp, bars))
+                    sel.data.addLine (std::move (bars), subtract, false);
+                else
+                    sel.data.addPolygon (pts, subtract, false);
             }
             else if (kind == "stroke")
             {

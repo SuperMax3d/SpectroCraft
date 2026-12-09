@@ -11,6 +11,7 @@ bool SpectralShape::contains (double tSecs, double fHz) const
                    && fHz >= std::min (f0, f1) && fHz <= std::max (f0, f1);
 
         case Kind::Polygon:
+        case Kind::Line:
         {
             // Even-odd ray casting in (time, frequency) space.
             bool inside = false;
@@ -54,6 +55,7 @@ juce::Rectangle<double> SpectralShape::boundingBox() const
                      std::max (f0, f1) - std::min (f0, f1) };
 
         case Kind::Polygon:
+        case Kind::Line:
         {
             if (pts.size() < 3) return {};
             double loT = 1e30, hiT = -1e30, loF = 1e30, hiF = -1e30;
@@ -70,6 +72,80 @@ juce::Rectangle<double> SpectralShape::boundingBox() const
             return { t0, f0, t1 - t0, f1 - f0 };
     }
     return {};
+}
+
+// --------------------------------------------------------------- Line (#179)
+
+namespace
+{
+// A bar in order: lo <= f <= hi, nothing below 0 Hz, finite values only.
+bool normaliseLineBar (SpectralShape::LineBar& b)
+{
+    if (!std::isfinite (b.t) || !std::isfinite (b.f) || !std::isfinite (b.lo) || !std::isfinite (b.hi))
+        return false;
+    b.f  = std::max (0.0, b.f);
+    b.lo = std::max (0.0, std::min (b.lo, b.f));
+    b.hi = std::max (b.hi, b.f);
+    return true;
+}
+} // namespace
+
+SpectralShape::LineBar SpectralShape::lineBarFor (double t, double f, double radiusPct)
+{
+    const double r = std::max (1.0, std::abs (radiusPct) * std::abs (f));
+    LineBar b { t, std::max (0.0, f), std::max (0.0, f - r), std::max (0.0, f) + r };
+    return b;
+}
+
+SpectralShape::LineBar SpectralShape::lineBarWithHalfHeight (LineBar b, double halfHeight)
+{
+    const double h = std::isfinite (halfHeight) ? std::max (0.0, halfHeight) : 0.0;
+    b.f = std::max (0.0, b.f);
+    b.lo = std::max (0.0, b.f - h);
+    b.hi = b.f + h;
+    return b;
+}
+
+void SpectralShape::rebuildLineOutline()
+{
+    pts.clear();
+    if (kind != Kind::Line || bars.size() < 2) return;
+    pts.reserve (bars.size() * 2);
+    for (const auto& b : bars)
+        pts.emplace_back (b.t, b.hi);
+    for (auto it = bars.rbegin(); it != bars.rend(); ++it)
+        pts.emplace_back (it->t, it->lo);
+}
+
+void SpectralSelection::addLine (std::vector<SpectralShape::LineBar> barsIn,
+                                 bool subtract, bool replace)
+{
+    std::vector<SpectralShape::LineBar> bars;
+    for (auto b : barsIn)
+        if (normaliseLineBar (b))
+            bars.push_back (b);
+    if (bars.size() < 2) return;   // one point is no area: nothing to add
+
+    if (replace && !subtract)
+        shapeList.clear();
+
+    SpectralShape s;
+    s.kind = SpectralShape::Kind::Line;
+    s.subtract = subtract;
+    s.bars = std::move (bars);
+    s.rebuildLineOutline();
+    shapeList.push_back (std::move (s));
+}
+
+bool SpectralSelection::setLineBar (int shape, int bar, SpectralShape::LineBar b)
+{
+    if (shape < 0 || shape >= (int) shapeList.size()) return false;
+    auto& s = shapeList[(size_t) shape];
+    if (s.kind != SpectralShape::Kind::Line || bar < 0 || bar >= (int) s.bars.size()) return false;
+    if (!normaliseLineBar (b)) return false;
+    s.bars[(size_t) bar] = b;
+    s.rebuildLineOutline();
+    return true;
 }
 
 void SpectralSelection::clear()
@@ -259,6 +335,9 @@ void SpectralSelection::appendScaledShape (const SpectralShape& sIn, double m)
         case SpectralShape::Kind::Polygon:
             for (auto& p : c.pts) p.second *= m;
             break;
+        case SpectralShape::Kind::Line:   // the bars' heights scale by m too
+            c.mapLineBars ([] (double t) { return t; }, [m] (double f) { return f * m; });
+            break;
         default:   // Stroke: re-stamp the scaled path; the percentage radius
                   // scales with the frequencies by construction.
             for (auto& p : c.pts) p.second *= m;
@@ -313,6 +392,9 @@ SpectralSelection SpectralSelection::translatedCopy (double dt, double df) const
             case SpectralShape::Kind::Polygon:
                 for (auto& p : c.pts) { p.first += dt; p.second += df; }
                 break;
+            case SpectralShape::Kind::Line:
+                c.mapLineBars ([dt] (double t) { return t + dt; }, [df] (double f) { return f + df; });
+                break;
             default:   // Stroke: the grid is relative to t0/f0, so shifting the
                       // origin keeps every cell aligned with its content.
                 for (auto& p : c.pts) { p.first += dt; p.second += df; }
@@ -350,6 +432,11 @@ SpectralSelection SpectralSelection::scaledAboutCopy (double anchorT, double anc
                     p.second = anchorF + (p.second - anchorF) * sf;
                 }
                 break;
+            case SpectralShape::Kind::Line:
+                // Issue #179: the bars' heights scale by sf like the rest.
+                c.mapLineBars ([anchorT, st] (double t) { return anchorT + (t - anchorT) * st; },
+                               [anchorF, sf] (double f) { return anchorF + (f - anchorF) * sf; });
+                break;
             default:   // Stroke: re-stamp the scaled path; the percentage
                       // radius scales with the frequencies by construction.
                 for (auto& p : c.pts)
@@ -381,6 +468,7 @@ juce::Rectangle<double> SpectralSelection::boundingBox() const
                 hiF = std::max (hiF, std::max (s.f0, s.f1));
                 break;
             case SpectralShape::Kind::Polygon:
+            case SpectralShape::Kind::Line:
                 for (const auto& p : s.pts)
                 {
                     loT = std::min (loT, p.first);  hiT = std::max (hiT, p.first);
@@ -417,6 +505,7 @@ juce::Range<double> SpectralSelection::timeExtent() const
                 hi = std::max (hi, std::max (s.t0, s.t1));
                 break;
             case SpectralShape::Kind::Polygon:
+            case SpectralShape::Kind::Line:
                 for (auto& p : s.pts)
                 {
                     lo = std::min (lo, p.first);
@@ -539,6 +628,30 @@ std::vector<SpectralShape> adjustShapeForDeletion (const SpectralShape& sIn, dou
 
     switch (sIn.kind)
     {
+        case SpectralShape::Kind::Line:
+        {
+            double minT = 1e300, maxT = -1e300;
+            for (const auto& bar : sIn.bars)
+            {
+                minT = std::min (minT, bar.t);
+                maxT = std::max (maxT, bar.t);
+            }
+            if (sIn.bars.size() < 2 || maxT <= a)  // degenerate or entirely before: unchanged
+            { out.push_back (sIn); break; }
+            if (minT >= b)                         // entirely after: shift left, still editable
+            {
+                SpectralShape r = sIn;
+                r.mapLineBars ([len] (double t) { return t - len; }, [] (double f) { return f; });
+                out.push_back (std::move (r));
+                break;
+            }
+            // Cut by the deletion: the pieces are plain polygons (no bars).
+            SpectralShape poly = sIn;
+            poly.kind = SpectralShape::Kind::Polygon;
+            poly.bars.clear();
+            return adjustShapeForDeletion (poly, a, b);
+        }
+
         case SpectralShape::Kind::Rect:
         {
             SpectralShape r = sIn;
@@ -656,8 +769,11 @@ std::vector<SpectralShape> adjustShapeForDeletion (const SpectralShape& sIn, dou
 
 bool shapesEqualForDeletionCheck (const SpectralShape& s, const SpectralShape& r)
 {
+    if (r.kind != s.kind) return false;   // a Line cut into polygons
     switch (s.kind)
     {
+        case SpectralShape::Kind::Line:
+            return r.pts == s.pts && r.bars == s.bars;
         case SpectralShape::Kind::Rect:
             return r.t0 == s.t0 && r.t1 == s.t1;
         case SpectralShape::Kind::Polygon:
@@ -676,6 +792,30 @@ std::vector<SpectralShape> adjustShapeForInsertion (const SpectralShape& sIn, do
 
     switch (sIn.kind)
     {
+        case SpectralShape::Kind::Line:
+        {
+            double minT = 1e300, maxT = -1e300;
+            for (const auto& bar : sIn.bars)
+            {
+                minT = std::min (minT, bar.t);
+                maxT = std::max (maxT, bar.t);
+            }
+            if (sIn.bars.size() < 2 || maxT <= a)  // degenerate or entirely before: unchanged
+            { out.push_back (sIn); break; }
+            if (minT >= a)                         // entirely after: shift right, still editable
+            {
+                SpectralShape r = sIn;
+                r.mapLineBars ([len] (double t) { return t + len; }, [] (double f) { return f; });
+                out.push_back (std::move (r));
+                break;
+            }
+            // Split by the insertion: the pieces are plain polygons (no bars).
+            SpectralShape poly = sIn;
+            poly.kind = SpectralShape::Kind::Polygon;
+            poly.bars.clear();
+            return adjustShapeForInsertion (poly, a, len);
+        }
+
         case SpectralShape::Kind::Rect:
         {
             if (sIn.t1 <= a)
@@ -860,6 +1000,19 @@ bool SpectralSelection::adjustForStretch (double a, double bOld, double bNew)
                     }
                 break;
 
+            case SpectralShape::Kind::Line:
+            {
+                bool moved = false;
+                for (const auto& bar : s.bars)
+                    moved = moved || W (bar.t) != bar.t;
+                if (moved)
+                {
+                    s.mapLineBars (W, [] (double f) { return f; });
+                    changed = true;
+                }
+                break;
+            }
+
             case SpectralShape::Kind::Stroke:
             {
                 const double nt0 = W (s.t0), nt1 = W (s.t1);
@@ -952,6 +1105,7 @@ bool SpectralSelection::clampToTimeRange (double lo, double hi)
                 mx = std::max (s.t0, s.t1);
                 break;
             case SpectralShape::Kind::Polygon:
+            case SpectralShape::Kind::Line:
                 for (const auto& p : s.pts)
                 {
                     if (p.first < mn) mn = p.first;
@@ -985,6 +1139,12 @@ bool SpectralSelection::clampToTimeRange (double lo, double hi)
                     { changed = true; continue; } // degenerate after the trim
                 break;
 
+            case SpectralShape::Kind::Line:
+                if (mnT >= lo && mxT <= hi)
+                    break;                                // inside: unchanged, still editable
+                r.kind = SpectralShape::Kind::Polygon;    // trimmed: a plain polygon
+                r.bars.clear();
+                [[fallthrough]];
             case SpectralShape::Kind::Polygon:
             {
                 auto pts = clipPolyToTimeAtMost (s.pts, hi);

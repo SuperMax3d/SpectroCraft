@@ -97,6 +97,23 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             fill.quadraticTo (4.0f, 6.5f, 8.8f, 7.0f);
             fill.closeSubPath();
             break;
+        case Icon::line:
+        {
+            // Issue #179: a line through four points, a vertical bar on each.
+            const float px[] = { 2.0f, 6.0f, 10.0f, 14.0f };
+            const float py[] = { 11.0f, 6.5f, 9.5f, 4.5f };
+            const float h[]  = { 2.5f, 3.5f, 3.0f, 3.5f };
+            width = 1.2f;
+            stroke.startNewSubPath (px[0], py[0]);
+            for (int i = 1; i < 4; ++i) stroke.lineTo (px[i], py[i]);
+            for (int i = 0; i < 4; ++i)
+            {
+                stroke.startNewSubPath (px[i], py[i] - h[i]);
+                stroke.lineTo (px[i], py[i] + h[i]);
+                fill.addEllipse (px[i] - 1.3f, py[i] - 1.3f, 2.6f, 2.6f);
+            }
+            break;
+        }
         case Icon::move:
             stroke.startNewSubPath (8.0f, 3.5f); stroke.lineTo (8.0f, 12.5f);
             stroke.startNewSubPath (3.5f, 8.0f); stroke.lineTo (12.5f, 8.0f);
@@ -289,6 +306,7 @@ const std::vector<std::pair<Icon, const char*>>& iconNames()
     static const std::vector<std::pair<Icon, const char*>> n {
         { Icon::undo, "undo" }, { Icon::redo, "redo" }, { Icon::timeRange, "timeRange" },
         { Icon::marquee, "marquee" }, { Icon::lasso, "lasso" }, { Icon::paintbrush, "paintbrush" },
+        { Icon::line, "line" },
         { Icon::move, "move" }, { Icon::toggleViews, "toggleViews" }, { Icon::addMarker, "addMarker" },
         { Icon::freehand, "freehand" }, { Icon::text, "text" }, { Icon::arrow, "arrow" },
         { Icon::rectangle, "rectangle" }, { Icon::oval, "oval" },
@@ -657,6 +675,7 @@ const std::vector<std::vector<Toolbar::Spec>>& Toolbar::groups()
         { { "undo", Icon::undo, "Undo" }, { "redo", Icon::redo, "Redo" } },
         { { "tool.timeRange", Icon::timeRange, "Time Range" }, { "tool.marquee", Icon::marquee, "Marquee" },
           { "tool.lasso", Icon::lasso, "Lasso" }, { "tool.paintbrush", Icon::paintbrush, "Paintbrush" },
+          { "tool.line", Icon::line, "Line" },   // issue #179
           { "tool.move", Icon::move, "Move (drawings, session files)" } },
         { { "view.toggle", Icon::toggleViews, "Waveform / Spectrogram" }, { "marker.add", Icon::addMarker, "Add Marker" } },
         { { "draw.freehand", Icon::freehand, "Free Drawing" }, { "draw.text", Icon::text, "Text" },
