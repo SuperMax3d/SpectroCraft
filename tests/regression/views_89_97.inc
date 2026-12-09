@@ -204,17 +204,17 @@ static void testStereoPanColours()
         win->syncSharedState ();
         CHECK (cp->panSensLabRef().isVisible () && cp->panSensSliderRef().isVisible (),
                "pan sens: the row shows with a Stereo Pan map");
-        // The slider starts away from 2.0, so a plain setValue() schedules
-        // the change; onValueChange runs from the async update, so the
-        // dispatch loop is pumped before checking.
         // The slider starts away from 2.0, so a plain setValue() schedules the
-        // change; onValueChange runs from the async update, so the dispatch
-        // loop is pumped before checking. The check is that the new setting
-        // reaches the view's render settings (syncSharedState -> setSettings,
-        // which is also what invalidates the picture for a re-render).
+        // change and onValueChange runs from an async message. A single fixed
+        // pump proved flaky on the loaded CI runners (macos-ai, linux-ai), so
+        // pump until the setting lands, with a generous cap.
+        // The check is that the new setting reaches the view's render settings
+        // (syncSharedState -> setSettings, which is also what invalidates the
+        // picture for a re-render).
         cp->panSensSliderRef().setValue (1.0, juce::dontSendNotification);
         cp->panSensSliderRef().setValue (2.0);
-        juce::MessageManager::getInstance ()->runDispatchLoopUntil (100);
+        for (int i = 0; i < 200 && std::abs (app.settings.panSens - 2.0f) >= 1e-4f; ++i)
+            juce::MessageManager::getInstance ()->runDispatchLoopUntil (20);
         CHECK (std::abs (app.settings.panSens - 2.0f) < 1e-4f,
                "pan sens: the slider drives the setting: " + juce::String (app.settings.panSens));
         CHECK (std::abs (sv->renderSettings ().panSens - 2.0f) < 1e-4f,
