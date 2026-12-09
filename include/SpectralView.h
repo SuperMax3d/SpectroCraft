@@ -144,6 +144,8 @@ public:
     // True when the frequency axis is logarithmic (the vertical scrollbar
     // must then map log(Hz) too: ValueScrollBar::setLogarithmic).
     bool isLogFrequency() const { return settings_.logFrequency; }
+    /** The Spectral Controls' settings the view renders with (unit tests). */
+    const Settings& renderSettings() const { return settings_; }
 
     // Effective FFT size for the current zoom levels: in auto mode this is
     // recomputed from the time window + frequency axis + row height, otherwise

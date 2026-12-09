@@ -708,15 +708,28 @@ bool SpectralEngine::renderPanToPixels (const AudioEngine& engine, const Setting
     // not flicker between hues: grey up to a little above the picture's
     // median level (the noise floor of most pictures), full colour 0.2 of the
     // dB window above that. Relative to the picture, so it holds for any dB
-    // window, FFT size or gain.
+    // window, FFT size or gain. The grey point anchors between the median and
+    // the 90th percentile: that leaves room above the noise floor for the
+    // sensitivity to move it down into the quiet parts (below).
     float floorLevel = 0.0f;
     if (! sorted.empty())
     {
         auto mid = sorted.begin() + (std::ptrdiff_t) (sorted.size() / 2);
         std::nth_element (sorted.begin(), mid, sorted.end());
-        floorLevel = *mid;
+        const float median = *mid;
+        auto p90 = sorted.begin()
+                 + (std::ptrdiff_t) (0.9 * (double) (sorted.size() - 1) + 0.5);
+        std::nth_element (sorted.begin(), p90, sorted.end());
+        floorLevel = median + 0.2f * (*p90 - median);
     }
-    const float greyTo = floorLevel + 0.05f, colourFrom = floorLevel + 0.25f;
+    // The ramp follows the Pan Sens slider: at 1.0 grey up to a little above
+    // the floor and full colour 0.25 of the dB window above that. A HIGH
+    // sensitivity moves the grey point DOWN (quieter pixels show their pan:
+    // more information) and narrows the gap; a LOW one moves it UP and widens
+    // it (only the stronger signals get coloured).
+    const float sens = juce::jlimit (0.05f, 4.0f, s.panSens);
+    const float greyTo = floorLevel - 0.15f * (sens - 1.0f);
+    const float colourFrom = greyTo + 0.25f / sens;
     for (size_t i = 0; i < n; ++i)
     {
         const size_t o = i * 4;
