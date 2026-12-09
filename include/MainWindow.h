@@ -753,8 +753,9 @@ public:
     ReverbWindow* reverbWindow() const noexcept { return reverbWin_.get(); }
     /** File > Open Sound Map..., a dropped map ZIP: opens the Sound Map panel (issue #146; where it
         was, else floating) and `map` in it (a ZIP from the phone, a map's folder or its project.json);
-        without one it asks for it unless a map is already shown. */
-    void showSoundMapPanel (const juce::File& map = {});
+        without one it asks for it unless a map is already shown or not `askForMap` (a dropped 3D
+        model: the panel asks for the map it waits for). */
+    void showSoundMapPanel (const juce::File& map = {}, bool askForMap = true);
     SoundMapViewer* soundMapPanel() const noexcept { return soundMapPanel_.get(); }
     /** Effects > Reverberation Analysis on `wav` once it is the active document (opened before; a
         large file loads in the background, so this waits up to attemptsLeft x 250 ms). */

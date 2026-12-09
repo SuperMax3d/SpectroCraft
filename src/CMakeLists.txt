@@ -53,6 +53,13 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/RoomAcoustics.cpp # reverberation: impulse response from a sweep, decay per band (no UI)
         ${CMAKE_CURRENT_SOURCE_DIR}/ReverbWindow.cpp  # Effects > Reverberation Analysis...
         ${CMAKE_CURRENT_SOURCE_DIR}/SoundMapPanel.cpp # the Sound Map panel: a phone's sound map in 3D (issue #146)
+        ${CMAKE_CURRENT_SOURCE_DIR}/SoundMapModels.cpp # its Models tab: 3D models placed in the map
+        ${CMAKE_CURRENT_SOURCE_DIR}/Model3D.cpp       # 3D models in a sound map: STEP / STL / OBJ, placement, models.json
+        ${CMAKE_CURRENT_SOURCE_DIR}/MeshRaster.cpp    # triangle meshes drawn with a depth buffer (no UI)
+        ${CMAKE_CURRENT_SOURCE_DIR}/StepFile.cpp      # STEP (ISO 10303-21) files read into memory (no UI)
+        ${CMAKE_CURRENT_SOURCE_DIR}/StepGeometry.cpp  # STEP curves and surfaces, a face tessellated (no UI)
+        ${CMAKE_CURRENT_SOURCE_DIR}/StepReader.cpp    # a STEP model's shapes, placed, as triangles (no UI)
+        ${CMAKE_CURRENT_SOURCE_DIR}/Triangulate2D.cpp # constrained Delaunay triangulation (no UI)
         # the phone's sound map files, read by the same code (no camera, no tag detector)
         ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmPose.cpp
         ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmSurvey.cpp

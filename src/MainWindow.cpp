@@ -2624,6 +2624,9 @@ bool MainWindow::isInterestedInFileDrag (const juce::StringArray& files)
         // a phone's sound map (its exported ZIP) opens in File > Open Sound Map's window
         if (ext == ".zip" && sc::soundmap::isSoundMapZip (juce::File (f)))
             return true;
+        // a 3D model (STEP, STL, OBJ) is placed in the Sound Map panel's map
+        if (sc::model3d::isModelFile (juce::File (f)))
+            return true;
     }
     return false;
 }
@@ -2646,6 +2649,18 @@ void MainWindow::filesDropped (const juce::StringArray& files, int x, int y)
     {
         showSoundMapPanel (*mapZip);
         valid.erase (std::remove_if (valid.begin (), valid.end (), [] (const juce::File& f) { return f.hasFileExtension ("zip"); }), valid.end ());
+        if (valid.empty ()) return;
+    }
+    // 3D models (STEP, STL, OBJ) are placed in the Sound Map panel's map (they wait for one when none is open)
+    juce::Array<juce::File> models;
+    for (const auto& f : valid)
+        if (sc::model3d::isModelFile (f))
+            models.add (f);
+    if (! models.isEmpty () && soundMapPanel_ != nullptr)
+    {
+        showSoundMapPanel ({}, false);
+        soundMapPanel_->addModelFiles (models);
+        valid.erase (std::remove_if (valid.begin (), valid.end (), [] (const juce::File& f) { return sc::model3d::isModelFile (f); }), valid.end ());
         if (valid.empty ()) return;
     }
 
@@ -9851,7 +9866,7 @@ void MainWindow::showReverbWindow()
     reverbWin_->onCloseRequested = [this] { reverbWin_.reset(); };
 }
 
-void MainWindow::showSoundMapPanel (const juce::File& map)
+void MainWindow::showSoundMapPanel (const juce::File& map, bool askForMap)
 {
     if (soundMapPanel_ == nullptr || dock_ == nullptr)
         return;
@@ -9861,7 +9876,7 @@ void MainWindow::showSoundMapPanel (const juce::File& map)
     dock_->showPanel ("soundmap");   // its tab active, its window in front
     auto& v = *soundMapPanel_;
     if (map != juce::File ()) v.openMapAsync (map);
-    else if (v.project () == nullptr && ! v.isUnpacking ()) v.chooseMap ();
+    else if (askForMap && v.project () == nullptr && ! v.isUnpacking ()) v.chooseMap ();
 }
 
 void MainWindow::analyseReverbTake (const juce::File& wav, int attemptsLeft)

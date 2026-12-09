@@ -455,14 +455,15 @@ Map points, Reverberation, Background and Reference show or hide the kinds (the
 list keeps them all); Labels shows the P and T labels. On a narrow panel the
 controls wrap onto more rows.
 
-The list beside the view holds every finished take: its position, its
-uncertainty and the value shown (a ? when it is not reliable, - when there is
-none). The bar between the view and the list moves: drag it to give one of them
-more room. Pick a take in the view or the list for its position, its levels or
-its reverberation (T20, EDT and C50 in the chosen octave; the strongest
-reflection, its delay, its level and the extra path it travelled, delay x 343
-m/s) and its WAV. A take the phone kept outside the map's folder is in points/ in
-the ZIP, and is found there. Right-click a take in the list for:
+The list beside the view (the Takes tab; the Models tab beside it is described
+below) holds every finished take: its position, its uncertainty and the value
+shown (a ? when it is not reliable, - when there is none). The bar between the
+view and the list moves: drag it to give one of them more room. Pick a take in
+the view or the list for its position, its levels or its reverberation (T20, EDT
+and C50 in the chosen octave; the strongest reflection, its delay, its level and
+the extra path it travelled, delay x 343 m/s) and its WAV. A take the phone kept
+outside the map's folder is in points/ in the ZIP, and is found there.
+Right-click a take in the list for:
 
 - Open Take: the WAV in the main window (a double-click does the same);
 - Reverberation Analysis... (a reverberation take; also the button under the
@@ -472,8 +473,92 @@ the ZIP, and is found there. Right-click a take in the list for:
 - Show Map Folder: the unpacked map in the file browser (also on the list's
   empty part).
 
-The panel changes nothing in the map. It does not show the loudspeaker (its
-position is not in the map) or the room's walls (only the tags).
+The panel changes nothing the phone wrote: the 3D models placed in the map (below)
+are kept in files of their own. It does not show the loudspeaker (its position is
+not in the map) or the room's walls (only the tags, or a model of the room).
+
+### On the desktop: 3D models in the map
+
+The Models tab (beside Takes, above the list) places 3D models in the map with
+the takes: a machine, a loudspeaker or a whole room from CAD, so the levels can be
+read against what made them or what holds them.
+
+Files: STEP (.stp, .step: AP203, AP214, AP242), STL (binary or text) and OBJ
+(with the colours of its .mtl). SpectroCraft reads STEP itself (no CAD kernel):
+the B-rep faces - planes, cylinders, cones, spheres, tori, B-splines (rational
+too), surfaces of revolution and extrusion, offset and trimmed surfaces - are cut
+into triangles within 0.1 % of the model's size (its box's diagonal); faceted
+shapes and AP242 triangles are taken as they are; assemblies are placed by their
+transforms (a part used several times is cut once), each part in its own unit,
+with its faces' colours. A face that cannot be cut is left out and the tab says
+how many; a model is cut at 8 million triangles (with a warning).
+
+Add Model... (or a file dropped on the panel or on the main window) copies the
+file into the map's `models` folder (a file with the same content there is used
+again; another one of the same name becomes "<name> (2)"; an OBJ comes with its
+.mtl), then reads it in the background. Dropped while no map is open, it waits:
+the panel asks for a map and the model goes in once it is open (a map's ZIP or
+project.json dropped with it is opened first). A new model stands in the middle
+of the takes (else of the tags), its lowest point on the floor, at its file's
+unit: a STEP file gives its own; STL and OBJ files give none, so the unit is a
+guess from the size (millimetres when the model spans more than 50 of its units,
+else metres) that Unit corrects. An OBJ file is turned from y up to z up
+(Rotation x 90).
+
+The chosen model (in the list, or a click on it in the view: it is ringed in
+orange):
+
+- Unit (mm, cm, m, in, ft) and Scale give its size; Centre (m) is where the
+  middle of its box is; Rotation (deg) turns it about the map's x, then y, then z
+  axes. Turns and sizes are about its middle, and a model standing on the floor
+  stays on it. In these boxes, the wheel or the up and down keys step the value
+  (1 cm, 1 degree, 0.01; Shift: ten times more).
+- On Floor puts its lowest point on the floor, Centre puts it in the middle of the
+  takes, Turn 90 turns it a quarter about the vertical; Undo goes back change by
+  change.
+- Ctrl+drag on it in the view (Cmd+drag on a Mac) moves it across the floor; with
+  Shift, up and down.
+- Colour paints its faces that have no colour of their own (a STEP file's colours
+  stay); below 100 %, Opacity makes it see-through: the takes and tags inside show
+  through it. An opaque model dims the takes and tags it hides. Visible hides it.
+
+Align by points places a model from pairs of points: a point of the model and
+where it is in the map. Add Pair, click the point on the model (a corner snaps
+within 10 pixels, else the point of the face), then where it is in the map: a
+take, a tag's centre or a spot of the floor. Pick on Model and Pick in Map pick
+one point of the chosen pair again; a right-click cancels. Both points can be
+typed too (x y z: on the model in its file's units, in the map in metres). Each
+complete pair places the model again, by least squares: one pair moves it, two
+pairs move it and turn it about the vertical, three or more turn it freely -
+unless Upright (on at first) keeps it upright: then it only turns about the
+vertical, the usual case for a machine on the floor. Scale too fits its size as
+well (two pairs or more), for a file whose unit or scale is not known. Each pair's
+row gives the distance left between its two points, and the line under Fit the
+RMS over all of them: a large one points at a wrong pair. The view marks the pairs:
+an orange square on the model, a cyan ring in the map, a dashed line between them.
+
+The models, their placements and their pairs are written to the map folder's
+`models.json` as they change, so they come back with the map (also when its ZIP
+is opened again: the files already unpacked are kept):
+
+```json
+{ "format": "spectrocraft-sound-map-models", "version": 1,
+  "models": [ { "name": "machine", "file": "models/machine.stp",
+                "position": [0.5, 0.5, 0.0], "rotation": [0.0, 0.0, 90.0], "scale": 1.0, "unit": 0.001,
+                "colour": "B4B9C2", "opacity": 1.0, "visible": true,
+                "pairs": [ { "model": [0, 0, 0], "map": [2.0, 1.0, 0.0] } ] } ] }
+```
+
+A model's point p (in its file's units) is at position + R (scale x unit x p) in
+the map (metres), R turning about x, then y, then z by `rotation` (degrees).
+`fitScale: true` and `upright: false` appear when they are set. `file` is under
+the map's folder, or a full path when the file could not be copied. Remove takes a
+model out of the map; its file stays in `models`.
+
+The models are drawn on the processor with a depth buffer (no graphics card
+needed), lit from the eye, both sides of a face alike (a room is seen from
+inside). On a high-density screen they are drawn at its full density once the
+view stops moving.
 
 ## 7. Code
 
@@ -513,6 +598,15 @@ detector, the maps folder or the PDF) for the Sound Map panel: `include/SoundMap
 `MainWindow::showSoundMapPanel`. The interpolation in space is `scm::smap::SpaceInterpolator`
 (`SmInterp.h`). Tests: `tests/regression/soundmap3d.inc`, on a map written and exported by the
 phone's code (`SC_SOUNDMAP3D_SNAPSHOT=<folder>` writes pictures of the panel, the Surface's too).
+
+The 3D models: the Models tab is `include/SoundMapModels.h` + `src/SoundMapModels.cpp`; the files
+are read by `include/Model3D.h` (STL, OBJ, the placement, `fitPlacement`, models.json) and
+`include/StepReader.h` (STEP: the parser `StepFile.h`, the surfaces `StepGeometry.h`, the faces'
+triangles `Triangulate2D.h`), the triangles drawn by `include/MeshRaster.h` (CPU, depth buffer, the
+model at each pixel for picking). Tests: `tests/regression/soundmap_models.inc` (STEP files built
+entity by entity: inward planes, closed seams, inches and degrees, assemblies, AP242 triangles,
+mapped items, a torus and a rational B-spline; the panel on a map;
+`SC_SOUNDMAP_MODELS_SNAPSHOT=<folder>` writes pictures).
 
 ## 8. Not done yet
 
