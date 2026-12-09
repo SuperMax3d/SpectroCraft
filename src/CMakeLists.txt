@@ -48,6 +48,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/VideoScaler.cpp   # Video picture scaling (Lanczos / Bicubic / Nearest)
         ${CMAKE_CURRENT_SOURCE_DIR}/MainWindow.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/MainToolbar.cpp   # the toolbar in the menu bar row (issue #43)
+        ${CMAKE_CURRENT_SOURCE_DIR}/KeyBindingsEditor.cpp   # Window > Keyboard Shortcuts... (issue #189)
         ${CMAKE_CURRENT_SOURCE_DIR}/FileDialogs.cpp   # system file dialogs everywhere (issue #71)
         ${CMAKE_CURRENT_SOURCE_DIR}/SoundModel.cpp    # Model panel: sound model analysis / rendering (issue #40)
         ${CMAKE_CURRENT_SOURCE_DIR}/RoomAcoustics.cpp # reverberation: impulse response from a sweep, decay per band (no UI)
