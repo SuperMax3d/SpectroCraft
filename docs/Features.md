@@ -1160,7 +1160,11 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   inside that region is replaced (the rest of the signal is untouched); with a
   *time* selection the selected range is replaced; with neither, the generated
   audio is inserted at the playhead position and everything after it shifts
-  right. The dialogs:
+  right. With no file open the three items stay enabled (issue #181): they
+  first show the **New File** dialog (channels, sample rate), then their own
+  dialog, and the generated audio fills the new file. Cancelling the New File
+  dialog does nothing; cancelling the Generate dialog closes the new, still
+  empty file again. The dialogs:
   - *Generate Silence…* — fills the target with digital silence. When a time
     or spectral selection already exists there is nothing to configure, so no
     dialog appears at all and the edit runs immediately.
