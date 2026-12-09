@@ -192,6 +192,10 @@ void Application::loadSettings ()
         settings.freqBalance = amount ("readability_freq", settings.freqBalance);
         settings.timeBalance = amount ("readability_time", settings.timeBalance);
     }
+    {   // Stereo Pan sensitivity (the grey-to-pan ramp's width).
+        const double v = recentStore->getValue ("pan_sens", juce::String (settings.panSens)).getDoubleValue();
+        settings.panSens = std::isfinite (v) ? (float) std::clamp (v, 0.05, 4.0) : 1.0;
+    }
     settings.snapToZeroCrossings = recentStore->getIntValue ("snap_zero", settings.snapToZeroCrossings ? 1 : 0) != 0;
     settings.fftAxisMode   = std::clamp ((int) recentStore->getIntValue ("fft_axis_mode", settings.fftAxisMode), 0, 5);
     settings.fftLocalN     = roundUpPow2Clamped ((int) recentStore->getIntValue ("fft_local_n", settings.fftLocalN), 1024, 65536);
@@ -358,6 +362,7 @@ void Application::saveSettings ()
     recentStore->setValue ("readability", settings.readability ? 1 : 0);
     recentStore->setValue ("readability_freq", (double) settings.freqBalance);
     recentStore->setValue ("readability_time", (double) settings.timeBalance);
+    recentStore->setValue ("pan_sens", (double) settings.panSens);
     recentStore->setValue ("snap_zero", settings.snapToZeroCrossings ? 1 : 0);
     recentStore->setValue ("fft_axis_mode", settings.fftAxisMode);
     recentStore->setValue ("fft_local_n", settings.fftLocalN);

@@ -193,6 +193,95 @@ static void testStereoPanColours()
     app.spectralEngine.setColourMap (app.colourMap);
     win->syncSharedState ();
     CHECK (sv != nullptr && ! sv->stereoPan (), "#97: back to one row per channel with a normal map");
+
+    // The Pan Sens slider (Spectral Controls): its row exists only while a
+    // Stereo Pan map is shown, and a change to it invalidates the picture.
+    auto* cp = win->controlsPanelComp ();
+    CHECK (cp != nullptr, "pan sens: the controls panel exists");
+    if (cp != nullptr)
+    {
+        app.colourMap = ColourMap::PanRGB;
+        win->syncSharedState ();
+        CHECK (cp->panSensLabRef().isVisible () && cp->panSensSliderRef().isVisible (),
+               "pan sens: the row shows with a Stereo Pan map");
+        // The slider starts away from 2.0, so a plain setValue() schedules the
+        // change and onValueChange runs from an async message. A single fixed
+        // pump proved flaky on the loaded CI runners (macos-ai, linux-ai), so
+        // pump until the setting lands, with a generous cap.
+        // The check is that the new setting reaches the view's render settings
+        // (syncSharedState -> setSettings, which is also what invalidates the
+        // picture for a re-render).
+        cp->panSensSliderRef().setValue (1.0, juce::dontSendNotification);
+        cp->panSensSliderRef().setValue (2.0);
+        for (int i = 0; i < 200 && std::abs (app.settings.panSens - 2.0f) >= 1e-4f; ++i)
+            juce::MessageManager::getInstance ()->runDispatchLoopUntil (20);
+        CHECK (std::abs (app.settings.panSens - 2.0f) < 1e-4f,
+               "pan sens: the slider drives the setting: " + juce::String (app.settings.panSens));
+        CHECK (std::abs (sv->renderSettings ().panSens - 2.0f) < 1e-4f,
+               "pan sens: a change reaches the spectrogram's render settings");
+        app.colourMap = ColourMap::Classic;
+        win->syncSharedState ();
+        CHECK (! cp->panSensLabRef().isVisible () && ! cp->panSensSliderRef().isVisible (),
+               "pan sens: the row hides again on a normal map");
+    }
     win.reset ();
     wav.deleteFile ();
+
+    // The sensitivity moves the grey-to-colour ramp: on one picture with a
+    // loud and a quiet tone, a low sensitivity colours only the strong signal,
+    // the default colours part of the quiet one's lobe, and a high sensitivity
+    // colours all of it.
+    const juce::File wav2 = makeTempFile ("v97_pansens.wav");
+    writeWav (wav2, 2, 8000.0, 32000, [] (int ch, int64_t f, double r)
+    {
+        // Quarter 1: a loud tone (-14 dBFS) in one channel; quarters 2-3: a
+        // quiet tone (-76 dBFS) in the other; quarter 4: silence.
+        const double tone = 0.2 * std::sin (2.0 * juce::MathConstants<double>::pi * 1000.0 * (double) f / r);
+        const double quiet = 0.0001 * std::sin (2.0 * juce::MathConstants<double>::pi * 1500.0 * (double) f / r);
+        if (f < 8000)  return (ch == 0) ? (float) tone : 0.0f;
+        if (f < 24000) return (ch == 1) ? (float) quiet : 0.0f;
+        return 0.0f;
+    });
+    {
+        Application app2;
+        CHECK (app2.openFile (wav2), "pan sens: stereo wav opened");
+        app2.colourMap = ColourMap::PanRGB;
+        app2.spectralEngine.setColourMap (app2.colourMap);
+        Settings s2 = app2.settings;
+        s2.minFrequency = 20.0f;
+        s2.maxFrequency = 4000.0f;
+        s2.logFrequency = false;
+        s2.readability = false;
+        s2.fftAuto = false;
+        s2.fftMultiRes = false;
+        s2.fftSize = 256;
+        s2.hopSize = 128;
+        auto coloured = [&] (float sens)
+        {
+            s2.panSens = sens;
+            std::vector<uint8_t> px;
+            if (! app2.spectralEngine.renderPanToPixels (app2.audioEngine (), s2, W, H, 0.0, 4.0, 0, 1, px))
+                return -1;
+            int n = 0;
+            for (size_t i = 0; i < (size_t) W * H; ++i)
+            {
+                const int r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2];
+                // Not grey (the channels differ) and visible above the black.
+                const int mx = juce::jmax (r, juce::jmax (g, b));
+                const int mn = juce::jmin (r, juce::jmin (g, b));
+                if (mx > 0 && mx - mn >= 1)
+                    ++n;
+            }
+            return n;
+        };
+        const int atDefault = coloured (1.0f);
+        const int atHigh = coloured (4.0f);
+        const int atLow = coloured (0.2f);
+        CHECK (atDefault >= 0 && atHigh >= 0 && atLow >= 0, "pan sens: both renders succeeded");
+        CHECK (atHigh > atDefault, "pan sens: a high sensitivity colours more of the picture: "
+                                    + juce::String (atHigh) + " vs " + juce::String (atDefault));
+        CHECK (atLow < atDefault, "pan sens: a low sensitivity colours less of it: "
+                                   + juce::String (atLow) + " vs " + juce::String (atDefault));
+    }
+    wav2.deleteFile ();
 }

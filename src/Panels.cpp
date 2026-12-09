@@ -5456,6 +5456,8 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
         app.colourMap = (ColourMap) (colourMapCombo.getSelectedId() - 1);
         app.spectralEngine.setColourMap (app.colourMap);
         preview.repaint();
+        syncPanSensControls();   // the sensitivity row only exists for the pan maps
+        resized();
         if (app.onStateChange) app.onStateChange();
     };
 
@@ -5698,8 +5700,30 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
 
     colourMapLab.setText ("Color Map:", juce::dontSendNotification);
     dbRangeLab.setText ("dB Range:", juce::dontSendNotification);
-    for (auto* lab : { &colourMapLab, &dbRangeLab })
+    for (auto* lab : { &colourMapLab, &dbRangeLab, &panSensLab })
         lab->setFont (12.0f);
+
+    // Stereo Pan sensitivity: how much of the picture's pan information the
+    // grey-to-colour ramp reveals (visible only while a Stereo Pan map is on
+    // a stereo file; the refresh() sets the visibility).
+    panSensLab.setText ("Pan Sens:", juce::dontSendNotification);
+    panSensLab.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+    panSensSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    panSensSlider.setRange (0.05, 4.0, 0.05);
+    panSensSlider.setValue ((double) app.settings.panSens, juce::dontSendNotification);
+    panSensSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 18);
+    panSensSlider.setTextValueSuffix (" x");
+    panSensSlider.setTooltip ("Stereo Pan sensitivity: how much pan information the grey-to-colour "
+                              "ramp reveals. Higher values colour quieter pixels too (more detail); "
+                              "lower values keep only the stronger signals coloured.");
+    panSensSlider.onValueChange = [this]
+    {
+        app.settings.panSens = (float) panSensSlider.getValue();
+        if (! panSensSlider.isMouseButtonDown())
+            app.saveSettings();   // typed or keyboard; a drag saves when it ends
+        if (app.onStateChange) app.onStateChange();
+    };
+    panSensSlider.onDragEnd = [this] { app.saveSettings(); };
 
     harmMaxLab.setText ("Number of harmonics to display:", juce::dontSendNotification);
     harmNLab.setText ("Harmonic number under the mouse:", juce::dontSendNotification);
@@ -5733,6 +5757,8 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     addAndMakeVisible (&dbRangeLab);
     addAndMakeVisible (&dBRangeSlider);
     addAndMakeVisible (&dbRangeEdit);
+    addAndMakeVisible (&panSensLab);
+    addAndMakeVisible (&panSensSlider);
     addAndMakeVisible (&logToggle);
     addAndMakeVisible (&resetFreqBtn);
     addAndMakeVisible (&fftSizeCombo);
@@ -5762,6 +5788,7 @@ void SpectralControlsPanel::refresh()
     syncHarmControls();
     syncAutoControls();
     syncReadabilityControls();
+    syncPanSensControls();
     logToggle.setToggleState (app.settings.logFrequency, juce::dontSendNotification);
     logToggle.setButtonText (app.settings.logFrequency ? "Logarithmic" : "Linear");
 }
@@ -5775,6 +5802,17 @@ void SpectralControlsPanel::syncReadabilityControls()
     for (juce::Component* c : { (juce::Component*) &freqBalanceSlider, (juce::Component*) &timeBalanceSlider,
                                 (juce::Component*) &freqBalanceLab, (juce::Component*) &timeBalanceLab })
         c->setEnabled (on);
+}
+
+void SpectralControlsPanel::syncPanSensControls()
+{
+    panSensSlider.setValue ((double) app.settings.panSens, juce::dontSendNotification);
+    // The row exists only while the shown map is a Stereo Pan one (on a
+    // stereo file the map stays selectable; on any other file the box shows
+    // Classic, issue #128).
+    const bool show = isStereoPanMap (app.colourMap);
+    panSensLab.setVisible (show);
+    panSensSlider.setVisible (show);
 }
 
 void SpectralControlsPanel::rebuildFftSizeItems (int autoSize, std::array<int, 3> multiResSizes)
@@ -5883,6 +5921,14 @@ void SpectralControlsPanel::resized()
         harmNLab.setBounds (row.removeFromLeft (std::max (0, row.getWidth() - 54)));
         row.removeFromLeft (6);
         harmNEdit.setBounds (row.reduced (0, 3));
+    }
+
+    if (isStereoPanMap (app.colourMap))
+    {
+        // Stereo Pan sensitivity: label + slider (only while a pan map is on).
+        auto row = b.removeFromTop (26);
+        panSensLab.setBounds (row.removeFromLeft (76));
+        panSensSlider.setBounds (row);
     }
 
     {   // Refresh button at the bottom: full spectrogram recomputation

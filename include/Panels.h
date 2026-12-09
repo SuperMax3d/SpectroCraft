@@ -1188,6 +1188,12 @@ public:
     // The colour map box (unit tests, issue #128).
     juce::ComboBox& colourMapComboRef() { return colourMapCombo; }
 
+    // Stereo Pan sensitivity (unit tests): the slider row is only visible
+    // while a Stereo Pan map is shown on a stereo file.
+    juce::Slider& panSensSliderRef() { return panSensSlider; }
+    juce::Label& panSensLabRef() { return panSensLab; }
+    void syncPanSensControls();
+
     // Harmonic marker toggle buttons (unit tests).
     juce::TextButton& showHarmonicsBtnRef() { return showHarmonicsBtn; }
     juce::TextButton& showNumbersBtnRef()   { return showNumbersBtn; }
@@ -1211,6 +1217,8 @@ private:
     juce::TextButton readabilityBtn;                     // issue #69 (display only)
     juce::Slider freqBalanceSlider, timeBalanceSlider;
     juce::Label freqBalanceLab, timeBalanceLab;
+    juce::Slider panSensSlider;                          // Stereo Pan sensitivity
+    juce::Label panSensLab;
 
     class MapPreview : public juce::Component
     {

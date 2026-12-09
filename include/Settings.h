@@ -92,6 +92,13 @@ struct Settings
     float gain = 1.0f;
     float bias = 0.0f;
     int smoothing = 1;          // 0=off, 1=light box blur on magnitudes
+    // Stereo Pan maps only (issue #97), display-only: the width of the level
+    // ramp from grey (quiet, pan hidden) to full colour (pan revealed). The
+    // ramp runs from the picture's median level up to 0.2 dB window * this
+    // factor; lower = only louder pixels get colour, higher = the ramp is
+    // spread wider and quieter detail shows its pan (SpectralEngine::
+    // renderPanToPixels). Persisted.
+    float panSens = 1.0f;
     // Spectral Controls > Readability (issue #69), display only: the audio
     // is never changed. Frequency balance brings every frequency band of the
     // visible picture toward the same average level (like an HDR tone map
@@ -267,7 +274,8 @@ struct Settings
             && logFrequency == o.logFrequency && minFrequency == o.minFrequency
             && maxFrequency == o.maxFrequency
             && dbMinDb == o.dbMinDb && dbMaxDb == o.dbMaxDb
-            && gain == o.gain && bias == o.bias && smoothing == o.smoothing;
+            && gain == o.gain && bias == o.bias && smoothing == o.smoothing
+            && panSens == o.panSens;
     }
 
     // Compares exactly the fields that are persisted between sessions. Used by
@@ -283,6 +291,7 @@ struct Settings
             && fftThirdOctOrder == o.fftThirdOctOrder
             && fftRefTime == o.fftRefTime && fftSmooth == o.fftSmooth
             && fftTrack == o.fftTrack && fftLevelMode == o.fftLevelMode
+            && panSens == o.panSens
             && allowMultipleInstances == o.allowMultipleInstances
             && controlEnabled == o.controlEnabled
             && diagLogEnabled == o.diagLogEnabled
