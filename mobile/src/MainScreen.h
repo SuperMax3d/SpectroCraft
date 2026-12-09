@@ -93,6 +93,10 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
     void toggleRecord();
+    /** Opens the microphone again (it did not open at launch), then calls `then`;
+        an error is shown instead. */
+    void reopenMicrophoneThen (std::function<void()> then);
+    bool reopeningMicrophone = false;
     /** saveTo: the take's file (empty: a new recording); withVideo: film too when the Video button is on. */
     bool startRecording (const juce::File& saveTo = {}, bool withVideo = true);
     juce::File stopRecording();

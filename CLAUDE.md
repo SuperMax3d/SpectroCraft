@@ -189,6 +189,10 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   dragged in the views: `hitEdge` / `moveEdge` / `EdgeDrag`, not while recording); the markers are `FileDoc::markers`,
   saved in the WAV (cue / adtl + SCMD). As on the desktop, marker changes are not undo steps; Delete / Crop record the
   markers in their step (`MobileDocument::recordSideState`, `Patch::hasSideState`). Tests `mobile/tests/MarkerTests.cpp`.
+  iOS audio session: never call `AVAudioSession` on the message thread (a synchronous call to the audio server: Sentry saw
+  2.4 - 3.2 s hangs in setMode, availableInputs and currentRoute after launch); go through `mobile/src/AudioRoute.h`,
+  whose serial queue reads the routes into a cached reading (`setChangeCallback`) and makes `selectInput` /
+  `requestMeasurementMode` off the main thread.
   Share files through `sharesheet::shareFiles` (`mobile/src/ShareSheet.h`), never `juce::ContentSharer` directly: on iOS
   JUCE leaves an invisible component over the button after the sheet closes (the button stops working, the sheet comes
   back when the tab is shown again) until the ScopedMessageBox is let go.

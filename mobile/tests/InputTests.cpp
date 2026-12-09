@@ -22,6 +22,23 @@ public:
             expectEquals (preferredInputIndex ({ "MV7+  (USB)", "AirPods Pro  (Bluetooth)" }), -1);
             expectEquals (preferredInputIndex ({}), -1);
         }
+
+        beginTest ("without routes (Android, desktop) the route calls answer at once and never call back");
+        if (! scm::route::platformHasRoutes())
+        {
+            int changes = 0;
+            scm::route::setChangeCallback ([&changes] { ++changes; });
+            scm::route::refresh();
+            scm::route::requestMeasurementMode();
+            int answers = 0;
+            bool answer = true;
+            scm::route::selectInput ("any", [&] (bool ok) { ++answers; answer = ok; });
+            expect (answers == 1 && ! answer, "selectInput answers false at once where there are no routes");
+            expect (scm::route::availableInputs().empty() && scm::route::currentInputId().isEmpty()
+                    && scm::route::currentOutputName().isEmpty());
+            expectEquals (changes, 0);   // nothing is posted where there are no routes
+            scm::route::setChangeCallback (nullptr);
+        }
     }
 };
 
