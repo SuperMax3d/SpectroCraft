@@ -16446,9 +16446,9 @@ static void testSplitSpectralSelectionApp()
         // Menu bar order: File Edit Selection Transport Effects View Window Help.
         const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-        CHECK (fxMenu.getNumItems() == 22, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131)
+        CHECK (fxMenu.getNumItems() == 23, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185)
 #else
-        CHECK (fxMenu.getNumItems() == 21, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");
+        CHECK (fxMenu.getNumItems() == 22, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185)
 #endif
     }
     app.settings.splitConfig = { { 0, 1 } };   // ch1 -> new ch2 (the old F12 behaviour)
@@ -26085,9 +26085,9 @@ static void testTrackAxisPlacement()
     CHECK (editMenu.getNumItems() == 13, "Edit menu includes the Resample item");
     const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-    CHECK (fxMenu.getNumItems() == 22, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131)
+    CHECK (fxMenu.getNumItems() == 23, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185)
 #else
-    CHECK (fxMenu.getNumItems() == 21, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");
+    CHECK (fxMenu.getNumItems() == 22, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185)
 #endif
 
     app.settings.trackAxisOnRight = false;
@@ -31983,6 +31983,7 @@ static void testWriteDataToNewChannels()
 #include "regression/large_file_126.inc"   // large files: sparse spectrogram reads, open bench (#126)
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
 #include "regression/line_179.inc"          // Selection > Line: points with bars, handles, scaled heights (#179)
+#include "regression/directionality_185.inc" // Effects > Directionality Extractor: directions by the spectral stereo pan (#185)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32251,6 +32252,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("line selection: shape, scaled heights, cuts, saved (#179)", testLineSelectionModel179);
     SC_RUN_TEST ("line selection: clicks, double-click, handles, Scale (#179)", testLineSelectionInView179);
     SC_RUN_TEST ("line selection: Shift+L, toolbar, Esc / Enter (#179)", testLineSelectionMenusAndKeys179);
+    SC_RUN_TEST ("directionality extractor: weights, presets, extraction (#185)", testDirectionalityDsp185);
+    SC_RUN_TEST ("directionality extractor: menu, window, handles, new file / new tracks (#185)", testDirectionalityWindow185);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);

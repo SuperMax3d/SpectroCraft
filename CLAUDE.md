@@ -246,6 +246,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `StepFile`, `StepGeometry`, `StepReader` and `Triangulate2D` use no JUCE: keep them so. Behaviour:
   docs/sound-map.md ("3D models in the map"); tests `tests/regression/soundmap_models.inc`
   (`SC_SOUNDMAP_MODELS_SNAPSHOT=<folder>` writes pictures of the tab).
+- Directionality Extractor (issue #185; Effects menu, stereo files only): one mono track per direction of the pan axis
+  (four points: 0% / 100% Start, 100% / 0% End) by the spectral stereo pan of the Stereo Pan maps; the DSP is headless in
+  `include/Directionality.h` + `src/Directionality.cpp` (`sc::dir::extract`), the window `include/DirectionalityWindow.h`
+  (`PanRangesEditor`: the pan bar and the directions' handles); the result goes through
+  `Application::applyStemSeparationResult` (modes 1 and 3). Tests `tests/regression/directionality_185.inc`.
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation

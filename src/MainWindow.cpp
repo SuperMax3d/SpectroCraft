@@ -1347,6 +1347,7 @@ MainWindow::~MainWindow()
     superResWin_.reset ();
     reverbWin_.reset ();
     bssWin_.reset ();
+    dirWin_.reset ();
     stemWin_.reset ();
     scaleForm.reset ();
 
@@ -6124,6 +6125,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case ToolsResample: showResampleDialog(); break;
         case ToolsStemSeparate: showStemSeparationWindow(); break;
         case ToolsBlindSeparation: showBlindSeparationWindow(); break;
+        case ToolsDirectionality: showDirectionalityWindow(); break;
         case ToolsReverberation: showReverbWindow(); break;
         case ToolsSuperResolve: showSuperResolutionWindow(); break;
         case ToolsGenerateAi:   showGenerateWindow(); break;
@@ -9887,6 +9889,20 @@ void MainWindow::showBlindSeparationWindow()
     bssWin_->onCloseRequested = [this] { bssWin_.reset(); };
 }
 
+void MainWindow::showDirectionalityWindow()
+{
+    if (! app.audioEngine().isFileLoaded() || app.audioEngine().numChannels() != 2)
+        return;
+    if (dirWin_ != nullptr)
+    {
+        dirWin_->view().refresh();
+        dirWin_->toFront (true);
+        return;
+    }
+    dirWin_ = std::make_unique<DirectionalityWindow> (app);
+    dirWin_->onCloseRequested = [this] { dirWin_.reset(); };
+}
+
 void MainWindow::showReverbWindow()
 {
     if (! app.audioEngine().isFileLoaded())
@@ -11565,6 +11581,10 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         // window instead.
         menu.addItem (ToolsSplitSpectralSelExec, "Split Spectral Selection Execute\tF12",
                       app.hasSpectralSelection(), false);
+        // Issue #185: the sound from chosen directions of a stereo file, by the
+        // spectral stereo pan (as the Stereo Pan colour maps show it).
+        menu.addItem (ToolsDirectionality, "Directionality Extractor...",
+                      app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2, false);
 
         // Generation: replaces the spectral selection region if one is active,
         // else the time selection; with neither present a dialog asks for a
