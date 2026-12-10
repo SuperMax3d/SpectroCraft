@@ -205,6 +205,39 @@ public:
     /** Handles are this many pixels around their point. */
     static constexpr int kLineHandlePx = 6;
 
+    // Issue #199: with no line being placed, Shift+click near a finished
+    // line adds a point on it there (the press goes on dragging the new
+    // point), Ctrl+click on a point removes it, and Shift while dragging a
+    // bar's end scales every bar of that line by the same factor.
+    struct LineSegHit { int shape = -1, seg = -1; double u = 0.0; };
+    /** The segment of a finished Line (between its bars seg and seg + 1)
+        within kLineNearPx of p, and where along it (u, 0..1) p is closest;
+        shape == -1 when none is that close. */
+    LineSegHit lineSegmentAt (juce::Point<int> p) const;
+    static constexpr int kLineNearPx = 8;
+
+    // ---- Polygon lasso (Lasso tool + Alt, issue #199) --------------------
+    // Alt+click with the Lasso tool starts a polygon: each click places a
+    // corner, joined by straight lines (in linear frequency, as the Line
+    // tool's edges); a double-click, a click on the first or the last
+    // corner, or Enter ends it. Nothing is filled until it ends.
+    int polygonDraftPoints() const noexcept { return (int) polyDraft_.size(); }
+    bool isPolygonDrafting() const noexcept { return ! polyDraft_.empty(); }
+    /** Ends the polygon being placed: three corners or more become a Polygon
+        shape (Shift at the first click adds, Ctrl subtracts); fewer select
+        nothing (a plain one clears the selection). False when none. */
+    bool finishPolygonDraft();
+    /** Drops the polygon being placed. False when there was none. */
+    bool cancelPolygonDraft();
+
+    /** Issue #199: the cursor of the selection tools while Shift (add, true)
+        or Ctrl (subtract, false) is held: an arrow with a "+" or a "-". */
+    juce::MouseCursor selectionBadgeCursor (bool add);
+    /** +1 when a click at p would add to the selection ("+" cursor), -1 when
+        it would subtract ("-"), 0 otherwise. */
+    int selectionBadgeAt (juce::Point<int> p, juce::ModifierKeys mods) const;
+    void modifierKeysChanged (const juce::ModifierKeys& mods) override;
+
     // Arrowhead geometry shared by the renderer and the unit tests: returns
     // the two barb endpoints for an arrow whose tip is at (x0, y0) and tail
     // at (x1, y1). Each barb sits `headLen` pixels behind the tip.
@@ -539,9 +572,38 @@ private:
     int lineMouseX_ = -1, lineMouseY_ = -1;
     LineHit lineEdit_, lineHover_;
     SpectralShape::LineBar lineEditStart_;
+    std::vector<SpectralShape::LineBar> lineEditStartBars_;   // the whole line (Shift scales them all, #199)
     double lineEditGrabT_ = 0.0, lineEditGrabF_ = 0.0;
+    LineSegHit lineInsertHover_;   // Shift near a line: where a click adds a point (#199)
     void lineMouseDown (const juce::MouseEvent& e);
     void lineEditDrag (const juce::MouseEvent& e);
+    void updateLineInsertHover (juce::Point<int> p, juce::ModifierKeys mods);
+
+    // Polygon lasso (issue #199): the corners placed so far, the channel row,
+    // the add / subtract mode of the first click and the mouse (the edge
+    // that follows it).
+    std::vector<std::pair<double, double>> polyDraft_;
+    int polyRow_ = -1;
+    bool polySubtract_ = false, polyReplace_ = true;
+    int polyMouseX_ = -1, polyMouseY_ = -1;
+    bool swallowDoubleClick_ = false;   // a double-click's second press ended a polygon
+    void polygonMouseDown (const juce::MouseEvent& e);
+    /** The open path of the freehand lasso being drawn and the polygon being
+        placed: no fill until they end (issue #199). */
+    void drawLassoDrafts (juce::Graphics& g);
+
+    // Alt with the Rectangle tool draws an ellipse (issue #199): at the press
+    // and on every drag step.
+    bool marqueeEllipse_ = false;
+
+    /** A selection is being drawn or edited (a tool drag, a line or polygon
+        being placed). */
+    bool selectionGestureLive() const;
+    /** That gesture will replace the selection (no Shift, no Ctrl): the
+        previous one is no longer drawn (issue #199). */
+    bool selectionGestureReplaces() const;
+    void updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mods);
+    std::optional<juce::MouseCursor> addCursor_, subtractCursor_;
     /** The bar the next click would place (the mouse in the line's row);
         false when the mouse is outside the plot. */
     bool lineCursorBar (SpectralShape::LineBar& out) const;

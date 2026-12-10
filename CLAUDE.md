@@ -177,6 +177,15 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   / Enter / Esc, the bars' handles `lineHandleAt`, `DragMode::LineEdit`: an end drag keeps the bar symmetric through
   `SpectralShape::lineBarWithHalfHeight`, a point drag scales the bar by the frequency ratio) is in `SpectralView` (`lineMouseDown`,
   `finishLineDraft`, `drawLineBars`). Tests `tests/regression/line_179.inc` (`SC_LINE179_SNAPSHOT=<folder>` writes pictures).
+  Issue #199: a Line's area is the union of the bands between neighbouring bars (`SpectralShape::forEachLineSpanAt`, used by
+  `contains` and the view's mask: a line crossing itself keeps its overlap; `pts` stays the outline); Shift+click near a
+  line inserts a bar (`lineSegmentAt`, `SpectralShape::lineBarAlong`, `insertLineBar`), Ctrl+click on a point removes it
+  (`removeLineBar`), Shift while dragging an end scales the line's bars (`lineBarScaled`, `setLineBars`). Lasso + Alt places
+  a polygon (`polygonMouseDown`, `finishPolygonDraft`, `drawLassoDrafts`; Esc / Enter in `MainWindow::keyPressed`), Marquee +
+  Alt an ellipse (`ellipsePoints`, `addEllipse`: a polygon in linear Hz). A gesture that replaces the selection hides it at
+  once (`selectionGestureReplaces`), the freehand lasso is not filled while drawn, a spectral selection's time band is half
+  as opaque, and Shift / Ctrl put a "+" / "-" on the cursor (`selectionBadgeCursor`, `modifierKeysChanged`). Tests
+  `tests/regression/selection_199.inc` (`SC_SEL199_SNAPSHOT=<folder>` writes pictures).
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

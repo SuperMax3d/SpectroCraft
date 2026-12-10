@@ -40,9 +40,11 @@ struct SpectralShape
 
     // Line (issue #179): one point the user clicked and its vertical bar,
     // from lo to hi Hz (lo <= f <= hi). The bars stay editable; the area is
-    // the polygon through the tops of the bars, then back through their
-    // bottoms, kept in pts (straight lines in linear frequency between two
-    // bars, like the lasso's edges).
+    // the band between each pair of neighbouring bars (straight lines in
+    // linear frequency between their ends, like the lasso's edges), so a
+    // line that crosses itself keeps its overlap (issue #199). pts keeps
+    // the outline through the tops of the bars, then back through their
+    // bottoms (drawing, bounds, the saved form older versions read).
     struct LineBar
     {
         double t = 0.0, f = 0.0, lo = 0.0, hi = 0.0;
@@ -54,8 +56,8 @@ struct SpectralShape
     // Rect: axis-aligned box in (t,f) space.
     double t0 = 0.0, t1 = 0.0, f0 = 0.0, f1 = 0.0;
 
-    // Polygon: closed loop of (timeSecs, freqHz) points (lasso). Line: the
-    // same loop, built from the bars by rebuildLineOutline().
+    // Polygon: closed loop of (timeSecs, freqHz) points (lasso, polygon,
+    // ellipse). Line: the outline, built from the bars by rebuildLineOutline().
     std::vector<std::pair<double, double>> pts;
 
     // Stroke: rasterised paint path. The grid covers [t0,t1] x [f0,f1] with
@@ -109,7 +111,43 @@ struct SpectralShape
         half-height (issue #179: dragging one end moves the other end the
         same way); the bottom stops at 0 Hz. */
     static LineBar lineBarWithHalfHeight (LineBar b, double halfHeight);
+
+    /** Line only (issue #199): the bar at fraction u (0..1) of the way from
+        bar a to bar b - its point on the line, its ends on the outline - so
+        inserting it there leaves the selected area as it was. */
+    static LineBar lineBarAlong (const LineBar& a, const LineBar& b, double u);
+
+    /** Line only (issue #199): bar b made k times as tall about its point
+        (each end's distance to the point times k); the bottom stops at 0 Hz.
+        A non-finite or negative k leaves the bar unchanged. */
+    static LineBar lineBarScaled (LineBar b, double k);
+
+    /** Line only (issue #199): calls fn (lo, hi) for each frequency span the
+        line covers at time t, one per pair of neighbouring bars around t.
+        The area is the union of these spans - the band between two
+        neighbouring bars - so a line that crosses itself stays selected
+        where it overlaps (an even-odd outline test would cut a hole there). */
+    template <typename Fn>
+    void forEachLineSpanAt (double t, Fn fn) const
+    {
+        for (size_t i = 0; i + 1 < bars.size(); ++i)
+        {
+            const auto& a = bars[i];
+            const auto& b = bars[i + 1];
+            if (! (b.t != a.t)) continue;   // two points at one time: no width
+            const double u = (t - a.t) / (b.t - a.t);
+            if (u < 0.0 || u > 1.0) continue;
+            fn (a.lo + (b.lo - a.lo) * u, a.hi + (b.hi - a.hi) * u);
+        }
+    }
 };
+
+/** Issue #199 (Alt with the Rectangle tool): n points around the ellipse
+    inscribed in the box [t0, t1] x [f0, f1], in linear frequency (so on a
+    logarithmic axis its top half looks wider, as the Line and polygon
+    edges are straight in linear frequency). */
+std::vector<std::pair<double, double>> ellipsePoints (double t0, double t1, double f0, double f1,
+                                                      int n = 96);
 
 // Sample points along a straight line between two (timeSecs, freqHz) positions.
 // Both time and frequency are interpolated LINEARLY, so the result is a true
@@ -181,6 +219,26 @@ public:
         spectrogram) and rebuilds its outline. The bar is put in order as in
         addLine(). Returns false when the indices do not name a Line bar. */
     bool setLineBar (int shape, int bar, SpectralShape::LineBar b);
+
+    /** Replaces every bar of the Line shape `shape` (Shift while dragging a
+        bar's end scales them all, issue #199). The bars are put in order as
+        in addLine(). False when `shape` is not a Line or the count differs. */
+    bool setLineBars (int shape, std::vector<SpectralShape::LineBar> bars);
+
+    /** Inserts bar b before bar `index` of the Line shape `shape` (Shift+click
+        on the line, issue #199). False when the indices do not fit. */
+    bool insertLineBar (int shape, int index, SpectralShape::LineBar b);
+
+    /** Removes bar `bar` of the Line shape `shape` (Ctrl+click on its point,
+        issue #199). A line left with one point selects nothing: the whole
+        shape goes. False when the indices do not name a Line bar. */
+    bool removeLineBar (int shape, int bar);
+
+    /** Adds an ellipse (issue #199: Alt with the Rectangle tool) inscribed in
+        the box, as a polygon (see ellipsePoints()). A box with no width or
+        height adds nothing. Same replace/subtract semantics. */
+    void addEllipse (double t0, double t1, double f0, double f1,
+                     bool subtract, bool replace = true);
 
     /** Returns a copy of this selection with every frequency multiplied by m
         (time coordinates unchanged). Stroke brush radii are percentages of
