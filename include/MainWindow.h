@@ -481,9 +481,9 @@ public:
     void openFavorite (const FavoriteRef& r);
     /** Add as Favorite (top level); says in the status bar how many were added. */
     void addFavoriteFiles (const std::vector<juce::File>& files);
-    /** Add Folder... (the chooser starts at `near`'s folder; the folder goes
+    /** Add Folder... (the chooser starts at `startAt`'s folder; the folder goes
         in `group`). */
-    void chooseFavoriteFolder (const juce::File& near, const juce::String& group);
+    void chooseFavoriteFolder (const juce::File& startAt, const juce::String& group);
     void addFavoriteFolder (const juce::File& dir, const juce::String& group);
     /** Change Group...: asks for the group of a favorite file or folder. */
     void changeFavoriteGroup (const juce::File& path);

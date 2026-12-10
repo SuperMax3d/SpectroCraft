@@ -7546,9 +7546,10 @@ void MainWindow::addFavoriteFiles (const std::vector<juce::File>& files)
     showNotice (what + " added to File > Open Favorite.");
 }
 
-void MainWindow::chooseFavoriteFolder (const juce::File& near, const juce::String& group)
+void MainWindow::chooseFavoriteFolder (const juce::File& startAt, const juce::String& group)
 {
-    juce::File start = near.existsAsFile() ? near.getParentDirectory() : near;
+    // (not "near": an empty macro in the Windows headers)
+    juce::File start = startAt.existsAsFile() ? startAt.getParentDirectory() : startAt;
     if (! start.isDirectory())
         start = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
     juce::File dir;
