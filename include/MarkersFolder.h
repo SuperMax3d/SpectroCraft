@@ -128,7 +128,9 @@ struct MarkerFolderRow
    Double-clicking a row opens its file and selects the marker there
    (onOpenMarker), the segment (onOpenRange) or just opens the file
    (onOpenFile). Right-click (issue #142) shows Close when a selected file is
-   open in SpectroCraft (onCloseFiles), Open Containing Folder, Run Action
+   open in SpectroCraft (onCloseFiles), Open Containing Folder, Add as
+   Favorite (issue #196: the selected files go in File > Open Favorite,
+   onAddFavorites), Run Action
    (a sub-menu of the recorded actions, run on the selected files in turn:
    onRunAction), then Copy Selected To Clipboard / Export Selected To CSV... /
    Export Selected as Trimmed WAV files.... Right-clicking a row outside the
@@ -231,6 +233,7 @@ public:
     {
         ctxCopy = 1, ctxExportCsv = 2, ctxExportWav = 3, ctxClose = 4, ctxOpenFolder = 5,
         ctxMultiLine = 6,         // Show multiple lines (issue #161)
+        ctxAddFavorite = 7,       // Add as Favorite (issue #196)
         ctxRunActionBase = 1000   // + the action's index
     };
     /** Issue #161, right-click > Show multiple lines (remembered, on by
@@ -272,6 +275,8 @@ public:
     /** Run Action (issue #142): runs the recorded action of this index
         (app.actions) on these files, one after the other. */
     std::function<void (int, const std::vector<juce::File>&)> onRunAction;
+    /** Add as Favorite (issue #196): adds these files to File > Open Favorite. */
+    std::function<void (const std::vector<juce::File>&)> onAddFavorites;
     juce::TextEditor& fileField() { return fileEdit; }                    // tests
     juce::TextEditor& pathField() { return pathEdit; }                    // tests
     /** The number of times the rows were rebuilt while a scan ran (tests:

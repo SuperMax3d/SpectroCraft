@@ -144,6 +144,15 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`include/ColumnWidths.h`; call `begin (saved)` after adding the columns, `layout()` from `resized()`, never set
   their widths by hand; settings keys `markers_column_widths` / `selections_column_widths`; issue #183, tests
   `tests/regression/columns_183.inc`).
+- File > Open Favorite (issue #196; just under Open Recent): files, folders (their files listed again at start, in the
+  background, and when a picked one has gone) and groups ("a/b" nests submenus). The model is `include/Favorites.h` +
+  `src/Favorites.cpp` (`sc::fav`, no UI; `Application::favorites`, saved by `saveFavorites` under the store key
+  `favorites`); the menu and the right-click menus are `MainWindow::favoritesMenu` / `favoriteItemMenu` /
+  `runFavoriteItemMenuItem` (ids `FavMenuBase`.. mapped by `favoriteRefForId`; a group's or folder's title has an id, so
+  a click on it shows its menu; a file's right-click goes through #188's `menuPresses_`). "Add as Favorite" is in the
+  Open Recent / Loaded Files items' menus, an Editor tab's menu and the Media panel's (`onAddFavorites`). Tests answer the
+  dialogs through `favoriteGroupForTests` / `favoriteFolderForTests` / `favoriteOpenAllForTests`; tests
+  `tests/regression/favorites_196.inc`.
 - Unsaved changes (issue #105): Close and Quit ask "Save changes?" per file through
   `MainWindow::resolveUnsavedThen` (Yes saves with `runSaveAsync`'s completion callback, then goes on); tests
   answer through `MainWindow::saveChoiceForTests`. Showing a file or folder in the system's file browser or a

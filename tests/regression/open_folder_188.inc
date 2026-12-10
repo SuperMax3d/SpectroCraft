@@ -74,8 +74,8 @@ static void testRecentFileMenu188()
         if (shown.size() == 1)
         {
             juce::Array<bool> en;
-            CHECK (itemTexts (shown[0], &en).joinIntoString ("|") == "Open|Open Containing Folder"
-                       && en[0] && en[1],
+            CHECK (itemTexts (shown[0], &en).joinIntoString ("|") == "Open|Open Containing Folder|Add as Favorite"
+                       && en[0] && en[1] && en[2],   // Add as Favorite: issue #196
                    "#188: Open and Open Containing Folder: " + itemTexts (shown[0]).joinIntoString ("|"));
         }
         win->runRecentFileMenuItem (b, MainWindow::FileItemFolder);
@@ -93,7 +93,7 @@ static void testRecentFileMenu188()
         {
             juce::Array<bool> en;
             itemTexts (shown[1], &en);
-            CHECK (en.size() == 2 && ! en[0] && en[1], "#188: gone file: Open greyed, folder still there");
+            CHECK (en.size() == 3 && ! en[0] && en[1] && ! en[2], "#188: gone file: Open greyed, folder still there");
         }
         win->runRecentFileMenuItem (gone, MainWindow::FileItemFolder);
         CHECK (sc::files::lastRevealedForTests() == gone, "#188: the gone file's folder is shown");
@@ -154,8 +154,8 @@ static void testLoadedFileMenu188()
         if (shown.size() == 1)
         {
             juce::Array<bool> en;
-            CHECK (itemTexts (shown[0], &en).joinIntoString ("|") == "Activate|Open Containing Folder"
-                       && en[0] && en[1],
+            CHECK (itemTexts (shown[0], &en).joinIntoString ("|") == "Activate|Open Containing Folder|Add as Favorite"
+                       && en[0] && en[1] && en[2],   // Add as Favorite: issue #196
                    "#188: Activate and Open Containing Folder: " + itemTexts (shown[0]).joinIntoString ("|"));
         }
         win->runLoadedFileMenuItem (da->id, MainWindow::FileItemFolder);
@@ -166,7 +166,7 @@ static void testLoadedFileMenu188()
         {
             juce::Array<bool> en;
             itemTexts (win->loadedFileMenu (db->id), &en);
-            CHECK (en.size() == 2 && ! en[0] && en[1], "#188: the active file: Activate greyed");
+            CHECK (en.size() == 3 && ! en[0] && en[1], "#188: the active file: Activate greyed");
         }
         win->runLoadedFileMenuItem (da->id, MainWindow::FileItemOpen);
         CHECK (app.doc() == da, "#188: Activate makes it the active file");
@@ -181,7 +181,7 @@ static void testLoadedFileMenu188()
         {
             juce::Array<bool> en;
             itemTexts (win->loadedFileMenu (app.doc()->id), &en);
-            CHECK (en.size() == 2 && ! en[1], "#188: a new file: Open Containing Folder greyed");
+            CHECK (en.size() == 3 && ! en[1] && ! en[2], "#188: a new file: Open Containing Folder greyed");
         }
         // A closed file's menu does nothing.
         win->runLoadedFileMenuItem (-12345, MainWindow::FileItemOpen);

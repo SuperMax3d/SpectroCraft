@@ -166,7 +166,7 @@ static void testDocTabHeaderMenu()
         for (juce::PopupMenu::MenuItemIterator it (m); it.next ();)
             items.add (it.getItem ().text);
     }
-    CHECK (items.joinIntoString ("|") == "Open Containing Folder|Scale...|Close\tCtrl+W",
+    CHECK (items.joinIntoString ("|") == "Open Containing Folder|Add as Favorite|Scale...|Close\tCtrl+W",
            "#117: Close after Scale... in a file tab's menu: " + items.joinIntoString ("|"));
     {
         juce::PopupMenu m;

@@ -471,6 +471,9 @@ juce::String promptForWorkspaceName (const juce::String& title, const juce::Stri
 }
 } // namespace
 
+// Every extension the engine opens (defined with File Open's wildcard below).
+static const juce::String& allOpenableExtensions();
+
 MainWindow::MainWindow (Application& appIn, const juce::String& name)
     : DocumentWindow (name,
                       mainWindowBackground (),
@@ -536,6 +539,8 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     {
         runActionOnFiles (index, files);
     };
+    // Add as Favorite (issue #196).
+    markersFolderPanel->onAddFavorites = [this] (const std::vector<juce::File>& files) { addFavoriteFiles (files); };
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
     transcriptionPanel = std::make_unique<TranscriptionPanel> (app);
 #endif
@@ -755,6 +760,9 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         if (d == nullptr && panelId != "editor") return;
         const bool hasPath = d != nullptr && ! d->file.getFullPathName().isEmpty();
         menu.addItem (PanelFolderId, "Open Containing Folder", hasPath, false);
+        // Issue #196: ticked (and greyed) once it is a favorite.
+        const bool fav = hasPath && app.favorites.isFavoriteFile (d->file);
+        menu.addItem (PanelFavoriteId, "Add as Favorite", hasPath && ! fav, fav);
         menu.addItem (PanelScaleId,  "Scale...", d != nullptr, false);
         menu.addItem (PanelCloseId,  "Close\tCtrl+W", d != nullptr, false);
     };
@@ -980,6 +988,17 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     updateDiskWatchList ();   // documents opened before the window
     if (! sc::alert::isHeadless ())
         diskWatcher_->start ();
+
+    // File > Open Favorite (issue #196): the favorite folders list the files the
+    // app opens, read again at every start (in the background: a folder on a
+    // slow network drive never holds the window up; the tests read them here).
+    {
+        juce::StringArray exts;
+        for (const auto& e : juce::StringArray::fromTokens (allOpenableExtensions (), " ", ""))
+            exts.addIfNotAlreadyThere (e.toLowerCase ());
+        app.favorites.setExtensions (exts);
+        refreshFavoriteFoldersAsync ();
+    }
 
     // One tooltip window for the whole app: it watches for mouse hovers and
     // shows the tip of whichever TooltipClient component is under the cursor
@@ -3156,6 +3175,10 @@ juce::String MainWindow::applyModifierHint (const juce::String& mode,
 // holding SHIFT appends "Add Selection" and CTRL appends "Subtract Selection".
 juce::String MainWindow::currentModeText() const
 {
+    // A short notice (what a favorites action did, issue #196) for a few seconds.
+    if (notice_.isNotEmpty() && juce::Time::getMillisecondCounter() < noticeUntil_)
+        return notice_;
+
     // A Tables alignment waiting for its points says what to click (issue #155).
     if (tablesPanel != nullptr && tablesPanel->hasPendingAlignment ())
         return tablesPanel->alignmentHint () + "  (Esc cancels)";
@@ -5772,6 +5795,27 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         return;
     }
 
+    // File > Open Favorite (issue #196). A file opens; a right-click on it, or
+    // any click on a group's or folder's title, shows that item's own menu.
+    if (menuItemID == FavMenuAddFolder)
+    {
+        chooseFavoriteFolder ({}, {});
+        return;
+    }
+    if (menuItemID >= FavMenuBase && menuItemID < FavMenuEnd)
+    {
+        if (const FavoriteRef* r = favoriteRefForId (menuItemID))
+        {
+            const FavoriteRef ref = *r;
+            const bool right = menuPresses_.takeRightClick();
+            if (right || ref.kind != sc::fav::Node::Kind::File)
+                showFileItemMenu (favoriteItemMenu (ref), [this, ref] (int id) { runFavoriteItemMenuItem (ref, id); });
+            else
+                openFavorite (ref);
+        }
+        return;
+    }
+
     // File > Open Recent items. A right-click shows the item's own menu (#188).
     if (menuItemID >= RecentBase && menuItemID < RecentBase + Application::kMaxRecentFiles)
     {
@@ -5817,6 +5861,12 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
     if (menuItemID == DocFolder)
     {
         openActiveDocFolder();
+        return;
+    }
+    if (menuItemID == DocFavorite)
+    {
+        if (const FileDoc* d = app.doc(); d != nullptr && ! d->file.getFullPathName().isEmpty())
+            addFavoriteFiles ({ d->file });
         return;
     }
     if (menuItemID == DocClose)
@@ -7221,6 +7271,13 @@ void MainWindow::runPanelMenuItem (int itemId, const juce::String& panelId)
     FileDoc* d = docForEditorTab (panelId);
     if (d == nullptr)
         return;
+    if (itemId == PanelFavoriteId)
+    {
+        // The tab's file, without making it the active one (issue #196).
+        if (! d->file.getFullPathName().isEmpty())
+            addFavoriteFiles ({ d->file });
+        return;
+    }
     if (app.doc() != d)
         activateDocById (d->id);   // the menu acts on the tab's own file
     if (app.doc() != d)
@@ -7246,6 +7303,8 @@ juce::PopupMenu MainWindow::recentFileMenu (const juce::File& f) const
     // A file moved or deleted since still has its folder to show.
     m.addItem (FileItemFolder, "Open Containing Folder",
                f.existsAsFile() || f.getParentDirectory().isDirectory(), false);
+    const bool fav = app.favorites.isFavoriteFile (f);   // issue #196
+    m.addItem (FileItemFavorite, "Add as Favorite", f.existsAsFile() && ! fav, fav);
     return m;
 }
 
@@ -7260,6 +7319,10 @@ void MainWindow::runRecentFileMenuItem (const juce::File& f, int itemId)
     {
         sc::files::revealInFileBrowser (f);   // the folder alone when the file is gone
     }
+    else if (itemId == FileItemFavorite && f.existsAsFile())
+    {
+        addFavoriteFiles ({ f });
+    }
 }
 
 juce::PopupMenu MainWindow::loadedFileMenu (int docId) const
@@ -7272,6 +7335,9 @@ juce::PopupMenu MainWindow::loadedFileMenu (int docId) const
     // A brand-new document has no folder yet.
     m.addItem (FileItemFolder, "Open Containing Folder",
                d != nullptr && ! d->file.getFullPathName().isEmpty(), false);
+    const bool hasPath = d != nullptr && ! d->file.getFullPathName().isEmpty();
+    const bool fav = hasPath && app.favorites.isFavoriteFile (d->file);   // issue #196
+    m.addItem (FileItemFavorite, "Add as Favorite", hasPath && ! fav, fav);
     return m;
 }
 
@@ -7285,6 +7351,8 @@ void MainWindow::runLoadedFileMenuItem (int docId, int itemId)
         activateDocById (docId);
     else if (itemId == FileItemFolder && ! d->file.getFullPathName().isEmpty())
         sc::files::revealInFileBrowser (d->file);   // that document's, not the active one's
+    else if (itemId == FileItemFavorite && ! d->file.getFullPathName().isEmpty())
+        addFavoriteFiles ({ d->file });
 }
 
 void MainWindow::showFileItemMenu (const juce::PopupMenu& m, std::function<void (int)> run)
@@ -7301,6 +7369,344 @@ void MainWindow::showFileItemMenu (const juce::PopupMenu& m, std::function<void 
                      {
                          if (self != nullptr && r != 0) run (r);
                      });
+}
+
+// ---------------------------------------------------------------------------
+// Issue #196: File > Open Favorite. The model is app.favorites
+// (include/Favorites.h); the menu is rebuilt each time the File menu opens and
+// its ids map to favoriteRefs_. A file's right-click goes through the same
+// MenuPressTracker as Open Recent's (#188); a group's or folder's title has an
+// id of its own, so any click on it shows its menu.
+
+void MainWindow::showNotice (const juce::String& text)
+{
+    notice_ = text;
+    noticeUntil_ = juce::Time::getMillisecondCounter() + 6000;
+    if (statusBar) statusBar->setModeText (currentModeText());
+}
+
+juce::PopupMenu MainWindow::favoritesMenu()
+{
+    favoriteRefs_.clear();
+    juce::PopupMenu m;
+    const auto root = app.favorites.tree();
+    if (root.children.empty())
+        m.addItem (FavMenuNone, "(No favorites)", false, false);
+    else
+        addFavoriteNodes (m, root);
+    m.addSeparator();
+    // With no favorite yet there is nothing to right-click for Add Folder.
+    m.addItem (FavMenuAddFolder, "Add Folder...", true, false);
+    return m;
+}
+
+void MainWindow::addFavoriteNodes (juce::PopupMenu& menu, const sc::fav::Node& n)
+{
+    using K = sc::fav::Node::Kind;
+    for (const auto& c : n.children)
+    {
+        if ((int) favoriteRefs_.size() >= FavMenuEnd - FavMenuBase)
+            return;
+        const int id = FavMenuBase + (int) favoriteRefs_.size();
+        favoriteRefs_.push_back ({ c.kind, c.path, c.folder, c.group });
+        if (c.kind == K::File)
+        {
+            menu.addItem (id, c.name, true, false);
+            continue;
+        }
+        juce::PopupMenu sub;
+        addFavoriteNodes (sub, c);
+        // JUCE greys out an empty submenu, and its title could not be clicked
+        // for its menu (Remove Folder).
+        if (sub.getNumItems() == 0)
+            sub.addItem (FavMenuNone, "(no files)", false, false);
+        menu.addSubMenu (c.name, sub, true, std::unique_ptr<juce::Drawable>(), false, id);
+    }
+}
+
+const MainWindow::FavoriteRef* MainWindow::favoriteRefForId (int menuItemId) const
+{
+    const int i = menuItemId - FavMenuBase;
+    return i >= 0 && i < (int) favoriteRefs_.size() ? &favoriteRefs_[(size_t) i] : nullptr;
+}
+
+juce::PopupMenu MainWindow::favoriteItemMenu (const FavoriteRef& r) const
+{
+    using K = sc::fav::Node::Kind;
+    juce::PopupMenu m;
+    if (r.kind == K::File)
+    {
+        // A file listed by a folder comes and goes with the folder: it cannot
+        // be removed or moved on its own.
+        const bool own = r.folder == juce::File();
+        m.addItem (FavOpen, "Open", true, false);
+        m.addSeparator();
+        m.addItem (FavRemove, "Remove from Favorite", own, false);
+        m.addItem (FavChangeGroup, "Change Group...", own, false);
+        m.addItem (FavAddFolder, "Add Folder...", true, false);
+        m.addItem (FavContainingFolder, "Open Containing Folder",
+                   r.path.existsAsFile() || r.path.getParentDirectory().isDirectory(), false);
+        return m;
+    }
+    const bool group = r.kind == K::Group;
+    const auto files = group ? app.favorites.filesInGroup (r.group) : app.favorites.filesInFolder (r.path);
+    m.addItem (FavGroupRemove, group ? "Remove Group" : "Remove Folder", true, false);
+    m.addItem (FavGroupOpenAll, "Open All", ! files.empty() || ! group, false);
+    if (! group)
+        m.addItem (FavGroupChange, "Change Group...", true, false);
+    return m;
+}
+
+void MainWindow::runFavoriteItemMenuItem (const FavoriteRef& r, int itemId)
+{
+    using K = sc::fav::Node::Kind;
+    const juce::String name = r.kind == K::Group ? r.group : r.path.getFileName();
+    switch (itemId)
+    {
+        case FavOpen:
+            openFavorite (r);
+            break;
+        case FavRemove:
+            if (app.favorites.remove (r.path))
+            {
+                app.saveFavorites();
+                showNotice ("Removed " + name + " from the favorites.");
+            }
+            break;
+        case FavChangeGroup:
+        case FavGroupChange:
+            changeFavoriteGroup (r.path);
+            break;
+        case FavAddFolder:
+        {
+            // The new folder goes in the file's group (as it is now).
+            const auto* e = app.favorites.find (r.path);
+            chooseFavoriteFolder (r.path, e != nullptr ? e->group : r.group);
+            break;
+        }
+        case FavContainingFolder:
+            sc::files::revealInFileBrowser (r.path);   // the folder alone when the file is gone
+            break;
+        case FavGroupRemove:
+        {
+            const int n = r.kind == K::Group ? app.favorites.removeGroup (r.group)
+                                             : (app.favorites.remove (r.path) ? 1 : 0);
+            if (n > 0)
+            {
+                app.saveFavorites();
+                showNotice (r.kind == K::Group ? "Removed the group " + name + " (" + juce::String (n)
+                                                     + (n == 1 ? " favorite)." : " favorites).")
+                                               : "Removed the folder " + name + " from the favorites.");
+            }
+            break;
+        }
+        case FavGroupOpenAll:
+        {
+            // Opening is accessing: the folders are listed again first, so the
+            // files opened are the ones there now.
+            for (const auto& e : app.favorites.entries())
+                if (e.kind == sc::fav::Entry::Kind::Folder
+                    && (r.kind == K::Group ? sc::fav::isInGroup (e.group, r.group) : e.path == r.path))
+                    app.favorites.refreshFolder (e.path);
+            openAllFavorites (r.kind == K::Group ? app.favorites.filesInGroup (r.group)
+                                                 : app.favorites.filesInFolder (r.path));
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+void MainWindow::openFavorite (const FavoriteRef& r)
+{
+    if (r.path.existsAsFile())
+    {
+        openFile (r.path);
+        return;
+    }
+    if (r.folder != juce::File())
+    {
+        // Gone from its folder: list the folder again (issue #196).
+        app.favorites.refreshFolder (r.folder);
+        showNotice (r.path.getFileName() + " is no longer in " + r.folder.getFileName()
+                    + ": its list in Open Favorite was refreshed.");
+        return;
+    }
+    showNotice (r.path.getFileName() + " was not found (moved or deleted). "
+                "Right-click it in File > Open Favorite to remove it.");
+}
+
+void MainWindow::addFavoriteFiles (const std::vector<juce::File>& files)
+{
+    int added = 0;
+    for (const auto& f : files)
+        if (app.favorites.addFile (f))
+            ++added;
+    if (added == 0)
+    {
+        showNotice (files.size() == 1 ? files.front().getFileName() + " already is a favorite."
+                                      : juce::String ("Those files already are favorites."));
+        return;
+    }
+    app.saveFavorites();
+    const juce::String what = files.size() == 1 ? files.front().getFileName()
+                                                : juce::String (added) + (added == 1 ? " file" : " files");
+    showNotice (what + " added to File > Open Favorite.");
+}
+
+void MainWindow::chooseFavoriteFolder (const juce::File& startAt, const juce::String& group)
+{
+    // (not "near": an empty macro in the Windows headers)
+    juce::File start = startAt.existsAsFile() ? startAt.getParentDirectory() : startAt;
+    if (! start.isDirectory())
+        start = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+    juce::File dir;
+    if (favoriteFolderForTests)
+        dir = favoriteFolderForTests (start);
+    else if (! sc::alert::isHeadless())
+    {
+        juce::FileChooser chooser ("Add a Folder to the Favorites", start, "", sc::files::useNativeDialogs());
+        if (chooser.browseForDirectory())
+            dir = chooser.getResult();
+    }
+    if (dir != juce::File() && dir.isDirectory())
+        addFavoriteFolder (dir, group);
+}
+
+void MainWindow::addFavoriteFolder (const juce::File& dir, const juce::String& group)
+{
+    if (! app.favorites.addFolder (dir, group))
+    {
+        showNotice (dir.getFileName() + " already is a favorite folder.");
+        return;
+    }
+    app.saveFavorites();
+    const int n = (int) app.favorites.filesInFolder (dir).size();
+    showNotice ("Folder " + dir.getFileName() + " added to File > Open Favorite (" + juce::String (n)
+                + (n == 1 ? " file)." : " files)."));
+}
+
+void MainWindow::changeFavoriteGroup (const juce::File& path)
+{
+    const auto* e = app.favorites.find (path);
+    if (e == nullptr)
+        return;
+    const juce::String current = e->group;
+    std::optional<juce::String> answer;
+    if (favoriteGroupForTests)
+        answer = favoriteGroupForTests (current);
+    else if (! sc::alert::isHeadless())
+    {
+       #if JUCE_MODAL_LOOPS_PERMITTED
+        juce::AlertWindow dlg ("Change Group",
+                               "Group of " + path.getFileName() + " in File > Open Favorite.\n"
+                               "Use / for a sub-group (Projects/Drafts); leave empty for the top of the menu.",
+                               juce::AlertWindow::NoIcon);
+        const auto groups = app.favorites.groups();
+        if (! groups.isEmpty())
+        {
+            juce::StringArray items ("(top of the menu)");
+            items.addArray (groups);
+            dlg.addComboBox ("existing", items, "Existing groups");
+        }
+        dlg.addTextEditor ("group", current, "Group");
+        dlg.addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        dlg.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        auto* ed = dlg.getTextEditor ("group");
+        if (auto* box = dlg.getComboBoxComponent ("existing"); box != nullptr && ed != nullptr)
+        {
+            box->setSelectedItemIndex (std::max (0, groups.indexOf (current) + 1), juce::dontSendNotification);
+            box->onChange = [box, ed]
+            {
+                ed->setText (box->getSelectedItemIndex() <= 0 ? juce::String() : box->getText(), false);
+            };
+        }
+        dlg.enterModalState (false);
+        if (ed != nullptr)
+        {
+            ed->grabKeyboardFocus();
+            ed->selectAll();
+        }
+        if (dlg.runModalLoop() == 1 && ed != nullptr)
+            answer = ed->getText();
+       #endif
+    }
+    if (! answer.has_value())
+        return;
+    const auto g = sc::fav::normaliseGroup (*answer);
+    if (g == current)
+        return;
+    app.favorites.setGroup (path, g);
+    app.saveFavorites();
+    showNotice (path.getFileName() + (g.isEmpty() ? juce::String (" moved to the top of Open Favorite.")
+                                                  : " moved to the group " + g + "."));
+}
+
+void MainWindow::openAllFavorites (const std::vector<juce::File>& files)
+{
+    std::vector<juce::File> there;
+    for (const auto& f : files)
+        if (f.existsAsFile())
+            there.push_back (f);
+    const int missing = (int) (files.size() - there.size());
+    if (there.empty())
+    {
+        showNotice (files.empty() ? juce::String ("There is no file to open.")
+                                  : juce::String ("None of those files was found (moved or deleted)."));
+        return;
+    }
+    if ((int) there.size() > kFavoriteOpenAllAsk)
+    {
+        const juce::String question = "Open " + juce::String ((int) there.size()) + " files?";
+        bool yes = true;
+        if (favoriteOpenAllForTests)
+            yes = favoriteOpenAllForTests ((int) there.size());
+       #if JUCE_MODAL_LOOPS_PERMITTED
+        else if (! sc::alert::isHeadless())
+            yes = juce::AlertWindow::showOkCancelBox (juce::AlertWindow::QuestionIcon, "Open All", question,
+                                                      "Open", "Cancel", this);
+       #endif
+        if (! yes)
+            return;
+    }
+    for (const auto& f : there)
+        openFile (f);
+    if (missing > 0)
+        showNotice (juce::String (missing) + (missing == 1 ? " file was" : " files were")
+                    + " not found (moved or deleted).");
+}
+
+void MainWindow::refreshFavoriteFoldersAsync()
+{
+    std::vector<juce::File> dirs;
+    for (const auto& e : app.favorites.entries())
+        if (e.kind == sc::fav::Entry::Kind::Folder)
+            dirs.push_back (e.path);
+    if (dirs.empty())
+        return;
+    if (sc::alert::isHeadless())
+    {
+        for (const auto& d : dirs)
+            app.favorites.refreshFolder (d);
+        return;
+    }
+    // listFolder only needs the extensions: the thread works on a copy.
+    sc::fav::Favorites lister;
+    lister.setExtensions (app.favorites.extensions());
+    juce::Component::SafePointer<MainWindow> safe (this);
+    std::thread ([safe, dirs, lister]
+    {
+        auto lists = std::make_shared<std::vector<std::pair<juce::File, std::vector<juce::File>>>>();
+        for (const auto& d : dirs)
+            lists->emplace_back (d, lister.listFolder (d));
+        juce::MessageManager::callAsync ([safe, lists]
+        {
+            if (safe == nullptr)
+                return;
+            for (auto& [d, files] : *lists)
+                safe->app.favorites.setFolderFiles (d, std::move (files));
+        });
+    }).detach();
 }
 
 /** Reveal the file the active document came from in the file browser. A
@@ -11363,6 +11769,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             recentMenu.addItem (ClearRecent, "Clear Recent Files", true, false);
         }
         menu.addSubMenu ("Open Recent", recentMenu);
+        menu.addSubMenu ("Open Favorite", favoritesMenu());   // issue #196
         menu.addItem (FileOpenSoundMap, "Open Sound Map...", true, false);   // a phone's sound map in 3D
 
         // Loaded Files: the documents open in this session. This replaces the
@@ -11382,6 +11789,12 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             docsMenu.addSeparator();
             docsMenu.addItem (DocScaleForm, "Scale...", active != nullptr);
             docsMenu.addItem (DocFolder, "Open Containing Folder", active != nullptr);
+            {
+                // Issue #196: the active document; ticked once it is a favorite.
+                const bool hasPath = active != nullptr && ! active->file.getFullPathName().isEmpty();
+                const bool fav = hasPath && app.favorites.isFavoriteFile (active->file);
+                docsMenu.addItem (DocFavorite, "Add as Favorite", hasPath && ! fav, fav);
+            }
             docsMenu.addItem (DocClose, "Close Active Document", active != nullptr);
             menu.addSubMenu ("Loaded Files", docsMenu);
         }

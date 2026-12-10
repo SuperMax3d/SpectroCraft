@@ -135,6 +135,9 @@ Application::Application (const juce::File& recentStorePath)
         if (f.existsAsFile()) recentFiles.push_back (f);   // skip stale entries
     }
 
+    // File > Open Favorite (issue #196); the folders are listed by MainWindow.
+    favorites = sc::fav::Favorites::fromJson (recentStore->getValue ("favorites"));
+
     // Session settings: restore the persisted values (defaults when absent).
     loadSettings ();
 
@@ -710,6 +713,15 @@ void Application::clearRecentFiles()
 {
     recentFiles.clear ();
     persistRecentFiles (*this);
+}
+
+void Application::saveFavorites()
+{
+    if (favorites.empty())
+        recentStore->removeValue ("favorites");
+    else
+        recentStore->setValue ("favorites", favorites.toJson());
+    recentStore->save ();
 }
 
 void Application::activate (int index)

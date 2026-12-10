@@ -13,6 +13,7 @@
 #include "SignalGenerator.h"
 #include "Actions.h"
 #include "TrackIndicators.h"   // sc::ind::StoredRange (storedCurveRanges)
+#include "Favorites.h"         // File > Open Favorite (issue #196)
 #include <vector>
 #include <memory>
 #include <functional>
@@ -393,6 +394,11 @@ public:
     std::vector<juce::File> recentFiles;
     std::unique_ptr<juce::PropertiesFile> recentStore;   // no default ctor, so heap-held
     void addRecentFile (const juce::File& file);   // move to front, dedupe, cap at 10
+    /** File > Open Favorite (issue #196): files and folders kept at hand, in
+        groups. Saved in the same store (key "favorites") by saveFavorites();
+        MainWindow lists the folders' files at start. */
+    sc::fav::Favorites favorites;
+    void saveFavorites();
     // Persist the session settings (spectral log/linear + FFT size,
     // frequency-analysis axis mode + FFT size, zero-crossing snap) into the
     // same PropertiesFile as the recent-files list.
