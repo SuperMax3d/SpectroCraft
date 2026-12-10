@@ -2561,6 +2561,7 @@ public:
     {
         if (s != modeText) { modeText = s; repaint(); }
     }
+    juce::String getModeText() const { return modeText; }
 
     // AI control indicator ("AI control: 1 client"), empty when nobody is connected.
     void setControlText (const juce::String& s)

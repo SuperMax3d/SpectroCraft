@@ -4298,11 +4298,11 @@ const int kNumPanels = 10;
         // panels, +1: "Video" listed with them (after Drawing, issue #10),
         // +1: "Model" (issue #40), +1: "File Info" (issue #67),
         // +1: "Markers - Folder" (#93, right under Markers), +1: "Sound Map" (last; issue #146),
-        // +1 the "Allow multiple instances" toggle,
+        // +1 "Keyboard Shortcuts..." (issue #189), +1 the "Allow multiple instances" toggle,
         // +1 "Allow AI control (localhost)" when the control server is built
         // in (separators are not counted by getNumItems). The Diagnostic Log
         // toggle moved to the Help menu (issue #11).
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");
 
         // The toggle is checked by default; clicking it flips the setting and
         // persists it to the store file immediately.
@@ -4438,7 +4438,7 @@ const int kNumPanels = 10;
 
         const int wIdx = windowMenuIndex (*win);
         juce::PopupMenu wm = win->getMenuForIndex (wIdx, "Window");
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");
 
         // Reopening a closed panel from the Window menu works after restart too.
         win->menuItemSelected (MainWindow::MenuIDs::WindowPanelBase + 4, wIdx);   // tables
@@ -31984,6 +31984,7 @@ static void testWriteDataToNewChannels()
 #include "regression/line_179.inc"          // Selection > Line: points with bars, handles, scaled heights (#179)
 #include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
 #include "regression/playhead_186.inc"      // a Rectangle / Lasso click moves the playhead like the Time Range tool (#186)
+#include "regression/shortcuts_189.inc"     // Window > Keyboard Shortcuts...: the user's own keys for menu commands (#189)
 #include "regression/directionality_185.inc" // Effects > Directionality Extractor: directions by the spectral stereo pan (#185)
 
 
@@ -32258,6 +32259,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("file menus: right-click on a Loaded Files item (#188)", testLoadedFileMenu188);
     SC_RUN_TEST ("file menus: the right-click tracker (#188)", testMenuPressTracker188);
     SC_RUN_TEST ("rectangle / lasso click moves the playhead (#186)", testToolClickMovesPlayhead186);
+    SC_RUN_TEST ("keyboard shortcuts: the bindings and the search (#189)", testKeyBindingsModel189);
+    SC_RUN_TEST ("keyboard shortcuts: set, refused, run, shown in the menus, saved (#189)", testUserShortcutsInApp189);
+    SC_RUN_TEST ("keyboard shortcuts: the editor (#189)", testShortcutsEditor189);
     SC_RUN_TEST ("directionality extractor: weights, presets, extraction (#185)", testDirectionalityDsp185);
     SC_RUN_TEST ("directionality extractor: menu, window, handles, new file / new tracks (#185)", testDirectionalityWindow185);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);

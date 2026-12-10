@@ -2699,6 +2699,22 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Maximise / restore the panel group under the mouse (also: double-click a tab) | ` (backtick) |
 | While dragging a panel: cancel the drag / undock instead of docking | Esc / hold Ctrl (Cmd on macOS) |
 
+**Your own shortcuts** (issue #189; **Window > Keyboard Shortcuts...**, like
+Visual Studio Code's Keyboard Shortcuts editor): every menu command is listed
+with the key its menu shows and yours. Type in the search field to filter -
+words of the command ("play spectral") or a key ("ctrl+z") -, pick a command,
+click the **New key** field (or double-click the command), press the keys,
+then **Enter** or **Assign**; **Remove Key** takes yours away. A key the app
+already uses (a menu's, a key of the main window, a custom toolbar button's,
+another command of yours) is refused with what uses it. Your key shows at the
+right of the command in its menu, works wherever the main window gets the
+keys, and is remembered (settings store `key_bindings`). A command that is
+greyed in its menu at that moment (Play Spectral Selection without a spectral
+selection, for example) does nothing and says so in the status bar. A key kept
+for a command the menus do not show at the moment stays listed, marked, so it
+can be removed. Model `include/KeyBindings.h`, editor
+`include/KeyBindingsEditor.h`, tests `tests/regression/shortcuts_189.inc`.
+
 Keyboard focus follows the mouse: clicking either view puts keyboard focus on
 that view, so ←/→ and Shift+←/→ work immediately after any click inside a plot.
 Clicking neutral areas (splitters, scrollbars, empty space) lands focus on the
