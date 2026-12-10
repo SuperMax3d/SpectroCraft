@@ -3029,7 +3029,7 @@ void SpectralView::drawOverlays (juce::Graphics& g)
 
     // Paintbrush cursor: the brush at the current cursor position, round
     // (issue #201): as many pixels wide as its frequency span is tall.
-    if (app.selMode == SpectralSelMode::Paintbrush && dragMode == DragMode::None
+    if (app.selMode == SpectralSelMode::Paintbrush && dragMode == DragMode::None && !isPendingDraw()
         && probeX >= pr.getX() && probeX <= pr.getRight()
         && probeY >= pr.getY() && probeY <= pr.getBottom())
     {

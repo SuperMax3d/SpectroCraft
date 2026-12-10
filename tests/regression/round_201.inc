@@ -291,6 +291,15 @@ static void testRoundSelectionInView201()
                        && blue (x - half * 6 / 10, y) > bg + 30 && blue (x + half * 16 / 10, y) <= bg + 5,
                    "#201: the brush under the mouse is drawn round (" + juce::String (2 * half) + " px)");
         }
+        // A drawing tool armed: its pointer, not the brush.
+        view.startPendingDraw (DrawingItem::Kind::Arrow);
+        {
+            const auto img = render (view, "brush-cursor-drawing");
+            const int half = std::abs (yAt (2000.0 - 0.16 * 2000.0) - yAt (2000.0 + 0.16 * 2000.0)) / 2;
+            CHECK (img.getPixelAt (x + half * 6 / 10, y).getBlue() <= img.getPixelAt (x + 4 * half, y).getBlue() + 5,
+                   "#201: no brush drawn while a drawing tool is armed");
+        }
+        view.cancelPendingDraw();
         view.mouseDown (mkMouse (view, x, y, lmb));
         view.mouseUp   (mkMouse (view, x, y, lmb));
         CHECK (d->spectralSel.count() == 1 && d->spectralSel.shapes()[0].kind == SpectralShape::Kind::Stroke
