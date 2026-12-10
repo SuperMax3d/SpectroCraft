@@ -516,6 +516,11 @@ private:
     std::vector<std::pair<double, double>> lassoPts;        // (tSecs, fHz)
     std::vector<std::pair<double, double>> strokePts;       // paintbrush path
     int toolRow = -1;                                       // channel row of the gesture
+    // Rectangle / Lasso (issue #186): set once the pointer leaves the press point by more
+    // than kToolClickSlopPx. A gesture that never does is a click: it moves the playhead
+    // like the Time Range tool instead of committing a shape.
+    bool toolMoved = false;
+    static constexpr int kToolClickSlopPx = 3;
 
     // Paintbrush straight-line mode (ALT+click): a line from the last stroke's
     // end point (the anchor) to the current cursor position. The anchor is set
