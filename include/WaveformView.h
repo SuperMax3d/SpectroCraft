@@ -8,14 +8,15 @@
 #include "SelectionGain.h"   // the volume slider on a selection (issue #162)
 #include "TablesTrack.h"   // sc::tables::CursorLabel (table value readouts, issue #155)
 #include "TimeFormat.h"   // time / ruler / scale-label text helpers (UI-free)
-#include "BikeGame.h"     // the hidden bike game (Ctrl+Shift+B)
 #include <vector>
 #include <cstdint>
 #include <functional>
+#include <memory>
+
+namespace sc::bike { struct State; struct Controls; }   // the hidden bike game (BikeGame.h)
 
 class WaveformView : public juce::Component,
-                      public juce::SettableTooltipClient,
-                      public juce::Timer
+                      public juce::SettableTooltipClient
 {
 public:
     explicit WaveformView (Application& app);
@@ -196,27 +197,32 @@ public:
     double timeToX (double t) const;
 
     // ---- the hidden bike game (Ctrl+Shift+B) --------------------------------
-    // A motorcycle rides the top edge of the waveform: gas on Left, lean with
-    // Up / Down, land level to score. Only ever started while the waveform
-    // stands alone with a single visible channel (MainWindow checks that);
-    // when bikeGameAllowed (if set) starts returning false the game stops.
+    // A motorcycle rides the top edge of the waveform (include/BikeGame.h):
+    // Right / Left ride either way, Up / Down lean, land level to score. Only
+    // ever started while the waveform stands alone with a single visible
+    // channel (MainWindow checks that); when bikeGameAllowed (if set) starts
+    // returning false the game stops. Issue #190: everything the game needs -
+    // its state, its 60 Hz timer, the terrain cache - lives in an object that
+    // exists only while it runs, so an inactive game costs nothing.
     void startBikeGame();
     void stopBikeGame();
-    bool bikeGameActive() const { return bikeGameOn; }
+    bool bikeGameActive() const noexcept { return bike_ != nullptr; }
+    /** Whether the game's timer runs (only while the game does). */
+    bool bikeGameTimerRunning() const;
     /** One game step with an explicit dt (tests drive it directly). */
     void bikeGameTick (double dt);
     /** ... with explicit controls (the timer reads the arrow keys itself). */
     void bikeGameTick (double dt, const sc::bike::Controls& c);
-    const sc::bike::State& bikeGameState() const { return bikeState; }
-    /** Consumes the game keys (arrows) while it runs, so they never reach the
-        playhead; everything else bubbles on as before. */
+    /** The game's state (an empty one while it is not running). */
+    const sc::bike::State& bikeGameState() const;
+    /** The ground's screen y at file time t, as the bike rides it. */
+    double bikeGroundY (double t);
+    /** Consumes the game keys (arrows, WASD) while it runs, so they never
+        reach the playhead; everything else bubbles on as before. */
     bool keyPressed (const juce::KeyPress&) override;
     /** Gate re-checked every frame: false stops the game (View menu, channels,
         file closed, ...). Set by MainWindow. */
     std::function<bool()> bikeGameAllowed;
-    /** The polled Ctrl+Shift+B chord, routed to MainWindow's toggle so the
-     *  gate denial message is shown like on the other platforms. */
-    std::function<void()> bikeGameToggle;
 
     /** Which drawing path a zoom takes (see the thresholds at the top of
         WaveformView.cpp). Exposed so the tests can pin the zoom levels where
@@ -441,19 +447,15 @@ private:
     void panAmplitudeByCursorY (int y);
 
     // ---- the hidden bike game ------------------------------------------------
-    void timerCallback() override;
-    /** Ctrl+Shift+B chord, polled (focus-independent), Windows only. */
-    void pollBikeToggle ();
-    /** Terrain for the game: the screen y of the waveform's drawn top edge at
-        file time t (the single visible channel's row). */
-    double bikeTerrainY (double t) const;
-    /** Bike, score, crash / gain / hint texts (only while bikeGameOn). */
+    struct BikeRun;                    // WaveformView.cpp: state, timer, terrain
+    std::unique_ptr<BikeRun> bike_;    // null while the game is off
+    /** The highest value drawn in absolute pixel columns [first, first +
+        count) at pxPerSec, of the single visible channel (the terrain). */
+    void readBikeColumns (int64_t first, int count, double pxPerSec, std::vector<float>& tops) const;
+    /** Bike, score, crash / gain / hint texts (only while the game runs). */
     void paintBikeGame (juce::Graphics& g);
-    bool bikeGameOn = false;
-    sc::bike::State bikeState;
-    double bikeLastTick = 0;   // juce::Time seconds of the last step
-    double bikePrevT = 0;      // bike position last tick (wrap detection)
-    bool bikeToggleHeld = false; // Ctrl+Shift+B chord was down last poll
+    /** A click while the game runs: the bike at rest on the ground at t. */
+    void placeBikeAt (double t);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaveformView)
 };
