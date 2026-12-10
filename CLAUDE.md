@@ -170,7 +170,7 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   The same views mark the time segments of the Frequency Analysis panel's shown stored curves in their buttons'
   colours (issue #171): `FFTAnalysisView::shownStoredRanges` through `app.storedCurveRanges` (set by MainWindow, empty
   while the panel is closed), drawn by `sc::ind::drawStoredRanges`; tests `tests/regression/analysis_171.inc`.
-- Line selection (issue #179; Selection > Line, Shift+L, toolbar `tool.line`): `SpectralShape::Kind::Line` keeps its
+- Line selection (issue #179; Selection > Line, G since #201, toolbar `tool.line`): `SpectralShape::Kind::Line` keeps its
   `bars` (`LineBar`: t, f, lo, hi) and their outline in `pts` (`rebuildLineOutline`; contains / bounds as a polygon);
   every transform goes through `mapLineBars`, so Scale scales the bars' heights; a cut through a line leaves plain
   polygons. Saved as kind `poly` plus `bars` (older readers see the polygon). The view's side (points placed, double-click
@@ -186,6 +186,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   once (`selectionGestureReplaces`), the freehand lasso is not filled while drawn, a spectral selection's time band is half
   as opaque, and Shift / Ctrl put a "+" / "-" on the cursor (`selectionBadgeCursor`, `modifierKeysChanged`). Tests
   `tests/regression/selection_199.inc` (`SC_SEL199_SNAPSHOT=<folder>` writes pictures).
+  Issue #201: round brush and round Line points. A stroke keeps a half-width in seconds per point
+  (`SpectralShape::strokeTimeRadii`, saved as `tr`; empty = a vertical band, older strokes) and `rasteriseStroke` stamps
+  ellipses; a `LineBar` has a half-width `w` (saved apart as `barw`, so older readers keep `bars`; 0 = the #179 band). The
+  view sets both from its zoom so they are round on screen (`SpectralView::roundHalfWidth`, `roundLineBar`,
+  `brushTimeRadii`). A Line's area is its convex pieces, the hull of two neighbouring points' ovals (`linePieces`, built
+  by `rebuildLineOutline`, read by `forEachLineSpanAt`); its border is `lineOutlineSegments`, a cut leaves
+  `lineAsPolygons`. Tests `tests/regression/round_201.inc` (`SC_ROUND201_SNAPSHOT=<folder>` writes pictures).
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

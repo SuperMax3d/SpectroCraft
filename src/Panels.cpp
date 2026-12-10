@@ -954,6 +954,7 @@ static uint64_t spectralMaskHash (const SpectralSelection* sel)
         mix (head, sizeof (head));
         mixD (sh.t0); mixD (sh.t1); mixD (sh.f0); mixD (sh.f1); mixD (sh.strokeRadiusPct);
         for (const auto& pt : sh.pts) { mixD (pt.first); mixD (pt.second); }
+        for (const auto& b : sh.bars) { mixD (b.t); mixD (b.f); mixD (b.lo); mixD (b.hi); mixD (b.w); }
         if (!sh.grid.empty()) mix (sh.grid.data(), sh.grid.size());
     }
     return h == 0 ? 1 : h;

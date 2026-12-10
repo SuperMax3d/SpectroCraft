@@ -31983,6 +31983,7 @@ static void testWriteDataToNewChannels()
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
 #include "regression/line_179.inc"          // Selection > Line: points with bars, handles, scaled heights (#179)
 #include "regression/selection_199.inc"     // spectral selections: Line points, crossing lines, polygon, ellipse, cursors (#199)
+#include "regression/round_201.inc"         // round Paintbrush and Line points, G for Line (#201)
 #include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
 #include "regression/playhead_186.inc"      // a Rectangle / Lasso click moves the playhead like the Time Range tool (#186)
 #include "regression/shortcuts_189.inc"     // Window > Keyboard Shortcuts...: the user's own keys for menu commands (#189)
@@ -32255,10 +32256,12 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("indicators: drawn in the tracks, View toggles, double-click (#154)", testIndicatorsInViews154);
     SC_RUN_TEST ("line selection: shape, scaled heights, cuts, saved (#179)", testLineSelectionModel179);
     SC_RUN_TEST ("line selection: clicks, double-click, handles, Scale (#179)", testLineSelectionInView179);
-    SC_RUN_TEST ("line selection: Shift+L, toolbar, Esc / Enter (#179)", testLineSelectionMenusAndKeys179);
+    SC_RUN_TEST ("line selection: G (was Shift+L), toolbar, Esc / Enter (#179, #201)", testLineSelectionMenusAndKeys179);
     SC_RUN_TEST ("spectral selection: crossing lines, inserted points, ellipse (#199)", testSpectralSelectionModel199);
     SC_RUN_TEST ("spectral selection: Line points, cursors, hidden old selection, polygon, ellipse (#199)", testSpectralSelectionInView199);
     SC_RUN_TEST ("spectral selection: polygon lasso Esc / Enter, status bar (#199)", testSpectralSelectionKeys199);
+    SC_RUN_TEST ("round selection: brush stroke ellipses, Line point widths, saved (#201)", testRoundSelectionModel201);
+    SC_RUN_TEST ("round selection: brush dot and strokes, Line points in the view (#201)", testRoundSelectionInView201);
     SC_RUN_TEST ("file menus: Clear Recent Files has an id of its own (#188)", testMenuIds188);
     SC_RUN_TEST ("file menus: right-click on an Open Recent item (#188)", testRecentFileMenu188);
     SC_RUN_TEST ("file menus: right-click on a Loaded Files item (#188)", testLoadedFileMenu188);

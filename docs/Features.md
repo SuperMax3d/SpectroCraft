@@ -2687,7 +2687,7 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Find previous match | Ctrl+F3 |
 | Go to Time... (jump the playhead by time, sample count or any alternative-scale value) | Ctrl+G |
 | Add marker (region if selected, else point at cursor) | F2 / F8 |
-| Selection tool: Time Range / Marquee / Lasso / Paintbrush / Line | S / M / L / P / Shift+L |
+| Selection tool: Time Range / Marquee / Lasso / Paintbrush / Line | S / M / L / P / G |
 | Move tool: select, move and resize drawings; drag the files of a session | V |
 | Brush size smaller / larger (Paintbrush, and the Line tool's next bar; % of cursor frequency) | [ / ] |
 | Line tool: end the line being placed / drop it | Double-click or Enter / Esc |
@@ -2979,7 +2979,7 @@ time/frequency plane and apply edits to exactly that content. The
 | Time Range (default) | S | Left-drag a time range, as before |
 | Marquee | M | Left-drag a rectangle in either view's plot area; with **Alt** held, the ellipse inscribed in it |
 | Lasso | L | Hold and drag through the vertices of the region; releasing closes the polygon (≥3 points). **Alt+click** places a polygon instead, one corner per click (see below) |
-| Paintbrush | P | Drag a freehand stroke; its half-width is a percentage of each point's own frequency, so it tapers along the path and stays fine at low frequencies |
+| Paintbrush | P | Drag a freehand stroke with a round brush: its half-height is a percentage of each point's own frequency, so it tapers along the path and stays fine at low frequencies, and it is as wide on screen as it is tall (issue #201), so a vertical stroke is as thick as a horizontal one |
 | Line | Shift+L | Click point after point; a double-click (or Enter) ends the line. Each point gets a vertical bar; the selection is the shape joining the bars' ends (see below) |
 
 Modifier keys while dragging: **plain = replace** the current selection,
@@ -2988,7 +2988,9 @@ drawn with dashed edges). With the paintbrush, **Alt+click** draws a straight
 line from the last stroke's end point to the click position; the line is
 straight in *linear-frequency* space, so on a logarithmic frequency axis it
 appears slightly curved (switching the view to a linear scale shows it as a
-perfectly straight line). Shift/Ctrl combine with Alt for add/subtract lines. The active tool and brush size are shown in the
+perfectly straight line). Shift/Ctrl combine with Alt for add/subtract lines. The paintbrush's pointer shows
+the brush, a circle as wide as its frequency span is tall at the current zoom (issue #201); a stroke keeps that
+width in seconds, so zooming in time afterwards makes it look wider or narrower (as any selection). The active tool and brush size are shown in the
 status bar; while holding **Shift** or **Ctrl**, it additionally shows "Add Selection" / "Subtract Selection", and the mouse pointer carries a small **"+"** or **"-"** (issue #199), so you can always see how the next drag will edit the selection. `[` / `]` step the brush size through 1/2/4/8/16/32 % of the cursor's own frequency (default 4 %), and **Esc**
 clears the spectral selection without touching the time selection.
 
@@ -3014,16 +3016,21 @@ straight lines in linear frequency (slightly curved on a logarithmic axis). A
 polygon; **Esc** drops it. Shift or Ctrl at the first click adds or subtracts it;
 fewer than three corners select nothing.
 
-**Line** (issue #179; **Selection > Line**, **Shift+L**, the toolbar's Line
-button): each left click places a point, and the points are joined by a line.
-Every point gets a **vertical bar** whose half-height is the brush size of the
-point's frequency, as with the paintbrush: **`[` / `]`** change it for the next
-point before you click it (the bar under the mouse shows it). A **double-click**
-on the last point (or a click on it, or **Enter**) ends the line; **Esc**
-drops it. The selection is the shape that joins the tops of the bars, then
-their bottoms - straight lines in linear frequency between two bars, like the
-lasso's edges, so they look slightly curved on a logarithmic axis. A line that
-crosses itself stays selected where it overlaps (issue #199). Shift or
+**Line** (issue #179; **Selection > Line**, **G** since issue #201 - it was
+Shift+L -, the toolbar's Line button): each left click places a point, and the
+points are joined by a line. Every point gets a **vertical bar** whose
+half-height is the brush size of the point's frequency, as with the paintbrush:
+**`[` / `]`** change it for the next point before you click it (the bar under
+the mouse shows it). Each point is also **as wide as its bar is tall** (issue
+#201): a yellow oval around it shows it, round on screen at the zoom where the
+point was placed or its bar last changed. A **double-click** on the last point
+(or a click on it, or **Enter**) ends the line; **Esc** drops it. The selection
+is the stroke of these round points along the line: each point's oval plus,
+between two points, the shape that joins their ovals (its sides straight in
+linear frequency, like the lasso's edges, so they look slightly curved on a
+logarithmic axis). A vertical line is therefore as wide as its bars are tall,
+and a sloped one keeps its thickness. A line that crosses itself stays
+selected where it overlaps (issue #199). Shift or
 Ctrl at the first click adds or subtracts the line, as with the other tools; a
 lone point selects nothing. With the Line tool, the finished lines keep their
 handles: drag the **top or bottom end** of a bar up or down to change it - the
@@ -3036,9 +3043,12 @@ taller makes the others 1.25 times taller too). **Shift+click** near a line adds
 a point on it there (the area does not change; keep the button down to drag the
 new point), and **Ctrl+click** on a point removes it - a line left with one point
 goes (issue #199). **Scale Selection** (and Clone & Multiply) scale the
-bars' heights by the same factor as the frequencies. Lines are saved with the
-named selections; older versions read them as plain polygons. A deletion or
-insertion that cuts through a line leaves plain polygons (no handles).
+bars' heights by the same factor as the frequencies (and Scale its points'
+widths by the time factor). Lines are saved with the named selections; older
+versions read them as plain polygons without the points' widths, and lines saved
+before #201 keep points with no width (the band between the bars). A deletion or
+insertion that cuts through a line leaves plain polygons (no handles), one per
+pair of neighbouring points.
 
 Releasing the drag commits the shape, mirrors its time extent into the normal
 time selection (so time-based effects apply to exactly that stretch) and moves

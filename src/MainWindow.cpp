@@ -864,7 +864,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     {
         static const std::map<juce::String, juce::String> keys {
             { "undo", "cmd+z" }, { "redo", "cmd+y" }, { "tool.timeRange", "s" }, { "tool.marquee", "m" },
-            { "tool.lasso", "l" }, { "tool.paintbrush", "p" }, { "tool.line", "shift+l" }, { "tool.move", "v" },
+            { "tool.lasso", "l" }, { "tool.paintbrush", "p" }, { "tool.line", "g" }, { "tool.move", "v" },
             { "view.toggle", "f9" },
             { "marker.add", "f8" }, { "draw.freehand", "d" }, { "draw.text", "t" }, { "draw.arrow", "a" },
             { "draw.rectangle", "r" }, { "draw.oval", "o" }, { "transport.play", "space" },
@@ -11909,7 +11909,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
                       hasFile, !moving && app.selMode == SpectralSelMode::Paintbrush);
         // Line (issue #179): clicked points, a bar on each, sized by [ / ].
         menu.addItem (SelectionToolLine,
-                      juce::String ("Line (") + juce::String (app.brushPctValue ()) + "%)\tShift+L",
+                      juce::String ("Line (") + juce::String (app.brushPctValue ()) + "%)\tG",
                       hasFile, !moving && app.selMode == SpectralSelMode::Line);
         // Move (issue #41): the tool that selects, moves and resizes the
         // drawings; in a session (issue #21) it also drags the files along
@@ -12621,7 +12621,7 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     // vertical ranges (amplitude / frequency) back to their defaults.
     if (key == juce::KeyPress ('0', juce::ModifierKeys::commandModifier, 0)) { zoomOutFull(); return true; }
     // Selection tools: S = Time Range, M = Marquee, L = Lasso, P = Paintbrush,
-    // Shift+L = Line.
+    // G = Line (issue #201; it was Shift+L).
     // (M and L were reassigned from "add marker" / "loop", which moved to
     // F2/F8 and Ctrl+L respectively.)
     if (!mods.isCommandDown() && !mods.isAltDown())
@@ -12633,9 +12633,8 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
         {
             case 's': app.setSelectionTool (SpectralSelMode::TimeRange); syncSharedState(); return true;
             case 'm': app.setSelectionTool (SpectralSelMode::Marquee);   syncSharedState(); return true;
-            case 'l':   // Shift+L: Line (issue #179)
-                app.setSelectionTool (mods.isShiftDown() ? SpectralSelMode::Line : SpectralSelMode::Lasso);
-                syncSharedState(); return true;
+            case 'l': app.setSelectionTool (SpectralSelMode::Lasso);     syncSharedState(); return true;
+            case 'g': app.setSelectionTool (SpectralSelMode::Line);      syncSharedState(); return true;
             case 'p': app.setSelectionTool (SpectralSelMode::Paintbrush);syncSharedState(); return true;
             case 'v':   // Move: drawings, and the files of a session (issues #41, #21)
                 if (app.audioEngine().isFileLoaded())
@@ -13325,7 +13324,7 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "t", "New Text" }, { "a", "New Arrow" }, { "r", "New Rectangle" }, { "d", "New Free Drawing" },
             { "o", "New Oval" }, { "cmd+=", "Zoom In" }, { "cmd+-", "Zoom Out" }, { "cmd+shift+=", "Vertical Zoom In" },
             { "cmd+shift+>", "Vertical Zoom In" }, { "cmd+shift+-", "Vertical Zoom Out" }, { "cmd+0", "Zoom Out Full" },
-            { "s", "Time Range" }, { "m", "Marquee" }, { "l", "Lasso" }, { "p", "Paintbrush" }, { "shift+l", "Line" },
+            { "s", "Time Range" }, { "m", "Marquee" }, { "l", "Lasso" }, { "p", "Paintbrush" }, { "g", "Line" },
             { "v", "Move" },
             { "[", "Brush Smaller" }, { "]", "Brush Larger" }, { "f3", "Find Next" }, { "cmd+f3", "Find Previous" },
             { "cmd+l", "Loop" }, { "f2", "Add Marker" }, { "f8", "Add Marker" }, { "f9", "Waveform / Spectrogram" },

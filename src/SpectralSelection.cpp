@@ -66,8 +66,11 @@ juce::Rectangle<double> SpectralShape::boundingBox() const
                      std::max (t0, t1) - std::min (t0, t1),
                      std::max (f0, f1) - std::min (f0, f1) };
 
-        case Kind::Polygon:
         case Kind::Line:
+            if (pts.size() < 3) return {};
+            return lineBounds();
+
+        case Kind::Polygon:
         {
             if (pts.size() < 3) return {};
             double loT = 1e30, hiT = -1e30, loF = 1e30, hiF = -1e30;
@@ -98,9 +101,161 @@ bool normaliseLineBar (SpectralShape::LineBar& b)
     b.f  = std::max (0.0, b.f);
     b.lo = std::max (0.0, std::min (b.lo, b.f));
     b.hi = std::max (b.hi, b.f);
+    b.w  = std::isfinite (b.w) ? std::max (0.0, b.w) : 0.0;
     return true;
 }
+
+using TF = std::pair<double, double>;
+
+double cross (const TF& o, const TF& a, const TF& b)
+{
+    return (a.first - o.first) * (b.second - o.second) - (a.second - o.second) * (b.first - o.first);
+}
+
+// Convex hull (Andrew's monotone chain), counter-clockwise, without
+// collinear points. Fewer than 3 points back: no area.
+std::vector<TF> convexHull (std::vector<TF> p)
+{
+    std::sort (p.begin(), p.end());
+    p.erase (std::unique (p.begin(), p.end()), p.end());
+    if (p.size() < 3) return p;
+    std::vector<TF> h (2 * p.size());
+    size_t k = 0;
+    for (size_t i = 0; i < p.size(); ++i)
+    {
+        while (k >= 2 && cross (h[k - 2], h[k - 1], p[i]) <= 0.0) --k;
+        h[k++] = p[i];
+    }
+    for (size_t i = p.size() - 1, t = k + 1; i-- > 0;)
+    {
+        while (k >= t && cross (h[k - 2], h[k - 1], p[i]) <= 0.0) --k;
+        h[k++] = p[i];
+    }
+    h.resize (k - 1);
+    return h;
+}
 } // namespace
+
+std::vector<std::pair<double, double>> SpectralShape::lineBarOval (const LineBar& b, int n)
+{
+    n = std::clamp (n, 4, 256) & ~3;   // a multiple of 4: the bar's ends are points
+    std::vector<TF> out;
+    out.reserve ((size_t) n);
+    const double up = b.hi - b.f, down = b.f - b.lo;
+    for (int k = 0; k < n; ++k)
+    {
+        // Exact at the four quarters (the bar's ends, the widest points).
+        double c = 0.0, sn = 0.0;
+        if (k == 0)                 c = 1.0;
+        else if (4 * k == n)        sn = 1.0;
+        else if (2 * k == n)        c = -1.0;
+        else if (4 * k == 3 * n)    sn = -1.0;
+        else
+        {
+            const double a = juce::MathConstants<double>::twoPi * (double) k / (double) n;
+            c = std::cos (a);
+            sn = std::sin (a);
+        }
+        out.emplace_back (b.t + b.w * c, b.f + (sn >= 0.0 ? up : down) * sn);
+    }
+    return out;
+}
+
+juce::Rectangle<double> SpectralShape::lineBounds() const
+{
+    double loT = 1e300, hiT = -1e300, loF = 1e300, hiF = -1e300;
+    auto add = [&] (double tl, double th, double fl, double fh)
+    {
+        loT = std::min (loT, tl); hiT = std::max (hiT, th);
+        loF = std::min (loF, fl); hiF = std::max (hiF, fh);
+    };
+    for (const auto& pc : linePieces)
+        add (pc.tLo, pc.tHi, pc.fLo, pc.fHi);
+    if (linePieces.empty())
+        for (const auto& p : pts)
+            add (p.first, p.first, p.second, p.second);
+    if (loT > hiT) return {};
+    return { loT, loF, hiT - loT, hiF - loF };
+}
+
+std::vector<std::pair<std::pair<double, double>, std::pair<double, double>>>
+SpectralShape::lineOutlineSegments() const
+{
+    std::vector<std::pair<TF, TF>> out;
+    if (linePieces.empty()) return out;
+    // Inside tests in coordinates scaled to the area (seconds and Hz differ
+    // by orders of magnitude).
+    const auto bb = lineBounds();
+    const double sT = bb.getWidth() > 0.0 ? 1.0 / bb.getWidth() : 1.0;
+    const double sF = bb.getHeight() > 0.0 ? 1.0 / bb.getHeight() : 1.0;
+    auto norm = [&] (const TF& p) { return TF { (p.first - bb.getX()) * sT, (p.second - bb.getY()) * sF }; };
+    constexpr double eps = 1e-9;
+
+    for (size_t i = 0; i < linePieces.size(); ++i)
+    {
+        const auto& pc = linePieces[i];
+        const size_t n = pc.pts.size();
+        for (size_t e = 0; e < n; ++e)
+        {
+            const TF& a = pc.pts[e];
+            const TF& b = pc.pts[(e + 1) % n];
+            const TF na = norm (a), nb = norm (b);
+            // The parts of edge ab strictly inside another piece: [u0, u1].
+            std::vector<std::pair<double, double>> inside;
+            const double eTl = std::min (a.first, b.first), eTh = std::max (a.first, b.first);
+            const double eFl = std::min (a.second, b.second), eFh = std::max (a.second, b.second);
+            for (size_t j = 0; j < linePieces.size(); ++j)
+            {
+                if (j == i) continue;
+                const auto& q = linePieces[j];
+                if (q.tHi < eTl || q.tLo > eTh || q.fHi < eFl || q.fLo > eFh) continue;
+                double u0 = 0.0, u1 = 1.0;
+                const size_t m = q.pts.size();
+                for (size_t k = 0; k < m && u0 < u1; ++k)
+                {
+                    const TF p0 = norm (q.pts[k]), p1 = norm (q.pts[(k + 1) % m]);
+                    // Counter-clockwise: inside is on the left of each edge.
+                    const double g0 = cross (p0, p1, na) - eps, g1 = cross (p0, p1, nb) - eps;
+                    if (g0 <= 0.0 && g1 <= 0.0) { u1 = u0; break; }
+                    if (g0 > 0.0 && g1 > 0.0) continue;
+                    const double u = g0 / (g0 - g1);
+                    if (g0 <= 0.0) u0 = std::max (u0, u);
+                    else           u1 = std::min (u1, u);
+                }
+                if (u1 - u0 > 1e-12) inside.emplace_back (u0, u1);
+            }
+            std::sort (inside.begin(), inside.end());
+            double u = 0.0;
+            auto emit = [&] (double from, double to)
+            {
+                if (to - from <= 1e-9) return;
+                auto at = [&] (double v) { return TF { a.first + (b.first - a.first) * v, a.second + (b.second - a.second) * v }; };
+                out.emplace_back (at (from), at (to));
+            };
+            for (const auto& [lo, hi] : inside)
+            {
+                if (lo > u) emit (u, lo);
+                u = std::max (u, hi);
+            }
+            if (u < 1.0) emit (u, 1.0);
+        }
+    }
+    return out;
+}
+
+std::vector<SpectralShape> SpectralShape::lineAsPolygons() const
+{
+    std::vector<SpectralShape> out;
+    for (const auto& pc : linePieces)
+    {
+        SpectralShape p;
+        p.kind = Kind::Polygon;
+        p.subtract = subtract;
+        p.pts = pc.pts;
+        out.push_back (std::move (p));
+    }
+    return out;
+}
 
 SpectralShape::LineBar SpectralShape::lineBarFor (double t, double f, double radiusPct)
 {
@@ -122,7 +277,7 @@ SpectralShape::LineBar SpectralShape::lineBarAlong (const LineBar& a, const Line
 {
     const double k = std::isfinite (u) ? std::clamp (u, 0.0, 1.0) : 0.0;
     auto mix = [k] (double x, double y) { return x + (y - x) * k; };
-    return { mix (a.t, b.t), mix (a.f, b.f), mix (a.lo, b.lo), mix (a.hi, b.hi) };
+    return { mix (a.t, b.t), mix (a.f, b.f), mix (a.lo, b.lo), mix (a.hi, b.hi), mix (a.w, b.w) };
 }
 
 SpectralShape::LineBar SpectralShape::lineBarScaled (LineBar b, double k)
@@ -130,6 +285,7 @@ SpectralShape::LineBar SpectralShape::lineBarScaled (LineBar b, double k)
     if (!std::isfinite (k) || k < 0.0) return b;
     b.lo = std::max (0.0, b.f - k * (b.f - b.lo));
     b.hi = b.f + k * (b.hi - b.f);
+    b.w *= k;   // issue #201: the point stays round
     return b;
 }
 
@@ -152,12 +308,34 @@ std::vector<std::pair<double, double>> ellipsePoints (double t0, double t1, doub
 void SpectralShape::rebuildLineOutline()
 {
     pts.clear();
+    linePieces.clear();
     if (kind != Kind::Line || bars.size() < 2) return;
     pts.reserve (bars.size() * 2);
     for (const auto& b : bars)
         pts.emplace_back (b.t, b.hi);
     for (auto it = bars.rbegin(); it != bars.rend(); ++it)
         pts.emplace_back (it->t, it->lo);
+
+    // Issue #201: one convex piece per pair of neighbouring bars, the hull
+    // of their ovals (bars with no width: the band between them, #179).
+    auto ovalNext = lineBarOval (bars[0]);
+    for (size_t i = 0; i + 1 < bars.size(); ++i)
+    {
+        auto both = std::move (ovalNext);
+        ovalNext = lineBarOval (bars[i + 1]);
+        both.insert (both.end(), ovalNext.begin(), ovalNext.end());
+        LinePiece pc;
+        pc.pts = convexHull (std::move (both));
+        if (pc.pts.size() < 3) continue;   // two points at one time with no width
+        pc.tLo = pc.fLo = 1e300;
+        pc.tHi = pc.fHi = -1e300;
+        for (const auto& p : pc.pts)
+        {
+            pc.tLo = std::min (pc.tLo, p.first);  pc.tHi = std::max (pc.tHi, p.first);
+            pc.fLo = std::min (pc.fLo, p.second); pc.fHi = std::max (pc.fHi, p.second);
+        }
+        linePieces.push_back (std::move (pc));
+    }
 }
 
 void SpectralSelection::addLine (std::vector<SpectralShape::LineBar> barsIn,
@@ -289,14 +467,18 @@ void SpectralSelection::addPolygon (std::vector<std::pair<double, double>> ptsIn
 }
 
 void SpectralSelection::addStroke (std::vector<std::pair<double, double>> ptsIn,
-                                   double radiusPct, bool subtract, bool replace)
+                                   double radiusPct, bool subtract, bool replace,
+                                   std::vector<double> timeRadiiIn)
 {
+    // Issue #201: a half-width per point, or none (a vertical band each).
+    const bool round = timeRadiiIn.size() == ptsIn.size();
     // Thin the path: keep a point only when it moved at least ~1 ms or by one
     // brush width in frequency. The first and last points are ALWAYS kept -
     // they mark where the stroke really starts and ends (a densely sampled
     // straight line would otherwise lose its exact endpoint if it falls within
     // the threshold of the previous kept point).
     std::vector<std::pair<double, double>> pts;
+    std::vector<double> timeRadii;
     for (size_t i = 0; i < ptsIn.size (); ++i)
     {
         const auto& p = ptsIn[i];
@@ -304,7 +486,11 @@ void SpectralSelection::addStroke (std::vector<std::pair<double, double>> ptsIn,
             || std::abs (p.first - pts.back().first) >= 1e-3
             || std::abs (p.second - pts.back().second)
                >= std::max (1.0, radiusPct * std::abs (p.second)))
+        {
             pts.push_back (p);
+            if (round)
+                timeRadii.push_back (std::isfinite (timeRadiiIn[i]) ? std::max (0.0, timeRadiiIn[i]) : 0.0);
+        }
     }
     if (pts.empty()) return;
 
@@ -315,6 +501,7 @@ void SpectralSelection::addStroke (std::vector<std::pair<double, double>> ptsIn,
     s.kind = SpectralShape::Kind::Stroke;
     s.subtract = subtract;
     s.pts = pts;   // kept for rendering (the grid is only used by contains())
+    s.strokeTimeRadii = std::move (timeRadii);
     s.strokeRadiusPct = std::max (1e-6, radiusPct);
     s.rasteriseStroke (s.strokeRadiusPct);
     shapeList.push_back (std::move (s));
@@ -323,9 +510,11 @@ void SpectralSelection::addStroke (std::vector<std::pair<double, double>> ptsIn,
 // Rasterises the stored pts into cols/rows/grid. Each point stamps a disc
 // whose half-width is radiusPct * its own frequency (floored at 1 Hz), so a
 // stroke painted across an octave tapers naturally instead of keeping one
-// absolute width. Time resolution is ~512 columns/second; frequency rows adapt
-// to the smallest brush disc along the path (~4 cells per radius). Capped at
-// 4096x4096 cells so even hour-long strokes stay small (<= 2 MB of bits).
+// absolute width. Time resolution is ~512 columns/second (finer for a round
+// brush, issue #201, so its narrowest disc spans ~8 columns); frequency rows
+// adapt to the smallest brush disc along the path (~4 cells per radius).
+// Capped at 4096x4096 cells so even hour-long strokes stay small (<= 2 MB of
+// bits).
 void SpectralShape::rasteriseStroke (double radiusPct)
 {
     if (kind != Kind::Stroke || pts.empty()) return;
@@ -333,22 +522,32 @@ void SpectralShape::rasteriseStroke (double radiusPct)
     auto radiusAt = [radiusPct] (double f) {
         return std::max (1.0, radiusPct * std::abs (f));
     };
+    // Issue #201: the brush's half-width in seconds at point i (0: a band).
+    const bool round = strokeTimeRadii.size() == pts.size();
+    auto timeRadiusAt = [&] (size_t i) { return round ? strokeTimeRadii[i] : 0.0; };
 
     double tMin = 1e30, tMax = -1e30, fMin = 1e30, fMax = -1e30;
-    double rMin = 1e30, rMax = 0.0;
-    for (auto& p : pts)
+    double rMin = 1e30, rMax = 0.0, rtMin = 1e30, rtMax = 0.0;
+    for (size_t i = 0; i < pts.size(); ++i)
     {
-        tMin = std::min (tMin, p.first);  tMax = std::max (tMax, p.first);
+        const auto& p = pts[i];
+        const double rt = timeRadiusAt (i);
+        tMin = std::min (tMin, p.first - rt);  tMax = std::max (tMax, p.first + rt);
         fMin = std::min (fMin, p.second); fMax = std::max (fMax, p.second);
         const double r = radiusAt (p.second);
         rMin = std::min (rMin, r);
         rMax = std::max (rMax, r);
+        rtMin = std::min (rtMin, rt);
+        rtMax = std::max (rtMax, rt);
     }
     const double tSpan = std::max (1e-3, tMax - tMin);
     // Margin so the outermost brush disc is fully inside the grid.
     const double fSpan = std::max (8.0, fMax - fMin + 2.0 * rMax);
 
-    const double colSpan = std::max (1.0 / 512.0, tSpan / 4096.0);
+    double colSpan = 1.0 / 512.0;
+    if (rtMax > 0.0)
+        colSpan = std::min (colSpan, std::max (rtMin, rtMax * 0.05) * 0.25);
+    colSpan = std::max (colSpan, tSpan / 4096.0);
     // Resolve the smallest brush disc to ~4 rows without spending more than
     // 4096 rows on the whole span.
     double rowHz = std::min (fSpan / 4096.0, rMin * 0.25);
@@ -366,42 +565,83 @@ void SpectralShape::rasteriseStroke (double radiusPct)
     const size_t nBits = (size_t) cols * (size_t) rows;
     grid.assign ((nBits + 7) >> 3, 0);
 
-    auto setBit = [&] (int c, int r) {
-        if (c < 0 || c >= cols || r < 0 || r >= rows) return;
-        const size_t bit = (size_t) c * (size_t) rows + (size_t) r;
-        grid[bit >> 3] |= (uint8_t) (1u << (bit & 7));
+    // Rows r0..r1 of column c (bits in a column are consecutive).
+    auto setRun = [&] (int c, int r0, int r1) {
+        if (c < 0 || c >= cols) return;
+        r0 = std::max (r0, 0);
+        r1 = std::min (r1, rows - 1);
+        if (r1 < r0) return;
+        size_t b = (size_t) c * (size_t) rows + (size_t) r0;
+        const size_t e = (size_t) c * (size_t) rows + (size_t) r1 + 1;
+        for (; b < e && (b & 7) != 0; ++b) grid[b >> 3] |= (uint8_t) (1u << (b & 7));
+        for (; b + 8 <= e; b += 8) grid[b >> 3] = 0xff;
+        for (; b < e; ++b) grid[b >> 3] |= (uint8_t) (1u << (b & 7));
     };
 
-    // Stamp one brush disc centred on (t, f): the column containing t plus
-    // every row whose centre lies within radiusAt(f) of f.
-    auto stamp = [&] (double t, double f) {
-        const int c = (int) std::floor ((t - t0) / colSpan);
-        const double r = radiusAt (f);
-        double rLo = (f - r - 0.5 * rowHz - f0) / rowHz;
-        double rHi = (f + r - 0.5 * rowHz - f0) / rowHz;
+    // The rows whose centre lies within h of f; at least the nearest row
+    // when `always` (the column through the brush's centre).
+    auto band = [&] (int c, double f, double h, bool always) {
+        const double rLo = (f - h - 0.5 * rowHz - f0) / rowHz;
+        const double rHi = (f + h - 0.5 * rowHz - f0) / rowHz;
         int r0 = (int) std::floor (rLo);
         int r1 = (int) std::ceil (rHi) - 1;
-        if (r1 < r0) { r0 = r1 = (int) std::lround ((f - f0) / rowHz); }
-        for (int rr = r0; rr <= r1; ++rr)
-            setBit (c, rr);
+        if (r1 < r0)
+        {
+            if (!always) return;
+            r0 = r1 = (int) std::lround ((f - f0) / rowHz);
+        }
+        setRun (c, r0, r1);
+    };
+
+    // Stamp one brush disc centred on (t, f): the column containing t with
+    // every row within radiusAt(f) of f; a round brush (rt > 0, issue #201)
+    // adds the columns within rt of t, each as tall as the ellipse there.
+    auto stamp = [&] (double t, double f, double rt) {
+        const int c = (int) std::floor ((t - t0) / colSpan);
+        const double r = radiusAt (f);
+        band (c, f, r, true);
+        if (! (rt > 0.5 * colSpan)) return;
+        const int cLo = (int) std::floor ((t - rt - t0) / colSpan);
+        const int cHi = (int) std::floor ((t + rt - t0) / colSpan);
+        for (int cc = std::max (cLo, 0); cc <= std::min (cHi, cols - 1); ++cc)
+        {
+            if (cc == c) continue;
+            const double u = (t0 + (cc + 0.5) * colSpan - t) / rt;
+            if (std::abs (u) > 1.0) continue;
+            band (cc, f, r * std::sqrt (1.0 - u * u), false);
+        }
     };
 
     // Walk each segment between consecutive points so fast drags leave no
     // gaps: mouse events can jump several ms/Hz apart, and stamping only the
     // sampled points would leave empty cells in between. Step finely enough
-    // that adjacent stamps are at most half a cell apart in time AND freq.
+    // that adjacent stamps are at most half a cell apart in time AND freq; a
+    // round brush steps a quarter of its smaller radius (the discs overlap).
     for (size_t i = 0; i < pts.size (); ++i)
     {
-        stamp (pts[i].first, pts[i].second);
+        const double rtI = timeRadiusAt (i);
+        stamp (pts[i].first, pts[i].second, rtI);
         if (i + 1 >= pts.size ()) break;
 
         const double dt = pts[i + 1].first - pts[i].first;
         const double df = pts[i + 1].second - pts[i].second;
-        const int steps = std::max ((int) std::ceil (std::abs (dt) / (colSpan * 0.5)),
-                                   (int) std::ceil (std::abs (df) / (rowHz * 0.5)));
+        const double rtJ = timeRadiusAt (i + 1);
+        int steps = 0;
+        const double rtSeg = std::min (rtI, rtJ);
+        if (rtSeg > colSpan)
+        {
+            const double rSeg = std::min (radiusAt (pts[i].second), radiusAt (pts[i + 1].second));
+            steps = (int) std::ceil (4.0 * std::hypot (dt / rtSeg, df / std::max (rSeg, rowHz)));
+        }
+        else
+            steps = std::max ((int) std::ceil (std::abs (dt) / (colSpan * 0.5)),
+                              (int) std::ceil (std::abs (df) / (rowHz * 0.5)));
+        steps = std::clamp (steps, 0, 1 << 20);
         for (int s = 1; s <= steps; ++s)
-            stamp (pts[i].first + dt * ((double) s / (double) steps),
-                   pts[i].second + df * ((double) s / (double) steps));
+        {
+            const double u = (double) s / (double) steps;
+            stamp (pts[i].first + dt * u, pts[i].second + df * u, rtI + (rtJ - rtI) * u);
+        }
     }
 }
 
@@ -524,12 +764,14 @@ SpectralSelection SpectralSelection::scaledAboutCopy (double anchorT, double anc
                                [anchorF, sf] (double f) { return anchorF + (f - anchorF) * sf; });
                 break;
             default:   // Stroke: re-stamp the scaled path; the percentage
-                      // radius scales with the frequencies by construction.
+                      // radius scales with the frequencies by construction,
+                      // the round brush's half-widths with time (#201).
                 for (auto& p : c.pts)
                 {
                     p.first  = anchorT + (p.first  - anchorT) * st;
                     p.second = anchorF + (p.second - anchorF) * sf;
                 }
+                for (auto& r : c.strokeTimeRadii) r *= st;
                 c.cols = 0; c.rows = 0; c.grid.clear ();
                 c.rasteriseStroke (c.strokeRadiusPct);
                 break;
@@ -553,8 +795,14 @@ juce::Rectangle<double> SpectralSelection::boundingBox() const
                 loF = std::min (loF, std::min (s.f0, s.f1));
                 hiF = std::max (hiF, std::max (s.f0, s.f1));
                 break;
+            case SpectralShape::Kind::Line:   // the points' ovals too (#201)
+                if (const auto bb = s.lineBounds(); bb.getWidth() >= 0.0 && !s.pts.empty())
+                {
+                    loT = std::min (loT, bb.getX());  hiT = std::max (hiT, bb.getRight());
+                    loF = std::min (loF, bb.getY());  hiF = std::max (hiF, bb.getBottom());
+                }
+                break;
             case SpectralShape::Kind::Polygon:
-            case SpectralShape::Kind::Line:
                 for (const auto& p : s.pts)
                 {
                     loT = std::min (loT, p.first);  hiT = std::max (hiT, p.first);
@@ -590,8 +838,15 @@ juce::Range<double> SpectralSelection::timeExtent() const
                 lo = std::min (lo, std::min (s.t0, s.t1));
                 hi = std::max (hi, std::max (s.t0, s.t1));
                 break;
+            case SpectralShape::Kind::Line:   // the points' ovals too (#201)
+                if (!s.pts.empty())
+                {
+                    const auto bb = s.lineBounds();
+                    lo = std::min (lo, bb.getX());
+                    hi = std::max (hi, bb.getRight());
+                }
+                break;
             case SpectralShape::Kind::Polygon:
-            case SpectralShape::Kind::Line:
                 for (auto& p : s.pts)
                 {
                     lo = std::min (lo, p.first);
@@ -716,12 +971,8 @@ std::vector<SpectralShape> adjustShapeForDeletion (const SpectralShape& sIn, dou
     {
         case SpectralShape::Kind::Line:
         {
-            double minT = 1e300, maxT = -1e300;
-            for (const auto& bar : sIn.bars)
-            {
-                minT = std::min (minT, bar.t);
-                maxT = std::max (maxT, bar.t);
-            }
+            const auto bb = sIn.lineBounds();   // the points' ovals too (#201)
+            const double minT = bb.getX(), maxT = bb.getRight();
             if (sIn.bars.size() < 2 || maxT <= a)  // degenerate or entirely before: unchanged
             { out.push_back (sIn); break; }
             if (minT >= b)                         // entirely after: shift left, still editable
@@ -731,11 +982,12 @@ std::vector<SpectralShape> adjustShapeForDeletion (const SpectralShape& sIn, dou
                 out.push_back (std::move (r));
                 break;
             }
-            // Cut by the deletion: the pieces are plain polygons (no bars).
-            SpectralShape poly = sIn;
-            poly.kind = SpectralShape::Kind::Polygon;
-            poly.bars.clear();
-            return adjustShapeForDeletion (poly, a, b);
+            // Cut by the deletion: the pieces are plain polygons (no bars),
+            // one per convex piece of the area (issue #201).
+            for (const auto& poly : sIn.lineAsPolygons())
+                for (auto& r : adjustShapeForDeletion (poly, a, b))
+                    out.push_back (std::move (r));
+            return out;
         }
 
         case SpectralShape::Kind::Rect:
@@ -880,12 +1132,8 @@ std::vector<SpectralShape> adjustShapeForInsertion (const SpectralShape& sIn, do
     {
         case SpectralShape::Kind::Line:
         {
-            double minT = 1e300, maxT = -1e300;
-            for (const auto& bar : sIn.bars)
-            {
-                minT = std::min (minT, bar.t);
-                maxT = std::max (maxT, bar.t);
-            }
+            const auto bb = sIn.lineBounds();   // the points' ovals too (#201)
+            const double minT = bb.getX(), maxT = bb.getRight();
             if (sIn.bars.size() < 2 || maxT <= a)  // degenerate or entirely before: unchanged
             { out.push_back (sIn); break; }
             if (minT >= a)                         // entirely after: shift right, still editable
@@ -895,11 +1143,12 @@ std::vector<SpectralShape> adjustShapeForInsertion (const SpectralShape& sIn, do
                 out.push_back (std::move (r));
                 break;
             }
-            // Split by the insertion: the pieces are plain polygons (no bars).
-            SpectralShape poly = sIn;
-            poly.kind = SpectralShape::Kind::Polygon;
-            poly.bars.clear();
-            return adjustShapeForInsertion (poly, a, len);
+            // Split by the insertion: the pieces are plain polygons (no bars),
+            // one per convex piece of the area (issue #201).
+            for (const auto& poly : sIn.lineAsPolygons())
+                for (auto& r : adjustShapeForInsertion (poly, a, len))
+                    out.push_back (std::move (r));
+            return out;
         }
 
         case SpectralShape::Kind::Rect:
@@ -1090,7 +1339,8 @@ bool SpectralSelection::adjustForStretch (double a, double bOld, double bNew)
             {
                 bool moved = false;
                 for (const auto& bar : s.bars)
-                    moved = moved || W (bar.t) != bar.t;
+                    moved = moved || W (bar.t) != bar.t || W (bar.t - bar.w) != bar.t - bar.w
+                                  || W (bar.t + bar.w) != bar.t + bar.w;
                 if (moved)
                 {
                     s.mapLineBars (W, [] (double f) { return f; });
@@ -1190,8 +1440,15 @@ bool SpectralSelection::clampToTimeRange (double lo, double hi)
                 mn = std::min (s.t0, s.t1);
                 mx = std::max (s.t0, s.t1);
                 break;
+            case SpectralShape::Kind::Line:   // the points' ovals too (#201)
+                if (!s.pts.empty())
+                {
+                    const auto bb = s.lineBounds();
+                    mn = bb.getX();
+                    mx = bb.getRight();
+                }
+                break;
             case SpectralShape::Kind::Polygon:
-            case SpectralShape::Kind::Line:
                 for (const auto& p : s.pts)
                 {
                     if (p.first < mn) mn = p.first;
@@ -1226,11 +1483,22 @@ bool SpectralSelection::clampToTimeRange (double lo, double hi)
                 break;
 
             case SpectralShape::Kind::Line:
+            {
                 if (mnT >= lo && mxT <= hi)
                     break;                                // inside: unchanged, still editable
-                r.kind = SpectralShape::Kind::Polygon;    // trimmed: a plain polygon
-                r.bars.clear();
-                [[fallthrough]];
+                // Trimmed: plain polygons, one per convex piece (issue #201).
+                changed = true;
+                for (auto poly : s.lineAsPolygons())
+                {
+                    auto pts = clipPolyToTimeAtMost (poly.pts, hi);
+                    if (pts.size() >= 3)
+                        pts = clipPolyToTimeAtLeast (pts, lo);
+                    if (pts.size() < 3) continue;
+                    poly.pts = std::move (pts);
+                    newList.push_back (std::move (poly));
+                }
+                continue;
+            }
             case SpectralShape::Kind::Polygon:
             {
                 auto pts = clipPolyToTimeAtMost (s.pts, hi);

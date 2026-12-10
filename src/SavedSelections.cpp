@@ -96,6 +96,12 @@ juce::String serialiseSavedSelections (const std::vector<SavedSpectralSelection>
                             s += num (bar.t) + "," + num (bar.f) + "," + num (bar.lo) + "," + num (bar.hi);
                         }
                         s += "]";
+                        // Issue #201: the points' half-widths in seconds, one per
+                        // bar, apart from "bars" so older readers keep reading it.
+                        s += ", \"barw\": [";
+                        for (size_t b = 0; b < sh.bars.size(); ++b)
+                            s += (b > 0 ? "," : "") + num (sh.bars[b].w);
+                        s += "]";
                     }
                     break;
                 default:   // Stroke: re-stamped from pts at load time. The
@@ -110,6 +116,14 @@ juce::String serialiseSavedSelections (const std::vector<SavedSpectralSelection>
                         s += num (sh.pts[p].second);
                     }
                     s += "]";
+                    if (!sh.strokeTimeRadii.empty())
+                    {
+                        // Issue #201: the round brush's half-width (s) per point.
+                        s += ", \"tr\": [";
+                        for (size_t p = 0; p < sh.strokeTimeRadii.size(); ++p)
+                            s += (p > 0 ? "," : "") + num (sh.strokeTimeRadii[p]);
+                        s += "]";
+                    }
                     break;
             }
             s += " }";
@@ -208,6 +222,21 @@ bool deserialiseSavedSelections (const juce::String& json,
         return bars.size() >= 2;
     };
 
+    // A flat array of numbers (issue #201: "barw" of a Line, "tr" of a
+    // stroke). False when absent or malformed.
+    auto numbers = [&isNum] (const juce::NamedValueSet& p, const char* key, std::vector<double>& v) -> bool
+    {
+        const juce::var x = p.getWithDefault (key, juce::var());
+        const auto* a = x.isArray() ? x.getArray() : nullptr;
+        if (a == nullptr) return false;
+        for (int i = 0; i < a->size(); ++i)
+        {
+            if (!isNum ((*a)[i])) return false;
+            v.push_back (static_cast<double> ((*a)[i]));
+        }
+        return true;
+    };
+
     std::vector<SavedSpectralSelection> list;
     for (int i = 0; i < sels->size(); ++i)
     {
@@ -262,7 +291,13 @@ bool deserialiseSavedSelections (const juce::String& json,
                 if (!points (sp, pts) || pts.size() < 3)
                     return false;
                 if (std::vector<SpectralShape::LineBar> bars; lineBars (sp, bars))
+                {
+                    // Issue #201: the points' widths (none before it).
+                    if (std::vector<double> w; numbers (sp, "barw", w) && w.size() == bars.size())
+                        for (size_t b = 0; b < bars.size(); ++b)
+                            bars[b].w = w[b];
                     sel.data.addLine (std::move (bars), subtract, false);
+                }
                 else
                     sel.data.addPolygon (pts, subtract, false);
             }
@@ -284,7 +319,10 @@ bool deserialiseSavedSelections (const juce::String& json,
                     const double med = fs[fs.size() / 2];
                     frac = (med > 1e-9) ? radius / med : 0.04;
                 }
-                sel.data.addStroke (pts, std::max (1e-6, frac), subtract, false);
+                std::vector<double> timeRadii;   // issue #201: the round brush
+                if (!numbers (sp, "tr", timeRadii) || timeRadii.size() != pts.size())
+                    timeRadii.clear();
+                sel.data.addStroke (pts, std::max (1e-6, frac), subtract, false, std::move (timeRadii));
             }
             else
                 return false;   // unknown shape kind
