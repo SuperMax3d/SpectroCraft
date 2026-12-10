@@ -25,6 +25,7 @@
 #include "ModelPanel.h"
 #include "FileInfoPanel.h"   // WAV text metadata (issue #67)
 #include "MarkersFolder.h"   // folder-wide marker search panel (#93)
+#include "MenuPress.h"       // right-click on a File > Open Recent / Loaded Files item (#188)
 
 class StemSeparationWindow;   // defined in StemSeparation.h
 class VideoWindow;            // defined in VideoWindow.h
@@ -435,6 +436,19 @@ public:
     void openScaleForm (int axisKind);
     /** Reveal the active document's file in the file browser. */
     void openActiveDocFolder();
+    /** Issue #188: an item of File > Open Recent or File > Loaded Files
+        right-clicked (or Ctrl+clicked on macOS) gets its own menu instead of
+        running: Open / Activate and Open Containing Folder, for that file. */
+    enum FileItemMenuIds { FileItemOpen = 1, FileItemFolder = 2 };
+    juce::PopupMenu recentFileMenu (const juce::File& f) const;
+    void runRecentFileMenuItem (const juce::File& f, int itemId);
+    juce::PopupMenu loadedFileMenu (int docId) const;
+    void runLoadedFileMenuItem (int docId, int itemId);
+    /** Tests: when set, gets those menus instead of the screen. */
+    std::function<void (const juce::PopupMenu&)> fileItemMenuForTests;
+    /** The app's last mouse press: tells a right-click on a menu item from a
+        left one (#188). */
+    sc::ui::MenuPressTracker& menuPresses() { return menuPresses_; }
     /** The document an Editor tab (dock panel id "editor" or "editor-N")
         shows; nullptr for any other panel. */
     FileDoc* docForEditorTab (const juce::String& panelId) const;
@@ -1003,7 +1017,9 @@ public:
         // an Editor tab or its menu button): ids clear of the docking ids,
         // which are small integers (issue #109; Close, issue #117).
         PanelFolderId = 9200, PanelScaleId = 9201, PanelCloseId = 9202,
-        ClearRecent = 9100,    // File > Open Recent > Clear Recent Files
+        // File > Open Recent > Clear Recent Files. It was 9100, DocBase's
+        // value: the Loaded Files branch took it, so the list never cleared (#188).
+        ClearRecent = 9090,
         // Recording Device submenu: RecDeviceBase + pluginIndex*1000 + deviceIndex.
         // Kept above every other ID: with the old base (4500) the second
         // plugin's devices (5500+) fell outside the routed range and a third
@@ -1022,6 +1038,9 @@ private:
     juce::Array<juce::File> diskWatchList_;
     void updateDiskWatchList();    // the documents' files, when they change
     void refreshDiskAlert();       // the footer, from the active document's state
+
+    sc::ui::MenuPressTracker menuPresses_;   // issue #188
+    void showFileItemMenu (const juce::PopupMenu& m, std::function<void (int)> run);
 
     juce::MenuBarComponent menuBar;
     std::unique_ptr<WaveformView> waveformView;
