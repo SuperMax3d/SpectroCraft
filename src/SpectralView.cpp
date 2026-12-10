@@ -504,7 +504,8 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
 
     // Spectral selection tools (Selection menu): a left-drag on the plot draws
     // a shape in time-frequency space. Plain = replace, SHIFT = add,
-    // CTRL = subtract. Tool drags never move the playhead.
+    // CTRL = subtract. Tool drags never move the playhead; a Rectangle / Lasso
+    // click does, on release (issue #186).
     if (e.mods.isLeftButtonDown() && !e.mods.isRightButtonDown()
         && !e.mods.isMiddleButtonDown() && !onAxisX (e.x)
         && !onRulerY (e.y)
@@ -517,6 +518,7 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
         strokePts.clear ();
         liveT0 = liveT1 = liveF0 = liveF1 = 0.0;
         toolRow = rowIndexAtY (e.y);   // the drag stays inside this channel row
+        toolMoved = false;
 
         switch (app.selMode)
         {
@@ -689,6 +691,10 @@ void SpectralView::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
+    if ((dragMode == DragMode::Marquee || dragMode == DragMode::Lasso)
+        && (std::abs (e.x - dragStartX) > kToolClickSlopPx || std::abs (e.y - dragStartY) > kToolClickSlopPx))
+        toolMoved = true;
+
     switch (dragMode)
     {
         case DragMode::Marquee:
@@ -825,8 +831,11 @@ void SpectralView::mouseDrag (const juce::MouseEvent& e)
     }
 }
 
-void SpectralView::mouseUp (const juce::MouseEvent&)
+void SpectralView::mouseUp (const juce::MouseEvent& e)
 {
+    if ((dragMode == DragMode::Marquee || dragMode == DragMode::Lasso)
+        && (std::abs (e.x - dragStartX) > kToolClickSlopPx || std::abs (e.y - dragStartY) > kToolClickSlopPx))
+        toolMoved = true;   // released away from the press point: a drag, not a click (#186)
     if (gainDrag_.active)   // issue #162: released, the gain is applied
     {
         const double db = gainDrag_.db;
@@ -1014,6 +1023,22 @@ void SpectralView::mouseUp (const juce::MouseEvent&)
         haveZoomRect = false;
         zoomRect = {};
         repaint();
+    }
+    else if ((dragMode == DragMode::Marquee || dragMode == DragMode::Lasso) && !toolMoved)
+    {
+        // Issue #186: a click (no drag) with Rectangle or Lasso works like the Time Range
+        // tool's: a plain click clears the selection, and the playhead goes to the clicked
+        // time. SHIFT / CTRL clicks keep the selection (nothing to add or subtract).
+        if (auto* d = app.doc(); d != nullptr && toolReplace && !toolSubtract)
+            d->spectralSel.clear ();
+        lassoPts.clear ();
+        liveT0 = liveT1 = liveF0 = liveF1 = 0.0;
+        app.refreshSpectralSelectionUI ();   // also drops any time extent synced by a tiny drag
+        app.setPlayhead (dragStartTime);
+        setPlayhead (app.playhead);
+        selection = app.selection;
+        setSpectralSelectionChanged ();
+        if (onChange) onChange (viewStart, viewEnd);   // push the playhead to both views
     }
     else if (dragMode == DragMode::Marquee || dragMode == DragMode::Lasso
              || dragMode == DragMode::Paint || dragMode == DragMode::LineDrag)

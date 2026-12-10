@@ -13925,15 +13925,14 @@ static void testSpectralSelPlayheadJump()
     CHECK (std::abs (app.playhead - app.selection.getStart()) < 1e-9,
            "playhead jumped to the start of the selection");
 
-    // A plain click in a tool mode clears the selection; nothing is selected,
-    // so the playhead must not move.
-    const double phBefore = app.playhead;
+    // A plain click in a tool mode clears the selection and, like the Time Range
+    // tool, moves the playhead to the clicked time (issue #186).
     view.mouseDown (mkMouse (view, x2, yBot, lmb));
     view.mouseUp   (mkMouse (view, x2, yBot, lmb));
     CHECK (d->spectralSel.empty (), "a degenerate drag clears the spectral selection");
     CHECK (app.selection.isEmpty(), "the mirrored time range is cleared too");
-    CHECK (std::abs (app.playhead - phBefore) < 1e-9,
-           "clearing a selection does not move the playhead");
+    CHECK (std::abs (app.playhead - view.xToTime (x2)) < 1e-9,
+           "a click with the Rectangle tool moves the playhead to the clicked time (#186)");
 
     app.selMode = SpectralSelMode::TimeRange;
     wav.deleteFile ();
@@ -31984,6 +31983,7 @@ static void testWriteDataToNewChannels()
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
 #include "regression/line_179.inc"          // Selection > Line: points with bars, handles, scaled heights (#179)
 #include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
+#include "regression/playhead_186.inc"      // a Rectangle / Lasso click moves the playhead like the Time Range tool (#186)
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 
 
@@ -32257,6 +32257,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("file menus: right-click on an Open Recent item (#188)", testRecentFileMenu188);
     SC_RUN_TEST ("file menus: right-click on a Loaded Files item (#188)", testLoadedFileMenu188);
     SC_RUN_TEST ("file menus: the right-click tracker (#188)", testMenuPressTracker188);
+    SC_RUN_TEST ("rectangle / lasso click moves the playhead (#186)", testToolClickMovesPlayhead186);
     SC_RUN_TEST ("favorites: model, groups, folders, saved (#196)", testFavoritesModel196);
     SC_RUN_TEST ("favorites: File > Open Favorite and its menus (#196)", testOpenFavoriteMenu196);
     SC_RUN_TEST ("favorites: Open All asks above 10 files (#196)", testOpenAllAsks196);
