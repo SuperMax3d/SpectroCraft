@@ -32655,7 +32655,37 @@ static int scRunUnitTestsImpl()
     return failures == 0 ? 0 : 1;
 }
 
+// The tests open many real windows (MainWindow, floating panels, dialogs) in
+// every shard. On a developer's machine they are kept off the screen and away
+// from the keyboard focus: macOS in tests/TestWindows_mac.mm, Windows through
+// the vendored JUCE (juce_scHideTopLevelWindows, a SPECTROCRAFT PATCH in
+// juce_Windowing_windows.cpp). CI keeps real windows (nobody is at the
+// screen there, and the focus checks that need the OS foreground still run);
+// SC_TEST_SHOW_WINDOWS=1 shows them locally. Linux runs under Xvfb already.
+#if JUCE_MAC
+void scHideTestWindowsMac();
+#elif JUCE_WINDOWS
+namespace juce { extern bool juce_scHideTopLevelWindows; }
+#endif
+
+static void scHideTestWindows()
+{
+    auto envSet = [] (const char* name)
+    {
+        const auto v = juce::SystemStats::getEnvironmentVariable (name, {}).trim();
+        return v.isNotEmpty() && v != "0";
+    };
+    if (envSet ("SC_TEST_SHOW_WINDOWS") || envSet ("CI"))
+        return;
+#if JUCE_MAC
+    scHideTestWindowsMac();
+#elif JUCE_WINDOWS
+    juce::juce_scHideTopLevelWindows = true;
+#endif
+}
+
 int scRunUnitTests()
 {
+    scHideTestWindows();
     return scRunUnitTestsImpl();
 }

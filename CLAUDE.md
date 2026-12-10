@@ -84,6 +84,9 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
 ```
 
 - `-DSPECTRO_ENABLE_AI=OFF` for a light build (no OpenVINO / whisper.cpp).
+- Outside CI, the suite keeps its windows off the screen and never takes the keyboard focus (macOS:
+  `tests/TestWindows_mac.mm`; Windows: `juce_scHideTopLevelWindows`, a SPECTROCRAFT PATCH in the vendored
+  JUCE): the few checks that need the OS foreground skip themselves. `SC_TEST_SHOW_WINDOWS=1` shows them.
 - The C++ tests are in `tests/UnitTests.cpp` and `tests/regression/*.inc` (AI control:
   `tests/regression/control.inc`), run by `--run-unit-tests`; ctest splits them into shards.
 - Debug builds route JUCE assertions through `juce::Logger` (`JUCE_LOG_ASSERTIONS`, src/CMakeLists.txt):
