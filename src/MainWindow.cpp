@@ -5765,13 +5765,18 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         return;
     }
 
-    // File > Open Recent items.
+    // File > Open Recent items. A right-click shows the item's own menu (#188).
     if (menuItemID >= RecentBase && menuItemID < RecentBase + Application::kMaxRecentFiles)
     {
         const int i = menuItemID - RecentBase;
         if (i < app.recentFiles.size())
         {
             const juce::File f = app.recentFiles[(size_t) i];
+            if (menuPresses_.takeRightClick())
+            {
+                showFileItemMenu (recentFileMenu (f), [this, f] (int r) { runRecentFileMenuItem (f, r); });
+                return;
+            }
             if (f.existsAsFile())
                 openFile (f);
             else
@@ -5782,12 +5787,19 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         return;
     }
 
-    // File > Loaded Files: activate a document, or act on the active one.
+    // File > Loaded Files: activate a document, or act on the active one. A
+    // right-click on a document shows its own menu (#188).
     if (menuItemID >= DocBase && menuItemID < DocEnd)
     {
         const int i = menuItemID - DocBase;
         if (i >= 0 && i < app.numDocs())
-            activateDocById (app.docs[(size_t) i]->id);
+        {
+            const int id = app.docs[(size_t) i]->id;
+            if (menuPresses_.takeRightClick())
+                showFileItemMenu (loadedFileMenu (id), [this, id] (int r) { runLoadedFileMenuItem (id, r); });
+            else
+                activateDocById (id);
+        }
         return;
     }
     if (menuItemID == DocScaleForm)
@@ -7211,6 +7223,76 @@ void MainWindow::runPanelMenuItem (int itemId, const juce::String& panelId)
         openScaleForm (ctxScaleKind);
     else if (itemId == PanelCloseId)
         handleCloseFile();   // as File > Close: asks about unsaved changes
+}
+
+// ---------------------------------------------------------------------------
+// Issue #188: the right-click menu of an item of File > Open Recent / Loaded
+// Files. JUCE's menus run an item on any button's release, so the item's
+// handler asks menuPresses_ whether that was a right-click and shows this menu
+// at the mouse instead.
+
+juce::PopupMenu MainWindow::recentFileMenu (const juce::File& f) const
+{
+    juce::PopupMenu m;
+    m.addItem (FileItemOpen, "Open", f.existsAsFile(), false);
+    // A file moved or deleted since still has its folder to show.
+    m.addItem (FileItemFolder, "Open Containing Folder",
+               f.existsAsFile() || f.getParentDirectory().isDirectory(), false);
+    return m;
+}
+
+void MainWindow::runRecentFileMenuItem (const juce::File& f, int itemId)
+{
+    if (itemId == FileItemOpen)
+    {
+        if (f.existsAsFile()) openFile (f);
+        else app.removeRecentFile (f);   // stale, as a plain click on it
+    }
+    else if (itemId == FileItemFolder)
+    {
+        sc::files::revealInFileBrowser (f);   // the folder alone when the file is gone
+    }
+}
+
+juce::PopupMenu MainWindow::loadedFileMenu (int docId) const
+{
+    const FileDoc* d = nullptr;
+    for (const auto& doc : app.docs)
+        if (doc->id == docId) d = doc.get();
+    juce::PopupMenu m;
+    m.addItem (FileItemOpen, "Activate", d != nullptr && d != app.doc(), false);
+    // A brand-new document has no folder yet.
+    m.addItem (FileItemFolder, "Open Containing Folder",
+               d != nullptr && ! d->file.getFullPathName().isEmpty(), false);
+    return m;
+}
+
+void MainWindow::runLoadedFileMenuItem (int docId, int itemId)
+{
+    const FileDoc* d = nullptr;
+    for (const auto& doc : app.docs)
+        if (doc->id == docId) d = doc.get();
+    if (d == nullptr) return;   // closed while the menu was open
+    if (itemId == FileItemOpen)
+        activateDocById (docId);
+    else if (itemId == FileItemFolder && ! d->file.getFullPathName().isEmpty())
+        sc::files::revealInFileBrowser (d->file);   // that document's, not the active one's
+}
+
+void MainWindow::showFileItemMenu (const juce::PopupMenu& m, std::function<void (int)> run)
+{
+    if (fileItemMenuForTests)
+    {
+        fileItemMenuForTests (m);
+        return;
+    }
+    juce::Component::SafePointer<MainWindow> self (this);
+    juce::PopupMenu menu (m);
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
+                     [self, run = std::move (run)] (int r)
+                     {
+                         if (self != nullptr && r != 0) run (r);
+                     });
 }
 
 /** Reveal the file the active document came from in the file browser. A
