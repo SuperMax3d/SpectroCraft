@@ -874,6 +874,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         return it != keys.end () ? sc::toolbar::displayText (it->second) : juce::String ();
     };
     toolbar_->setCustom (sc::toolbar::parse (app.recentStore->getValue ("toolbar_shortcuts")));
+    keyBindings_ = sc::keys::Bindings::parse (app.recentStore->getValue ("key_bindings"));   // issue #189
     toolbarVisible_ = app.recentStore->getIntValue ("toolbar_visible", 1) != 0;
     // Issue #65: the toolbar moves by its grip; a row or column of its own
     // gets a background strip (added first: behind the toolbar).
@@ -1366,6 +1367,7 @@ MainWindow::~MainWindow()
     superResWin_.reset ();
     reverbWin_.reset ();
     bssWin_.reset ();
+    dirWin_.reset ();
     stemWin_.reset ();
     scaleForm.reset ();
 
@@ -5780,6 +5782,11 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
     }
     // Window menu: "Allow AI control (localhost)". Persisted and applied at
     // once (Main.cpp starts/stops the control server).
+    if (menuItemID == WindowKeyboardShortcuts)
+    {
+        showKeyboardShortcutsDialog ();   // issue #189
+        return;
+    }
     if (menuItemID == WindowAllowControl)
     {
         app.settings.controlEnabled = !app.settings.controlEnabled;
@@ -6186,6 +6193,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case ToolsResample: showResampleDialog(); break;
         case ToolsStemSeparate: showStemSeparationWindow(); break;
         case ToolsBlindSeparation: showBlindSeparationWindow(); break;
+        case ToolsDirectionality: showDirectionalityWindow(); break;
         case ToolsReverberation: showReverbWindow(); break;
         case ToolsSuperResolve: showSuperResolutionWindow(); break;
         case ToolsGenerateAi:   showGenerateWindow(); break;
@@ -10375,6 +10383,20 @@ void MainWindow::showBlindSeparationWindow()
     bssWin_->onCloseRequested = [this] { bssWin_.reset(); };
 }
 
+void MainWindow::showDirectionalityWindow()
+{
+    if (! app.audioEngine().isFileLoaded() || app.audioEngine().numChannels() != 2)
+        return;
+    if (dirWin_ != nullptr)
+    {
+        dirWin_->view().refresh();
+        dirWin_->toFront (true);
+        return;
+    }
+    dirWin_ = std::make_unique<DirectionalityWindow> (app);
+    dirWin_->onCloseRequested = [this] { dirWin_.reset(); };
+}
+
 void MainWindow::showReverbWindow()
 {
     if (! app.audioEngine().isFileLoaded())
@@ -12060,6 +12082,10 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         // window instead.
         menu.addItem (ToolsSplitSpectralSelExec, "Split Spectral Selection Execute\tF12",
                       app.hasSpectralSelection(), false);
+        // Issue #185: the sound from chosen directions of a stereo file, by the
+        // spectral stereo pan (as the Stereo Pan colour maps show it).
+        menu.addItem (ToolsDirectionality, "Directionality Extractor...",
+                      app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2, false);
 
         // Generation: replaces the spectral selection region if one is active,
         // else the time selection; with neither present a dialog asks for a
@@ -12108,6 +12134,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         // hands its command-line files to this running instance and quits the
         // second one. Takes effect from the next launch.
         menu.addSeparator ();
+        menu.addItem (WindowKeyboardShortcuts, "Keyboard Shortcuts...", true, false);   // issue #189
         menu.addItem (WindowAllowMultiple, "Allow multiple instances", true,
                       app.settings.allowMultipleInstances);
         // AI control (Claude Code in VS Code, scripts): loopback-only server,
@@ -12136,6 +12163,8 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
                      app.settings.checkUpdatesAtStartup);
     }
 
+    if (! keyBindings_.empty ())
+        showUserKeysIn (menu, menuName);   // issue #189
     return menu;
 }
 
@@ -12239,6 +12268,16 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
                     runCustomShortcut (i);
                     return true;
                 }
+    // Issue #189: the user's own keys for menu commands (also checked against
+    // every key in use when they are set).
+    if (! keyBindings_.empty ())
+        if (const auto command = keyBindings_.commandFor (sc::toolbar::canonical (key)); command.isNotEmpty ())
+        {
+            if (! runMenuCommandPath (command) && statusBar != nullptr)
+                statusBar->setModeText (command + " is not available now.");
+            refreshToolbar ();
+            return true;
+        }
     // Esc while a panel is being dragged cancels the drag (and nothing else).
     if (key.getKeyCode() == juce::KeyPress::escapeKey && dock_ != nullptr && dock_->isDragging ())
     {
@@ -13281,7 +13320,7 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
     return k;
 }
 
-juce::String MainWindow::shortcutUsedBy (const juce::String& key, int ignoreSlot)
+juce::String MainWindow::shortcutUsedBy (const juce::String& key, int ignoreSlot, const juce::String& ignoreCommand)
 {
     if (key.isEmpty ()) return {};
     // The menus show their shortcuts after a tab ("Undo\tCtrl+Z").
@@ -13302,7 +13341,105 @@ juce::String MainWindow::shortcutUsedBy (const juce::String& key, int ignoreSlot
         for (int i = 0; i < sc::toolbar::kNumCustom; ++i)
             if (i != ignoreSlot && toolbar_->custom ()[(size_t) i].defined () && toolbar_->custom ()[(size_t) i].key == key)
                 return "Custom button " + juce::String (i + 1) + " of the toolbar";
+    // Issue #189: the user's own shortcuts (Window > Keyboard Shortcuts...).
+    if (const auto command = keyBindings_.commandFor (key); command.isNotEmpty () && command != ignoreCommand)
+        return "your shortcut for " + command;
     return {};
+}
+
+// ---------------------------------------------------------------------------
+// Issue #189: the user's own keyboard shortcuts for menu commands.
+
+juce::String MainWindow::setUserShortcut (const juce::String& command, const juce::String& key)
+{
+    if (command.trim ().isEmpty ()) return "Pick a command.";
+    if (key.isNotEmpty ())
+    {
+        if (! sc::toolbar::keyFromCanonical (key).isValid ())
+            return "That is not a key the app can recognise.";
+        if (const auto by = shortcutUsedBy (key, -1, command); by.isNotEmpty ())
+            return sc::toolbar::displayText (key) + " is already used by " + by + ". Pick another key.";
+    }
+    keyBindings_.set (command, key);
+    app.recentStore->setValue ("key_bindings", keyBindings_.serialise ());
+    app.recentStore->save ();
+    return {};
+}
+
+std::vector<sc::keys::Row> MainWindow::shortcutRows ()
+{
+    std::vector<sc::keys::Row> rows;
+    juce::StringArray seen;
+    const auto names = getMenuBarNames ();
+    for (int i = 0; i < names.size (); ++i)
+    {
+        const auto menu = getMenuForIndex (i, names[i]);
+        std::vector<std::pair<juce::String, const juce::PopupMenu::Item*>> items;
+        collectMenuCommands (menu, names[i], items);
+        for (const auto& [path, item] : items)
+        {
+            // The names of the recent and the loaded files change all the time.
+            const int id = item->itemID;
+            if ((id >= RecentBase && id < RecentBase + Application::kMaxRecentFiles) || (id >= DocBase && id < DocEnd))
+                continue;
+            if (seen.contains (path)) continue;
+            seen.add (path);
+            sc::keys::Row r;
+            r.command = path;
+            if (item->text.containsChar ('\t'))
+            {
+                const auto shown = item->text.fromFirstOccurrenceOf ("\t", false, false).trim ();
+                const auto c = sc::toolbar::canonicalFromText (shown);
+                r.builtIn = c.isNotEmpty () ? sc::toolbar::displayText (c) : shown;
+            }
+            r.user = keyBindings_.keyFor (path);
+            rows.push_back (r);
+        }
+    }
+    // A key kept for a command the menus do not show now (no file open...).
+    for (const auto& b : keyBindings_.all ())
+        if (! seen.contains (b.command))
+            rows.push_back ({ b.command, {}, b.key, true });
+    return rows;
+}
+
+std::unique_ptr<sc::keys::ShortcutsEditor> MainWindow::createShortcutsEditor ()
+{
+    auto ed = std::make_unique<sc::keys::ShortcutsEditor> ();
+    ed->listRows = [this] { return shortcutRows (); };
+    ed->assign = [this] (const juce::String& command, const juce::String& key) { return setUserShortcut (command, key); };
+    ed->refresh ();
+    return ed;
+}
+
+void MainWindow::showKeyboardShortcutsDialog ()
+{
+    OwningAlertWindow w ("Keyboard Shortcuts",
+                         "Give any menu command a key of your own. Search for the command, pick it, press the keys "
+                         "in the New key field, then Enter. A key the app already uses is refused.",
+                         juce::AlertWindow::NoIcon, this);
+    w.setColour (juce::AlertWindow::backgroundColourId, juce::Colour::fromRGB (45, 45, 48));
+    auto ed = createShortcutsEditor ();
+    auto* raw = ed.get ();
+    w.addCustomComponent (ed.release ());   // the window owns it (OwningAlertWindow)
+    w.addButton ("Close", 1, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<juce::Component> (&raw->searchField ())]
+                                     { if (safe != nullptr && safe->isShowing ()) safe->grabKeyboardFocus (); });
+    w.runModalLoop ();
+}
+
+void MainWindow::showUserKeysIn (juce::PopupMenu& m, const juce::String& path) const
+{
+    for (juce::PopupMenu::MenuItemIterator it (m, false); it.next ();)
+    {
+        auto& item = it.getItem ();
+        const auto text = item.text.upToFirstOccurrenceOf ("\t", false, false).trim ();
+        if (text.isEmpty () || item.isSeparator || item.isSectionHeader) continue;
+        if (item.subMenu != nullptr)
+            showUserKeysIn (*item.subMenu, path + " > " + text);
+        else if (const auto key = keyBindings_.keyFor (path + " > " + text); key.isNotEmpty ())
+            item.shortcutKeyDescription = sc::toolbar::displayText (key);
+    }
 }
 
 juce::String MainWindow::setCustomShortcut (int slot, const sc::toolbar::CustomShortcut& s)

@@ -1371,6 +1371,49 @@ gain over the mixture). Timings: `SC_BENCH=1 SC_TEST_FILTER=bench`
 
 ---
 
+## Directionality extractor
+
+**Effects > Directionality Extractor...** (issue #185; stereo files only, at
+the end of the stem separation group) extracts the sound that comes from
+chosen directions of a stereo file, by the spectral stereo pan principle.
+Every time-frequency cell of the STFT has a pan position, the one the Stereo
+Pan colour maps show (issue #97): `pan = (|R| - |L|) / (|L| + |R|)`, -1 = hard
+left, 0 = centre, +1 = hard right.
+
+A **direction** is a part of that axis set by four points: **0% Start**,
+**100% Start**, **100% End** and **0% End**. A cell between the 100% points is
+taken in full, one outside the 0% points not at all, and the weight ramps in
+between, so each side's blend is set on its own. Directions may overlap. Each
+direction becomes one mono track: the cells' mono estimate
+`(|L| L + |R| R) / (|L| + |R|)` (the louder channel's sound for a source on one
+side, the common sound for a centred one) times their weight. Directions
+whose weights add up to 1 everywhere add back up to that mono estimate.
+
+The window shows the pan axis as the Spectral Controls' legend does with a
+Stereo Pan map (the map's hues, L / C / R) and, under it, one lane per
+direction with its weight as a trapezoid: drag its four handles (a point
+pushed past its neighbour pushes it along) or the band itself to move it, or
+type the points in percent (-100 = hard left, 0 = centre, 100 = hard right;
+`L40` / `R40` / `C` are read too). **Presets**: Left only, Right only, Left /
+Right (the halves cross at the centre) and Left / Center / Right (the centre
+third with soft edges); **Add Direction** and **Remove** make custom lists, and
+each direction has a name. **FFT size** (default 4096) and **Output**: a new
+file with one track per direction, or one new track per direction added after
+the file's channels over the range (one undoable step). It processes the time
+selection, or the whole file without one, on a worker thread with a
+cancellable progress dialog; the window stays open and its status says which
+channel holds which direction. The settings are remembered
+(`directionality_params`).
+
+Code: `include/Directionality.h` + `src/Directionality.cpp` (headless,
+`sc::dir::extract`, `weight`, `preset`), the window
+`include/DirectionalityWindow.h` (`sc::dir::PanRangesEditor`,
+`DirectionalityView`, `DirectionalityWindow`); tests
+`tests/regression/directionality_185.inc` (three tones placed left, centre and
+right; `SC_DIR185_SNAPSHOT=<folder>` writes a picture of the window).
+
+---
+
 ## Reverberation analysis
 
 **Effects > Reverberation Analysis...** measures the reverberation of the place a
@@ -2678,6 +2721,22 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Show / hide the panels around the Editor (View > Side Panels Visible: maximises the Editor's group) | Ctrl+Shift+Enter |
 | Maximise / restore the panel group under the mouse (also: double-click a tab) | ` (backtick) |
 | While dragging a panel: cancel the drag / undock instead of docking | Esc / hold Ctrl (Cmd on macOS) |
+
+**Your own shortcuts** (issue #189; **Window > Keyboard Shortcuts...**, like
+Visual Studio Code's Keyboard Shortcuts editor): every menu command is listed
+with the key its menu shows and yours. Type in the search field to filter -
+words of the command ("play spectral") or a key ("ctrl+z") -, pick a command,
+click the **New key** field (or double-click the command), press the keys,
+then **Enter** or **Assign**; **Remove Key** takes yours away. A key the app
+already uses (a menu's, a key of the main window, a custom toolbar button's,
+another command of yours) is refused with what uses it. Your key shows at the
+right of the command in its menu, works wherever the main window gets the
+keys, and is remembered (settings store `key_bindings`). A command that is
+greyed in its menu at that moment (Play Spectral Selection without a spectral
+selection, for example) does nothing and says so in the status bar. A key kept
+for a command the menus do not show at the moment stays listed, marked, so it
+can be removed. Model `include/KeyBindings.h`, editor
+`include/KeyBindingsEditor.h`, tests `tests/regression/shortcuts_189.inc`.
 
 Keyboard focus follows the mouse: clicking either view puts keyboard focus on
 that view, so ←/→ and Shift+←/→ work immediately after any click inside a plot.

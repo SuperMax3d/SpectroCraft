@@ -184,6 +184,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   wired in `MainWindow` (`runToolbarCommand`, `runCustomShortcut`, `setCustomShortcut`,
   `shortcutUsedBy` - add a key handled in `MainWindow::keyPressed` to `mainWindowKeys()` there
   so a custom shortcut cannot take it). Test "toolbar: tools, shortcuts 1-9 (#43)".
+- The user's own keyboard shortcuts (issue #189; Window > Keyboard Shortcuts...): a menu command (its path, as the
+  custom buttons name it) gets a key of the user's; model `include/KeyBindings.h` (`sc::keys::Bindings`, `matches`),
+  editor `include/KeyBindingsEditor.h` + `src/KeyBindingsEditor.cpp`; wired by `MainWindow::setUserShortcut` (checked
+  with `shortcutUsedBy`), `shortcutRows`, `keyPressed` (after the custom buttons' keys) and `showUserKeysIn` (the key at
+  the right of the menu item); saved as `key_bindings`. Tests `tests/regression/shortcuts_189.inc`.
 - Undo and speed: a same-length edit records an in-place patch (`AudioEngine::recordInPlace`,
   `Patch::inPlace`: one version, swapped by `applyPatch`); `UndoManager::popUndo` / `popRedo`
   return the patch now on the other stack (apply that one, never a copy); the histories share one byte
@@ -255,6 +260,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `StepFile`, `StepGeometry`, `StepReader` and `Triangulate2D` use no JUCE: keep them so. Behaviour:
   docs/sound-map.md ("3D models in the map"); tests `tests/regression/soundmap_models.inc`
   (`SC_SOUNDMAP_MODELS_SNAPSHOT=<folder>` writes pictures of the tab).
+- Directionality Extractor (issue #185; Effects menu, stereo files only): one mono track per direction of the pan axis
+  (four points: 0% / 100% Start, 100% / 0% End) by the spectral stereo pan of the Stereo Pan maps; the DSP is headless in
+  `include/Directionality.h` + `src/Directionality.cpp` (`sc::dir::extract`), the window `include/DirectionalityWindow.h`
+  (`PanRangesEditor`: the pan bar and the directions' handles); the result goes through
+  `Application::applyStemSeparationResult` (modes 1 and 3). Tests `tests/regression/directionality_185.inc`.
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation
