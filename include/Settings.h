@@ -177,6 +177,10 @@ struct Settings
     // the markers (yellow) and the transcription segments (green).
     bool showMarkerIndicators = true;      // "Marker Indicators"
     bool showTranscriptIndicators = true;  // "Transcription Indicators"
+    // Selection > Size in Percentage (PR #203), persisted: on, the Paintbrush
+    // and the Line bars are sized as a percentage of the frequency under the
+    // cursor; off (the default), as a fixed height in Hz.
+    bool brushSizeInPercent = false;
 
     // Spectrogram harmonic markers (Spectral Controls panel), persisted between
     // sessions: while the mouse is over a channel row, small white circles mark
@@ -306,6 +310,7 @@ struct Settings
             && showDedicatedTrackGrid == o.showDedicatedTrackGrid
             && showMarkerIndicators == o.showMarkerIndicators
             && showTranscriptIndicators == o.showTranscriptIndicators
+            && brushSizeInPercent == o.brushSizeInPercent
             && specHarmVisible == o.specHarmVisible
             && specHarmMaxK == o.specHarmMaxK
             && specHarmN == o.specHarmN

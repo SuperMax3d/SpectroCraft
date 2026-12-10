@@ -178,11 +178,12 @@ public:
     bool isDrawingNew() const { return drawingNew_; }
     DrawingItem::Kind pendingDrawKind() const { return pendingDraw_; }
 
-    // ---- Line selection tool (Selection > Line, Shift+L; issue #179) -------
+    // ---- Line selection tool (Selection > Line, G; issues #179, #201) ------
     // Each click places a point with a vertical bar whose half-height is the
-    // brush size ([ / ]) of the point's frequency; a double-click (or a click
-    // on the last point, or Enter) ends the line. The selection is the shape
-    // through the bars' ends. With no line being placed, the bars of the
+    // brush size ([ / ]) of the point's frequency, and as wide on screen as
+    // the bar is tall (issue #201); a double-click (or a click on the last
+    // point, or Enter) ends the line. The selection is the stroke of these
+    // round points along the line. With no line being placed, the bars of the
     // finished lines show handles: drag a bar's end up or down to change it,
     // its centre point to move the point (the bar keeps its proportions).
     /** Points placed so far in the line being made (0 = none). */
@@ -377,6 +378,10 @@ public:
     }
     float freqToY (double freq, int height) const;
     double yToFreq (float y, int height) const;
+    /** Issue #201: the half-width in seconds that makes something lo..hi Hz
+        tall as wide as it is tall on screen (row `row`'s height, the current
+        zoom): the round brush and the Line points. */
+    double roundHalfWidth (double lo, double hi, int row) const;
     // Absolute frequency at a screen y position (mapped through the channel row
     // containing it; nearest row when between rows).
     double freqAtY (int y) const;
@@ -607,6 +612,13 @@ private:
     /** The bar the next click would place (the mouse in the line's row);
         false when the mouse is outside the plot. */
     bool lineCursorBar (SpectralShape::LineBar& out) const;
+    /** Issue #201: row `row`'s height and the seconds per pixel. */
+    std::pair<int, double> roundScale (int row) const;
+    /** Line bar b with its width set from its height (issue #201). */
+    SpectralShape::LineBar roundLineBar (SpectralShape::LineBar b, int row) const;
+    /** The round brush's half-width in seconds at each of pts (issue #201),
+        painted in row toolRow at the current brush size. */
+    std::vector<double> brushTimeRadii (const std::vector<std::pair<double, double>>& pts) const;
     /** The line being placed as a shape: its points plus, with withCursor,
         the bar under the mouse. kind stays Rect (nothing) below two bars. */
     SpectralShape lineDraftShape (bool withCursor) const;

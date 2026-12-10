@@ -97,6 +97,22 @@ public:
     double brushRadiusPct () const { return brushPctLadder [(size_t) brushSizeIndex]; }
     int brushPctValue () const { return (int) std::lround (brushRadiusPct () * 100.0); }
     void setBrushPct (double pct);   // snaps to the nearest ladder step
+
+    // PR #203: with Selection > Size in Percentage off (the default,
+    // settings.brushSizeInPercent), the brush and the Line bars have a fixed
+    // half-height in Hz, on its own 1-2-5 ladder; [ / ] step the ladder of
+    // the mode in use. Both sizes are kept, so switching back finds each one.
+    static constexpr double brushHzLadder [] = { 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000 };
+    int brushHzIndex = 3;   // default: 50 Hz
+
+    bool brushSizeInPercent () const { return settings.brushSizeInPercent; }
+    int brushHzValue () const { return (int) brushHzLadder [(size_t) brushHzIndex]; }
+    void setBrushHz (double hz);   // snaps to the nearest ladder step
+    /** The half-height in Hz the brush uses now: 0 in percentage mode (the
+        brush is then brushRadiusPct() of the frequency). */
+    double brushRadiusHz () const { return brushSizeInPercent () ? 0.0 : (double) brushHzValue (); }
+    /** The brush size as the menus and the footer show it: "4%" or "50 Hz". */
+    juce::String brushSizeText () const;
     bool playSpectralSel = false;
 
     // Clone & Multiply interactive picking (Selection panel): the first click

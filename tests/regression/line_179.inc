@@ -1,4 +1,4 @@
-// Issue #179: the Line selection tool (Selection > Line, Shift+L). Clicks place
+// Issue #179: the Line selection tool (Selection > Line, G since #201). Clicks place
 // points, each with a vertical bar sized by the brush ([ / ]); a double-click
 // ends the line. The selection is the shape through the bars' ends; the bars
 // stay editable (their ends and their points are dragged), and scaling the
@@ -231,6 +231,7 @@ static void testLineSelectionInView179()
     };
 
     app.setSelectionTool (SpectralSelMode::Line);
+    app.settings.brushSizeInPercent = true;   // PR #203: these checks use the percentage sizes
     app.setBrushPct (16.0);   // bars tall enough on screen for their three handles
     app.setSelection ({ 0.0, 0.0 });
     const double ph = app.playhead;
@@ -244,7 +245,11 @@ static void testLineSelectionInView179()
     snapshot (view, "placing");
     click (xAt (2.5), yAt (1000.0), lmb);
     CHECK (view.lineDraftPoints() == 3 && d->spectralSel.empty(), "#179: the line is not a selection until it ends");
-    CHECK (std::abs (app.selection.getStart() - 0.5) < 0.02 && std::abs (app.selection.getEnd() - 2.5) < 0.02,
+    // Issue #201: the points are round, so the range takes in their widths.
+    const double w0 = view.roundHalfWidth (1000.0 * 0.84, 1000.0 * 1.16, 0);
+    const double w2 = view.roundHalfWidth (1000.0 * 0.68, 1000.0 * 1.32, 0);
+    CHECK (w0 > 0.01 && w2 > w0, "#201: the points have widths");
+    CHECK (std::abs (app.selection.getStart() - (0.5 - w0)) < 0.02 && std::abs (app.selection.getEnd() - (2.5 + w2)) < 0.02,
            "#179: the time selection follows the points placed");
     // The double-click on the last point: its second press ends the line.
     view.mouseDown (mkMouse (view, xAt (2.5), yAt (1000.0), lmb, 2));
@@ -267,7 +272,7 @@ static void testLineSelectionInView179()
                "#179: each bar takes the brush size it was placed with: " + juce::String (r0) + ", " + juce::String (r2));
         CHECK (std::abs (bars[1].f - 2000.0) < 2000.0 * 0.03, "#179: the points are where they were clicked");
     }
-    CHECK (std::abs (app.selection.getStart() - 0.5) < 0.02 && std::abs (app.selection.getEnd() - 2.5) < 0.02
+    CHECK (std::abs (app.selection.getStart() - (0.5 - w0)) < 0.02 && std::abs (app.selection.getEnd() - (2.5 + w2)) < 0.02
                && std::abs (app.playhead - app.selection.getStart()) < 1e-9 && app.playhead != ph,
            "#179: the time selection mirrors it and the playhead goes to its start");
     CHECK (app.selection.getLength() < 2.5, "#179: the double-click did not select the whole file");
@@ -408,19 +413,25 @@ static void testLineSelectionMenusAndKeys179()
     win->setSize (1600, 900);
     win->syncSharedState();
 
-    CHECK (win->keyPressed (juce::KeyPress ('L', juce::ModifierKeys::shiftModifier, 'L'), nullptr)
+    // Issue #201: the Line's key is G (it was Shift+L).
+    CHECK (win->keyPressed (juce::KeyPress ('g', juce::ModifierKeys::noModifiers, 'g'), nullptr)
                && app.selMode == SpectralSelMode::Line,
-           "#179: Shift+L picks Line");
+           "#201: G picks Line");
     CHECK (win->keyPressed (juce::KeyPress ('l', juce::ModifierKeys::noModifiers, 'l'), nullptr)
                && app.selMode == SpectralSelMode::Lasso,
            "#179: L still picks Lasso");
+    win->keyPressed (juce::KeyPress ('g', juce::ModifierKeys::noModifiers, 'g'), nullptr);
+    CHECK (win->keyPressed (juce::KeyPress ('L', juce::ModifierKeys::shiftModifier, 'L'), nullptr)
+               && app.selMode == SpectralSelMode::Lasso,
+           "#201: Shift+L picks Lasso, no longer Line");
     win->runToolbarCommand ("tool.line");
     CHECK (app.selMode == SpectralSelMode::Line && !app.moveTool, "#179: the toolbar's Line button");
     CHECK (sc::toolbar::Toolbar::nameOf ("tool.line") == "Line" && sc::toolbar::Toolbar::iconOf ("tool.line") == sc::toolbar::Icon::line,
            "#179: the Line button and its icon");
     CHECK (sc::toolbar::iconFromId (sc::toolbar::iconId (sc::toolbar::Icon::line)) == sc::toolbar::Icon::line,
            "#179: the icon's name");
-    CHECK (win->shortcutUsedBy ("shift+l", -1).isNotEmpty(), "#179: a custom shortcut cannot take Shift+L");
+    CHECK (win->shortcutUsedBy ("g", -1).isNotEmpty(), "#201: a custom shortcut cannot take G");
+    CHECK (win->shortcutUsedBy ("shift+l", -1).isEmpty(), "#201: Shift+L is free for a custom shortcut");
 
     // The status bar says how to go on while a line is being placed; Esc
     // drops it, Enter ends it.

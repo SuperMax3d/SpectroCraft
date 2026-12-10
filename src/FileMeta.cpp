@@ -262,11 +262,29 @@ static void appendSelectionObjects (const std::vector<SavedSpectralSelection>& l
                         bars.add (q);
                     }
                     so->setProperty ("bars", bars);
+                    // Issue #201: the points' half-widths in seconds, apart
+                    // from "bars" so older readers keep reading it.
+                    juce::Array<juce::var> widths;
+                    for (const auto& b : sh.bars)
+                        widths.add (b.w);
+                    so->setProperty ("barw", widths);
                     break;
                 }
                 default:   // Stroke - brush size as % of local frequency.
+                {
                     so->setProperty ("pct", sh.strokeRadiusPct);
+                    if (sh.strokeRadiusHz > 0.0)   // PR #203: a fixed size in Hz
+                        so->setProperty ("hz", sh.strokeRadiusHz);
+                    if (!sh.strokeTimeRadii.empty())
+                    {
+                        // Issue #201: the round brush's half-width (s) per point.
+                        juce::Array<juce::var> radii;
+                        for (double r : sh.strokeTimeRadii)
+                            radii.add (r);
+                        so->setProperty ("tr", radii);
+                    }
                     break;
+                }
             }
 
             if (sh.kind != SpectralShape::Kind::Rect)
@@ -305,6 +323,22 @@ static bool readPtsArray (const juce::NamedValueSet& p, std::vector<std::pair<do
     for (int i = 0; i < pts->size(); ++i)
         if (!readPointPair ((*pts)[i], out.emplace_back (0.0, 0.0)))
             return false;
+    return true;
+}
+
+/** Reads a flat array of numbers (issue #201: "barw" of a Line, "tr" of a
+    stroke). False when absent or malformed. */
+static bool readNumberArray (const juce::NamedValueSet& p, const char* key, std::vector<double>& out)
+{
+    const juce::var v = p.getWithDefault (key, juce::var());
+    const auto* a = v.isArray () ? v.getArray() : nullptr;
+    if (a == nullptr) return false;
+    for (int i = 0; i < a->size(); ++i)
+    {
+        const auto& x = (*a)[i];
+        if (!(x.isDouble() || x.isInt() || x.isInt64())) return false;
+        out.push_back (static_cast<double> (x));
+    }
     return true;
 }
 
@@ -367,7 +401,13 @@ static bool readSelectionObjects (const juce::var& v, std::vector<SavedSpectralS
                 if (!readPtsArray (sp, pts) || pts.size() < 3)
                     return false;
                 if (std::vector<SpectralShape::LineBar> bars; readLineBars (sp, bars))
+                {
+                    // Issue #201: the points' widths (none before it).
+                    if (std::vector<double> w; readNumberArray (sp, "barw", w) && w.size() == bars.size())
+                        for (size_t b = 0; b < bars.size(); ++b)
+                            bars[b].w = w[b];
                     sel.data.addLine (std::move (bars), subtract, false);
+                }
                 else
                     sel.data.addPolygon (std::move (pts), subtract, false);
             }
@@ -391,7 +431,14 @@ static bool readSelectionObjects (const juce::var& v, std::vector<SavedSpectralS
                     const double med = fs[fs.size() / 2];
                     frac = (med > 1e-9) ? radius / med : 0.04;
                 }
-                sel.data.addStroke (std::move (pts), std::max (1e-6, frac), subtract, false);
+                std::vector<double> timeRadii;   // issue #201: the round brush
+                if (!readNumberArray (sp, "tr", timeRadii) || timeRadii.size() != pts.size())
+                    timeRadii.clear();
+                // PR #203: a fixed half-height in Hz, when the stroke has one.
+                const juce::var hv = sp.getWithDefault ("hz", juce::var());
+                const double hz = (hv.isDouble () || hv.isInt () || hv.isInt64 ()) ? static_cast<double> (hv) : 0.0;
+                sel.data.addStroke (std::move (pts), std::max (1e-6, frac), subtract, false,
+                                    std::move (timeRadii), hz);
             }
             else
                 return false;   // unknown shape kind

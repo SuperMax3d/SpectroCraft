@@ -123,6 +123,21 @@ static void testLot6Commands()
                && app.selMode == SpectralSelMode::Marquee, "selection.tool");
     ctlCall (app, "selection.tool", scctl::obj ({ { "tool", "timeRange" } }));
     CHECK (ctlOk (ctlCall (app, "selection.brush", scctl::obj ({ { "pct", 4 } }))) && app.brushPctValue () == 4, "selection.brush");
+    {
+        // PR #203: the size in Hz and Selection > Size in Percentage.
+        const auto hz = ctlCall (app, "selection.brush", scctl::obj ({ { "hz", 120 }, { "percent", false } }));
+        CHECK (ctlOk (hz) && app.brushHzValue () == 100 && !app.brushSizeInPercent ()
+                   && (int) ctlResult (hz).getProperty ("brushHz", 0) == 100
+                   && !(bool) ctlResult (hz).getProperty ("sizeInPercent", true),
+               "selection.brush: hz snaps to 100, Size in Percentage off");
+        const auto on = ctlCall (app, "selection.brush", scctl::obj ({ { "percent", true } }));
+        CHECK (ctlOk (on) && app.brushSizeInPercent () && app.brushPctValue () == 4 && app.brushHzValue () == 100,
+               "selection.brush: percent on alone changes no size");
+        ctlCall (app, "selection.brush", scctl::obj ({ { "larger", true } }));
+        CHECK (app.brushPctValue () == 8 && app.brushHzValue () == 100, "selection.brush: larger steps the percentage");
+        ctlCall (app, "selection.brush", scctl::obj ({ { "pct", 4 }, { "percent", false } }));
+        CHECK (!app.brushSizeInPercent () && app.brushPctValue () == 4, "selection.brush: back to Hz");
+    }
 
     // Settings: clamps, unknown key, control_* refused.
     auto ss = ctlCall (app, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "fft_size", 99999 }, { "snap_zero", true } }) } }));

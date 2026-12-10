@@ -11,6 +11,8 @@
 // "Play Spectral Selection" use contains() to decide which (t,f) bins are in.
 
 #include <JuceHeader.h>
+#include <algorithm>
+#include <cmath>
 #include <vector>
 #include <utility>
 #include <memory>
@@ -45,13 +47,32 @@ struct SpectralShape
     // line that crosses itself keeps its overlap (issue #199). pts keeps
     // the outline through the tops of the bars, then back through their
     // bottoms (drawing, bounds, the saved form older versions read).
+    //
+    // Issue #201: each point is also as wide as its bar is tall: w is its
+    // half-width in seconds (set by the spectrogram from its zoom when the
+    // point is placed or its bar resized, so the point is round on screen).
+    // The area is then the oval of each point plus, between two neighbouring
+    // points, the hull of their ovals (a stroke of the point's size), so a
+    // vertical line is as wide as its bars are tall. w = 0 (lines saved
+    // before #201) leaves the band between the bars of issue #179.
     struct LineBar
     {
         double t = 0.0, f = 0.0, lo = 0.0, hi = 0.0;
+        double w = 0.0;   // half-width in seconds (issue #201)
         bool operator== (const LineBar& o) const
-        { return t == o.t && f == o.f && lo == o.lo && hi == o.hi; }
+        { return t == o.t && f == o.f && lo == o.lo && hi == o.hi && w == o.w; }
     };
     std::vector<LineBar> bars;
+
+    // Line only (issue #201): the area as convex pieces, one per pair of
+    // neighbouring bars (the hull of their two ovals), with their bounds.
+    // Rebuilt from the bars by rebuildLineOutline(); never edited directly.
+    struct LinePiece
+    {
+        std::vector<std::pair<double, double>> pts;   // convex, counter-clockwise
+        double tLo = 0.0, tHi = 0.0, fLo = 0.0, fHi = 0.0;
+    };
+    std::vector<LinePiece> linePieces;
 
     // Rect: axis-aligned box in (t,f) space.
     double t0 = 0.0, t1 = 0.0, f0 = 0.0, f1 = 0.0;
@@ -69,6 +90,20 @@ struct SpectralShape
     // work stays possible at low frequencies where an absolute Hz width was
     // blocky.
     double strokeRadiusPct = 0.04;
+    // Stroke only (issue #201): the brush's half-width in seconds at each
+    // point of pts (same size), so the brush is round on screen: as many
+    // pixels wide as the brush is tall where it was painted. Empty for
+    // strokes painted before #201: each point paints a vertical band.
+    std::vector<double> strokeTimeRadii;
+    // Stroke only (PR #203): the brush's half-height in Hz, the same at
+    // every point (Selection > Size in Percentage off). 0: each point's
+    // half-height is strokeRadiusPct of its frequency, as before.
+    double strokeRadiusHz = 0.0;
+
+    /** The brush's half-height in Hz at frequency f: radiusHz when it is
+        above 0 (a fixed size, PR #203), else radiusPct of f; never below
+        1 Hz. */
+    static double brushHalfHeight (double radiusPct, double radiusHz, double f);
 
     bool contains (double tSecs, double fHz) const;
     // Tight bounding box in (timeSecs, freqHz) space: x/y = lower corner,
@@ -77,24 +112,29 @@ struct SpectralShape
 
     // Stroke only: rasterises the stored pts into cols/rows/grid. Each point
     // stamps a disc whose half-width is radiusPct * its own frequency (floored
-    // at 1 Hz). Needed before contains() can answer for a stroke.
+    // at 1 Hz), or strokeRadiusHz when it is set (PR #203). Needed before
+    // contains() can answer for a stroke.
     void rasteriseStroke (double radiusPct);
 
     /** Polygon or Line: an area bounded by the closed loop pts. */
     bool isPolygonal() const noexcept { return kind == Kind::Polygon || kind == Kind::Line; }
 
     /** Line only: rebuilds pts from the bars (tops in order, then the
-        bottoms in reverse). */
+        bottoms in reverse: the polygon older versions read) and the area's
+        convex pieces (linePieces). */
     void rebuildLineOutline();
 
     /** Line only: maps every bar's time through ft and its three
         frequencies through ff, then rebuilds the outline. A frequency
-        scaling therefore scales the bars' heights by the same factor. */
+        scaling therefore scales the bars' heights by the same factor; a time
+        scaling scales the points' widths (issue #201). */
     template <typename FT, typename FF>
     void mapLineBars (FT ft, FF ff)
     {
         for (auto& b : bars)
         {
+            if (b.w > 0.0)
+                b.w = 0.5 * std::abs (ft (b.t + b.w) - ft (b.t - b.w));
             b.t = ft (b.t);
             b.f = ff (b.f);
             b.lo = ff (b.lo);
@@ -103,9 +143,23 @@ struct SpectralShape
         rebuildLineOutline();
     }
 
+    /** Line only (issue #201): the oval of bar b as n points (its bar's ends
+        among them), counter-clockwise; a bar with no width gives its bar. */
+    static std::vector<std::pair<double, double>> lineBarOval (const LineBar& b, int n = 32);
+
+    /** Line only (issue #201): the area's outline as (t, f) segments: each
+        piece's edges less their parts inside another piece. Straight in
+        linear frequency. */
+    std::vector<std::pair<std::pair<double, double>, std::pair<double, double>>> lineOutlineSegments() const;
+
+    /** Line only (issue #201): the area as plain polygons, one per convex
+        piece (what a cut through the line leaves). */
+    std::vector<SpectralShape> lineAsPolygons() const;
+
     /** Line only: the bar for a point at (t, f) whose half-height is
-        radiusPct of f (floored at 1 Hz, as the paintbrush), never below 0 Hz. */
-    static LineBar lineBarFor (double t, double f, double radiusPct);
+        radiusPct of f (floored at 1 Hz, as the paintbrush), or radiusHz when
+        it is above 0 (PR #203); never below 0 Hz. */
+    static LineBar lineBarFor (double t, double f, double radiusPct, double radiusHz = 0.0);
 
     /** Line only: bar b made symmetric about its point with the given
         half-height (issue #179: dragging one end moves the other end the
@@ -118,28 +172,48 @@ struct SpectralShape
     static LineBar lineBarAlong (const LineBar& a, const LineBar& b, double u);
 
     /** Line only (issue #199): bar b made k times as tall about its point
-        (each end's distance to the point times k); the bottom stops at 0 Hz.
-        A non-finite or negative k leaves the bar unchanged. */
+        (each end's distance to the point times k; issue #201: its width
+        too); the bottom stops at 0 Hz. A non-finite or negative k leaves the
+        bar unchanged. */
     static LineBar lineBarScaled (LineBar b, double k);
 
     /** Line only (issue #199): calls fn (lo, hi) for each frequency span the
-        line covers at time t, one per pair of neighbouring bars around t.
-        The area is the union of these spans - the band between two
-        neighbouring bars - so a line that crosses itself stays selected
-        where it overlaps (an even-odd outline test would cut a hole there). */
+        line covers at time t, one per convex piece around t (issue #201: the
+        hull of two neighbouring points' ovals). The area is the union of
+        these spans, so a line that crosses itself stays selected where it
+        overlaps (an even-odd outline test would cut a hole there). */
     template <typename Fn>
     void forEachLineSpanAt (double t, Fn fn) const
     {
-        for (size_t i = 0; i + 1 < bars.size(); ++i)
+        for (const auto& pc : linePieces)
         {
-            const auto& a = bars[i];
-            const auto& b = bars[i + 1];
-            if (! (b.t != a.t)) continue;   // two points at one time: no width
-            const double u = (t - a.t) / (b.t - a.t);
-            if (u < 0.0 || u > 1.0) continue;
-            fn (a.lo + (b.lo - a.lo) * u, a.hi + (b.hi - a.hi) * u);
+            if (t < pc.tLo || t > pc.tHi) continue;
+            double lo = 1e300, hi = -1e300;
+            const size_t n = pc.pts.size();
+            for (size_t i = 0, j = n - 1; i < n; j = i++)
+            {
+                const auto& a = pc.pts[j];
+                const auto& b = pc.pts[i];
+                if (std::min (a.first, b.first) > t || std::max (a.first, b.first) < t) continue;
+                if (a.first == b.first)
+                {
+                    lo = std::min ({ lo, a.second, b.second });
+                    hi = std::max ({ hi, a.second, b.second });
+                }
+                else
+                {
+                    const double f = a.second + (b.second - a.second) * (t - a.first) / (b.first - a.first);
+                    lo = std::min (lo, f);
+                    hi = std::max (hi, f);
+                }
+            }
+            if (lo <= hi) fn (lo, hi);
         }
     }
+
+    /** Line only (issue #201): the bounds of the area (the pieces), or of
+        pts when the line has no area. */
+    juce::Rectangle<double> lineBounds() const;
 };
 
 /** Issue #199 (Alt with the Rectangle tool): n points around the ellipse
@@ -205,8 +279,13 @@ public:
     // time. radiusPct is the brush half-width as a fraction of each point's
     // own frequency (0.04 = ±4 %); each point paints a vertical band whose
     // width tapers with local frequency.
+    // timeRadii (issue #201), one per point when given: the brush's
+    // half-width in seconds there (see SpectralShape::strokeTimeRadii).
+    // radiusHz above 0 (PR #203): a fixed half-height in Hz at every point
+    // instead of radiusPct (see SpectralShape::strokeRadiusHz).
     void addStroke (std::vector<std::pair<double, double>> pts,
-                    double radiusPct, bool subtract, bool replace = true);
+                    double radiusPct, bool subtract, bool replace = true,
+                    std::vector<double> timeRadii = {}, double radiusHz = 0.0);
 
     /** Adds a Line shape (issue #179) from its bars, in the order they were
         placed. Each bar is put in order (lo <= f <= hi, lo >= 0). Fewer than

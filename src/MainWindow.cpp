@@ -864,7 +864,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     {
         static const std::map<juce::String, juce::String> keys {
             { "undo", "cmd+z" }, { "redo", "cmd+y" }, { "tool.timeRange", "s" }, { "tool.marquee", "m" },
-            { "tool.lasso", "l" }, { "tool.paintbrush", "p" }, { "tool.line", "shift+l" }, { "tool.move", "v" },
+            { "tool.lasso", "l" }, { "tool.paintbrush", "p" }, { "tool.line", "g" }, { "tool.move", "v" },
             { "view.toggle", "f9" },
             { "marker.add", "f8" }, { "draw.freehand", "d" }, { "draw.text", "t" }, { "draw.arrow", "a" },
             { "draw.rectangle", "r" }, { "draw.oval", "o" }, { "transport.play", "space" },
@@ -3156,17 +3156,33 @@ void MainWindow::handleRecDevicePick (int id)
 
 // ------------------------------------------------------------- state sync
 
-// Appends the live SHIFT/CTRL selection-mode suffix to a tool indicator:
-// CTRL -> "Subtract Selection", SHIFT -> "Add Selection" (the same modifiers
-// that change how the next drag edits the spectral selection).
+// Appends the live modifier hints to a tool indicator: ALT -> what Alt does
+// with the tool (PR #203, e.g. "->  Ellipse"), then CTRL -> "Subtract
+// Selection", SHIFT -> "Add Selection" (the same modifiers that change how
+// the next drag edits the spectral selection).
 juce::String MainWindow::applyModifierHint (const juce::String& mode,
-                                             bool shiftDown, bool ctrlDown) const
+                                             bool shiftDown, bool ctrlDown,
+                                             const juce::String& altMeaning) const
 {
+    juce::String out = mode;
+    if (altMeaning.isNotEmpty())
+        out += "  ->  " + altMeaning;
     if (ctrlDown)
-        return mode + "  -  Subtract Selection";
+        return out + "  -  Subtract Selection";
     if (shiftDown)
-        return mode + "  +  Add Selection";
-    return mode;
+        return out + "  +  Add Selection";
+    return out;
+}
+
+juce::String MainWindow::altModifierMeaning (SpectralSelMode tool)
+{
+    switch (tool)
+    {
+        case SpectralSelMode::Marquee:    return "Ellipse";   // issue #199
+        case SpectralSelMode::Lasso:      return "Polygon: click the corners";   // issue #199
+        case SpectralSelMode::Paintbrush: return "Straight Line from the last point";
+        default:                          return {};
+    }
 }
 
 // The status-bar tool indicator: the active spectral selection tool name,
@@ -3202,11 +3218,10 @@ juce::String MainWindow::currentModeText() const
                         + " corner(s): click the next one, double-click or Enter ends the polygon (Esc cancels)";
             break;
         case SpectralSelMode::Paintbrush:
-            mode = juce::String ("Paintbrush ") +
-                   juce::String (app.brushPctValue ()) + "%";
+            mode = "Paintbrush " + app.brushSizeText ();   // "4%" or "50 Hz" (PR #203)
             break;
         case SpectralSelMode::Line:   // issue #179: [ / ] size the next bar
-            mode = juce::String ("Line ") + juce::String (app.brushPctValue ()) + "%";
+            mode = "Line " + app.brushSizeText ();
             if (spectralView != nullptr && spectralView->isLineDrafting ())
                 mode += "  " + juce::String (spectralView->lineDraftPoints ())
                         + " point(s): click the next one, double-click or Enter ends the line (Esc cancels)";
@@ -3243,7 +3258,14 @@ juce::String MainWindow::currentModeText() const
         if (viewsHaveFocus)
         {
             const auto mods = juce::ModifierKeys::getCurrentModifiers();
-            return applyModifierHint (mode, mods.isShiftDown (), mods.isCtrlDown ());
+            // PR #203: Alt's meaning with the tool; not while a polygon's
+            // corners are being placed (the hint already says what to do)
+            // or while Move is on (Alt does not change it).
+            juce::String alt;
+            if (mods.isAltDown() && !app.moveTool
+                && !(spectralView != nullptr && spectralView->isPolygonDrafting ()))
+                alt = altModifierMeaning (app.selMode);
+            return applyModifierHint (mode, mods.isShiftDown (), mods.isCtrlDown (), alt);
         }
     }
     return mode;
@@ -5944,9 +5966,15 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case SelectionBrushLarger:
             app.stepBrushRadius (true);
             break;
+        case SelectionBrushInPercent:
+            // PR #203: the brush and the Line bars sized as a percentage of
+            // the frequency (on) or in Hz (off); syncSharedState() saves it.
+            app.settings.brushSizeInPercent = ! app.settings.brushSizeInPercent;
+            if (spectralView) spectralView->repaint();   // the brush under the mouse
+            break;
         default: break;
     }
-    if (menuItemID >= SelectionToolTimeRange && menuItemID <= SelectionToolLine)
+    if (menuItemID >= SelectionToolTimeRange && menuItemID <= SelectionBrushInPercent)
     {
         syncSharedState ();
         return;
@@ -11904,12 +11932,11 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addItem (SelectionToolLasso, "Lasso\tL", hasFile,
                       !moving && app.selMode == SpectralSelMode::Lasso);
         menu.addItem (SelectionToolPaintbrush,
-                      juce::String ("Paintbrush (") +
-                          juce::String (app.brushPctValue ()) + "%\tP",
+                      "Paintbrush (" + app.brushSizeText () + ")\tP",
                       hasFile, !moving && app.selMode == SpectralSelMode::Paintbrush);
         // Line (issue #179): clicked points, a bar on each, sized by [ / ].
         menu.addItem (SelectionToolLine,
-                      juce::String ("Line (") + juce::String (app.brushPctValue ()) + "%)\tShift+L",
+                      "Line (" + app.brushSizeText () + ")\tG",
                       hasFile, !moving && app.selMode == SpectralSelMode::Line);
         // Move (issue #41): the tool that selects, moves and resizes the
         // drawings; in a session (issue #21) it also drags the files along
@@ -11918,6 +11945,9 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addSeparator ();
         menu.addItem (SelectionBrushSmaller, "Brush Smaller\t[", hasFile, false);
         menu.addItem (SelectionBrushLarger, "Brush Larger\t]", hasFile, false);
+        // PR #203: the brush and the Line bars in % of the frequency (on) or
+        // in Hz (off, the default); remembered between launches.
+        menu.addItem (SelectionBrushInPercent, "Size in Percentage", true, app.brushSizeInPercent ());
         menu.addSeparator ();
         menu.addItem (SelectionClear, "Clear Spectral Selection\tEsc",
                       app.hasSpectralSelection (), false);
@@ -12621,7 +12651,7 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     // vertical ranges (amplitude / frequency) back to their defaults.
     if (key == juce::KeyPress ('0', juce::ModifierKeys::commandModifier, 0)) { zoomOutFull(); return true; }
     // Selection tools: S = Time Range, M = Marquee, L = Lasso, P = Paintbrush,
-    // Shift+L = Line.
+    // G = Line (issue #201; it was Shift+L).
     // (M and L were reassigned from "add marker" / "loop", which moved to
     // F2/F8 and Ctrl+L respectively.)
     if (!mods.isCommandDown() && !mods.isAltDown())
@@ -12633,9 +12663,8 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
         {
             case 's': app.setSelectionTool (SpectralSelMode::TimeRange); syncSharedState(); return true;
             case 'm': app.setSelectionTool (SpectralSelMode::Marquee);   syncSharedState(); return true;
-            case 'l':   // Shift+L: Line (issue #179)
-                app.setSelectionTool (mods.isShiftDown() ? SpectralSelMode::Line : SpectralSelMode::Lasso);
-                syncSharedState(); return true;
+            case 'l': app.setSelectionTool (SpectralSelMode::Lasso);     syncSharedState(); return true;
+            case 'g': app.setSelectionTool (SpectralSelMode::Line);      syncSharedState(); return true;
             case 'p': app.setSelectionTool (SpectralSelMode::Paintbrush);syncSharedState(); return true;
             case 'v':   // Move: drawings, and the files of a session (issues #41, #21)
                 if (app.audioEngine().isFileLoaded())
@@ -13325,7 +13354,7 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "t", "New Text" }, { "a", "New Arrow" }, { "r", "New Rectangle" }, { "d", "New Free Drawing" },
             { "o", "New Oval" }, { "cmd+=", "Zoom In" }, { "cmd+-", "Zoom Out" }, { "cmd+shift+=", "Vertical Zoom In" },
             { "cmd+shift+>", "Vertical Zoom In" }, { "cmd+shift+-", "Vertical Zoom Out" }, { "cmd+0", "Zoom Out Full" },
-            { "s", "Time Range" }, { "m", "Marquee" }, { "l", "Lasso" }, { "p", "Paintbrush" }, { "shift+l", "Line" },
+            { "s", "Time Range" }, { "m", "Marquee" }, { "l", "Lasso" }, { "p", "Paintbrush" }, { "g", "Line" },
             { "v", "Move" },
             { "[", "Brush Smaller" }, { "]", "Brush Larger" }, { "f3", "Find Next" }, { "cmd+f3", "Find Previous" },
             { "cmd+l", "Loop" }, { "f2", "Add Marker" }, { "f8", "Add Marker" }, { "f9", "Waveform / Spectrogram" },

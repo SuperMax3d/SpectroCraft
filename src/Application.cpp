@@ -238,6 +238,8 @@ void Application::loadSettings ()
     // Marker / transcription indicators (issue #154): on for a new user.
     settings.showMarkerIndicators = recentStore->getIntValue ("show_marker_indicators", 1) != 0;
     settings.showTranscriptIndicators = recentStore->getIntValue ("show_transcript_indicators", 1) != 0;
+    // Selection > Size in Percentage (PR #203): off for a new user.
+    settings.brushSizeInPercent = recentStore->getIntValue ("brush_size_percent", 0) != 0;
     // Spectrogram harmonic markers (Spectral Controls panel).
     settings.specHarmVisible    = recentStore->getIntValue ("spec_harm_visible",
                                                             settings.specHarmVisible ? 1 : 0) != 0;
@@ -391,6 +393,7 @@ void Application::saveSettings ()
     recentStore->setValue ("show_ded_track_grid", settings.showDedicatedTrackGrid ? 1 : 0);
     recentStore->setValue ("show_marker_indicators", settings.showMarkerIndicators ? 1 : 0);
     recentStore->setValue ("show_transcript_indicators", settings.showTranscriptIndicators ? 1 : 0);
+    recentStore->setValue ("brush_size_percent", settings.brushSizeInPercent ? 1 : 0);
     recentStore->setValue ("spec_harm_visible", settings.specHarmVisible ? 1 : 0);
     recentStore->setValue ("spec_harm_max", settings.specHarmMaxK);
     recentStore->setValue ("spec_harm_n", settings.specHarmN);
@@ -2541,8 +2544,35 @@ void Application::removeClonePickPoint (int index)
 
 void Application::stepBrushRadius (bool larger)
 {
+    // PR #203: the ladder of the size in use (percentage or Hz).
+    if (! brushSizeInPercent ())
+    {
+        const int n = (int) (sizeof (brushHzLadder) / sizeof (brushHzLadder[0]));
+        brushHzIndex = juce::jlimit (0, n - 1, brushHzIndex + (larger ? 1 : -1));
+        return;
+    }
     const int n = (int) sizeof (brushPctLadder) / sizeof (brushPctLadder[0]);
     brushSizeIndex = juce::jlimit (0, n - 1, brushSizeIndex + (larger ? 1 : -1));
+}
+
+void Application::setBrushHz (double hz)
+{
+    // Snap to the nearest ladder step, by ratio (the ladder is 1-2-5).
+    int best = 0;
+    double bestD = 1e30;
+    const double v = std::max (1e-9, std::isfinite (hz) ? hz : 1.0);
+    for (size_t i = 0; i < sizeof (brushHzLadder) / sizeof (brushHzLadder[0]); ++i)
+    {
+        const double d = std::abs (std::log (v / brushHzLadder[i]));
+        if (d < bestD) { bestD = d; best = (int) i; }
+    }
+    brushHzIndex = best;
+}
+
+juce::String Application::brushSizeText () const
+{
+    return brushSizeInPercent () ? juce::String (brushPctValue ()) + "%"
+                                 : juce::String (brushHzValue ()) + " Hz";
 }
 
 void Application::setBrushPct (double pct)
