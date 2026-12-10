@@ -3196,6 +3196,10 @@ juce::String MainWindow::currentModeText() const
             break;
         case SpectralSelMode::Lasso:
             mode = "Lasso";
+            // Issue #199: Alt+click places a polygon's corners.
+            if (spectralView != nullptr && spectralView->isPolygonDrafting ())
+                mode += "  " + juce::String (spectralView->polygonDraftPoints ())
+                        + " corner(s): click the next one, double-click or Enter ends the polygon (Esc cancels)";
             break;
         case SpectralSelMode::Paintbrush:
             mode = juce::String ("Paintbrush ") +
@@ -12493,6 +12497,22 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
         if (key.getKeyCode() == juce::KeyPress::returnKey && ! key.getModifiers().isCommandDown())
         {
             spectralView->finishLineDraft ();
+            syncSharedState ();
+            return true;
+        }
+    }
+    // Polygon lasso (issue #199): the same keys.
+    if (spectralView != nullptr && spectralView->isPolygonDrafting ())
+    {
+        if (key.getKeyCode() == juce::KeyPress::escapeKey)
+        {
+            spectralView->cancelPolygonDraft ();
+            syncSharedState ();
+            return true;
+        }
+        if (key.getKeyCode() == juce::KeyPress::returnKey && ! key.getModifiers().isCommandDown())
+        {
+            spectralView->finishPolygonDraft ();
             syncSharedState ();
             return true;
         }

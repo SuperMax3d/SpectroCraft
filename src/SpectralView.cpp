@@ -279,6 +279,11 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
     // Issue #179: another tool took over while a line was being placed.
     if (!lineDraft_.empty() && (app.selMode != SpectralSelMode::Line || app.moveTool))
         cancelLineDraft();
+    // Issue #199: the same for a polygon being placed with the Lasso tool.
+    if (!polyDraft_.empty() && (app.selMode != SpectralSelMode::Lasso || app.moveTool))
+        cancelPolygonDraft();
+    if (e.getNumberOfClicks() < 2)
+        swallowDoubleClick_ = false;
     // Issue #162: the volume slider on the selection takes the press (a
     // right click while dragging it cancels).
     if (gainDrag_.active)
@@ -502,6 +507,17 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    // Lasso with Alt (issue #199): a polygon, one corner per click. Once one
+    // is being placed, every click goes to it, Alt held or not.
+    if (app.selMode == SpectralSelMode::Lasso && !app.moveTool
+        && e.mods.isLeftButtonDown() && !e.mods.isRightButtonDown()
+        && !e.mods.isMiddleButtonDown() && !onAxisX (e.x) && !onRulerY (e.y)
+        && (!polyDraft_.empty() || e.mods.isAltDown()))
+    {
+        polygonMouseDown (e);
+        return;
+    }
+
     // Spectral selection tools (Selection menu): a left-drag on the plot draws
     // a shape in time-frequency space. Plain = replace, SHIFT = add,
     // CTRL = subtract. Tool drags never move the playhead; a Rectangle / Lasso
@@ -519,11 +535,13 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
         liveT0 = liveT1 = liveF0 = liveF1 = 0.0;
         toolRow = rowIndexAtY (e.y);   // the drag stays inside this channel row
         toolMoved = false;
+        marqueeEllipse_ = false;
 
         switch (app.selMode)
         {
             case SpectralSelMode::Marquee:
                 dragMode = DragMode::Marquee;
+                marqueeEllipse_ = e.mods.isAltDown();   // issue #199: Alt draws an ellipse
                 break;
             case SpectralSelMode::Lasso:
                 dragMode = DragMode::Lasso;
@@ -559,6 +577,12 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
                 }
                 break;
         }
+        // Issue #199: a new selection that replaces the old one hides it at
+        // once - its shapes (drawSpectralShapesOverlay) and its time range.
+        if (toolReplace && (dragMode == DragMode::Marquee || dragMode == DragMode::Lasso
+                            || dragMode == DragMode::Paint))
+            syncToolTimeExtent ({ dragStartTime, dragStartTime });
+        repaint();
         return;
     }
 
@@ -648,6 +672,12 @@ void SpectralView::mouseDrag (const juce::MouseEvent& e)
         lineMouseY_ = e.y;
         repaint();
     }
+    if (!polyDraft_.empty())   // and so does the polygon's next edge (#199)
+    {
+        polyMouseX_ = e.x;
+        polyMouseY_ = e.y;
+        repaint();
+    }
 
     // Moving or resizing the selected drawings.
     if (drawEdit_ != DrawEdit::none)
@@ -699,6 +729,7 @@ void SpectralView::mouseDrag (const juce::MouseEvent& e)
     {
         case DragMode::Marquee:
         {
+            marqueeEllipse_ = e.mods.isAltDown();   // issue #199: Alt draws an ellipse
             const double tA = xToTime (std::min (dragStartX, e.x));
             const double tB = xToTime (std::max (dragStartX, e.x));
             const double fA = toolFreqAtY (std::min (dragStartY, e.y));
@@ -929,6 +960,7 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
     {
         dragMode = DragMode::None;
         lineEdit_ = {};
+        lineEditStartBars_.clear();
         app.refreshSpectralSelectionUI ();
         selection = app.selection;
         setSpectralSelectionChanged ();
@@ -1052,7 +1084,10 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
             {
                 case DragMode::Marquee:
                     // A degenerate marquee (no real span) clears on a plain drag.
-                    if (liveT1 - liveT0 > 1e-6 && liveF1 - liveF0 > 1.0)
+                    if (liveT1 - liveT0 > 1e-6 && liveF1 - liveF0 > 1.0 && marqueeEllipse_)
+                        d->spectralSel.addEllipse (liveT0, liveT1, liveF0, liveF1,
+                                                   toolSubtract, toolReplace);   // Alt (#199)
+                    else if (liveT1 - liveT0 > 1e-6 && liveF1 - liveF0 > 1.0)
                         d->spectralSel.addRect (liveT0, liveT1, liveF0, liveF1,
                                                 toolSubtract, toolReplace);
                     else if (toolReplace && !toolSubtract)
@@ -1126,61 +1161,26 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
 void SpectralView::mouseMove (const juce::MouseEvent& e)
 {
     reportHoverTime (e, false);
-    /* One cursor for what a press would do here, with the Move tool (V) only:
-       the drawing handles first (resize on a corner handle, move inside the
-       selection's box or on a drawing), then the session's trim edge. The
-       selection tools keep the normal cursor (issue #41). */
-    {
-        auto cursor = juce::MouseCursor::NormalCursor;
-        const FileDoc* d = app.doc();
-        if (app.moveTool)
-        {
-            const auto row = rowAt (e.y);
-            bool onDrawing = false;
-            if (app.showAllDrawings && !row.isEmpty() && plotRect().contains (e.getPosition()))
-            {
-                static const juce::MouseCursor::StandardCursorType corners[4] {
-                    juce::MouseCursor::TopLeftCornerResizeCursor, juce::MouseCursor::TopRightCornerResizeCursor,
-                    juce::MouseCursor::BottomRightCornerResizeCursor, juce::MouseCursor::BottomLeftCornerResizeCursor };
-                if (const int h = drawingHandleAt (e.getPosition(), row); h >= 0)
-                {
-                    cursor = corners[h];
-                    onDrawing = true;
-                }
-                else if ((!app.selectedDrawings.empty()
-                          && selectionScreenBox (row).contains (e.getPosition().toFloat()))
-                         || drawingHit (e.getPosition(), row) >= 0)
-                {
-                    cursor = juce::MouseCursor::DraggingHandCursor;
-                    onDrawing = true;
-                }
-            }
-            if (!onDrawing && d != nullptr && d->session.active()
-                && sc::session::TrimGesture::edgeAt (d->session, sessionGeometry(), e.getPosition()) >= 1)
-                cursor = juce::MouseCursor::LeftRightResizeCursor;
-        }
-        setMouseCursor (cursor);
-    }
-    {
-        // Issue #162: the volume slider says it can be dragged up and down.
-        const bool h = selectionGainHandle().contains (e.getPosition());
-        if (h != gainHover_) { gainHover_ = h; repaint(); }
-        if (h) setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
-    }
 
     // Line tool (issue #179): the next bar follows the mouse; over a finished
-    // line's handle the cursor says it can be dragged.
+    // line's handle the cursor says it can be dragged. Shift near a line
+    // shows where a click adds a point (issue #199).
     if (app.selMode == SpectralSelMode::Line && !app.moveTool && app.audioEngine().isFileLoaded())
     {
         lineMouseX_ = e.x;
         lineMouseY_ = e.y;
         lineHover_ = lineDraft_.empty() ? lineHandleAt (e.getPosition()) : LineHit {};
-        if (lineHover_.part == LinePart::centre)
-            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
-        else if (lineHover_.part != LinePart::none)
-            setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+        updateLineInsertHover (e.getPosition(), e.mods);
         repaint();
     }
+    // Polygon lasso (issue #199): its next edge follows the mouse.
+    if (!polyDraft_.empty() && app.selMode == SpectralSelMode::Lasso)
+    {
+        polyMouseX_ = e.x;
+        polyMouseY_ = e.y;
+        repaint();
+    }
+    updateMouseCursor (e.getPosition(), e.mods);
 
     // Move/Scale gesture: the live preview follows the cursor even without a
     // button held (must not depend on onCursorInfo being set).
@@ -1298,6 +1298,144 @@ void SpectralView::mouseMove (const juce::MouseEvent& e)
         onCursorInfo (info);
 }
 
+/* One cursor for what a press would do here. With the Move tool (V): the
+   drawing handles first (resize on a corner handle, move inside the
+   selection's box or on a drawing), then the session's trim edge. With a
+   selection tool: an arrow with "+" or "-" while Shift or Ctrl make the next
+   shape add or subtract (issue #199; otherwise the normal cursor, issue #41),
+   and the Line tool's handles. The volume slider (#162) wins everywhere. */
+void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mods)
+{
+    juce::MouseCursor cursor (juce::MouseCursor::NormalCursor);
+    const FileDoc* d = app.doc();
+    if (app.moveTool)
+    {
+        const auto row = rowAt (p.y);
+        bool onDrawing = false;
+        if (app.showAllDrawings && !row.isEmpty() && plotRect().contains (p))
+        {
+            static const juce::MouseCursor::StandardCursorType corners[4] {
+                juce::MouseCursor::TopLeftCornerResizeCursor, juce::MouseCursor::TopRightCornerResizeCursor,
+                juce::MouseCursor::BottomRightCornerResizeCursor, juce::MouseCursor::BottomLeftCornerResizeCursor };
+            if (const int h = drawingHandleAt (p, row); h >= 0)
+            {
+                cursor = corners[h];
+                onDrawing = true;
+            }
+            else if ((!app.selectedDrawings.empty()
+                      && selectionScreenBox (row).contains (p.toFloat()))
+                     || drawingHit (p, row) >= 0)
+            {
+                cursor = juce::MouseCursor::DraggingHandCursor;
+                onDrawing = true;
+            }
+        }
+        if (!onDrawing && d != nullptr && d->session.active()
+            && sc::session::TrimGesture::edgeAt (d->session, sessionGeometry(), p) >= 1)
+            cursor = juce::MouseCursor::LeftRightResizeCursor;
+    }
+    else if (const int badge = selectionBadgeAt (p, mods); badge != 0)
+        cursor = selectionBadgeCursor (badge > 0);
+
+    // Line tool: a point can be dragged (Ctrl+click removes it: the "-"
+    // stays), a bar's end pulled up or down.
+    if (app.selMode == SpectralSelMode::Line && !app.moveTool && app.audioEngine().isFileLoaded())
+    {
+        if (lineHover_.part == LinePart::centre && !mods.isCtrlDown())
+            cursor = juce::MouseCursor::DraggingHandCursor;
+        else if (lineHover_.part == LinePart::top || lineHover_.part == LinePart::bottom)
+            cursor = juce::MouseCursor::UpDownResizeCursor;
+    }
+
+    // Issue #162: the volume slider says it can be dragged up and down.
+    const bool h = selectionGainHandle().contains (p);
+    if (h != gainHover_) { gainHover_ = h; repaint(); }
+    if (h) cursor = juce::MouseCursor::UpDownResizeCursor;
+
+    setMouseCursor (cursor);
+}
+
+int SpectralView::selectionBadgeAt (juce::Point<int> p, juce::ModifierKeys mods) const
+{
+    if (app.moveTool || app.selMode == SpectralSelMode::TimeRange
+        || !app.audioEngine().isFileLoaded() || !plotRect().contains (p))
+        return 0;
+    // A line or polygon being placed keeps what its first click chose.
+    if (!lineDraft_.empty() && app.selMode == SpectralSelMode::Line)
+        return lineSubtract_ ? -1 : (lineReplace_ ? 0 : 1);
+    if (!polyDraft_.empty() && app.selMode == SpectralSelMode::Lasso)
+        return polySubtract_ ? -1 : (polyReplace_ ? 0 : 1);
+    if (mods.isCtrlDown()) return -1;   // Ctrl wins, as for the shapes
+    if (mods.isShiftDown()) return 1;
+    return 0;
+}
+
+juce::MouseCursor SpectralView::selectionBadgeCursor (bool add)
+{
+    auto& slot = add ? addCursor_ : subtractCursor_;
+    if (!slot.has_value())
+    {
+        // Drawn at twice the size for sharp edges on high-density screens.
+        constexpr float k = 2.0f;
+        juce::Image img (juce::Image::ARGB, (int) (24 * k), (int) (24 * k), true);
+        {
+            juce::Graphics g (img);
+            g.addTransform (juce::AffineTransform::scale (k));
+            // The arrow, its tip at (1, 1).
+            juce::Path arrow;
+            arrow.startNewSubPath (1.0f, 1.0f);
+            arrow.lineTo (1.0f, 16.5f);
+            arrow.lineTo (4.8f, 13.0f);
+            arrow.lineTo (7.6f, 19.2f);
+            arrow.lineTo (10.2f, 18.0f);
+            arrow.lineTo (7.4f, 12.0f);
+            arrow.lineTo (12.2f, 12.0f);
+            arrow.closeSubPath();
+            g.setColour (juce::Colours::white);
+            g.fillPath (arrow);
+            g.setColour (juce::Colours::black);
+            g.strokePath (arrow, juce::PathStrokeType (1.0f, juce::PathStrokeType::mitered));
+            // The badge: a small disc with "+" or "-", below right of the tip.
+            const juce::Rectangle<float> disc (13.0f, 12.5f, 10.0f, 10.0f);
+            g.setColour (juce::Colours::white);
+            g.fillEllipse (disc);
+            g.setColour (juce::Colours::black);
+            g.drawEllipse (disc, 1.0f);
+            const auto c = disc.getCentre();
+            g.fillRect (c.x - 3.0f, c.y - 0.75f, 6.0f, 1.5f);
+            if (add)
+                g.fillRect (c.x - 0.75f, c.y - 3.0f, 1.5f, 6.0f);
+        }
+        slot.emplace (juce::ScaledImage (img, (double) k), juce::Point<int> (1, 1));
+    }
+    return *slot;
+}
+
+void SpectralView::modifierKeysChanged (const juce::ModifierKeys& mods)
+{
+    // Shift / Ctrl pressed or released while the mouse rests over the view:
+    // the cursor's "+" / "-" and the Line tool's insertion point follow.
+    if (isMouseOver() && !mods.isAnyMouseButtonDown())
+    {
+        const auto p = getMouseXYRelative();
+        if (app.selMode == SpectralSelMode::Line && !app.moveTool && app.audioEngine().isFileLoaded())
+        {
+            updateLineInsertHover (p, mods);
+            repaint();
+        }
+        updateMouseCursor (p, mods);
+    }
+    juce::Component::modifierKeysChanged (mods);
+}
+
+void SpectralView::updateLineInsertHover (juce::Point<int> p, juce::ModifierKeys mods)
+{
+    lineInsertHover_ = {};
+    if (lineDraft_.empty() && lineHover_.part == LinePart::none
+        && mods.isShiftDown() && !mods.isCtrlDown())
+        lineInsertHover_ = lineSegmentAt (p);
+}
+
 void SpectralView::reportHoverTime (const juce::MouseEvent& e, bool dragging)
 {
     if (!onHoverTime) return;
@@ -1319,7 +1457,13 @@ void SpectralView::mouseExit (const juce::MouseEvent&)
     {
         lineMouseX_ = lineMouseY_ = -1;
         lineHover_ = {};
+        lineInsertHover_ = {};
         if (app.selMode == SpectralSelMode::Line) repaint();
+    }
+    if (polyMouseX_ >= 0)   // and the polygon's next edge (#199)
+    {
+        polyMouseX_ = polyMouseY_ = -1;
+        if (!polyDraft_.empty()) repaint();
     }
 
     if (modelMouseX >= 0)
@@ -1373,6 +1517,12 @@ void SpectralView::mouseDoubleClick (const juce::MouseEvent& e)
     // Line tool (issue #179): the double-click's second press ended the line.
     if (app.selMode == SpectralSelMode::Line && !app.moveTool)
         return;
+    // Polygon lasso (issue #199): it ended a polygon, or added its corners.
+    if (swallowDoubleClick_ || !polyDraft_.empty())
+    {
+        swallowDoubleClick_ = false;
+        return;
+    }
 
     // A move/scale gesture click must not also trigger "fit whole file": the
     // applying second click of a quick click-click sequence would otherwise
@@ -2500,6 +2650,9 @@ juce::Rectangle<int> SpectralView::selectionGainHandle() const
     // Issue #162: on the spectral selection, or on the time selection when
     // there is none - in the top channel row.
     if (onSelectionGain == nullptr || !app.audioEngine().isFileLoaded()) return {};
+    // Not while a selection is being drawn (issue #199): it is about to
+    // change, and the clicks belong to the tool.
+    if (selectionGestureLive()) return {};
     const auto pr = plotRect();
     const auto rows = rowRects ();
     if (rows.empty()) return {};
@@ -2552,7 +2705,11 @@ void SpectralView::drawTimeSelectionOverlay (juce::Graphics& g)
     }
     const juce::Graphics::ScopedSaveState save (g);
     g.reduceClipRegion (pr);
-    g.setColour (juce::Colour::fromRGBA (70, 130, 255, 80));
+    // The time range of a spectral selection (any tool) is half as opaque
+    // (issue #199): the shapes' own mask is what is selected.
+    const FileDoc* d = app.doc();
+    const bool ofSpectral = (d != nullptr && !d->spectralSel.empty()) || selectionGestureLive();
+    g.setColour (juce::Colour::fromRGBA (70, 130, 255, ofSpectral ? 40 : 80));
     g.fillRect ((float) x1, (float) selTop, (float) std::max (0.0, x2 - x1), (float) (selBot - selTop));
     g.setColour (juce::Colour::fromRGB (96, 150, 255));
     g.drawVerticalLine ((float) x1, (float) selTop, (float) selBot);
@@ -2574,7 +2731,15 @@ void SpectralView::drawSpectralShapesOverlay (juce::Graphics& g, bool includeLiv
     bool haveLive = false;
     if (includeLivePreview)
     {
-        if (dragMode == DragMode::Marquee)
+        if (dragMode == DragMode::Marquee && marqueeEllipse_)
+        {
+            // Issue #199: Alt draws the ellipse inscribed in the box.
+            live.kind = SpectralShape::Kind::Polygon;
+            live.subtract = toolSubtract;
+            live.pts = ellipsePoints (liveT0, liveT1, liveF0, liveF1);
+            haveLive = liveT1 > liveT0 && liveF1 > liveF0;
+        }
+        else if (dragMode == DragMode::Marquee)
         {
             live.kind = SpectralShape::Kind::Rect;
             live.subtract = toolSubtract;
@@ -2582,20 +2747,19 @@ void SpectralView::drawSpectralShapesOverlay (juce::Graphics& g, bool includeLiv
             live.f0 = liveF0;  live.f1 = liveF1;
             haveLive = true;
         }
-        else if ((dragMode == DragMode::Lasso && !lassoPts.empty ())
-                 || (dragMode == DragMode::Paint && !strokePts.empty ())
+        else if ((dragMode == DragMode::Paint && !strokePts.empty ())
                  || dragMode == DragMode::LineDrag)
         {
-            live.kind = dragMode == DragMode::Lasso ? SpectralShape::Kind::Polygon
-                                                   : SpectralShape::Kind::Stroke;
+            // The lasso is not here: it is not filled until it ends (issue
+            // #199), drawLassoDrafts() draws its path.
+            live.kind = SpectralShape::Kind::Stroke;
             live.subtract = toolSubtract;
             if (dragMode == DragMode::LineDrag)
                 live.pts = straightLinePoints (lineAnchorT, lineAnchorF,
                                                lineEndT, lineEndF);
             else
-                live.pts = (dragMode == DragMode::Lasso) ? lassoPts : strokePts;
-            if (live.kind == SpectralShape::Kind::Stroke)
-                live.rasteriseStroke (app.brushRadiusPct ());   // grid needed for contains()
+                live.pts = strokePts;
+            live.rasteriseStroke (app.brushRadiusPct ());   // grid needed for contains()
             haveLive = true;
         }
         else if (app.selMode == SpectralSelMode::Line && !lineDraft_.empty())
@@ -2605,12 +2769,122 @@ void SpectralView::drawSpectralShapesOverlay (juce::Graphics& g, bool includeLiv
         }
     }
 
+    // Issue #199: a new selection that will replace this one hides it as
+    // soon as it starts, not when it ends.
+    const bool hideCommitted = includeLivePreview && selectionGestureReplaces();
+    const auto& shown = hideCommitted ? emptyShapes : committed;
+
     // Same blue family as the time selection; previews are brighter.
     const juce::Colour fillCol = haveLive ? juce::Colour::fromRGBA (70, 130, 255, 96)
                                           : juce::Colour::fromRGBA (70, 130, 255, 80);
     const juce::Colour edgeCol = haveLive ? juce::Colour::fromRGB (140, 180, 255)
                                           : juce::Colour::fromRGB (96, 150, 255);
-    drawSpectralShapes (g, committed, haveLive ? &live : nullptr, fillCol, edgeCol);
+    drawSpectralShapes (g, shown, haveLive ? &live : nullptr, fillCol, edgeCol);
+}
+
+bool SpectralView::selectionGestureLive() const
+{
+    return dragMode == DragMode::Marquee || dragMode == DragMode::Lasso
+           || dragMode == DragMode::Paint || dragMode == DragMode::LineDrag
+           || dragMode == DragMode::LineEdit
+           || (!lineDraft_.empty() && app.selMode == SpectralSelMode::Line)
+           || (!polyDraft_.empty() && app.selMode == SpectralSelMode::Lasso);
+}
+
+bool SpectralView::selectionGestureReplaces() const
+{
+    switch (dragMode)
+    {
+        case DragMode::Marquee:
+        case DragMode::Lasso:
+        case DragMode::Paint:
+        case DragMode::LineDrag:
+            return toolReplace && !toolSubtract;
+        default: break;
+    }
+    if (!lineDraft_.empty() && app.selMode == SpectralSelMode::Line)
+        return lineReplace_ && !lineSubtract_;
+    if (!polyDraft_.empty() && app.selMode == SpectralSelMode::Lasso)
+        return polyReplace_ && !polySubtract_;
+    return false;
+}
+
+void SpectralView::drawLassoDrafts (juce::Graphics& g)
+{
+    const bool freehand = dragMode == DragMode::Lasso && lassoPts.size() >= 2;
+    const bool polygon = !polyDraft_.empty() && app.selMode == SpectralSelMode::Lasso;
+    if (!freehand && !polygon) return;
+    const auto rows = rowRects ();
+    const int ri = freehand ? toolRow : polyRow_;
+    if (ri < 0 || ri >= (int) rows.size()) return;
+    const auto& row = rows[(size_t) ri];
+    const int rh = std::max (1, row.getHeight());
+    const juce::Graphics::ScopedSaveState save (g);
+    g.reduceClipRegion (row.getIntersection (plotRect()));
+    auto pointAt = [&] (double t, double f)
+    {
+        return juce::Point<float> ((float) timeToX (t), (float) (row.getY() + freqToY (f, rh)));
+    };
+    const juce::Colour edge = juce::Colour::fromRGB (140, 180, 255);
+
+    if (freehand)
+    {
+        // The path drawn so far, open: no closing edge, no fill.
+        juce::Path p;
+        p.startNewSubPath (pointAt (lassoPts.front().first, lassoPts.front().second));
+        for (size_t i = 1; i < lassoPts.size(); ++i)
+            p.lineTo (pointAt (lassoPts[i].first, lassoPts[i].second));
+        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.strokePath (p, juce::PathStrokeType (3.0f));
+        g.setColour (edge);
+        g.strokePath (p, juce::PathStrokeType (1.2f));
+        return;
+    }
+
+    // The polygon's corners, joined by edges straight in linear frequency
+    // (drawn through points every few pixels, curved on a log axis), then
+    // the edge to the mouse.
+    auto corners = polyDraft_;
+    const bool haveMouse = polyMouseX_ >= 0 && plotRect().contains (polyMouseX_, polyMouseY_);
+    if (haveMouse)
+    {
+        const int yc = juce::jlimit (row.getY(), row.getBottom(), polyMouseY_);
+        corners.emplace_back (xToTime ((double) polyMouseX_), yToFreq ((float) (yc - row.getY()), rh));
+    }
+    if (corners.size() >= 2)
+    {
+        juce::Path p;
+        for (size_t i = 0; i + 1 < corners.size(); ++i)
+        {
+            const auto& a = corners[i];
+            const auto& b = corners[i + 1];
+            const auto pa = pointAt (a.first, a.second), pb = pointAt (b.first, b.second);
+            const int steps = std::clamp ((int) (pa.getDistanceFrom (pb) / 4.0f), 1, 64);
+            if (i == 0) p.startNewSubPath (pa);
+            for (int k = 1; k <= steps; ++k)
+            {
+                const double u = (double) k / steps;
+                p.lineTo (pointAt (a.first + (b.first - a.first) * u, a.second + (b.second - a.second) * u));
+            }
+        }
+        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.strokePath (p, juce::PathStrokeType (3.0f));
+        g.setColour (edge);
+        g.strokePath (p, juce::PathStrokeType (1.2f));
+    }
+    // The corners; the first one larger when a click there would close it.
+    const auto first = pointAt (polyDraft_.front().first, polyDraft_.front().second);
+    const bool closeHot = haveMouse && polyDraft_.size() >= 3
+                          && first.getDistanceFrom ({ (float) polyMouseX_, (float) polyMouseY_ }) <= (float) kLineHandlePx;
+    for (size_t i = 0; i < polyDraft_.size(); ++i)
+    {
+        const auto c = pointAt (polyDraft_[i].first, polyDraft_[i].second);
+        const float r = (i == 0 && closeHot) ? 5.0f : 3.0f;
+        g.setColour (juce::Colours::white);
+        g.fillEllipse (c.x - r, c.y - r, 2.0f * r, 2.0f * r);
+        g.setColour (juce::Colours::black);
+        g.drawEllipse (c.x - r, c.y - r, 2.0f * r, 2.0f * r, 1.0f);
+    }
 }
 
 // Markers and transcription segments (issue #154) - clipped to the plot so
@@ -2726,6 +3000,7 @@ void SpectralView::drawOverlays (juce::Graphics& g)
     drawMarkersOverlay (g, showMarkerTitles, false);
     drawModelPickGuide (g);
     drawLineBars (g);
+    drawLassoDrafts (g);
 
     // Paintbrush cursor: a translucent band showing the brush's frequency
     // width at the current cursor position.
@@ -3687,6 +3962,31 @@ void SpectralView::drawSpectralShapes (juce::Graphics& g,
                     std::fill_n (maskBase + (size_t) y * W + x0, x1 - x0 + 1,
                                  s.subtract ? uint8_t (0) : uint8_t (1));
             }
+            else if (s.kind == SpectralShape::Kind::Line)
+            {
+                // Issue #199: the band between each pair of neighbouring bars,
+                // any of them (as contains()): where a line crosses itself the
+                // overlap stays selected. Per column, the spans at its time.
+                const double tAtX0 = xToTime (x0);
+                const double dtPx  = xToTime (x0 + 1) - tAtX0;
+                const uint8_t v = s.subtract ? uint8_t (0) : uint8_t (1);
+                for (int x = x0; x <= x1; ++x)
+                {
+                    s.forEachLineSpanAt (tAtX0 + dtPx * (double) (x - x0), [&] (double lo, double hi)
+                    {
+                        // Rows whose frequency may be in [lo, hi] (high frequencies at the top).
+                        const double yHi = (double) freqToY (hi, rh), yLo = (double) freqToY (lo, rh);
+                        const int ya = std::max (yTop, std::isfinite (yHi) ? (int) std::floor (yHi) - 1 : yTop);
+                        const int yb = std::min (yBot, std::isfinite (yLo) ? (int) std::ceil (yLo) + 1 : yBot);
+                        for (int y = ya; y <= yb; ++y)
+                        {
+                            const double f = freqAtY[(size_t) y];
+                            if (f >= lo && f <= hi)
+                                maskBase[(size_t) y * W + (size_t) x] = v;
+                        }
+                    });
+                }
+            }
             else if (s.isPolygonal() && s.pts.size() >= 3)
             {
                 const double tAtX0 = xToTime (x0);
@@ -3777,24 +4077,13 @@ void SpectralView::drawSpectralShapes (juce::Graphics& g,
                 else
                     g.drawRect (rx, ry + row.getY(), rw, std::max (1.0f, rb - ry), 1.0f);
             }
-            else if (s.kind == SpectralShape::Kind::Polygon && s.pts.size() >= 3)
+            else if (s.isPolygonal() && s.pts.size() >= 3)
             {
-                juce::Path p;
-                for (size_t i = 0; i < s.pts.size(); ++i)
-                {
-                    const double x = timeToX (s.pts[i].first);
-                    const double y = row.getY() + freqToY (s.pts[i].second, rh);
-                    if (i == 0) p.startNewSubPath ((float) x, (float) y);
-                    else        p.lineTo ((float) x, (float) y);
-                }
-                p.closeSubPath ();
-                g.strokePath (p, juce::PathStrokeType (1.0f));
-            }
-            else if (s.kind == SpectralShape::Kind::Line && s.pts.size() >= 3)
-            {
-                // Issue #179: few, far apart points. An edge is straight in
-                // linear frequency (what contains() selects), so on another
-                // axis it is drawn through points every few pixels.
+                // Issues #179, #199: a line, a polygon or an ellipse has few,
+                // far apart points. An edge is straight in linear frequency
+                // (what contains() selects), so on another axis it is drawn
+                // through points every few pixels (a freehand lasso's close
+                // points take one step each).
                 juce::Path p;
                 const size_t n = s.pts.size();
                 for (size_t i = 0; i < n; ++i)
@@ -3881,17 +4170,55 @@ void SpectralView::lineMouseDown (const juce::MouseEvent& e)
 
     if (lineDraft_.empty())
     {
-        // A finished line's handle: drag it (an end up or down, the centre anywhere).
-        if (const auto hit = lineHandleAt (e.getPosition()); hit.part != LinePart::none)
+        auto startEdit = [&] (LineHit hit)
         {
+            const auto& bars = d->spectralSel.shapes()[(size_t) hit.shape].bars;
             lineEdit_ = hit;
-            lineEditStart_ = d->spectralSel.shapes()[(size_t) hit.shape].bars[(size_t) hit.bar];
+            lineEditStart_ = bars[(size_t) hit.bar];
+            lineEditStartBars_ = bars;
             toolRow = rowIndexAtY (e.y);
             lineEditGrabT_ = xToTime ((double) e.x);
             lineEditGrabF_ = toolFreqAtY (e.y);
             dragMode = DragMode::LineEdit;
+        };
+        auto selectionChanged = [&]
+        {
+            lineHover_ = {};
+            lineInsertHover_ = {};
+            app.refreshSpectralSelectionUI ();
+            selection = app.selection;
+            setSpectralSelectionChanged ();
+        };
+
+        const auto hit = lineHandleAt (e.getPosition());
+        // Issue #199: Ctrl+click on a point removes it (a line left with one
+        // point goes).
+        if (hit.part == LinePart::centre && e.mods.isCtrlDown())
+        {
+            if (d->spectralSel.removeLineBar (hit.shape, hit.bar))
+                selectionChanged();
             return;
         }
+        // A finished line's handle: drag it (an end up or down, the centre anywhere).
+        if (hit.part != LinePart::none)
+        {
+            startEdit (hit);
+            return;
+        }
+        // Issue #199: Shift+click near a finished line adds a point on it
+        // there (the area stays as it was); the press goes on dragging it.
+        if (e.mods.isShiftDown() && !e.mods.isCtrlDown())
+            if (const auto seg = lineSegmentAt (e.getPosition()); seg.shape >= 0)
+            {
+                const auto& bars = d->spectralSel.shapes()[(size_t) seg.shape].bars;
+                const auto nb = SpectralShape::lineBarAlong (bars[(size_t) seg.seg], bars[(size_t) seg.seg + 1], seg.u);
+                if (d->spectralSel.insertLineBar (seg.shape, seg.seg + 1, nb))
+                {
+                    selectionChanged();
+                    startEdit ({ seg.shape, seg.seg + 1, LinePart::centre });
+                }
+                return;
+            }
         // The rest of a double-click that has just ended a line.
         if (e.getNumberOfClicks() >= 2)
             return;
@@ -3963,6 +4290,89 @@ bool SpectralView::cancelLineDraft()
     return true;
 }
 
+// ------------------------------------------------ Polygon lasso (#199)
+
+void SpectralView::polygonMouseDown (const juce::MouseEvent& e)
+{
+    dragMode = DragMode::None;
+    if (app.doc() == nullptr) return;
+    const auto rows = rowRects ();
+
+    if (polyDraft_.empty())
+    {
+        // The first corner: its modifiers decide what the polygon does.
+        polySubtract_ = e.mods.isCtrlDown();
+        polyReplace_ = !e.mods.isShiftDown() && !polySubtract_;
+        polyRow_ = rowIndexAtY (e.y);
+    }
+    else if (polyRow_ >= 0 && polyRow_ < (int) rows.size())
+    {
+        // A double-click, or a click on the first or the last corner, ends it.
+        const auto& r = rows[(size_t) polyRow_];
+        auto atCorner = [&] (const std::pair<double, double>& c)
+        {
+            return std::abs (e.x - timeToX (c.first)) <= kLineHandlePx
+                   && std::abs (e.y - (r.getY() + freqToY (c.second, r.getHeight()))) <= kLineHandlePx;
+        };
+        const bool onFirst = polyDraft_.size() >= 3 && atCorner (polyDraft_.front());
+        if (e.getNumberOfClicks() >= 2 || onFirst || atCorner (polyDraft_.back()))
+        {
+            swallowDoubleClick_ = e.getNumberOfClicks() >= 2;   // not a whole-file selection
+            finishPolygonDraft();
+            return;
+        }
+    }
+
+    // The corner, in the polygon's channel row.
+    toolRow = polyRow_;
+    polyMouseX_ = e.x;
+    polyMouseY_ = e.y;
+    polyDraft_.emplace_back (xToTime ((double) e.x), toolFreqAtY (e.y));
+    double lo = 1e300, hi = -1e300;
+    for (const auto& c : polyDraft_)
+    {
+        lo = std::min (lo, c.first);
+        hi = std::max (hi, c.first);
+    }
+    toolReplace = polyReplace_;   // the union with the selection when adding
+    syncToolTimeExtent ({ lo, hi });
+    if (app.onStateChange) app.onStateChange();   // the status bar's hint
+    repaint();
+}
+
+bool SpectralView::finishPolygonDraft()
+{
+    if (polyDraft_.empty()) return false;
+    auto corners = std::move (polyDraft_);
+    polyDraft_.clear();
+    if (auto* d = app.doc())
+    {
+        if (corners.size() >= 3)
+            d->spectralSel.addPolygon (std::move (corners), polySubtract_, polyReplace_);
+        else if (polyReplace_ && !polySubtract_)
+            d->spectralSel.clear();   // too few corners select nothing, as a click with the lasso
+        // As the other tools' release: mirror the extent, push the playback
+        // mask, start the playhead at the selection.
+        app.refreshSpectralSelectionUI ();
+        if (app.selection.getLength() > 1e-9)
+            app.setPlayhead (app.selection.getStart());
+        selection = app.selection;
+        setSpectralSelectionChanged ();
+    }
+    repaint();
+    return true;
+}
+
+bool SpectralView::cancelPolygonDraft()
+{
+    if (polyDraft_.empty()) return false;
+    polyDraft_.clear();
+    app.refreshSpectralSelectionUI ();   // the time selection mirrors the selection again
+    selection = app.selection;
+    repaint();
+    return true;
+}
+
 SpectralView::LineHit SpectralView::lineHandleAt (juce::Point<int> p) const
 {
     LineHit best;
@@ -4008,6 +4418,57 @@ SpectralView::LineHit SpectralView::lineHandleAt (juce::Point<int> p) const
     return best;
 }
 
+SpectralView::LineSegHit SpectralView::lineSegmentAt (juce::Point<int> p) const
+{
+    LineSegHit best;
+    const FileDoc* d = app.doc();
+    if (d == nullptr || !plotRect().contains (p)) return best;
+    const auto row = rowAt (p.y);
+    if (row.isEmpty()) return best;
+    const int rh = std::max (1, row.getHeight());
+    const juce::Point<double> q ((double) p.x, (double) p.y);
+    double bestDist = (double) kLineNearPx;
+    const auto& shapes = d->spectralSel.shapes();
+    // The last shapes are drawn on top: they win a tie.
+    for (int si = (int) shapes.size() - 1; si >= 0; --si)
+    {
+        const auto& s = shapes[(size_t) si];
+        if (s.kind != SpectralShape::Kind::Line) continue;
+        for (int i = 0; i + 1 < (int) s.bars.size(); ++i)
+        {
+            const auto& a = s.bars[(size_t) i];
+            const auto& b = s.bars[(size_t) i + 1];
+            if (std::max (a.t, b.t) < viewStart || std::min (a.t, b.t) > viewEnd) continue;
+            // As drawLineBars() draws it: straight in linear frequency,
+            // through points every few pixels.
+            auto at = [&] (double u)
+            {
+                return juce::Point<double> (timeToX (a.t + (b.t - a.t) * u),
+                                            row.getY() + (double) freqToY (a.f + (b.f - a.f) * u, rh));
+            };
+            const int steps = std::clamp ((int) (std::abs (timeToX (b.t) - timeToX (a.t)) / 4.0), 1, 64);
+            auto p0 = at (0.0);
+            for (int k = 1; k <= steps; ++k)
+            {
+                const double u0 = (double) (k - 1) / steps, u1 = (double) k / steps;
+                const auto p1 = at (u1);
+                const auto seg = p1 - p0;
+                const double len2 = seg.x * seg.x + seg.y * seg.y;
+                const double frac = len2 > 0.0 ? std::clamp (((q - p0).x * seg.x + (q - p0).y * seg.y) / len2, 0.0, 1.0)
+                                               : 0.0;
+                const double dist = q.getDistanceFrom (p0 + seg * frac);
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    best = { si, i, u0 + (u1 - u0) * frac };
+                }
+                p0 = p1;
+            }
+        }
+    }
+    return best;
+}
+
 void SpectralView::lineEditDrag (const juce::MouseEvent& e)
 {
     auto* d = app.doc();
@@ -4042,7 +4503,25 @@ void SpectralView::lineEditDrag (const juce::MouseEvent& e)
         case LinePart::bottom: b = SpectralShape::lineBarWithHalfHeight (b0, b0.f - (b0.lo + df)); break;
         default:               return;
     }
-    if (d->spectralSel.setLineBar (lineEdit_.shape, lineEdit_.bar, b))
+    // Issue #199: Shift while dragging an end makes every bar of the line
+    // as many times taller (or shorter) as this one; released, the others
+    // go back to where they were. A bar closed on its point scales nothing.
+    auto bars = lineEditStartBars_;
+    const bool all = e.mods.isShiftDown() && lineEdit_.part != LinePart::centre;
+    if (all && (b0.hi - b0.lo) > 1e-9)
+    {
+        const double k = (b.hi - b.lo) / (b0.hi - b0.lo);
+        for (auto& o : bars) o = SpectralShape::lineBarScaled (o, k);
+    }
+    bool ok = false;
+    if (lineEdit_.bar >= 0 && lineEdit_.bar < (int) bars.size())
+    {
+        bars[(size_t) lineEdit_.bar] = b;
+        ok = d->spectralSel.setLineBars (lineEdit_.shape, std::move (bars));
+    }
+    if (!ok)
+        ok = d->spectralSel.setLineBar (lineEdit_.shape, lineEdit_.bar, b);
+    if (ok)
     {
         app.refreshSpectralSelectionUI ();   // the mask and the panels follow live
         selection = app.selection;
@@ -4128,17 +4607,32 @@ void SpectralView::drawLineBars (juce::Graphics& g)
             }
         };
 
-        for (int si = 0; si < (int) shapes.size(); ++si)
-            if (shapes[(size_t) si].kind == SpectralShape::Kind::Line)
-                drawBars (shapes[(size_t) si].bars, si, lineDraft_.empty() ? 1.0f : 0.5f);
+        // A new line that will replace the selection hides the old ones at
+        // once (issue #199); one that adds or subtracts shows them faded.
+        if (lineDraft_.empty() || !selectionGestureReplaces())
+            for (int si = 0; si < (int) shapes.size(); ++si)
+                if (shapes[(size_t) si].kind == SpectralShape::Kind::Line)
+                    drawBars (shapes[(size_t) si].bars, si, lineDraft_.empty() ? 1.0f : 0.5f);
 
+        const auto& ins = lineInsertHover_;
+        const bool insertHere = lineDraft_.empty() && ins.shape >= 0 && ins.shape < (int) shapes.size()
+                                && shapes[(size_t) ins.shape].kind == SpectralShape::Kind::Line
+                                && ins.seg >= 0 && ins.seg + 1 < (int) shapes[(size_t) ins.shape].bars.size()
+                                && ri == rowIndexAtY (lineMouseY_);
         if (!lineDraft_.empty())
         {
             auto bars = lineDraft_;
             if (haveCursor) bars.push_back (cursor);
             drawBars (bars, -2, 1.0f);
         }
-        else if (lineDraft_.empty() && haveCursor && ri == rowIndexAtY (lineMouseY_))
+        else if (insertHere)
+        {
+            // Shift near a line (issue #199): the point a click adds there.
+            const auto& bars = shapes[(size_t) ins.shape].bars;
+            drawBars ({ SpectralShape::lineBarAlong (bars[(size_t) ins.seg], bars[(size_t) ins.seg + 1], ins.u) },
+                      -3, 0.7f);
+        }
+        else if (haveCursor && ri == rowIndexAtY (lineMouseY_))
             drawBars ({ cursor }, -2, 0.6f);   // where the next click starts a line
     }
 }

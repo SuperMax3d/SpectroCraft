@@ -1,5 +1,6 @@
 // SpectroCraft - spectral selection model implementation.
 #include "SpectralSelection.h"
+#include <algorithm>
 #include <cmath>
 
 bool SpectralShape::contains (double tSecs, double fHz) const
@@ -10,8 +11,19 @@ bool SpectralShape::contains (double tSecs, double fHz) const
             return tSecs >= std::min (t0, t1) && tSecs <= std::max (t0, t1)
                    && fHz >= std::min (f0, f1) && fHz <= std::max (f0, f1);
 
-        case Kind::Polygon:
         case Kind::Line:
+        {
+            // The band between two neighbouring bars, any of them (issue
+            // #199: a line crossing itself stays selected where it overlaps).
+            bool inside = false;
+            forEachLineSpanAt (tSecs, [&] (double lo, double hi)
+            {
+                if (fHz >= lo && fHz <= hi) inside = true;
+            });
+            return inside;
+        }
+
+        case Kind::Polygon:
         {
             // Even-odd ray casting in (time, frequency) space.
             bool inside = false;
@@ -106,6 +118,37 @@ SpectralShape::LineBar SpectralShape::lineBarWithHalfHeight (LineBar b, double h
     return b;
 }
 
+SpectralShape::LineBar SpectralShape::lineBarAlong (const LineBar& a, const LineBar& b, double u)
+{
+    const double k = std::isfinite (u) ? std::clamp (u, 0.0, 1.0) : 0.0;
+    auto mix = [k] (double x, double y) { return x + (y - x) * k; };
+    return { mix (a.t, b.t), mix (a.f, b.f), mix (a.lo, b.lo), mix (a.hi, b.hi) };
+}
+
+SpectralShape::LineBar SpectralShape::lineBarScaled (LineBar b, double k)
+{
+    if (!std::isfinite (k) || k < 0.0) return b;
+    b.lo = std::max (0.0, b.f - k * (b.f - b.lo));
+    b.hi = b.f + k * (b.hi - b.f);
+    return b;
+}
+
+std::vector<std::pair<double, double>> ellipsePoints (double t0, double t1, double f0, double f1, int n)
+{
+    std::vector<std::pair<double, double>> pts;
+    if (!std::isfinite (t0) || !std::isfinite (t1) || !std::isfinite (f0) || !std::isfinite (f1)) return pts;
+    n = std::clamp (n, 8, 4096);
+    const double tc = 0.5 * (t0 + t1), fc = 0.5 * (f0 + f1);
+    const double rt = 0.5 * std::abs (t1 - t0), rf = 0.5 * std::abs (f1 - f0);
+    pts.reserve ((size_t) n);
+    for (int i = 0; i < n; ++i)
+    {
+        const double a = 2.0 * juce::MathConstants<double>::pi * (double) i / (double) n;
+        pts.emplace_back (tc + rt * std::cos (a), std::max (0.0, fc + rf * std::sin (a)));
+    }
+    return pts;
+}
+
 void SpectralShape::rebuildLineOutline()
 {
     pts.clear();
@@ -146,6 +189,49 @@ bool SpectralSelection::setLineBar (int shape, int bar, SpectralShape::LineBar b
     s.bars[(size_t) bar] = b;
     s.rebuildLineOutline();
     return true;
+}
+
+bool SpectralSelection::setLineBars (int shape, std::vector<SpectralShape::LineBar> bars)
+{
+    if (shape < 0 || shape >= (int) shapeList.size()) return false;
+    auto& s = shapeList[(size_t) shape];
+    if (s.kind != SpectralShape::Kind::Line || bars.size() != s.bars.size()) return false;
+    for (auto& b : bars)
+        if (!normaliseLineBar (b)) return false;
+    s.bars = std::move (bars);
+    s.rebuildLineOutline();
+    return true;
+}
+
+bool SpectralSelection::insertLineBar (int shape, int index, SpectralShape::LineBar b)
+{
+    if (shape < 0 || shape >= (int) shapeList.size()) return false;
+    auto& s = shapeList[(size_t) shape];
+    if (s.kind != SpectralShape::Kind::Line || index < 0 || index > (int) s.bars.size()) return false;
+    if (!normaliseLineBar (b)) return false;
+    s.bars.insert (s.bars.begin() + index, b);
+    s.rebuildLineOutline();
+    return true;
+}
+
+bool SpectralSelection::removeLineBar (int shape, int bar)
+{
+    if (shape < 0 || shape >= (int) shapeList.size()) return false;
+    auto& s = shapeList[(size_t) shape];
+    if (s.kind != SpectralShape::Kind::Line || bar < 0 || bar >= (int) s.bars.size()) return false;
+    s.bars.erase (s.bars.begin() + bar);
+    if (s.bars.size() < 2)
+        shapeList.erase (shapeList.begin() + shape);   // one point is no area
+    else
+        s.rebuildLineOutline();
+    return true;
+}
+
+void SpectralSelection::addEllipse (double t0, double t1, double f0, double f1,
+                                    bool subtract, bool replace)
+{
+    if (!(std::abs (t1 - t0) > 0.0) || !(std::abs (f1 - f0) > 0.0)) return;
+    addPolygon (ellipsePoints (t0, t1, f0, f1), subtract, replace);
 }
 
 void SpectralSelection::clear()
