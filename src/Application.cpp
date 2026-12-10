@@ -1733,6 +1733,7 @@ void Application::setSelection (juce::Range<double> s, bool snapEdges)
 
 void Application::setSelectionTool (SpectralSelMode m)
 {
+    ++toolChoices;   // a drawing tool armed before is put down (issue #202)
     selMode = m;
     moveTool = false;   // a selection tool replaces Move (V)
     // Leaving the spectral tools drops any active spectral selection: the time
@@ -1744,6 +1745,7 @@ void Application::setSelectionTool (SpectralSelMode m)
 
 void Application::setMoveTool (bool on)
 {
+    ++toolChoices;   // a drawing tool armed before is put down (issue #202)
     if (on && !audioEngine().isFileLoaded()) on = false;
     if (moveTool == on) return;
     moveTool = on;
@@ -1929,8 +1931,19 @@ void Application::deleteSelectedDrawings (const std::vector<int>& rowsIn)
 
     // Erase from the bottom up so earlier indices stay valid.
     std::sort (rows.begin (), rows.end (), std::greater<int>());
+    rows.erase (std::unique (rows.begin (), rows.end ()), rows.end ());
+    auto next = d->drawings;
     for (int r : rows)
-        d->drawings.erase (d->drawings.begin () + r);
+        next.erase (next.begin () + r);
+
+    // One undoable step that changes only the drawings (issue #202).
+    Patch p;
+    p.description = rows.size () == 1 ? "Delete Drawing" : "Delete Drawings";
+    p.hasDrawingState = true;
+    p.oldDrawings = d->drawings;
+    p.newDrawings = next;
+    d->drawings = std::move (next);
+    d->undo.record (std::move (p));
     d->metaDirty = true;
     setDrawingSelection ({});   // the indices moved
     if (onDrawingsChanged)
@@ -5451,8 +5464,12 @@ void Application::restorePatchSideState (FileDoc* d, const Patch& p, bool isRedo
 
     if (p.hasDrawingState)
     {
-        // A drawing moved or resized in the spectrogram.
+        // A drawing moved, resized or deleted in the spectrogram.
         d->drawings = isRedo ? p.newDrawings : p.oldDrawings;
+        // Deleted ones (issue #202) take their indices with them.
+        if (d == doc () && std::any_of (selectedDrawings.begin (), selectedDrawings.end (),
+                                        [d] (int i) { return i >= (int) d->drawings.size (); }))
+            setDrawingSelection ({});
         if (onDrawingsChanged) onDrawingsChanged ();
     }
 

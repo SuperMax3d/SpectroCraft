@@ -827,12 +827,14 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     toolbar_->isOn = [this] (const juce::String& id)
     {
         const bool moving = app.moveTool;
-        if (id == "tool.timeRange")  return ! moving && app.selMode == SpectralSelMode::TimeRange;
-        if (id == "tool.marquee")    return ! moving && app.selMode == SpectralSelMode::Marquee;
-        if (id == "tool.lasso")      return ! moving && app.selMode == SpectralSelMode::Lasso;
-        if (id == "tool.paintbrush") return ! moving && app.selMode == SpectralSelMode::Paintbrush;
-        if (id == "tool.line")       return ! moving && app.selMode == SpectralSelMode::Line;
-        if (id == "tool.move")       return moving;
+        // Issue #202: while a drawing tool is in use, it is the lit one.
+        const bool drawing = spectralView != nullptr && spectralView->isPendingDraw ();
+        if (id == "tool.timeRange")  return ! moving && ! drawing && app.selMode == SpectralSelMode::TimeRange;
+        if (id == "tool.marquee")    return ! moving && ! drawing && app.selMode == SpectralSelMode::Marquee;
+        if (id == "tool.lasso")      return ! moving && ! drawing && app.selMode == SpectralSelMode::Lasso;
+        if (id == "tool.paintbrush") return ! moving && ! drawing && app.selMode == SpectralSelMode::Paintbrush;
+        if (id == "tool.line")       return ! moving && ! drawing && app.selMode == SpectralSelMode::Line;
+        if (id == "tool.move")       return moving && ! drawing;
         // Issue #138: the transport lights what it is doing.
         if (id == "transport.play")   return app.audioEngine ().isPlaying ();
         if (id == "transport.pause")  return app.audioEngine ().isPaused ();
@@ -3186,7 +3188,7 @@ juce::String MainWindow::currentModeText() const
     // Armed drawing creation overrides every other tool indicator.
     if (spectralView != nullptr &&
         (spectralView->isPendingDraw () || spectralView->isDrawingNew ()))
-        return "New drawing: click / drag in the spectrogram  (Esc cancels)";
+        return "Drawing tool: click / drag in the spectrogram; it stays until you pick another tool  (Esc ends it)";
 
     juce::String mode;
     switch (app.selMode)
@@ -6114,7 +6116,8 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
             if (app.onStateChange) app.onStateChange();   // persist the new state
             break;
         case SelectionMoveFiles:
-            app.setMoveTool (!app.moveTool);
+            // A drawing tool in use (issue #202): Move takes over, whatever it was.
+            app.setMoveTool ((spectralView != nullptr && spectralView->isPendingDraw ()) || !app.moveTool);
             syncSharedState();
             break;
         case ViewShowToolbar:
@@ -11895,7 +11898,9 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
     else if (menuName == "Selection")
     {
         const bool hasFile = app.audioEngine().isFileLoaded();
-        const bool moving = app.moveTool;   // Move replaces the selection tool
+        // Move, or a drawing tool in use (issue #202), replaces the selection tool.
+        const bool drawing = spectralView != nullptr && spectralView->isPendingDraw ();
+        const bool moving = app.moveTool || drawing;
 
         menu.addItem (SelectionToolTimeRange, "Time Range\tS", true,
                       !moving && app.selMode == SpectralSelMode::TimeRange);
@@ -11914,7 +11919,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         // Move (issue #41): the tool that selects, moves and resizes the
         // drawings; in a session (issue #21) it also drags the files along
         // the timeline.
-        menu.addItem (SelectionMoveFiles, "Move\tV", hasFile, hasFile && moving);
+        menu.addItem (SelectionMoveFiles, "Move\tV", hasFile, hasFile && app.moveTool && !drawing);
         menu.addSeparator ();
         menu.addItem (SelectionBrushSmaller, "Brush Smaller\t[", hasFile, false);
         menu.addItem (SelectionBrushLarger, "Brush Larger\t]", hasFile, false);
@@ -12517,6 +12522,16 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
             return true;
         }
     }
+    // Issue #202: Del with drawings selected by the Move tool deletes them
+    // (one undo step), not the audio.
+    if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+        && app.moveTool && !app.selectedDrawings.empty () && app.doc () != nullptr
+        && (spectralView == nullptr || (!spectralView->isPendingDraw () && !spectralView->isDrawingNew ())))
+    {
+        app.deleteSelectedDrawings (app.selectedDrawings);
+        syncSharedState ();
+        return true;
+    }
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
         app.recordActionStep (sc::actionTypes::kDelete);
@@ -12640,7 +12655,8 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
             case 'v':   // Move: drawings, and the files of a session (issues #41, #21)
                 if (app.audioEngine().isFileLoaded())
                 {
-                    app.setMoveTool (!app.moveTool);
+                    // A drawing tool in use (issue #202): Move takes over.
+                    app.setMoveTool ((spectralView != nullptr && spectralView->isPendingDraw ()) || !app.moveTool);
                     syncSharedState();
                 }
                 return true;
@@ -13196,8 +13212,14 @@ void MainWindow::runToolbarCommand (const juce::String& id)
     else if (id == "tool.line")       menuItemSelected (SelectionToolLine, selIdx);
     else if (id == "tool.move")
     {
-        // A tool button arms its tool (it does not toggle like V does).
+        // A tool button arms its tool (it does not toggle like V does), and
+        // puts down a drawing tool in use (issue #202).
         if (! app.moveTool) menuItemSelected (SelectionMoveFiles, selIdx);
+        else if (spectralView != nullptr && spectralView->isPendingDraw ())
+        {
+            app.setMoveTool (true);
+            syncSharedState ();
+        }
     }
     else if (id == "view.toggle")     keyPressed (juce::KeyPress (juce::KeyPress::F9Key), nullptr);   // like F9
     else if (id == "marker.add")      keyPressed (juce::KeyPress (juce::KeyPress::F8Key), nullptr);   // like F8

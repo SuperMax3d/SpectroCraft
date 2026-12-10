@@ -169,12 +169,14 @@ public:
     void setFrequencyRange (double lo, double hi);
 
     // ---- New-drawing creation (Drawing panel / t,a,r,d shortcuts) ---------
-    /** Arms "new drawing" mode for one of the four kinds. The next left click
-        inside the plot places a Text item; Arrow/Rectangle/Freehand are made
-        by dragging. Esc or clicking outside the plot cancels the mode. */
+    /** Arms a drawing tool for one of the kinds. A left click inside the plot
+        places a Text item; Arrow/Rectangle/Oval/Freehand are made by dragging.
+        The tool stays for the next drawings (issue #202) until Esc or another
+        tool is chosen (a selection tool or Move: Application::toolChoices). */
     void startPendingDraw (DrawingItem::Kind k);
     void cancelPendingDraw();
-    bool isPendingDraw() const { return havePendingDraw_; }
+    /** A drawing tool is armed (and no tool has been chosen since). */
+    bool isPendingDraw() const { return havePendingDraw_ && pendingDrawChoice_ == app.toolChoices; }
     bool isDrawingNew() const { return drawingNew_; }
     DrawingItem::Kind pendingDrawKind() const { return pendingDraw_; }
 
@@ -465,6 +467,7 @@ private:
 
     // New-drawing creation state (armed by startPendingDraw()).
     bool havePendingDraw_ = false;
+    int pendingDrawChoice_ = 0;    // app.toolChoices when it was armed (issue #202)
     DrawingItem::Kind pendingDraw_ = DrawingItem::Kind::Text;
     bool drawingNew_ = false;      // a new Arrow/Rectangle/Freehand drag is live
     int drawStartX_ = 0, drawStartY_ = 0;

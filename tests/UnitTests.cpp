@@ -24203,8 +24203,8 @@ static void testDrawingPanel()
         view.startPendingDraw (DrawingItem::Kind::Text);
         CHECK (view.isPendingDraw (), "text creation armed");
         view.mouseDown (mkMouse (view, 100, 60, lmb));
-        CHECK (!view.isPendingDraw () && npx == 100 && npy == 60,
-              "click disarms the pending mode and reports pixel position");
+        CHECK (view.isPendingDraw () && npx == 100 && npy == 60,
+              "click reports the pixel position; the Text tool stays (#202)");
         CHECK (std::abs (nt - view.xToTime (100)) < 1e-9
               && std::abs (nf - view.freqAtY (60)) < 1e-9,
                "text anchor reported in data coordinates");
@@ -24214,14 +24214,16 @@ static void testDrawingPanel()
         view.onDrawingCreated = [&] (DrawingItem it) { created = it; got = true; };
         view.startPendingDraw (DrawingItem::Kind::Arrow);
         view.mouseDown (mkMouse (view, 100, 60, lmb));
-        CHECK (!view.isPendingDraw () && view.isDrawingNew (), "arrow drag started");
+        CHECK (view.isPendingDraw () && view.isDrawingNew (), "arrow drag started (the tool stays, #202)");
         view.mouseDrag (mkMouse (view, 200, 100, lmb));
         view.mouseUp   (mkMouse (view, 200, 100, lmb));
+        // Issue #202: the tip (first point) is where the mouse was released.
         CHECK (got && created.kind == DrawingItem::Kind::Arrow
               && created.points.size() == 2
-              && std::abs (created.points[0].first - view.xToTime (100)) < 1e-9
-              && std::abs (created.points[1].second - view.freqAtY (100)) < 1e-9,
-               "arrow committed with start and end points");
+              && std::abs (created.points[0].first - view.xToTime (200)) < 1e-9
+              && std::abs (created.points[0].second - view.freqAtY (100)) < 1e-9
+              && std::abs (created.points[1].first - view.xToTime (100)) < 1e-9,
+               "arrow committed with its tip at the release point, its tail at the start");
 
         // A tiny drag is discarded as an accidental click.
         got = false;
@@ -31981,6 +31983,7 @@ static void testWriteDataToNewChannels()
 #include "regression/indicators_154.inc"   // transcription indicators, lanes, View toggles, closest title (#154)
 #include "regression/large_file_126.inc"   // large files: sparse spectrogram reads, open bench (#126)
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
+#include "regression/drawings_202.inc"      // drawings: Del with Move, arrow tip at release, tools that stay (#202)
 #include "regression/line_179.inc"          // Selection > Line: points with bars, handles, scaled heights (#179)
 #include "regression/selection_199.inc"     // spectral selections: Line points, crossing lines, polygon, ellipse, cursors (#199)
 #include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
@@ -32253,6 +32256,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("selection gain: the sliders in the waveform and the spectrogram (#162)", testSelectionGainViews162);
     SC_RUN_TEST ("indicators: markers and transcription, lanes, closest title (#154)", testIndicatorsModel154);
     SC_RUN_TEST ("indicators: drawn in the tracks, View toggles, double-click (#154)", testIndicatorsInViews154);
+    SC_RUN_TEST ("drawings: tools that stay, arrow tip at the release (#202)", testDrawingTools202);
+    SC_RUN_TEST ("drawings: toolbar, V, Del with Move, undo (#202)", testDrawingToolsInWindow202);
     SC_RUN_TEST ("line selection: shape, scaled heights, cuts, saved (#179)", testLineSelectionModel179);
     SC_RUN_TEST ("line selection: clicks, double-click, handles, Scale (#179)", testLineSelectionInView179);
     SC_RUN_TEST ("line selection: Shift+L, toolbar, Esc / Enter (#179)", testLineSelectionMenusAndKeys179);

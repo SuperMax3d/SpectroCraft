@@ -384,10 +384,13 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    // New-drawing mode armed by the Drawing panel or the t/a/r/d/o shortcuts:
-    // a left click inside the plot starts the item (Text places immediately,
-    // the other kinds drag). Clicking outside the plot cancels the mode.
-    if (havePendingDraw_ && e.mods.isLeftButtonDown() && !e.mods.isRightButtonDown())
+    // A drawing tool armed by the Drawing panel, the toolbar or the t/a/r/d/o
+    // shortcuts: a left click inside the plot starts an item (Text places
+    // immediately, the other kinds drag). The tool stays armed for the next
+    // drawing (issue #202) until Esc or another tool is chosen.
+    if (havePendingDraw_ && !isPendingDraw())
+        havePendingDraw_ = false;   // a selection tool or Move was chosen since
+    if (isPendingDraw() && e.mods.isLeftButtonDown() && !e.mods.isRightButtonDown())
     {
         const auto pr = plotRect();
         const bool inPlot = e.x >= pr.getX() && e.x < pr.getRight()
@@ -398,12 +401,10 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
             const double f = freqAtY (e.y);
             if (pendingDraw_ == DrawingItem::Kind::Text)
             {
-                havePendingDraw_ = false;
                 repaint();
                 if (onNewTextPlaced) onNewTextPlaced (t, f, e.x, e.y);
                 return;
             }
-            havePendingDraw_ = false;   // each gesture consumes the armed mode
             drawingNew_ = true;
             drawStartX_ = e.x;  drawStartY_ = e.y;
             drawEndX_   = e.x;  drawEndY_   = e.y;
@@ -414,8 +415,8 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
             repaint();
             return;
         }
-        havePendingDraw_ = false;
-        repaint();
+        // Outside the plot (the axes, the ruler): what a click does there,
+        // the tool staying armed.
     }
 
     // Drawings, with the Move tool (V) only (issue #41; the selection tools
@@ -911,8 +912,7 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
     // discarded without creating an item.
     if (drawingNew_)
     {
-        drawingNew_ = false;
-        havePendingDraw_ = false;
+        drawingNew_ = false;   // the tool stays armed (issue #202)
 
         DrawingItem item;
         bool ok = false;
@@ -928,6 +928,9 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
                 item.kind = pendingDraw_;
                 std::pair<double, double> p0 { drawStartT_, drawStartF_ };
                 std::pair<double, double> p1 { tEnd, fEnd };
+                // An arrow's tip is its first point: where the mouse was
+                // released (issue #202; it used to be where the drag began).
+                if (pendingDraw_ == DrawingItem::Kind::Arrow) std::swap (p0, p1);
                 item.points.push_back (p0);
                 item.points.push_back (p1);
                 ok = true;
@@ -1308,7 +1311,13 @@ void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mod
 {
     juce::MouseCursor cursor (juce::MouseCursor::NormalCursor);
     const FileDoc* d = app.doc();
-    if (app.moveTool)
+    if (isPendingDraw())
+    {
+        // Issue #202: a drawing tool is in use (it stays until another tool).
+        if (plotRect().contains (p))
+            cursor = juce::MouseCursor::CrosshairCursor;
+    }
+    else if (app.moveTool)
     {
         const auto row = rowAt (p.y);
         bool onDrawing = false;
@@ -1339,7 +1348,7 @@ void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mod
 
     // Line tool: a point can be dragged (Ctrl+click removes it: the "-"
     // stays), a bar's end pulled up or down.
-    if (app.selMode == SpectralSelMode::Line && !app.moveTool && app.audioEngine().isFileLoaded())
+    if (app.selMode == SpectralSelMode::Line && !app.moveTool && !isPendingDraw() && app.audioEngine().isFileLoaded())
     {
         if (lineHover_.part == LinePart::centre && !mods.isCtrlDown())
             cursor = juce::MouseCursor::DraggingHandCursor;
@@ -3162,6 +3171,7 @@ void SpectralView::drawOverlays (juce::Graphics& g)
 void SpectralView::startPendingDraw (DrawingItem::Kind k)
 {
     havePendingDraw_ = true;
+    pendingDrawChoice_ = app.toolChoices;   // until another tool is chosen (#202)
     pendingDraw_ = k;
     drawingNew_ = false;
     freePts_.clear ();
@@ -3291,6 +3301,7 @@ void SpectralView::drawDrawings (juce::Graphics& g, bool includeLivePreview)
         {
             std::pair<double, double> p0 { drawStartT_, drawStartF_ };
             std::pair<double, double> p1 { tEnd, fEnd };
+            if (pendingDraw_ == DrawingItem::Kind::Arrow) std::swap (p0, p1);   // the tip follows the mouse (#202)
             live.points.push_back (p0);
             live.points.push_back (p1);
         }
@@ -3353,9 +3364,9 @@ void SpectralView::drawDrawings (juce::Graphics& g, bool includeLivePreview)
                 case DrawingItem::Kind::Arrow:
                 {
                     if (it.points.size () < 2) break;
-                    // The tip is at the drag start point: you place the arrowhead
-                    // first and pull the shaft back, so the arrow points toward
-                    // where you began dragging.
+                    // The tip is the first point: where the mouse was released
+                    // (issue #202). Arrows drawn before #202 kept the drag's
+                    // start there, so they still point where they did.
                     const float x0 = timeToX (it.points[0].first);
                     const float y0 = rr.getY () + freqToY (it.points[0].second, rr.getHeight());
                     const float x1 = timeToX (it.points[1].first);
@@ -4531,7 +4542,7 @@ void SpectralView::lineEditDrag (const juce::MouseEvent& e)
 
 void SpectralView::drawLineBars (juce::Graphics& g)
 {
-    if (app.selMode != SpectralSelMode::Line || app.moveTool) return;
+    if (app.selMode != SpectralSelMode::Line || app.moveTool || isPendingDraw()) return;
     const FileDoc* d = app.doc();
     if (d == nullptr) return;
     const auto rows = rowRects ();

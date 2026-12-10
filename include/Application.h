@@ -563,6 +563,9 @@ public:
     bool moveTool = false;
     /** Selection > Move (V): arms or puts down the Move tool. */
     void setMoveTool (bool on);
+    /** Issue #202: counts the tools chosen (setSelectionTool, setMoveTool),
+        so a drawing tool armed before the last choice knows it was put down. */
+    int toolChoices = 0;
 
     // AI feature preferences, persisted in the same store (keys ai_*).
     bool aiAutoDownload = true;          // download missing models on first use
@@ -719,7 +722,8 @@ public:
         dirty (the list persists with the file's unified metadata on Save). */
     void addDrawing (const DrawingItem& item);
     /** Removes the drawings at the given row indices (bottom-up safe) from the
-        active document and marks its metadata dirty. */
+        active document and marks its metadata dirty. One undo step
+        ("Delete Drawing", issue #202). */
     void deleteSelectedDrawings (const std::vector<int>& rows);
     /** Applies an edited drawing's editable fields (text, comment, colour,
         width, text size) to the row; kind and geometry are unchanged. */
