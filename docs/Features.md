@@ -2953,6 +2953,11 @@ perfectly straight line). Shift/Ctrl combine with Alt for add/subtract lines. Th
 status bar; while holding **Shift** or **Ctrl**, it additionally shows "Add Selection" / "Subtract Selection", so you can always see how the next drag will edit the selection. `[` / `]` step the brush size through 1/2/4/8/16/32 % of the cursor's own frequency (default 4 %), and **Esc**
 clears the spectral selection without touching the time selection.
 
+A single **click** (no drag; the pointer moves 3 pixels or less) with Marquee or
+Lasso works like the Time Range tool's (issue #186): the playhead goes to the
+clicked time. A plain click also clears the selection; a Shift or Ctrl click
+keeps it.
+
 **Line** (issue #179; **Selection > Line**, **Shift+L**, the toolbar's Line
 button): each left click places a point, and the points are joined by a line.
 Every point gets a **vertical bar** whose half-height is the brush size of the
