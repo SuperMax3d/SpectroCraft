@@ -25675,6 +25675,11 @@ static void testDrawingKeyShortcuts()
             CHECK (std::abs ((double) it.widthPx - (double) app.settings.drawWidth) < 1e-6,
                   "arrow takes the panel's line width");
         }
+        // Issue #202: the Arrow tool stays in use after its arrow; Esc puts
+        // it down, so the checks below see whether a key arms a tool.
+        CHECK (sv->isPendingDraw (), "the Arrow tool stays after its arrow (#202)");
+        win->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey, {}, 0), nullptr);
+        CHECK (!sv->isPendingDraw (), "Esc puts the Arrow tool down");
     }
 
     // A focused text editor suppresses the shortcuts. MainWindow::keyPressed
