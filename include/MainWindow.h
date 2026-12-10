@@ -25,6 +25,8 @@
 #include "FileInfoPanel.h"   // WAV text metadata (issue #67)
 #include "MarkersFolder.h"   // folder-wide marker search panel (#93)
 #include "MenuPress.h"       // right-click on a File > Open Recent / Loaded Files item (#188)
+#include "KeyBindings.h"         // the user's own keyboard shortcuts (#189)
+#include "KeyBindingsEditor.h"   // Window > Keyboard Shortcuts... (#189)
 
 class StemSeparationWindow;   // defined in StemSeparation.h
 class VideoWindow;            // defined in VideoWindow.h
@@ -534,7 +536,24 @@ public:
         a menu item ("Edit > Undo"), a key of the main window ("Add Marker"),
         another custom shortcut ("Shortcut 3"); "" when it is free. The custom
         slot `ignoreSlot` (the one being edited) does not count. */
-    juce::String shortcutUsedBy (const juce::String& key, int ignoreSlot = -1);
+    juce::String shortcutUsedBy (const juce::String& key, int ignoreSlot = -1,
+                                 const juce::String& ignoreCommand = {});
+    /** Issue #189: the user's own keyboard shortcuts for menu commands
+        (Window > Keyboard Shortcuts...), checked in keyPressed before the
+        app's own keys, shown in the menus, saved as "key_bindings". */
+    const sc::keys::Bindings& userShortcuts() const noexcept { return keyBindings_; }
+    /** Gives the menu command at path `command` the canonical `key` ("" takes
+        its key away), saved in the settings. Returns "" when done, otherwise
+        why not: the key is already used (shortcutUsedBy), or not a key. */
+    juce::String setUserShortcut (const juce::String& command, const juce::String& key);
+    /** The editor's rows: every menu command (not the names of the recent
+        and loaded files) with the key its menu shows and the user's, then
+        the bound commands the menus do not show now. */
+    std::vector<sc::keys::Row> shortcutRows();
+    /** The Keyboard Shortcuts editor, wired to this window (the dialog shows
+        it; the tests drive it directly). */
+    std::unique_ptr<sc::keys::ShortcutsEditor> createShortcutsEditor();
+    void showKeyboardShortcutsDialog();
     /** Every command of the menu bar as its path ("Effects > Normalize"). */
     juce::StringArray menuCommandPaths();
     /** Runs the menu command at `path`; false when no enabled item has it. */
@@ -985,6 +1004,7 @@ public:
         WindowAllowMultiple = 6700,   // Window menu: "Allow multiple instances" toggle
         WindowAllowControl = 6701,    // Window menu: "Allow AI control (localhost)" toggle
         WindowVideo = 6702,           // Window menu: open the Video panel / hide the picture
+        WindowKeyboardShortcuts = 6703, // Window > Keyboard Shortcuts... (issue #189)
         HelpDiagLog = 6704,           // Help menu: "Diagnostic Log" toggle
         WindowWorkspaceBase = 6600,   // Window > Workspaces: switch to workspace i (up to 48)
         WindowWsReset = 6650,         // Window > Workspaces > Reset to Saved Layout
@@ -1204,6 +1224,9 @@ private:
     // title follow.
     int rateSeenDoc_ = -1;
     double rateSeen_ = 0.0;
+    sc::keys::Bindings keyBindings_;          // issue #189: the user's own shortcuts
+    /** Shows the user's keys at the right of their menu items (#189). */
+    void showUserKeysIn (juce::PopupMenu& m, const juce::String& path) const;
     bool sendingCustomKeys_ = false;          // a custom shortcut sends its keys: no custom dispatch
     juce::uint32 toolbarRefreshedAt_ = 0;     // the timer refreshes the toolbar a few times a second
     void refreshToolbar();

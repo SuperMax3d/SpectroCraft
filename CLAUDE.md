@@ -175,6 +175,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   wired in `MainWindow` (`runToolbarCommand`, `runCustomShortcut`, `setCustomShortcut`,
   `shortcutUsedBy` - add a key handled in `MainWindow::keyPressed` to `mainWindowKeys()` there
   so a custom shortcut cannot take it). Test "toolbar: tools, shortcuts 1-9 (#43)".
+- The user's own keyboard shortcuts (issue #189; Window > Keyboard Shortcuts...): a menu command (its path, as the
+  custom buttons name it) gets a key of the user's; model `include/KeyBindings.h` (`sc::keys::Bindings`, `matches`),
+  editor `include/KeyBindingsEditor.h` + `src/KeyBindingsEditor.cpp`; wired by `MainWindow::setUserShortcut` (checked
+  with `shortcutUsedBy`), `shortcutRows`, `keyPressed` (after the custom buttons' keys) and `showUserKeysIn` (the key at
+  the right of the menu item); saved as `key_bindings`. Tests `tests/regression/shortcuts_189.inc`.
 - Undo and speed: a same-length edit records an in-place patch (`AudioEngine::recordInPlace`,
   `Patch::inPlace`: one version, swapped by `applyPatch`); `UndoManager::popUndo` / `popRedo`
   return the patch now on the other stack (apply that one, never a copy); the histories share one byte
