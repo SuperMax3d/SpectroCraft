@@ -1460,10 +1460,6 @@ void MainWindow::setupViews()
         handleRefClickPlaced (t, f);
     };
 
-    // Placing a new text drawing prompts for its content, then commits it.
-    spectralView->onNewTextPlaced = [this] (double t, double f, int px, int py)
-    { showNewTextDialog (t, f, px, py); };
-
     // Arrow / Rectangle / Freehand commit once the drag ends with a usable size.
     spectralView->onDrawingCreated = [this] (DrawingItem item)
     { app.addDrawing (item); };
@@ -3184,6 +3180,10 @@ juce::String MainWindow::currentModeText() const
     // A Tables alignment waiting for its points says what to click (issue #155).
     if (tablesPanel != nullptr && tablesPanel->hasPendingAlignment ())
         return tablesPanel->alignmentHint () + "  (Esc cancels)";
+
+    // A text being typed on the spectrogram (the #202 review).
+    if (spectralView != nullptr && spectralView->isEditingText ())
+        return "Typing text: Enter or a click elsewhere keeps it, Esc cancels";
 
     // Armed drawing creation overrides every other tool indicator.
     if (spectralView != nullptr &&
@@ -8226,54 +8226,6 @@ void MainWindow::showGoToTimeDialog ()
     if (result == 1 && resolveGoToTime (app, computeGoToTimeFields (app), mainText,
                                         altTexts, tSecs))
         app.setPlayhead (tSecs);   // clamps to the file; updates both views
-}
-
-// Prompts for the text content at the clicked anchor and commits a new Text
-// drawing. The bounding box is estimated from the rendered pixel size so
-// clicking this item in the Drawing panel can fit it into view.
-void MainWindow::showNewTextDialog (double tSecs, double fHz, int px, int py)
-{
-    juce::AlertWindow dlg ("Drawing text", "Type the text to place at this point.",
-                          juce::AlertWindow::NoIcon);
-    dlg.setColour (juce::AlertWindow::backgroundColourId, juce::Colour::fromRGB (45, 45, 48));
-
-    dlg.addTextEditor ("text", "", "Text:");
-    auto* ed = dlg.getTextEditor ("text");
-    dlg.addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    dlg.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-
-    // Enter modal state WITHOUT taking keyboard focus, then grab it for the
-    // field once the window is showing so typing can start immediately.
-    if (ed != nullptr)
-        ed->setWantsKeyboardFocus (true);
-
-    dlg.enterModalState (false);
-    if (ed != nullptr)
-        ed->grabKeyboardFocus();
-
-    const int result = dlg.runModalLoop ();
-    // Read the editor before the window goes out of scope.
-    juce::String text;
-    if (result == 1 && ed != nullptr)
-        text = ed->getText().trim();
-    if (text.isEmpty()) return;
-
-    DrawingItem item;
-    item.kind       = DrawingItem::Kind::Text;
-    item.t0         = tSecs;
-    item.f0         = fHz;
-    item.text       = text;
-    item.colourARGB = app.settings.drawColourARGB;
-    item.widthPx    = app.settings.drawWidth;
-    item.textSize   = app.settings.drawTextSize;
-
-    double t1 = tSecs, f1 = fHz;
-    if (spectralView)
-        spectralView->estimateTextExtent (px, py, text, app.settings.drawTextSize, t1, f1);
-    item.t1 = std::max (tSecs, t1);
-    item.f1 = std::max (fHz, f1);
-
-    app.addDrawing (item);   // fires onDrawingsChanged -> panel refresh + repaint
 }
 
 // Parses a dB value typed into the Change Gain dialog. Returns false for

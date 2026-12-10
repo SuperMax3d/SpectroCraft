@@ -1969,6 +1969,38 @@ void Application::applyDrawingEdit (int row, const DrawingItem& updated)
         onDrawingsChanged ();
 }
 
+void Application::setDrawingText (int row, const juce::String& text, double t1, double f1)
+{
+    FileDoc* d = doc ();
+    if (d == nullptr || row < 0 || row >= (int) d->drawings.size ()
+        || d->drawings[(size_t) row].kind != DrawingItem::Kind::Text)
+        return;
+    if (text.isEmpty ())
+    {
+        deleteSelectedDrawings ({ row });   // emptied: the text goes, one undo step
+        return;
+    }
+    if (d->drawings[(size_t) row].text == text) return;
+
+    auto next = d->drawings;
+    DrawingItem& it = next[(size_t) row];
+    it.text = text;
+    it.t1 = std::max (it.t0, t1);
+    it.f1 = std::max (it.f0, f1);
+
+    // One undoable step that changes only the drawings.
+    Patch p;
+    p.description = "Edit Text";
+    p.hasDrawingState = true;
+    p.oldDrawings = d->drawings;
+    p.newDrawings = next;
+    d->drawings = std::move (next);
+    d->undo.record (std::move (p));
+    d->metaDirty = true;
+    if (onDrawingsChanged)
+        onDrawingsChanged ();
+}
+
 void Application::setShowAllDrawings (bool on)
 {
     if (showAllDrawings == on) return;

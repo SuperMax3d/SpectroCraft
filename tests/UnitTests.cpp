@@ -24187,7 +24187,7 @@ static void testDrawingPanel()
                                             * 400.0 * (double) f / rate); });
 
         Application app;
-        CHECK (app.audioEngine().loadFile (wav), "load for pending draw test");
+        CHECK (app.openFile (wav), "load for pending draw test");
 
         SpectralView view (app);
         view.setSize (400, 200);
@@ -24196,18 +24196,21 @@ static void testDrawingPanel()
 
         const juce::ModifierKeys lmb (juce::ModifierKeys::leftButtonModifier);
 
-        // Text: a single click inside the plot fires onNewTextPlaced at data coords.
-        double nt = -1, nf = -1; int npx = -1, npy = -1;
-        view.onNewTextPlaced = [&] (double t, double f, int px, int py)
-            { nt = t; nf = f; npx = px; npy = py; };
+        // Text: a single click inside the plot starts typing a text there
+        // (no dialog since the #202 review; more in drawings_202.inc).
         view.startPendingDraw (DrawingItem::Kind::Text);
         CHECK (view.isPendingDraw (), "text creation armed");
         view.mouseDown (mkMouse (view, 100, 60, lmb));
-        CHECK (view.isPendingDraw () && npx == 100 && npy == 60,
-              "click reports the pixel position; the Text tool stays (#202)");
-        CHECK (std::abs (nt - view.xToTime (100)) < 1e-9
-              && std::abs (nf - view.freqAtY (60)) < 1e-9,
-               "text anchor reported in data coordinates");
+        CHECK (view.isPendingDraw () && view.isEditingText () && view.textEditItem () == -1,
+              "a click starts typing a new text; the Text tool stays (#202)");
+        if (auto* ed = view.textEditor ())
+            ed->insertTextAtCaret ("note");
+        view.endTextEdit (true);
+        CHECK (app.doc () != nullptr && app.doc ()->drawings.size () == 1
+              && app.doc ()->drawings[0].text == "note"
+              && std::abs (app.doc ()->drawings[0].t0 - view.xToTime (100)) < 1e-9
+              && std::abs (app.doc ()->drawings[0].f0 - view.freqAtY (60)) < 1e-9,
+               "text anchor in data coordinates");
 
         // Arrow: a drag commits an item with two points.
         DrawingItem created; bool got = false;
@@ -32263,6 +32266,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("indicators: drawn in the tracks, View toggles, double-click (#154)", testIndicatorsInViews154);
     SC_RUN_TEST ("drawings: tools that stay, arrow tip at the release (#202)", testDrawingTools202);
     SC_RUN_TEST ("drawings: toolbar, V, Del with Move, undo (#202)", testDrawingToolsInWindow202);
+    SC_RUN_TEST ("drawings: text typed on the spectrogram, edited in place (#202)", testDrawingTextInPlace202);
     SC_RUN_TEST ("line selection: shape, scaled heights, cuts, saved (#179)", testLineSelectionModel179);
     SC_RUN_TEST ("line selection: clicks, double-click, handles, Scale (#179)", testLineSelectionInView179);
     SC_RUN_TEST ("line selection: Shift+L, toolbar, Esc / Enter (#179)", testLineSelectionMenusAndKeys179);

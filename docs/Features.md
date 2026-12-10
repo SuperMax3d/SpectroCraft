@@ -215,7 +215,9 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   panel's context menu or with **T / A / R / D / O** (O = oval, Shift for a
   circle) by clicking (text) or dragging
   (the rest) in the spectrogram — an arrow points where you release the mouse
-  (issue #202; arrows drawn before keep their direction). A drawing tool stays
+  (issue #202; arrows drawn before keep their direction). A text is typed right
+  on the spectrogram, no dialog; a click on an existing text with the Text tool,
+  or a double-click on it with Move, edits it there. A drawing tool stays
   in use for the next drawings until you choose another tool (a selection tool
   or Move) or press **Esc**. Drawings persist with the file
   via [per-file metadata](#per-file-metadata), exactly like selections.
@@ -3189,13 +3191,23 @@ the spectrogram: **Text**, **Arrow**, **Rectangle** and **Free Drawing**.
 - New items are created from the panel's right-click menu (**New Text / New
   Arrow / New Rectangle / New Free Drawing / New Oval**) or with
   **T / A / R / D / O** (or the toolbar): the status bar says a drawing tool is
-  in use, a single click places text (a dialog asks for its content) and a drag
+  in use, a single click places text and a drag
   draws an arrow - pointing where you release the mouse (issue #202) -, a
   rectangle, an oval (hold **Shift** for a circle) or a freehand stroke. The tool
   stays in use for the next drawings (issue #202), with a crosshair pointer, and
   the toolbar lights it instead of the selection tool; choosing a selection tool
   or Move (**V**, which then always turns Move on) puts it down, and so does
   **Esc**.
+- **Text is typed on the spectrogram** (issue #202): the Text tool's
+  click puts a caret there and what you type is drawn in place, in the colour and
+  size it will keep, inside a thin dashed frame. **Enter**, or a click anywhere
+  else, keeps it (with the Text tool, that click starts the next text);
+  **Esc** drops it. A click with the Text tool on an existing text (the pointer
+  turns into a text cursor over it), or a **double-click** on it with **Move**,
+  edits that text in place, the caret where you clicked: Enter or a click
+  elsewhere keeps the change (one undo step, *Edit Text*), Esc leaves it as it
+  was, and a text emptied and kept is deleted (one undo step). The Drawing
+  panel's **Edit...** still changes its text, colour and size.
 - **Selecting a drawing** takes the **Move** tool (**Selection > Move**, **V**;
   issue #41): click a drawing in the spectrogram (its line, or its text) or
   pick its row in the list; **Shift**+click adds one. The selection shows a

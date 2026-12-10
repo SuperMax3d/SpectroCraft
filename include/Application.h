@@ -728,6 +728,11 @@ public:
     /** Applies an edited drawing's editable fields (text, comment, colour,
         width, text size) to the row; kind and geometry are unchanged. */
     void applyDrawingEdit (int row, const DrawingItem& updated);
+    /** Text drawing `row` takes `text`, typed on the spectrogram (the #202
+        review); its box's far corner becomes (t1, f1), at least its anchor.
+        One undo step ("Edit Text"); an empty text deletes the drawing
+        ("Delete Drawing"). Nothing when the text is the same. */
+    void setDrawingText (int row, const juce::String& text, double t1, double f1);
     /** Pans/zooms both views so that [t0,t1] x [f0,f1] is visible with a 10%
         margin on every side (clamped to the file's duration and Nyquist). */
     void ensureDrawingVisible (double t0, double f0, double t1, double f1);

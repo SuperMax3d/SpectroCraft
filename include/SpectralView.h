@@ -247,9 +247,31 @@ public:
                                                                  float x1, float y1,
                                                                  double headLen);
 
-    // Fired when a Text drawing's anchor was clicked: data coordinates plus
-    // the anchor pixel position (for estimating the text's extent).
-    std::function<void(double t, double f, int px, int py)> onNewTextPlaced;
+    // ---- Text drawings typed on the spectrogram (the #202 review) ----
+    // With the Text tool a click puts a caret there and the text is typed in
+    // place, drawn as it will stay (no dialog); a click on an existing text
+    // edits that one instead, the caret where it was clicked. With Move, a
+    // double-click on a text edits it. Enter, or a click elsewhere, keeps the
+    // text; Esc drops what was typed.
+    /** Starts typing. item = -1: a new text anchored at (t, f); otherwise the
+        active document's Text drawing `item` (t and f unused). `at` is the
+        clicked pixel: its channel row is the one typed in, and for an
+        existing text the caret goes to the character there. An edit already
+        open is kept first. False when there is nothing to edit. */
+    bool beginTextEdit (int item, double t, double f, juce::Point<int> at);
+    /** Ends the typing. commit: a new text with something in it is added; an
+        existing one takes the new text (one undo step, "Edit Text"), and is
+        deleted when emptied. Otherwise nothing changes. False when no text
+        was being typed. */
+    bool endTextEdit (bool commit);
+    bool isEditingText() const noexcept { return textEditActive_; }
+    /** The drawing being edited (-1: a new text, or no typing). */
+    int textEditItem() const noexcept { return textEditActive_ ? textEditItem_ : -1; }
+    /** The in-place editor (null before the first text); tests type into it. */
+    juce::TextEditor* textEditor() noexcept { return textEdit_.get(); }
+    /** Left indent of the editor's text, in pixels: the editor starts this
+        far left of the anchor so the caret is never clipped. */
+    static constexpr int kTextEditIndent = 2;
     // Fired when an Arrow/Rectangle/Freehand drag finished with a valid item.
     std::function<void(DrawingItem item)> onDrawingCreated;
 
@@ -490,6 +512,19 @@ private:
     std::vector<DrawingItem> drawEditOrig_, drawEditLive_;
     bool drawEditMoved_ = false;
     void beginDrawingEdit (DrawEdit mode, int handle, juce::Rectangle<int> row, juce::Point<int> p);
+
+    // The text typed in place (beginTextEdit): a transparent editor shows the
+    // caret and the selected characters; drawDrawings draws the text itself.
+    std::unique_ptr<juce::TextEditor> textEdit_;
+    bool textEditActive_ = false;
+    int textEditItem_ = -1;          // the drawing edited, -1 for a new text
+    DrawingItem textEditOrig_;       // that drawing as it was (a new one: its anchor and style)
+    int textEditDocId_ = -1;         // the document it belongs to (FileDoc::id)
+    int textEditRow_ = 0;            // index of the channel row it is typed in
+    /** Puts the editor over the text (from paint and after each change). */
+    void placeTextEdit();
+    /** The edited drawing's index now (the list may have moved), -1. */
+    int textEditTarget() const;
     std::vector<DrawingItem> transformedDrawings (juce::Point<int> p) const;
 public:
     /** The channel row containing y (empty when none). */

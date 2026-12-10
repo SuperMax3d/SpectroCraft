@@ -56,8 +56,6 @@ static void testDrawingTools202()
     view.setVisibleChannels ({ 0 });
     view.setSettings (app.settings);
     view.onDrawingCreated = [&app] (DrawingItem it) { app.addDrawing (it); };
-    int texts = 0;
-    view.onNewTextPlaced = [&texts] (double, double, int, int) { ++texts; };
     const juce::ModifierKeys lmb (juce::ModifierKeys::leftButtonModifier);
     const auto pr = view.plotRect();
     auto drag = [&] (int x0, int y0, int x1, int y1)
@@ -81,9 +79,13 @@ static void testDrawingTools202()
     view.startPendingDraw (DrawingItem::Kind::Text);
     view.mouseDown (mkMouse (view, pr.getX() + 40, pr.getY() + 100, lmb));
     view.mouseUp   (mkMouse (view, pr.getX() + 40, pr.getY() + 100, lmb));
-    view.mouseDown (mkMouse (view, pr.getX() + 90, pr.getY() + 100, lmb));
-    view.mouseUp   (mkMouse (view, pr.getX() + 90, pr.getY() + 100, lmb));
-    CHECK (texts == 2 && view.isPendingDraw(), "#202: the Text tool places one text per click and stays");
+    if (auto* ed = view.textEditor()) ed->insertTextAtCaret ("one");
+    view.mouseDown (mkMouse (view, pr.getX() + 150, pr.getY() + 100, lmb));
+    view.mouseUp   (mkMouse (view, pr.getX() + 150, pr.getY() + 100, lmb));
+    if (auto* ed = view.textEditor()) ed->insertTextAtCaret ("two");
+    view.endTextEdit (true);
+    CHECK (d->drawings.size() == 4 && d->drawings[2].text == "one" && d->drawings[3].text == "two" && view.isPendingDraw(),
+           "#202: the Text tool places one text per click and stays");
 
     // Another tool puts it down: a selection tool, or Move.
     app.setSelectionTool (SpectralSelMode::Lasso);
@@ -227,6 +229,217 @@ static void testDrawingToolsInWindow202()
     CHECK (d->drawings.size() == 2 && app.audioEngine().numSamples() < lengthBefore,
            "#202: with a selection tool, Del deletes the selected audio, not the drawing");
 
+    // ---- #202 review: a text is typed on the spectrogram, no dialog -------------
+    {
+        const juce::ModifierKeys lmb (juce::ModifierKeys::leftButtonModifier);
+        const auto spr = spec->plotRect();
+        const size_t before = d->drawings.size();
+        key ('t');
+        spec->mouseDown (mkMouse (*spec, spr.getX() + 50, spr.getY() + 50, lmb));
+        spec->mouseUp   (mkMouse (*spec, spr.getX() + 50, spr.getY() + 50, lmb));
+        CHECK (spec->isEditingText() && juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0,
+               "#202 text: T and a click open the typing on the spectrogram, no dialog");
+        CHECK (win->currentModeText().contains ("Typing text"), "#202 text: the status bar says how it ends: "
+                                                                    + win->currentModeText());
+        if (auto* ed = spec->textEditor()) ed->insertTextAtCaret ("label");
+        if (auto* ed = spec->textEditor(); ed != nullptr && ed->onReturnKey) ed->onReturnKey();
+        CHECK (!spec->isEditingText() && d->drawings.size() == before + 1 && d->drawings.back().text == "label"
+                   && spec->isPendingDraw(),
+               "#202 text: Enter places it; the Text tool stays");
+        key (juce::KeyPress::escapeKey);
+    }
+
     win.reset();
     wav.deleteFile();
+}
+
+// The #202 review: a text is typed on the spectrogram itself, drawn as it
+// will stay (no dialog); the Text tool's click on a text, or Move's
+// double-click on it, edits that text where it is.
+static void testDrawingTextInPlace202()
+{
+    using namespace draw202;
+    const juce::File wav = makeTempFile ("draw202_text.wav");
+    writeWav (wav, 1, 8000.0, 16000, [] (int, int64_t, double) { return 0.0f; });
+    const juce::File wav2 = makeTempFile ("draw202_text2.wav");
+    writeWav (wav2, 1, 8000.0, 16000, [] (int, int64_t, double) { return 0.0f; });
+    Application app;
+    CHECK (app.openFile (wav), "#202 text: wav opened");
+    auto* d = app.doc();
+    if (d == nullptr) { wav.deleteFile(); wav2.deleteFile(); return; }
+    const int assertsBefore = scAssertCounter().count.load();
+
+    SpectralView view (app);
+    view.setSize (500, 260);
+    view.setViewRange (0.0, 2.0);
+    view.setVisibleChannels ({ 0 });
+    view.setSettings (app.settings);
+    const juce::ModifierKeys lmb (juce::ModifierKeys::leftButtonModifier);
+    const auto pr = view.plotRect();
+    auto click = [&] (int x, int y)
+    {
+        view.mouseDown (mkMouse (view, x, y, lmb));
+        view.mouseUp   (mkMouse (view, x, y, lmb));
+    };
+    auto doubleClick = [&] (int x, int y)
+    {
+        click (x, y);
+        view.mouseDown (mkMouse (view, x, y, lmb, 2));
+        view.mouseUp   (mkMouse (view, x, y, lmb, 2));
+        view.mouseDoubleClick (mkMouse (view, x, y, lmb, 2));
+    };
+    auto lastUndo = [&]
+    {
+        return app.undo().canUndo() ? juce::String (app.undo().undoAt (app.undo().undoSize() - 1).description)
+                                    : juce::String();
+    };
+
+    // ---- A click with the Text tool: the text is typed right there -------------
+    const int ax = pr.getX() + 60, ay = pr.getY() + 120;
+    view.startPendingDraw (DrawingItem::Kind::Text);
+    click (ax, ay);
+    auto* ed = view.textEditor();
+    CHECK (view.isEditingText() && view.textEditItem() == -1 && ed != nullptr && ed->isVisible()
+               && ed->getParentComponent() == &view,
+           "#202 text: a click with the Text tool opens the typing on the spectrogram");
+    CHECK (juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0, "#202 text: no dialog");
+    if (ed == nullptr) { wav.deleteFile(); wav2.deleteFile(); return; }
+    CHECK (ed->getBounds().contains (ax + 1, ay + 3), "#202 text: the editor sits at the click: "
+                                                        + ed->getBounds().toString());
+    {
+        const auto img = render (view, "text-empty");
+        CHECK (inkAround (img, ax + 15, ay + 3, 6) < 3, "#202 text: nothing written yet");
+    }
+    ed->insertTextAtCaret ("Hello");
+    const float ts = app.settings.drawTextSize;
+    const juce::Font font { juce::FontOptions (ts) };
+    const float helloW = juce::GlyphArrangement::getStringWidth (font, "Hello");
+    {
+        const auto img = render (view, "text-typing");
+        CHECK (inkAround (img, ax + (int) (helloW / 2), ay + 3, 6) > 5,
+               "#202 text: what is typed is drawn on the spectrogram as it goes");
+        CHECK (ed->getRight() > ax + (int) helloW + 10, "#202 text: the editor grows with the text");
+        // The caret, drawn by the transparent editor, sits at the end of the
+        // text the view draws.
+        const auto caret = ed->getCaretRectangleForCharIndex (ed->getCaretPosition()) + ed->getPosition();
+        CHECK (ed->getCaretPosition() == 5 && std::abs ((float) caret.getX() - ((float) ax + helloW)) <= 3.0f
+                   && std::abs ((float) caret.getCentreY() - ((float) ay + 0.25f * ts)) <= 2.0f,
+               "#202 text: the caret is at the end of the drawn text: " + caret.toString()
+                   + ", text ends at x " + juce::String ((float) ax + helloW, 1)
+                   + ", its line's centre at y " + juce::String ((float) ay + 0.25f * ts, 1));
+    }
+    // Enter keeps it: one Text drawing at the click; the tool stays.
+    ed->onReturnKey();
+    CHECK (!view.isEditingText() && !ed->isVisible() && d->drawings.size() == 1 && view.isPendingDraw(),
+           "#202 text: Enter places it; the Text tool stays");
+    if (d->drawings.size() != 1) { wav.deleteFile(); wav2.deleteFile(); return; }
+    CHECK (d->drawings[0].kind == DrawingItem::Kind::Text && d->drawings[0].text == "Hello"
+               && std::abs (d->drawings[0].t0 - view.xToTime (ax)) < 1e-9
+               && std::abs (d->drawings[0].f0 - view.freqAtY (ay)) < 1e-6
+               && d->drawings[0].t1 > d->drawings[0].t0 && d->drawings[0].f1 > d->drawings[0].f0,
+           "#202 text: the text, anchored at the click, its box to its right and above");
+    {
+        const auto img = render (view, "text-placed");
+        CHECK (inkAround (img, ax + (int) (helloW / 2), ay + 3, 6) > 5, "#202 text: and drawn there");
+    }
+
+    // Esc drops a new text; an empty one is not placed.
+    const int bx = pr.getX() + 300, by = pr.getY() + 40;
+    click (bx, by);
+    ed->insertTextAtCaret ("dropped");
+    ed->onEscapeKey();
+    CHECK (!view.isEditingText() && d->drawings.size() == 1, "#202 text: Esc drops a new text");
+    click (bx, by);
+    ed->onReturnKey();
+    CHECK (d->drawings.size() == 1, "#202 text: an empty text is not placed");
+    // A click elsewhere keeps the text being typed, and the Text tool starts
+    // the next one there.
+    click (bx, by);
+    ed->insertTextAtCaret ("Second");
+    click (bx, pr.getY() + 200);
+    CHECK (d->drawings.size() == 2 && d->drawings[1].text == "Second" && view.isEditingText()
+               && view.textEditItem() == -1,
+           "#202 text: a click elsewhere keeps the text; the next one is typed there");
+    view.endTextEdit (true);
+    CHECK (d->drawings.size() == 2, "#202 text: (that one left empty)");
+
+    // ---- The Text tool's click on a text edits it --------------------------------
+    const int undoBefore = app.undo().undoSize();
+    const float heW = juce::GlyphArrangement::getStringWidth (font, "He");
+    click (ax + (int) heW, ay + 3);   // between "He" and "llo"
+    CHECK (view.isEditingText() && view.textEditItem() == 0 && d->drawings.size() == 2,
+           "#202 text: a click on a text with the Text tool edits it, no new text");
+    CHECK (ed->getText() == "Hello" && ed->getCaretPosition() == 2,
+           "#202 text: its text, the caret where it was clicked: " + juce::String (ed->getCaretPosition()));
+    {
+        // While edited, it is drawn once, from the editor: emptied, nothing shows.
+        ed->setText ({}, false);
+        const auto img = render (view, "text-editing-emptied");
+        CHECK (inkAround (img, ax + (int) (helloW / 2), ay + 3, 6) < 3,
+               "#202 text: the drawing being edited is not drawn under the typing");
+        ed->setText ("Hello", false);
+        ed->setCaretPosition (2);
+    }
+    ed->insertTextAtCaret ("XX");
+    ed->onReturnKey();
+    CHECK (!view.isEditingText() && d->drawings.size() == 2 && d->drawings[0].text == "HeXXllo"
+               && app.undo().undoSize() == undoBefore + 1 && lastUndo() == "Edit Text",
+           "#202 text: Enter keeps the change, one undo step: " + lastUndo());
+    CHECK (std::abs (d->drawings[0].t0 - view.xToTime (ax)) < 1e-9, "#202 text: the text stays where it was");
+    app.undoStep();
+    CHECK (d->drawings.size() == 2 && d->drawings[0].text == "Hello", "#202 text: undone");
+    app.redoStep();
+    CHECK (d->drawings[0].text == "HeXXllo", "#202 text: redone");
+    // Esc on an existing text leaves it as it was.
+    const int undoAfter = app.undo().undoSize();
+    click (ax + 4, ay + 3);
+    CHECK (view.textEditItem() == 0, "#202 text: editing it again");
+    ed->insertTextAtCaret ("zzz");
+    ed->onEscapeKey();
+    CHECK (d->drawings[0].text == "HeXXllo" && app.undo().undoSize() == undoAfter,
+           "#202 text: Esc leaves the text unchanged, no undo step");
+
+    // ---- With Move, a double-click on a text edits it ----------------------------
+    app.setMoveTool (true);
+    CHECK (!view.isPendingDraw(), "#202 text: Move puts the Text tool down");
+    app.setSelection ({ 0.0, 0.0 });
+    doubleClick (bx + 5, by + 3);
+    CHECK (view.isEditingText() && view.textEditItem() == 1 && ed->getText() == "Second",
+           "#202 text: Move's double-click on a text edits it");
+    CHECK (app.selection.getLength() == 0.0, "#202 text: and does not select the whole file");
+    ed->selectAll();
+    ed->insertTextAtCaret ("Renamed");
+    click (pr.getX() + 200, pr.getY() + 200);   // a click elsewhere keeps it
+    CHECK (!view.isEditingText() && d->drawings[1].text == "Renamed" && lastUndo() == "Edit Text",
+           "#202 text: a click elsewhere keeps the change");
+    // Emptied and kept: the text is deleted, one undo step.
+    doubleClick (bx + 5, by + 3);
+    ed->setText ({}, false);
+    ed->onReturnKey();
+    CHECK (d->drawings.size() == 1 && lastUndo().contains ("Delete"), "#202 text: an emptied text is deleted: " + lastUndo());
+    app.undoStep();
+    CHECK (d->drawings.size() == 2 && d->drawings[1].text == "Renamed", "#202 text: undone, it is back");
+    // A double-click on another drawing opens no typing.
+    {
+        DrawingItem r;
+        r.kind = DrawingItem::Kind::Rectangle;
+        r.points = { { view.xToTime (pr.getX() + 100), view.freqAtY (pr.getY() + 180) },
+                     { view.xToTime (pr.getX() + 160), view.freqAtY (pr.getY() + 220) } };
+        app.addDrawing (r);
+        doubleClick (pr.getX() + 100, pr.getY() + 200);
+        CHECK (!view.isEditingText(), "#202 text: a double-click on a rectangle types nothing");
+    }
+
+    // ---- Another document shown meanwhile: what was typed is dropped -------------
+    doubleClick (ax + 4, ay + 3);
+    ed->insertTextAtCaret ("lost");
+    CHECK (app.openFile (wav2) && app.doc() != d, "#202 text: a second file opened and shown");
+    view.endTextEdit (true);
+    CHECK (app.doc() != nullptr && app.doc()->drawings.empty(), "#202 text: nothing written into the other file");
+    app.activate (0);
+    CHECK (app.doc() == d && d->drawings[0].text == "HeXXllo", "#202 text: nor into the first one");
+
+    CHECK (scAssertCounter().count.load() == assertsBefore, "#202 text: no assertion");
+    wav.deleteFile();
+    wav2.deleteFile();
 }
