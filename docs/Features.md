@@ -633,7 +633,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       are closed as before (File > Close, File > Loaded Files > Close Active
       Document). The old **Files** panel is gone: its document list lives in
       **File > Loaded Files** (activate a document, **Scale...**, **Open
-      Containing Folder**, **Close Active Document**).
+      Containing Folder**, **Close Active Document**). Right-click a
+      document's name there (Ctrl+click on macOS) for its own menu
+      (issue #188): **Activate** and **Open Containing Folder** for that
+      document, whichever is active.
     - **Drag a tab** onto another group: a drop overlay splits that group into
       a centre rectangle (*add as a tab*) and four trapezoids (*dock left /
       right / top / bottom* of it); the zone under the cursor turns violet and
@@ -980,7 +983,12 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   persisted in a `PropertiesFile` (`SpectroCraft.recent` under the user's
   application-data folder), survives restarts, deduplicates repeated opens,
   and self-heals: entries whose file was deleted or moved are dropped when
-  clicked. "Clear Recent Files" empties the list.
+  clicked. "Clear Recent Files" empties the list. Right-click an entry
+  (Ctrl+click on macOS) for its own menu (issue #188): **Open** and **Open
+  Containing Folder** (the folder of a file moved or deleted since still
+  opens). JUCE's menus run an item on any button's release without saying
+  which; `sc::ui::MenuPressTracker` (`include/MenuPress.h`, a global mouse
+  listener) tells the handler the press was a right-click.
 - **Files changed on disk** (issue #70): every open file is checked in the
   background every 2 seconds (a slow network drive never blocks the window).
   When another program rewrites or deletes the active document's file, the
