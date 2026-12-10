@@ -254,11 +254,18 @@ public:
     // The status-bar tool indicator: active spectral selection tool name,
     // overridden by Clone & Multiply picking and Move/Scale gesture hints;
     // while a shape-drawing tool is active, holding SHIFT appends "Add
-    // Selection" and CTRL appends "Subtract Selection" (live modifier state).
+    // Selection", CTRL "Subtract Selection" and ALT what Alt does with the
+    // tool (PR #203: "-> Ellipse", "-> Polygon", ...; live modifier state).
     juce::String currentModeText() const;
-    // Pure part of the above: append the SHIFT/CTRL selection-mode suffix.
+    // Pure part of the above: append the ALT meaning (when altMeaning is not
+    // empty) and the SHIFT/CTRL selection-mode suffix.
     juce::String applyModifierHint (const juce::String& mode,
-                                    bool shiftDown, bool ctrlDown) const;
+                                    bool shiftDown, bool ctrlDown,
+                                    const juce::String& altMeaning = {}) const;
+    // What holding Alt does with a selection tool (PR #203), empty when
+    // nothing: Marquee -> an ellipse, Lasso -> a polygon, Paintbrush -> a
+    // straight line from the last stroke's end.
+    static juce::String altModifierMeaning (SpectralSelMode tool);
     bool timeScrollBarVisible() const { return timeBar != nullptr && timeBar->isVisible(); }
     bool waveformVisible() const { return showWaveformView; }      // View menu state
     bool spectrogramVisible() const { return showSpectralView; }
@@ -1028,6 +1035,7 @@ public:
         SelectionToolTimeRange = 3500, SelectionToolMarquee, SelectionToolLasso,
         SelectionToolPaintbrush, SelectionClear, SelectionBrushSmaller,
         SelectionBrushLarger, SelectionToolLine,   // Line: issue #179
+        SelectionBrushInPercent,   // Selection > Size in Percentage (PR #203), persisted
         TransportPlay = 4000, TransportStop, TransportPause, TransportLoop,
         TransportPlaySpectralSel,
         TransportRecord,          // start/stop recording (plugin-based capture; Shift+F10)

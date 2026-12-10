@@ -22771,7 +22771,9 @@ static void testClonePickToggleAndHints()
     app.endClonePick ();
     CHECK (!app.isClonePicking (), "pick session ended");
 
-    // Paintbrush size: % of the cursor frequency on a doubling ladder.
+    // Paintbrush size: % of the cursor frequency on a doubling ladder
+    // (Selection > Size in Percentage on; PR #203).
+    app.settings.brushSizeInPercent = true;
     app.brushSizeIndex = 2;   // default: 4 %
     CHECK (app.brushPctValue () == 4, "default brush is 4 %");
     app.stepBrushRadius (false);
@@ -32262,6 +32264,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("spectral selection: polygon lasso Esc / Enter, status bar (#199)", testSpectralSelectionKeys199);
     SC_RUN_TEST ("round selection: brush stroke ellipses, Line point widths, saved (#201)", testRoundSelectionModel201);
     SC_RUN_TEST ("round selection: brush dot and strokes, Line points in the view (#201)", testRoundSelectionInView201);
+    SC_RUN_TEST ("brush size in Hz, Size in Percentage, Alt in the footer (#203)", testBrushSizeInHz203);
     SC_RUN_TEST ("file menus: Clear Recent Files has an id of its own (#188)", testMenuIds188);
     SC_RUN_TEST ("file menus: right-click on an Open Recent item (#188)", testRecentFileMenu188);
     SC_RUN_TEST ("file menus: right-click on a Loaded Files item (#188)", testLoadedFileMenu188);

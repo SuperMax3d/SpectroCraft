@@ -273,6 +273,8 @@ static void appendSelectionObjects (const std::vector<SavedSpectralSelection>& l
                 default:   // Stroke - brush size as % of local frequency.
                 {
                     so->setProperty ("pct", sh.strokeRadiusPct);
+                    if (sh.strokeRadiusHz > 0.0)   // PR #203: a fixed size in Hz
+                        so->setProperty ("hz", sh.strokeRadiusHz);
                     if (!sh.strokeTimeRadii.empty())
                     {
                         // Issue #201: the round brush's half-width (s) per point.
@@ -432,8 +434,11 @@ static bool readSelectionObjects (const juce::var& v, std::vector<SavedSpectralS
                 std::vector<double> timeRadii;   // issue #201: the round brush
                 if (!readNumberArray (sp, "tr", timeRadii) || timeRadii.size() != pts.size())
                     timeRadii.clear();
+                // PR #203: a fixed half-height in Hz, when the stroke has one.
+                const juce::var hv = sp.getWithDefault ("hz", juce::var());
+                const double hz = (hv.isDouble () || hv.isInt () || hv.isInt64 ()) ? static_cast<double> (hv) : 0.0;
                 sel.data.addStroke (std::move (pts), std::max (1e-6, frac), subtract, false,
-                                    std::move (timeRadii));
+                                    std::move (timeRadii), hz);
             }
             else
                 return false;   // unknown shape kind

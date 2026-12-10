@@ -155,7 +155,9 @@ Outcome selectionToolCmd (Context& ctx)
                             : t == "line" ? SpectralSelMode::Line : SpectralSelMode::TimeRange;
     ctx.app.setSelectionTool (m);
     if (ctx.app.onStateChange) ctx.app.onStateChange();
-    return Outcome::success (obj ({ { "tool", t }, { "brushPct", ctx.app.brushPctValue() } }));
+    return Outcome::success (obj ({ { "tool", t }, { "brushPct", ctx.app.brushPctValue() },
+                                    { "brushHz", ctx.app.brushHzValue() },
+                                    { "sizeInPercent", ctx.app.brushSizeInPercent() } }));
 }
 
 Outcome clearSpectralCmd (Context& ctx)
@@ -166,14 +168,26 @@ Outcome clearSpectralCmd (Context& ctx)
 
 Outcome brushCmd (Context& ctx)
 {
-    // Brush size is a percentage of the cursor's own frequency, snapped to
-    // the 1/2/4/8/16/32 % ladder.
+    // Brush size: a percentage of the cursor's own frequency, snapped to the
+    // 1/2/4/8/16/32 % ladder, or (Selection > Size in Percentage off, PR
+    // #203) a half-height in Hz on the 5 .. 5000 Hz 1-2-5 ladder. "percent"
+    // switches the mode (persisted like the menu item); "larger" steps the
+    // ladder of the mode in use.
+    if (ctx.has ("percent"))
+        ctx.app.settings.brushSizeInPercent = ctx.flag ("percent", ctx.app.brushSizeInPercent());
+    const bool sized = ctx.has ("pct") || ctx.has ("hz");
     if (ctx.has ("pct"))
         ctx.app.setBrushPct (ctx.num ("pct", ctx.app.brushRadiusPct () * 100.0));
-    else
+    if (ctx.has ("hz"))
+        ctx.app.setBrushHz (ctx.num ("hz", (double) ctx.app.brushHzValue ()));
+    if (!sized && (ctx.has ("larger") || !ctx.has ("percent")))
         ctx.app.stepBrushRadius (ctx.flag ("larger", true));
+    if (ctx.has ("percent"))
+        ctx.app.saveSettings();
     if (ctx.app.onStateChange) ctx.app.onStateChange();
-    return Outcome::success (obj ({ { "brushPct", ctx.app.brushPctValue() } }));
+    return Outcome::success (obj ({ { "brushPct", ctx.app.brushPctValue() },
+                                    { "brushHz", ctx.app.brushHzValue() },
+                                    { "sizeInPercent", ctx.app.brushSizeInPercent() } }));
 }
 
 Outcome splitCmd (Context& ctx)
@@ -237,6 +251,7 @@ std::vector<SettingKey> settingKeys()
         b ("show_freq_grid", &Settings::showFreqGrid),
         b ("show_third_oct_grid", &Settings::showThirdOctaveGrid),
         b ("show_ded_track_grid", &Settings::showDedicatedTrackGrid),
+        b ("brush_size_percent", &Settings::brushSizeInPercent),   // Selection > Size in Percentage (PR #203)
         b ("export_axes", &Settings::exportAxes),
         b ("export_markers", &Settings::exportMarkers),
         b ("export_selections", &Settings::exportSelections),
@@ -467,8 +482,10 @@ void registerEditCommands (CommandRegistry& r)
              { P ("tool", PType::String).req().oneOf ({ "timeRange", "marquee", "lasso", "paintbrush", "line" }) },
              {}, None, {}, selectionToolCmd });
     r.add ({ "selection.clearSpectral", "Clear the spectral selection", "selection", {}, {}, NeedsDoc, {}, clearSpectralCmd });
-    r.add ({ "selection.brush", "Paintbrush size (% of cursor frequency; snaps to the 1/2/4/8/16/32 ladder)", "selection",
-             { P ("pct", PType::Number).range (1, 32), P ("larger", PType::Boolean) }, {}, None, {}, brushCmd });
+    r.add ({ "selection.brush", "Paintbrush and Line size: % of cursor frequency (1/2/4/8/16/32 ladder) or half-height in Hz "
+                                "(5..5000, 1-2-5 ladder); percent picks which one is used", "selection",
+             { P ("pct", PType::Number).range (1, 32), P ("hz", PType::Number).range (5, 5000),
+               P ("percent", PType::Boolean), P ("larger", PType::Boolean) }, {}, None, {}, brushCmd });
 
     r.add ({ "settings.get", "Read settings (same clamps and names as the settings store)", "settings",
              { P ("keys", PType::Array).items (PType::String) }, {}, Query, {}, settingsGetCmd });

@@ -193,6 +193,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `brushTimeRadii`). A Line's area is its convex pieces, the hull of two neighbouring points' ovals (`linePieces`, built
   by `rebuildLineOutline`, read by `forEachLineSpanAt`); its border is `lineOutlineSegments`, a cut leaves
   `lineAsPolygons`. Tests `tests/regression/round_201.inc` (`SC_ROUND201_SNAPSHOT=<folder>` writes pictures).
+  Brush size in Hz (PR #203): Selection > Size in Percentage (`Settings::brushSizeInPercent`, key `brush_size_percent`,
+  off by default) picks between `Application::brushPctLadder` and `brushHzLadder` (a half-height in Hz); everything
+  goes through `SpectralShape::brushHalfHeight (pct, hz, f)` (`Application::brushRadiusHz` is 0 in percentage mode). A
+  stroke keeps it in `strokeRadiusHz` (saved as `hz`, beside the equivalent `pct` older readers use). The footer's
+  Alt hint is `MainWindow::altModifierMeaning`. Tests in `round_201.inc` ("brush size in Hz").
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

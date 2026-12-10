@@ -107,6 +107,8 @@ juce::String serialiseSavedSelections (const std::vector<SavedSpectralSelection>
                 default:   // Stroke: re-stamped from pts at load time. The
                           // brush size is a percentage of local frequency.
                     s += ", \"pct\": " + num (sh.strokeRadiusPct);
+                    if (sh.strokeRadiusHz > 0.0)   // PR #203: a fixed size in Hz
+                        s += ", \"hz\": " + num (sh.strokeRadiusHz);
                     s += ", \"pts\": [";
                     for (size_t p = 0; p < sh.pts.size(); ++p)
                     {
@@ -322,7 +324,9 @@ bool deserialiseSavedSelections (const juce::String& json,
                 std::vector<double> timeRadii;   // issue #201: the round brush
                 if (!numbers (sp, "tr", timeRadii) || timeRadii.size() != pts.size())
                     timeRadii.clear();
-                sel.data.addStroke (pts, std::max (1e-6, frac), subtract, false, std::move (timeRadii));
+                double hz = 0.0;   // PR #203: a fixed half-height in Hz, when set
+                if (!num (sp, "hz", hz)) hz = 0.0;
+                sel.data.addStroke (pts, std::max (1e-6, frac), subtract, false, std::move (timeRadii), hz);
             }
             else
                 return false;   // unknown shape kind

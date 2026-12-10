@@ -275,6 +275,7 @@ static void testRoundSelectionInView201()
 
     // ---- Paintbrush: a click paints a round dot ---------------------------
     app.setSelectionTool (SpectralSelMode::Paintbrush);
+    app.settings.brushSizeInPercent = true;   // PR #203: these checks use the percentage sizes
     app.setBrushPct (16.0);
     d->spectralSel.clear();
     {
@@ -398,5 +399,284 @@ static void testRoundSelectionInView201()
     }
 
     CHECK (scAssertCounter().count.load() == assertsBefore, "#201: no assertion");
+    wav.deleteFile();
+}
+
+// PR #203 (Max's review of #201): Selection > Size in Percentage, under Brush
+// Smaller / Larger, off by default and remembered. Off, the Paintbrush and the
+// Line bars have a fixed half-height in Hz; on, a percentage of the frequency
+// as before. And the footer says what Alt does with the tool.
+static void testBrushSizeInHz203()
+{
+    using namespace round201;
+
+    // ---- The model: a half-height in Hz, the same at every frequency ------
+    CHECK (approxEq (SpectralShape::brushHalfHeight (0.04, 0.0, 1000.0), 40.0)
+               && approxEq (SpectralShape::brushHalfHeight (0.04, 50.0, 1000.0), 50.0)
+               && approxEq (SpectralShape::brushHalfHeight (0.04, 50.0, 100.0), 50.0)
+               && approxEq (SpectralShape::brushHalfHeight (0.04, 0.0, 10.0), 1.0)
+               && approxEq (SpectralShape::brushHalfHeight (0.04, 0.2, 1000.0), 1.0),
+           "#203: the brush's half-height: a percentage, or a size in Hz (never below 1 Hz)");
+    {
+        const auto b = SpectralShape::lineBarFor (1.0, 1000.0, 0.04, 50.0);
+        const auto low = SpectralShape::lineBarFor (1.0, 20.0, 0.04, 50.0);
+        const auto pct = SpectralShape::lineBarFor (1.0, 1000.0, 0.04);
+        CHECK (approxEq (b.lo, 950.0) && approxEq (b.hi, 1050.0) && approxEq (low.lo, 0.0) && approxEq (low.hi, 70.0)
+                   && approxEq (pct.lo, 960.0) && approxEq (pct.hi, 1040.0),
+               "#203: a Line bar 50 Hz each side (and 4 % without a size in Hz)");
+    }
+    {
+        // Two horizontal strokes, 50 Hz each side, at 500 Hz and at 4 kHz.
+        SpectralSelection sel;
+        sel.addStroke ({ { 1.0, 500.0 }, { 2.0, 500.0 } }, 0.04, false, true, {}, 50.0);
+        sel.addStroke ({ { 1.0, 4000.0 }, { 2.0, 4000.0 } }, 0.04, false, false, {}, 50.0);
+        CHECK (sel.count() == 2 && approxEq (sel.shapes()[0].strokeRadiusHz, 50.0)
+                   && approxEq (sel.shapes()[1].strokeRadiusPct, 50.0 / 4000.0, 1e-12),
+               "#203: a stroke keeps its size in Hz, and the percentage that gives it for older readers");
+        CHECK (sel.contains (1.5, 545.0) && !sel.contains (1.5, 556.0) && sel.contains (1.5, 455.0) && !sel.contains (1.5, 444.0),
+               "#203: 50 Hz each side at 500 Hz");
+        CHECK (sel.contains (1.5, 4045.0) && !sel.contains (1.5, 4056.0) && !sel.contains (1.5, 4100.0),
+               "#203: and 50 Hz at 4 kHz too (4 % would reach 4160 Hz)");
+
+        // Scale Selection and Clone & Multiply scale the size in Hz too.
+        const auto twice = sel.scaledCopy (2.0);
+        CHECK (twice.count() == 2 && approxEq (twice.shapes()[0].strokeRadiusHz, 100.0)
+                   && twice.contains (1.5, 1095.0) && !twice.contains (1.5, 1110.0),
+               "#203: a clone at x2: 100 Hz each side");
+        const auto scaled = sel.scaledAboutCopy (1.0, 0.0, 1.0, 0.5);
+        CHECK (scaled.count() == 2 && approxEq (scaled.shapes()[1].strokeRadiusHz, 25.0)
+                   && scaled.contains (1.5, 2020.0) && !scaled.contains (1.5, 2030.0),
+               "#203: scaled x0.5 in frequency: 25 Hz each side");
+        const auto moved = sel.translatedCopy (0.5, 100.0);
+        CHECK (moved.count() == 2 && approxEq (moved.shapes()[0].strokeRadiusHz, 50.0)
+                   && moved.contains (2.0, 645.0) && !moved.contains (2.0, 656.0),
+               "#203: moved: the same size");
+
+        // Saved and read back in both formats; a stroke in percent has no "hz".
+        SavedSpectralSelection named;
+        named.name = "Hz";
+        named.data = sel;
+        named.data.addStroke ({ { 3.0, 2000.0 }, { 3.5, 2000.0 } }, 0.05, false, false);
+        const auto json = serialiseSavedSelections ({ named });
+        CHECK (json.contains ("\"hz\"") && json.contains ("\"pct\""),
+               "#203: the size in Hz is written beside the percentage");
+        int hzKeys = 0;
+        for (int i = json.indexOf ("\"hz\""); i >= 0; i = json.indexOf (i + 1, "\"hz\"")) ++hzKeys;
+        CHECK (hzKeys == 2, "#203: once per stroke in Hz, not for the stroke in percent (" + juce::String (hzKeys) + ")");
+        std::vector<SavedSpectralSelection> back;
+        CHECK (deserialiseSavedSelections (json, back) && back.size() == 1 && back[0].data.count() == 3
+                   && approxEq (back[0].data.shapes()[1].strokeRadiusHz, 50.0)
+                   && back[0].data.shapes()[2].strokeRadiusHz == 0.0
+                   && back[0].data.contains (1.5, 4045.0) && !back[0].data.contains (1.5, 4056.0),
+               "#203: read back with its size in Hz");
+        sc::MetaBundle b;
+        b.selections.push_back (named);
+        sc::MetaBundle bb;
+        CHECK (sc::parseBundle (juce::String (sc::serialiseBundle (b, false)), bb) && bb.selections.size() == 1
+                   && bb.selections[0].data.count() == 3 && approxEq (bb.selections[0].data.shapes()[0].strokeRadiusHz, 50.0)
+                   && bb.selections[0].data.contains (1.5, 545.0) && !bb.selections[0].data.contains (1.5, 556.0),
+               "#203: the .meta.json bundle reads it back");
+    }
+
+    const juce::File wav = makeTempFile ("brush203.wav");
+    writeWav (wav, 1, 8000.0, 32000, [] (int, int64_t, double) { return 0.0f; });
+    {
+        Application app;
+        // ---- The app: off for a new user, its own ladder ------------------
+        CHECK (!app.brushSizeInPercent() && app.brushHzValue() == 50 && app.brushRadiusHz() == 50.0
+                   && app.brushSizeText() == "50 Hz",
+               "#203: a new user's brush: 50 Hz, Size in Percentage off");
+        app.stepBrushRadius (true);
+        CHECK (app.brushHzValue() == 100 && app.brushPctValue() == 4, "#203: ] steps the Hz ladder only");
+        for (int i = 0; i < 20; ++i) app.stepBrushRadius (true);
+        CHECK (app.brushHzValue() == 5000, "#203: up to 5000 Hz");
+        for (int i = 0; i < 20; ++i) app.stepBrushRadius (false);
+        CHECK (app.brushHzValue() == 5, "#203: down to 5 Hz");
+        app.setBrushHz (130.0);
+        CHECK (app.brushHzValue() == 100, "#203: setBrushHz snaps to the nearest step");
+        app.setBrushHz (200.0);
+
+        CHECK (app.openFile (wav), "#203: wav opened");
+        auto* d = app.doc();
+        if (d == nullptr) { wav.deleteFile(); return; }
+        const int assertsBefore = scAssertCounter().count.load();
+
+        // ---- Selection > Size in Percentage -------------------------------
+        std::unique_ptr<MainWindow> win (new MainWindow (app, "brush 203"));
+        const int iSel = win->getMenuBarNames().indexOf ("Selection");
+        CHECK (iSel >= 0, "#203: the Selection menu");
+        struct Found { int index = -1; juce::String text; bool ticked = false; };
+        auto find = [&] (int id)
+        {
+            Found f;
+            int i = 0;
+            const auto m = win->getMenuForIndex (iSel, "Selection");
+            for (juce::PopupMenu::MenuItemIterator it (m); it.next(); ++i)
+                if (it.getItem().itemID == id)
+                    f = { i, it.getItem().text.upToFirstOccurrenceOf ("\t", false, false), it.getItem().isTicked };
+            return f;
+        };
+        const auto larger = find (MainWindow::SelectionBrushLarger);
+        auto option = find (MainWindow::SelectionBrushInPercent);
+        CHECK (option.index == larger.index + 1 && option.text == "Size in Percentage" && !option.ticked,
+               "#203: Size in Percentage, just under Brush Larger, not ticked");
+        CHECK (find (MainWindow::SelectionToolPaintbrush).text == "Paintbrush (200 Hz)"
+                   && find (MainWindow::SelectionToolLine).text == "Line (200 Hz)",
+               "#203: the tools show the size in Hz: " + find (MainWindow::SelectionToolPaintbrush).text);
+        app.setSelectionTool (SpectralSelMode::Paintbrush);
+        CHECK (win->currentModeText() == "Paintbrush 200 Hz", "#203: and the footer: " + win->currentModeText());
+
+        win->menuItemSelected (MainWindow::SelectionBrushInPercent, iSel);
+        option = find (MainWindow::SelectionBrushInPercent);
+        CHECK (app.brushSizeInPercent() && option.ticked && app.brushRadiusHz() == 0.0,
+               "#203: ticked: the size in percent");
+        CHECK (find (MainWindow::SelectionToolPaintbrush).text == "Paintbrush (4%)" && win->currentModeText() == "Paintbrush 4%",
+               "#203: the menu and the footer show the percentage: " + find (MainWindow::SelectionToolPaintbrush).text);
+        app.stepBrushRadius (true);
+        CHECK (app.brushPctValue() == 8 && app.brushHzValue() == 200, "#203: ] steps the percentage ladder only");
+        app.stepBrushRadius (false);
+
+        // ---- The footer: what Alt does --------------------------------------
+        CHECK (win->applyModifierHint ("Marquee", false, false, MainWindow::altModifierMeaning (SpectralSelMode::Marquee))
+                   == "Marquee  ->  Ellipse",
+               "#203: Alt with Marquee: an ellipse");
+        CHECK (win->applyModifierHint ("Lasso", true, false, MainWindow::altModifierMeaning (SpectralSelMode::Lasso))
+                   == "Lasso  ->  Polygon: click the corners  +  Add Selection",
+               "#203: Alt and Shift with the Lasso: a polygon, added");
+        CHECK (MainWindow::altModifierMeaning (SpectralSelMode::Paintbrush) == "Straight Line from the last point"
+                   && MainWindow::altModifierMeaning (SpectralSelMode::Line).isEmpty()
+                   && MainWindow::altModifierMeaning (SpectralSelMode::TimeRange).isEmpty(),
+               "#203: Paintbrush: a straight line; nothing for Line and Time Range");
+        {
+            const auto saved = juce::ModifierKeys::currentModifiers;
+            juce::ModifierKeys::currentModifiers = juce::ModifierKeys (juce::ModifierKeys::altModifier);
+            app.setSelectionTool (SpectralSelMode::Marquee);
+            const juce::String marquee = win->currentModeText();
+            app.setSelectionTool (SpectralSelMode::Lasso);
+            const juce::String lasso = win->currentModeText();
+            app.setSelectionTool (SpectralSelMode::Line);
+            const juce::String line = win->currentModeText();
+            juce::ModifierKeys::currentModifiers = juce::ModifierKeys (juce::ModifierKeys::altModifier
+                                                                       | juce::ModifierKeys::ctrlModifier);
+            app.setSelectionTool (SpectralSelMode::Paintbrush);
+            const juce::String paint = win->currentModeText();
+            juce::ModifierKeys::currentModifiers = saved;
+            CHECK (marquee == "Marquee  ->  Ellipse", "#203: Alt held with Marquee, in the footer: " + marquee);
+            CHECK (lasso == "Lasso  ->  Polygon: click the corners", "#203: Alt held with the Lasso: " + lasso);
+            CHECK (line == "Line 4%", "#203: Alt held with Line: nothing more: " + line);
+            CHECK (paint == "Paintbrush 4%  ->  Straight Line from the last point  -  Subtract Selection",
+                   "#203: Alt and Ctrl held with the Paintbrush: " + paint);
+        }
+
+        // ---- In the spectrogram: strokes and Line bars in Hz ---------------
+        win->menuItemSelected (MainWindow::SelectionBrushInPercent, iSel);   // off again
+        CHECK (!app.brushSizeInPercent() && app.brushRadiusHz() == 200.0, "#203: unticked: 200 Hz again");
+        SpectralView view (app);
+        view.setSize (600, 300);
+        view.setViewRange (0.0, 4.0);
+        view.setVisibleChannels ({ 0 });
+        view.setSettings (app.settings);
+        const auto rows = view.rowRects();
+        CHECK (rows.size() == 1, "#203: one channel row");
+        if (rows.size() == 1)
+        {
+            const auto row = rows[0];
+            const juce::ModifierKeys lmb (juce::ModifierKeys::leftButtonModifier);
+            const juce::ModifierKeys shiftLmb (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier);
+            auto xAt = [&] (double t) { return (int) std::lround (view.timeToX (t)); };
+            auto yAt = [&] (double f) { return row.getY() + (int) std::lround (view.freqToY (f, row.getHeight())); };
+            auto click = [&] (int x, int y, juce::ModifierKeys mods, int clicks = 1)
+            {
+                view.mouseMove (mkMouse (view, x, y, {}));
+                view.mouseDown (mkMouse (view, x, y, mods, clicks));
+                view.mouseUp   (mkMouse (view, x, y, mods, clicks));
+            };
+
+            // Paintbrush: a dot at 500 Hz and one at 3 kHz, 200 Hz each side.
+            app.setSelectionTool (SpectralSelMode::Paintbrush);
+            d->spectralSel.clear();
+            click (xAt (1.0), yAt (500.0), lmb);
+            click (xAt (2.5), yAt (3000.0), shiftLmb);
+            CHECK (d->spectralSel.count() == 2, "#203: two dots");
+            if (d->spectralSel.count() == 2)
+            {
+                bool ok = true;
+                for (const auto& s : d->spectralSel.shapes())
+                {
+                    const double t = s.pts[0].first, f = s.pts[0].second;
+                    ok = ok && approxEq (s.strokeRadiusHz, 200.0) && d->spectralSel.contains (t, f + 190.0)
+                         && d->spectralSel.contains (t, f - 190.0) && !d->spectralSel.contains (t, f + 215.0)
+                         && !d->spectralSel.contains (t, f - 215.0);
+                }
+                CHECK (ok, "#203: each dot is 200 Hz each side, low or high");
+            }
+            render (view, "hz-dots");
+
+            // Line: two points, bars 200 Hz each side.
+            app.setSelectionTool (SpectralSelMode::Line);
+            d->spectralSel.clear();
+            app.refreshSpectralSelectionUI();
+            view.setSelection (app.selection);
+            click (xAt (1.0), yAt (1000.0), lmb);
+            click (xAt (2.5), yAt (3000.0), lmb);
+            view.mouseDown (mkMouse (view, xAt (2.5), yAt (3000.0), lmb, 2));
+            view.mouseUp   (mkMouse (view, xAt (2.5), yAt (3000.0), lmb, 2));
+            CHECK (d->spectralSel.count() == 1 && d->spectralSel.shapes()[0].bars.size() == 2,
+                   "#203: a line of two points");
+            if (d->spectralSel.count() == 1 && d->spectralSel.shapes()[0].bars.size() == 2)
+            {
+                const auto b0 = d->spectralSel.shapes()[0].bars[0];
+                const auto b1 = d->spectralSel.shapes()[0].bars[1];
+                CHECK (approxEq (b0.hi - b0.f, 200.0) && approxEq (b0.f - b0.lo, 200.0)
+                           && approxEq (b1.hi - b1.f, 200.0) && approxEq (b1.f - b1.lo, 200.0),
+                       "#203: both bars 200 Hz each side");
+                render (view, "hz-line");
+
+                // Dragging the point keeps its bar's height in Hz.
+                view.mouseMove (mkMouse (view, xAt (b0.t), yAt (b0.f), {}));
+                view.mouseDown (mkMouse (view, xAt (b0.t), yAt (b0.f), lmb));
+                view.mouseDrag (mkMouse (view, xAt (b0.t), yAt (2000.0), lmb));
+                view.mouseUp   (mkMouse (view, xAt (b0.t), yAt (2000.0), lmb));
+                const auto a = d->spectralSel.shapes()[0].bars[0];
+                CHECK (a.f > b0.f * 1.5 && approxEq (a.hi - a.f, 200.0) && approxEq (a.f - a.lo, 200.0),
+                       "#203: a point dragged up keeps its bar 200 Hz each side: " + juce::String (a.lo, 1)
+                           + " .. " + juce::String (a.hi, 1));
+            }
+
+            // Size in Percentage on: the next line's bars are 4 % of their point.
+            app.settings.brushSizeInPercent = true;
+            d->spectralSel.clear();
+            app.refreshSpectralSelectionUI();
+            view.setSelection (app.selection);
+            click (xAt (1.0), yAt (1000.0), lmb);
+            click (xAt (2.5), yAt (3000.0), lmb);
+            view.mouseDown (mkMouse (view, xAt (2.5), yAt (3000.0), lmb, 2));
+            view.mouseUp   (mkMouse (view, xAt (2.5), yAt (3000.0), lmb, 2));
+            if (d->spectralSel.count() == 1 && d->spectralSel.shapes()[0].bars.size() == 2)
+            {
+                const auto b1 = d->spectralSel.shapes()[0].bars[1];
+                CHECK (approxEq (b1.hi - b1.f, 0.04 * b1.f, 1e-6), "#203: in percent, a bar is 4 % of its point");
+            }
+            else
+                CHECK (false, "#203: a line in percent");
+            app.settings.brushSizeInPercent = false;
+        }
+        CHECK (scAssertCounter().count.load() == assertsBefore, "#203: no assertion");
+
+        // Remembered: on when the app closes, on at the next launch.
+        win->menuItemSelected (MainWindow::SelectionBrushInPercent, iSel);
+        CHECK (app.brushSizeInPercent(), "#203: ticked before closing");
+        win.reset();
+    }
+    {
+        Application again;
+        CHECK (again.brushSizeInPercent(), "#203: Size in Percentage is remembered at the next launch");
+        again.settings.brushSizeInPercent = false;
+        again.saveSettings();
+    }
+    {
+        Application third;
+        CHECK (!third.brushSizeInPercent(), "#203: and unticked too");
+    }
     wav.deleteFile();
 }

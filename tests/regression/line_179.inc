@@ -231,6 +231,7 @@ static void testLineSelectionInView179()
     };
 
     app.setSelectionTool (SpectralSelMode::Line);
+    app.settings.brushSizeInPercent = true;   // PR #203: these checks use the percentage sizes
     app.setBrushPct (16.0);   // bars tall enough on screen for their three handles
     app.setSelection ({ 0.0, 0.0 });
     const double ph = app.playhead;

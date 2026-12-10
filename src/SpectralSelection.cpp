@@ -257,9 +257,17 @@ std::vector<SpectralShape> SpectralShape::lineAsPolygons() const
     return out;
 }
 
-SpectralShape::LineBar SpectralShape::lineBarFor (double t, double f, double radiusPct)
+double SpectralShape::brushHalfHeight (double radiusPct, double radiusHz, double f)
 {
-    const double r = std::max (1.0, std::abs (radiusPct) * std::abs (f));
+    if (std::isfinite (radiusHz) && radiusHz > 0.0)
+        return std::max (1.0, radiusHz);   // PR #203: a fixed size in Hz
+    const double r = std::abs (radiusPct) * std::abs (f);
+    return std::isfinite (r) ? std::max (1.0, r) : 1.0;
+}
+
+SpectralShape::LineBar SpectralShape::lineBarFor (double t, double f, double radiusPct, double radiusHz)
+{
+    const double r = brushHalfHeight (radiusPct, radiusHz, f);
     LineBar b { t, std::max (0.0, f), std::max (0.0, f - r), std::max (0.0, f) + r };
     return b;
 }
@@ -468,8 +476,10 @@ void SpectralSelection::addPolygon (std::vector<std::pair<double, double>> ptsIn
 
 void SpectralSelection::addStroke (std::vector<std::pair<double, double>> ptsIn,
                                    double radiusPct, bool subtract, bool replace,
-                                   std::vector<double> timeRadiiIn)
+                                   std::vector<double> timeRadiiIn, double radiusHz)
 {
+    // PR #203: a fixed half-height in Hz, or 0 (a percentage of each point's frequency).
+    radiusHz = (std::isfinite (radiusHz) && radiusHz > 0.0) ? radiusHz : 0.0;
     // Issue #201: a half-width per point, or none (a vertical band each).
     const bool round = timeRadiiIn.size() == ptsIn.size();
     // Thin the path: keep a point only when it moved at least ~1 ms or by one
@@ -485,7 +495,7 @@ void SpectralSelection::addStroke (std::vector<std::pair<double, double>> ptsIn,
         if (pts.empty () || i == ptsIn.size () - 1
             || std::abs (p.first - pts.back().first) >= 1e-3
             || std::abs (p.second - pts.back().second)
-               >= std::max (1.0, radiusPct * std::abs (p.second)))
+               >= SpectralShape::brushHalfHeight (radiusPct, radiusHz, p.second))
         {
             pts.push_back (p);
             if (round)
@@ -503,6 +513,18 @@ void SpectralSelection::addStroke (std::vector<std::pair<double, double>> ptsIn,
     s.pts = pts;   // kept for rendering (the grid is only used by contains())
     s.strokeTimeRadii = std::move (timeRadii);
     s.strokeRadiusPct = std::max (1e-6, radiusPct);
+    s.strokeRadiusHz = radiusHz;
+    if (radiusHz > 0.0)
+    {
+        // PR #203: the percentage that gives this size at the stroke's median
+        // frequency, for readers that know only "pct" (older versions).
+        std::vector<double> fs;
+        fs.reserve (pts.size());
+        for (const auto& p : pts) fs.push_back (std::abs (p.second));
+        std::nth_element (fs.begin(), fs.begin() + (std::ptrdiff_t) (fs.size() / 2), fs.end());
+        const double med = fs[fs.size() / 2];
+        if (med > 1e-9) s.strokeRadiusPct = std::max (1e-6, radiusHz / med);
+    }
     s.rasteriseStroke (s.strokeRadiusPct);
     shapeList.push_back (std::move (s));
 }
@@ -510,7 +532,7 @@ void SpectralSelection::addStroke (std::vector<std::pair<double, double>> ptsIn,
 // Rasterises the stored pts into cols/rows/grid. Each point stamps a disc
 // whose half-width is radiusPct * its own frequency (floored at 1 Hz), so a
 // stroke painted across an octave tapers naturally instead of keeping one
-// absolute width. Time resolution is ~512 columns/second (finer for a round
+// absolute width; or strokeRadiusHz everywhere when it is set (PR #203). Time resolution is ~512 columns/second (finer for a round
 // brush, issue #201, so its narrowest disc spans ~8 columns); frequency rows
 // adapt to the smallest brush disc along the path (~4 cells per radius).
 // Capped at 4096x4096 cells so even hour-long strokes stay small (<= 2 MB of
@@ -519,8 +541,8 @@ void SpectralShape::rasteriseStroke (double radiusPct)
 {
     if (kind != Kind::Stroke || pts.empty()) return;
 
-    auto radiusAt = [radiusPct] (double f) {
-        return std::max (1.0, radiusPct * std::abs (f));
+    auto radiusAt = [radiusPct, this] (double f) {
+        return brushHalfHeight (radiusPct, strokeRadiusHz, f);
     };
     // Issue #201: the brush's half-width in seconds at point i (0: a band).
     const bool round = strokeTimeRadii.size() == pts.size();
@@ -665,8 +687,10 @@ void SpectralSelection::appendScaledShape (const SpectralShape& sIn, double m)
             c.mapLineBars ([] (double t) { return t; }, [m] (double f) { return f * m; });
             break;
         default:   // Stroke: re-stamp the scaled path; the percentage radius
-                  // scales with the frequencies by construction.
+                  // scales with the frequencies by construction, a size in
+                  // Hz (PR #203) by m.
             for (auto& p : c.pts) p.second *= m;
+            c.strokeRadiusHz *= m;
             c.cols = 0; c.rows = 0; c.grid.clear ();
             c.rasteriseStroke (c.strokeRadiusPct);
             break;
@@ -772,6 +796,7 @@ SpectralSelection SpectralSelection::scaledAboutCopy (double anchorT, double anc
                     p.second = anchorF + (p.second - anchorF) * sf;
                 }
                 for (auto& r : c.strokeTimeRadii) r *= st;
+                c.strokeRadiusHz *= std::abs (sf);   // a size in Hz (PR #203)
                 c.cols = 0; c.rows = 0; c.grid.clear ();
                 c.rasteriseStroke (c.strokeRadiusPct);
                 break;

@@ -95,6 +95,15 @@ struct SpectralShape
     // pixels wide as the brush is tall where it was painted. Empty for
     // strokes painted before #201: each point paints a vertical band.
     std::vector<double> strokeTimeRadii;
+    // Stroke only (PR #203): the brush's half-height in Hz, the same at
+    // every point (Selection > Size in Percentage off). 0: each point's
+    // half-height is strokeRadiusPct of its frequency, as before.
+    double strokeRadiusHz = 0.0;
+
+    /** The brush's half-height in Hz at frequency f: radiusHz when it is
+        above 0 (a fixed size, PR #203), else radiusPct of f; never below
+        1 Hz. */
+    static double brushHalfHeight (double radiusPct, double radiusHz, double f);
 
     bool contains (double tSecs, double fHz) const;
     // Tight bounding box in (timeSecs, freqHz) space: x/y = lower corner,
@@ -103,7 +112,8 @@ struct SpectralShape
 
     // Stroke only: rasterises the stored pts into cols/rows/grid. Each point
     // stamps a disc whose half-width is radiusPct * its own frequency (floored
-    // at 1 Hz). Needed before contains() can answer for a stroke.
+    // at 1 Hz), or strokeRadiusHz when it is set (PR #203). Needed before
+    // contains() can answer for a stroke.
     void rasteriseStroke (double radiusPct);
 
     /** Polygon or Line: an area bounded by the closed loop pts. */
@@ -147,8 +157,9 @@ struct SpectralShape
     std::vector<SpectralShape> lineAsPolygons() const;
 
     /** Line only: the bar for a point at (t, f) whose half-height is
-        radiusPct of f (floored at 1 Hz, as the paintbrush), never below 0 Hz. */
-    static LineBar lineBarFor (double t, double f, double radiusPct);
+        radiusPct of f (floored at 1 Hz, as the paintbrush), or radiusHz when
+        it is above 0 (PR #203); never below 0 Hz. */
+    static LineBar lineBarFor (double t, double f, double radiusPct, double radiusHz = 0.0);
 
     /** Line only: bar b made symmetric about its point with the given
         half-height (issue #179: dragging one end moves the other end the
@@ -270,9 +281,11 @@ public:
     // width tapers with local frequency.
     // timeRadii (issue #201), one per point when given: the brush's
     // half-width in seconds there (see SpectralShape::strokeTimeRadii).
+    // radiusHz above 0 (PR #203): a fixed half-height in Hz at every point
+    // instead of radiusPct (see SpectralShape::strokeRadiusHz).
     void addStroke (std::vector<std::pair<double, double>> pts,
                     double radiusPct, bool subtract, bool replace = true,
-                    std::vector<double> timeRadii = {});
+                    std::vector<double> timeRadii = {}, double radiusHz = 0.0);
 
     /** Adds a Line shape (issue #179) from its bars, in the order they were
         placed. Each bar is put in order (lo <= f <= hi, lo >= 0). Fewer than

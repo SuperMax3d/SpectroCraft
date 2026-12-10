@@ -1115,7 +1115,7 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
                     auto pts = straightLinePoints (lineAnchorT, lineAnchorF, lineEndT, lineEndF);
                     auto radii = brushTimeRadii (pts);
                     d->spectralSel.addStroke (std::move (pts), app.brushRadiusPct (), toolSubtract,
-                                              toolReplace, std::move (radii));
+                                              toolReplace, std::move (radii), app.brushRadiusHz ());
                     haveLineAnchor = true;
                     lineAnchorT = lineEndT;
                     lineAnchorF = lineEndF;
@@ -1127,7 +1127,8 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
                     {
                         d->spectralSel.addStroke (strokePts, app.brushRadiusPct (),
                                                   toolSubtract, toolReplace,
-                                                  brushTimeRadii (strokePts));   // round (#201)
+                                                  brushTimeRadii (strokePts),   // round (#201)
+                                                  app.brushRadiusHz ());        // Hz (PR #203)
                         haveLineAnchor = true;
                         lineAnchorT = strokePts.back().first;
                         lineAnchorF = strokePts.back().second;
@@ -2784,6 +2785,7 @@ void SpectralView::drawSpectralShapesOverlay (juce::Graphics& g, bool includeLiv
             else
                 live.pts = strokePts;
             live.strokeTimeRadii = brushTimeRadii (live.pts);   // a round brush (issue #201)
+            live.strokeRadiusHz = app.brushRadiusHz ();          // a size in Hz (PR #203)
             live.rasteriseStroke (app.brushRadiusPct ());   // grid needed for contains()
             haveLive = true;
         }
@@ -3034,8 +3036,9 @@ void SpectralView::drawOverlays (juce::Graphics& g)
         && probeY >= pr.getY() && probeY <= pr.getBottom())
     {
         const double f = freqAtY (probeY);
-        // The brush is a percentage of the cursor's own frequency.
-        const double r = std::max (1.0, app.brushRadiusPct () * std::abs (f));
+        // The brush is a percentage of the cursor's own frequency, or a
+        // fixed size in Hz (Selection > Size in Percentage off, PR #203).
+        const double r = SpectralShape::brushHalfHeight (app.brushRadiusPct (), app.brushRadiusHz (), f);
         const double lo = std::max (0.0, f - r);
         for (const auto& row : rowRects ())
         {
@@ -4205,11 +4208,12 @@ std::vector<double> SpectralView::brushTimeRadii (const std::vector<std::pair<do
     std::vector<double> out;
     out.reserve (pts.size());
     const double pct = app.brushRadiusPct ();
+    const double hz = app.brushRadiusHz ();   // PR #203: 0 in percentage mode
     const auto [rh, secPerPx] = roundScale (toolRow);   // once: a stroke has many points
     for (const auto& p : pts)
     {
         // The brush's frequency span there, as rasteriseStroke() stamps it.
-        const double r = std::max (1.0, pct * std::abs (p.second));
+        const double r = SpectralShape::brushHalfHeight (pct, hz, p.second);
         const double hPx = std::abs ((double) freqToY (std::max (0.0, p.second - r), rh)
                                      - (double) freqToY (p.second + r, rh));
         out.push_back (std::isfinite (hPx) ? 0.5 * hPx * secPerPx : 0.0);
@@ -4226,7 +4230,8 @@ bool SpectralView::lineCursorBar (SpectralShape::LineBar& out) const
     const auto& r = rows[(size_t) ri];
     const int yc = juce::jlimit (r.getY(), r.getBottom(), lineMouseY_);   // stays in the line's row
     const double f = yToFreq ((float) (yc - r.getY()), r.getHeight());
-    out = roundLineBar (SpectralShape::lineBarFor (xToTime ((double) lineMouseX_), f, app.brushRadiusPct ()), ri);
+    out = roundLineBar (SpectralShape::lineBarFor (xToTime ((double) lineMouseX_), f, app.brushRadiusPct (),
+                                                   app.brushRadiusHz ()), ri);
     return true;
 }
 
@@ -4348,7 +4353,7 @@ void SpectralView::lineMouseDown (const juce::MouseEvent& e)
     lineMouseX_ = e.x;
     lineMouseY_ = e.y;
     lineDraft_.push_back (roundLineBar (SpectralShape::lineBarFor (xToTime ((double) e.x), toolFreqAtY (e.y),
-                                                                   app.brushRadiusPct ()),
+                                                                   app.brushRadiusPct (), app.brushRadiusHz ()),
                                         lineRow_));   // as wide as it is tall (issue #201)
     syncLineDraftExtent();
     if (app.onStateChange) app.onStateChange();   // the status bar's hint
@@ -4580,10 +4585,13 @@ void SpectralView::lineEditDrag (const juce::MouseEvent& e)
         case LinePart::centre:
             // The point follows the mouse; its bar scales in proportion, as
             // Scale Selection does (the ends are percentages of the point's
-            // frequency, as placed).
+            // frequency, as placed). With a size in Hz (Size in Percentage
+            // off, PR #203) the bar keeps its height in Hz instead.
             b.t = b0.t + dt;
             b.f = std::max (0.0, b0.f + df);
-            if (b0.f > 1e-6)
+            if (! app.brushSizeInPercent ())
+                b = SpectralShape::lineBarWithHalfHeight (b, b0.hi - b0.f);   // the top end never clips
+            else if (b0.f > 1e-6)
             {
                 const double k = b.f / b0.f;
                 b.lo = b0.lo * k;

@@ -198,6 +198,7 @@ static void testSpectralSelectionInView199()
 
     // ---- Line: Shift+click near a line adds a point on it -----------------
     app.setSelectionTool (SpectralSelMode::Line);
+    app.settings.brushSizeInPercent = true;   // PR #203: these checks use the percentage sizes
     app.setBrushPct (16.0);
     useLine (threeBars());
     {
