@@ -82,6 +82,8 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/StemSeparation.cpp
         ${CMAKE_SOURCE_DIR}/src/BlindSeparation.cpp   # blind source separation: AuxIVA, ILRMA, cACGMM, FastMNMF2 (issue #68)
         ${CMAKE_SOURCE_DIR}/src/BlindSeparationWindow.cpp   # Effects > Blind Source Separation window (issue #68)
+        ${CMAKE_SOURCE_DIR}/src/Directionality.cpp         # Effects > Directionality Extractor: the DSP (issue #185)
+        ${CMAKE_SOURCE_DIR}/src/DirectionalityWindow.cpp   # ... and its window
         ${CMAKE_SOURCE_DIR}/src/SuperResolution.cpp   # audio.cpp super-resolution (FlashSR/AudioSR)
         ${CMAKE_SOURCE_DIR}/src/AI/StemService.cpp      # headless stem separation (audio.cpp CLI, no UI)
         ${CMAKE_SOURCE_DIR}/src/AI/SuperResService.cpp  # headless super resolution (audio.cpp CLI, no UI)

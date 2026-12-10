@@ -13,6 +13,7 @@
 #include "MainToolbar.h"   // the toolbar in the menu bar row (issue #43)
 #include "BlindSeparationWindow.h"   // Effects > Blind Source Separation (issue #68)
 #include "ReverbWindow.h"            // Effects > Reverberation Analysis
+#include "DirectionalityWindow.h"    // Effects > Directionality Extractor (issue #185)
 #include <memory>
 #include <algorithm>
 #include <atomic>
@@ -799,6 +800,9 @@ public:
     /** Effects > Blind Source Separation... (issue #68): multi-channel files only. */
     void showBlindSeparationWindow();
     BlindSeparationWindow* blindSeparationWindow() const noexcept { return bssWin_.get(); }
+    /** Effects > Directionality Extractor... (issue #185): stereo files only. */
+    void showDirectionalityWindow();
+    DirectionalityWindow* directionalityWindow() const noexcept { return dirWin_.get(); }
     /** Effects > Reverberation Analysis...: EDT, T20, T30, clarity per band from a recorded sweep or impulse. */
     void showReverbWindow();
     ReverbWindow* reverbWindow() const noexcept { return reverbWin_.get(); }
@@ -995,6 +999,7 @@ public:
         ToolsBlindSeparation = 5100,   // Effects > Blind Source Separation... (issue #68)
         ToolsReverberation = 5101,     // Effects > Reverberation Analysis...
         ToolsGenerateAi = 5102,        // Effects > Generate AI... (issue #131, audio.cpp CLI)
+        ToolsDirectionality = 5103,    // Effects > Directionality Extractor... (issue #185, stereo only)
         ActionsRunSelected = 6800, // Actions > Run Selected Action (Ctrl+Shift+P)
         ActionsBatch = 6801,       // Actions > Batch...
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
@@ -1123,6 +1128,7 @@ private:
     // Effects > Stem Separation window (at most one open at a time).
     std::unique_ptr<StemSeparationWindow> stemWin_;
     std::unique_ptr<BlindSeparationWindow> bssWin_;   // Effects > Blind Source Separation (issue #68)
+    std::unique_ptr<DirectionalityWindow> dirWin_;    // Effects > Directionality Extractor (issue #185)
     std::unique_ptr<ReverbWindow> reverbWin_;         // Effects > Reverberation Analysis
 
     // Effects > Super Resolution window (at most one open at a time).
