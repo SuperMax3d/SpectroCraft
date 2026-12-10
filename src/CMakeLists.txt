@@ -104,6 +104,12 @@ target_sources (SpectroCraft
         ${SC_CONTROL_SOURCES}                       # AI control: registry, journal, jobs, --json
 )
 
+# macOS: --run-unit-tests keeps the test windows off the developer's screen
+# (tests/TestWindows_mac.mm).
+if (APPLE)
+    target_sources (SpectroCraft PRIVATE ${CMAKE_SOURCE_DIR}/tests/TestWindows_mac.mm)
+endif ()
+
 # AI module (OpenVINO plumbing + model manager). Only compiled when the
 # OpenVINO runtime target exists (SPECTRO_ENABLE_AI=ON: vendored DLLs on
 # Windows, cmake/ScAiRuntimes.cmake on macOS / Linux).

@@ -158,6 +158,11 @@ target_link_libraries (SpectroCraftTests
         juce::juce_gui_basics
 )
 
+# macOS: keep the test windows off the developer's screen (tests/TestWindows_mac.mm).
+if (APPLE)
+    target_sources (SpectroCraftTests PRIVATE ${CMAKE_SOURCE_DIR}/tests/TestWindows_mac.mm)
+endif ()
+
 target_compile_definitions (SpectroCraftTests
     PRIVATE
         JUCE_WEB_BROWSER=0

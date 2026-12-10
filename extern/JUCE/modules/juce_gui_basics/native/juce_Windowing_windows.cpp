@@ -1114,6 +1114,20 @@ __CRT_UUID_DECL (juce::IUIViewSettings,        0xc63657f6, 0x8850, 0x470d, 0x88,
 
 namespace juce
 {
+// SPECTROCRAFT PATCH: set by the unit-test runner (scRunUnitTests, outside CI)
+// so the many real windows the tests open stay off the developer's screen:
+// top-level windows are cloaked through DWM (drawn nowhere and not hit by
+// the mouse, as on another virtual desktop, while IsWindowVisible and the
+// geometry stay the same), get no taskbar button, and never take the
+// foreground from another process (toFront / ShowWindow do not activate
+// them unless this process is already in front).
+bool juce_scHideTopLevelWindows = false;
+
+static bool scKeepTestWindowInBackground()
+{
+    return juce_scHideTopLevelWindows && ! Process::isForegroundProcess();
+}
+
 struct UWPUIViewSettings
 {
     UWPUIViewSettings()
@@ -1493,7 +1507,8 @@ public:
         const ScopedValueSetter<bool> scope (shouldIgnoreModalDismiss, true);
 
         if (shouldBeMinimised != isMinimised())
-            ShowWindow (hwnd, shouldBeMinimised ? SW_MINIMIZE : SW_RESTORE);
+            ShowWindow (hwnd, shouldBeMinimised ? SW_MINIMIZE
+                                                : (scKeepTestWindowInBackground() ? SW_SHOWNOACTIVATE : SW_RESTORE)); // SPECTROCRAFT PATCH
     }
 
     bool isMinimised() const override
@@ -1531,7 +1546,7 @@ public:
             {
                 auto boundsCopy = lastNonFullscreenBounds;
 
-                ShowWindow (hwnd, SW_SHOWNORMAL);
+                ShowWindow (hwnd, scKeepTestWindowInBackground() ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL); // SPECTROCRAFT PATCH
 
                 if (! boundsCopy.isEmpty())
                     setBounds (detail::ScalingHelpers::scaledScreenPosToUnscaled (component, boundsCopy), false);
@@ -1614,6 +1629,9 @@ public:
 
         const bool oldDeactivate = shouldDeactivateTitleBar;
         shouldDeactivateTitleBar = ((getStyleFlags() & windowIsTemporary) == 0);
+
+        if (scKeepTestWindowInBackground())   // SPECTROCRAFT PATCH (see juce_scHideTopLevelWindows)
+            makeActive = false;
 
         callFunctionIfNotLocked (makeActive ? &toFrontCallback1 : &toFrontCallback2, hwnd);
 
@@ -2243,13 +2261,21 @@ private:
             if (parentToAddTo != nullptr)
                 return 0;
 
-            const auto appearsOnTaskbar = (getStyleFlags() & windowAppearsOnTaskbar) != 0;
+            const auto appearsOnTaskbar = (getStyleFlags() & windowAppearsOnTaskbar) != 0
+                                       && ! juce_scHideTopLevelWindows;   // SPECTROCRAFT PATCH
             return appearsOnTaskbar ? WS_EX_APPWINDOW : WS_EX_TOOLWINDOW;
         });
 
         hwnd = CreateWindowEx (exstyle, WindowClassHolder::getInstance()->getWindowClassName(),
                                L"", type, 0, 0, 0, 0, parentToAddTo, nullptr,
                                (HINSTANCE) Process::getCurrentModuleInstanceHandle(), nullptr);
+
+        // SPECTROCRAFT PATCH: unit-test windows are cloaked (see juce_scHideTopLevelWindows).
+        if (hwnd != nullptr && parentToAddTo == nullptr && juce_scHideTopLevelWindows)
+        {
+            const BOOL cloak = TRUE;
+            ::DwmSetWindowAttribute (hwnd, DWMWA_CLOAK, &cloak, sizeof (cloak));
+        }
 
         const auto titled = (getStyleFlags() & windowHasTitleBar) != 0;
         const auto usesDropShadow = windowUsesNativeShadow();
