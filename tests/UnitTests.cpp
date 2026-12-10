@@ -13925,15 +13925,14 @@ static void testSpectralSelPlayheadJump()
     CHECK (std::abs (app.playhead - app.selection.getStart()) < 1e-9,
            "playhead jumped to the start of the selection");
 
-    // A plain click in a tool mode clears the selection; nothing is selected,
-    // so the playhead must not move.
-    const double phBefore = app.playhead;
+    // A plain click in a tool mode clears the selection and, like the Time Range
+    // tool, moves the playhead to the clicked time (issue #186).
     view.mouseDown (mkMouse (view, x2, yBot, lmb));
     view.mouseUp   (mkMouse (view, x2, yBot, lmb));
     CHECK (d->spectralSel.empty (), "a degenerate drag clears the spectral selection");
     CHECK (app.selection.isEmpty(), "the mirrored time range is cleared too");
-    CHECK (std::abs (app.playhead - phBefore) < 1e-9,
-           "clearing a selection does not move the playhead");
+    CHECK (std::abs (app.playhead - view.xToTime (x2)) < 1e-9,
+           "a click with the Rectangle tool moves the playhead to the clicked time (#186)");
 
     app.selMode = SpectralSelMode::TimeRange;
     wav.deleteFile ();
@@ -31984,6 +31983,7 @@ static void testWriteDataToNewChannels()
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
 #include "regression/line_179.inc"          // Selection > Line: points with bars, handles, scaled heights (#179)
 #include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
+#include "regression/playhead_186.inc"      // a Rectangle / Lasso click moves the playhead like the Time Range tool (#186)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32256,6 +32256,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("file menus: right-click on an Open Recent item (#188)", testRecentFileMenu188);
     SC_RUN_TEST ("file menus: right-click on a Loaded Files item (#188)", testLoadedFileMenu188);
     SC_RUN_TEST ("file menus: the right-click tracker (#188)", testMenuPressTracker188);
+    SC_RUN_TEST ("rectangle / lasso click moves the playhead (#186)", testToolClickMovesPlayhead186);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
