@@ -635,8 +635,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       **File > Loaded Files** (activate a document, **Scale...**, **Open
       Containing Folder**, **Close Active Document**). Right-click a
       document's name there (Ctrl+click on macOS) for its own menu
-      (issue #188): **Activate** and **Open Containing Folder** for that
-      document, whichever is active.
+      (issue #188): **Activate**, **Open Containing Folder** and **Add as
+      Favorite** (issue #196) for that document, whichever is active.
     - **Drag a tab** onto another group: a drop overlay splits that group into
       a centre rectangle (*add as a tab*) and four trapezoids (*dock left /
       right / top / bottom* of it); the zone under the cursor turns violet and
@@ -989,6 +989,29 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   opens). JUCE's menus run an item on any button's release without saying
   which; `sc::ui::MenuPressTracker` (`include/MenuPress.h`, a global mouse
   listener) tells the handler the press was a right-click.
+- **Open Favorite** (issue #196): File > Open Favorite, just under Open
+  Recent, holds the files and folders the user keeps at hand. **Add as
+  Favorite** is in the right-click menu of an Open Recent item, a Loaded Files
+  item, an Editor tab (the file name in the panel title) and the Media panel's
+  list (every selected file), and in File > Loaded Files for the active
+  document; it is ticked and greyed once the file is a favorite. A left click on a favorite opens it. Right-click it (Ctrl+click on
+  macOS) for **Open**, **Remove from Favorite**, **Change Group...** (a group
+  is a submenu; `/` nests them, "Projects/Drafts"; empty = the top of the
+  menu; the dialog also lists the groups in use), **Add Folder...** (the
+  folder joins the file's group) and **Open Containing Folder**. A folder is a
+  submenu of the files the app opens that are directly in it (not its
+  sub-folders', not hidden ones); it is listed again at every start (in the
+  background) and whenever one of its files is picked but has gone. A folder's
+  own files cannot be removed or regrouped one by one. A right-click or a
+  click on a group's or folder's title shows **Remove Group** / **Remove
+  Folder** (the group goes with every file and folder in it and in its
+  sub-groups) and **Open All** (the files of the group, its sub-groups and
+  folders; asks first above 10 files); a folder also has **Change Group...**.
+  **Add Folder...** also ends the Open Favorite menu, for when it is empty.
+  Saved in the same store as Open Recent (key `favorites`, JSON: kind, path,
+  group). The model is `include/Favorites.h` + `src/Favorites.cpp`
+  (`sc::fav`, no UI); the menus are `MainWindow::favoritesMenu` /
+  `favoriteItemMenu` / `runFavoriteItemMenuItem`.
 - **Files changed on disk** (issue #70): every open file is checked in the
   background every 2 seconds (a slow network drive never blocks the window).
   When another program rewrites or deletes the active document's file, the
@@ -3712,6 +3735,12 @@ delays the window from appearing.
     caps at ten, persists across app instances via the `PropertiesFile`, clear
     empties the list, stale paths are skipped on load, and the menu handler
     re-opens a live entry while silently dropping a deleted one.
+  - **Open Favorite** (issue #196, `tests/regression/favorites_196.inc`): the
+    model (groups, nested groups, folders listing only the files the app
+    opens, refresh, JSON), the menu under Open Recent, a file's and a group's
+    or folder's right-click menu, a gone file refreshing its folder, Open All
+    asking above 10 files, Add as Favorite in the four menus, and the
+    favorites and folders back after a restart.
   - **History tab**: rows carry human-readable action names ("Changed gain by
     +6.00 dB", "Silenced selection", ...), undone actions are marked as future
     entries, and jumping to any row applies the right batch of undo/redo steps —

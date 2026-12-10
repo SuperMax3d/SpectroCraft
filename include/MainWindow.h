@@ -2,6 +2,7 @@
 // SpectroCraft - Main window
 #include <JuceHeader.h>
 #include "Application.h"
+#include <optional>
 #include "Recorder.h"   // sc::rec::DeviceInfo for the recording dialog helpers
 #include "WaveformView.h"
 #include "SpectralView.h"
@@ -438,13 +439,69 @@ public:
     /** Issue #188: an item of File > Open Recent or File > Loaded Files
         right-clicked (or Ctrl+clicked on macOS) gets its own menu instead of
         running: Open / Activate and Open Containing Folder, for that file. */
-    enum FileItemMenuIds { FileItemOpen = 1, FileItemFolder = 2 };
+    enum FileItemMenuIds { FileItemOpen = 1, FileItemFolder = 2, FileItemFavorite = 3 };   // Add as Favorite: #196
     juce::PopupMenu recentFileMenu (const juce::File& f) const;
     void runRecentFileMenuItem (const juce::File& f, int itemId);
     juce::PopupMenu loadedFileMenu (int docId) const;
     void runLoadedFileMenuItem (int docId, int itemId);
     /** Tests: when set, gets those menus instead of the screen. */
     std::function<void (const juce::PopupMenu&)> fileItemMenuForTests;
+
+    /** Issue #196: File > Open Favorite, just under Open Recent. Its files,
+        groups (submenus, "a/b" nests) and folders (a submenu of the folder's
+        files, listed again at every start and when one of them has gone) come
+        from app.favorites. A file's right-click menu: Open, Remove from
+        Favorite, Change Group..., Add Folder..., Open Containing Folder; a
+        group's or folder's (right-click, or a click on its title): Remove
+        Group / Remove Folder, Open All (asks first above 10 files), and for a
+        folder Change Group.... "Add as Favorite" is in the right-click menus of
+        an Open Recent / Loaded Files item, an Editor tab and the Media panel. */
+    enum FavoriteItemIds
+    {
+        FavOpen = 1, FavRemove, FavChangeGroup, FavAddFolder, FavContainingFolder,
+        FavGroupRemove = 11, FavGroupOpenAll, FavGroupChange
+    };
+    /** What an Open Favorite menu item stands for. */
+    struct FavoriteRef
+    {
+        sc::fav::Node::Kind kind = sc::fav::Node::Kind::File;
+        juce::File path;      // File / Folder
+        juce::File folder;    // a file listed by a folder: that folder
+        juce::String group;   // Group: its path; File / Folder: the group it is in
+    };
+    /** The Open Favorite submenu (what the File menu shows); its item ids map
+        to favoriteRefForId() until the next build. */
+    juce::PopupMenu favoritesMenu();
+    const FavoriteRef* favoriteRefForId (int menuItemId) const;
+    /** A favorite file, group or folder's right-click menu (FavoriteItemIds). */
+    juce::PopupMenu favoriteItemMenu (const FavoriteRef& r) const;
+    void runFavoriteItemMenuItem (const FavoriteRef& r, int itemId);
+    /** A favorite file picked in the menu: opens it; one gone from a folder
+        lists that folder again. */
+    void openFavorite (const FavoriteRef& r);
+    /** Add as Favorite (top level); says in the status bar how many were added. */
+    void addFavoriteFiles (const std::vector<juce::File>& files);
+    /** Add Folder... (the chooser starts at `near`'s folder; the folder goes
+        in `group`). */
+    void chooseFavoriteFolder (const juce::File& near, const juce::String& group);
+    void addFavoriteFolder (const juce::File& dir, const juce::String& group);
+    /** Change Group...: asks for the group of a favorite file or folder. */
+    void changeFavoriteGroup (const juce::File& path);
+    /** Open All: every file of a group (sub-groups and folders included) or a
+        folder, after a question above kFavoriteOpenAllAsk files. */
+    void openAllFavorites (const std::vector<juce::File>& files);
+    static constexpr int kFavoriteOpenAllAsk = 10;
+    /** Lists the favorite folders again on a background thread (at start). */
+    void refreshFavoriteFoldersAsync();
+    /** Tests: the dialogs' answers. Group: nullopt = Cancel; folder: an empty
+        File = Cancel; Open All: true = open them. */
+    std::function<std::optional<juce::String> (const juce::String& current)> favoriteGroupForTests;
+    std::function<juce::File (const juce::File& start)> favoriteFolderForTests;
+    std::function<bool (int count)> favoriteOpenAllForTests;
+    /** A notice in the status bar's mode text for a few seconds (the timer
+        rewrites that text on every tick). */
+    void showNotice (const juce::String& text);
+    juce::String lastNoticeForTests() const { return notice_; }
     /** The app's last mouse press: tells a right-click on a menu item from a
         left one (#188). */
     sc::ui::MenuPressTracker& menuPresses() { return menuPresses_; }
@@ -1008,15 +1065,22 @@ public:
         // for the active document.
         DocBase = 9100, DocEnd = 9140,
         DocClose = 9141, DocFolder = 9142, DocScaleForm = 9143,
+        DocFavorite = 9144,   // Add as Favorite, the active document (issue #196)
         // The same actions from a document tab's header menu (right-click on
         // an Editor tab or its menu button): ids clear of the docking ids,
         // which are small integers (issue #109; Close, issue #117).
         PanelFolderId = 9200, PanelScaleId = 9201, PanelCloseId = 9202,
+        PanelFavoriteId = 9203,   // Add as Favorite (issue #196)
         // File > Open Recent > Clear Recent Files. It was 9100, DocBase's
         // value: the Loaded Files branch took it, so the list never cleared (#188).
         ClearRecent = 9090,
+        // File > Open Favorite (issue #196): Add Folder... at its end, the
+        // "(No favorites)" placeholder, then one id per item (files, groups,
+        // folders) from FavMenuBase, mapped by favoriteRefForId.
+        FavMenuAddFolder = 9091, FavMenuNone = 9092,
+        FavMenuBase = 2000000, FavMenuEnd = 2200000,
         // Recording Device submenu: RecDeviceBase + pluginIndex*1000 + deviceIndex.
-        // Kept above every other ID: with the old base (4500) the second
+        // Kept above every other ID but Open Favorite's: with the old base (4500) the second
         // plugin's devices (5500+) fell outside the routed range and a third
         // plugin's first device (6500) was WindowPanelBase.
         RecDeviceBase = 10000,
@@ -1035,6 +1099,10 @@ private:
     void refreshDiskAlert();       // the footer, from the active document's state
 
     sc::ui::MenuPressTracker menuPresses_;   // issue #188
+    std::vector<FavoriteRef> favoriteRefs_;  // issue #196: Open Favorite's items, id - FavMenuBase
+    juce::String notice_;                    // showNotice
+    juce::uint32 noticeUntil_ = 0;
+    void addFavoriteNodes (juce::PopupMenu& menu, const sc::fav::Node& n);
     void showFileItemMenu (const juce::PopupMenu& m, std::function<void (int)> run);
 
     juce::MenuBarComponent menuBar;

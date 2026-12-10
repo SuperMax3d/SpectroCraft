@@ -159,7 +159,7 @@ static void testMediaPanelContextMenu142()
         media142::selectFileRow (*panel, gamma);
         const auto openMenu = panel->buildContextMenu ();
         CHECK (media142::menuItems (openMenu)
-                   == "Close|Open Containing Folder|Run Action|Copy Selected To Clipboard|Export Selected To CSV..."
+                   == "Close|Open Containing Folder|Add as Favorite|Run Action|Copy Selected To Clipboard|Export Selected To CSV..."
                       "|Export Selected as Trimmed WAV files..."
                       "|Show multiple lines*",   // issue #161
                "#142: an open file's menu: " + media142::menuItems (openMenu));
@@ -169,7 +169,7 @@ static void testMediaPanelContextMenu142()
 
         // A file that is not open: no Close.
         media142::selectFileRow (*panel, alpha);
-        CHECK (media142::menuItems (panel->buildContextMenu ()).startsWith ("Open Containing Folder|Run Action|"),
+        CHECK (media142::menuItems (panel->buildContextMenu ()).startsWith ("Open Containing Folder|Add as Favorite|Run Action|"),
                "#142: a closed file's menu: " + media142::menuItems (panel->buildContextMenu ()));
 
         // Open Containing Folder shows the file in the system's file browser.

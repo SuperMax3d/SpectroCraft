@@ -31984,6 +31984,7 @@ static void testWriteDataToNewChannels()
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
 #include "regression/line_179.inc"          // Selection > Line: points with bars, handles, scaled heights (#179)
 #include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
+#include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32256,6 +32257,10 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("file menus: right-click on an Open Recent item (#188)", testRecentFileMenu188);
     SC_RUN_TEST ("file menus: right-click on a Loaded Files item (#188)", testLoadedFileMenu188);
     SC_RUN_TEST ("file menus: the right-click tracker (#188)", testMenuPressTracker188);
+    SC_RUN_TEST ("favorites: model, groups, folders, saved (#196)", testFavoritesModel196);
+    SC_RUN_TEST ("favorites: File > Open Favorite and its menus (#196)", testOpenFavoriteMenu196);
+    SC_RUN_TEST ("favorites: Open All asks above 10 files (#196)", testOpenAllAsks196);
+    SC_RUN_TEST ("favorites: Add as Favorite in four menus (#196)", testAddAsFavorite196);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
