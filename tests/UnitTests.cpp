@@ -31983,6 +31983,7 @@ static void testWriteDataToNewChannels()
 #include "regression/large_file_126.inc"   // large files: sparse spectrogram reads, open bench (#126)
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
 #include "regression/line_179.inc"          // Selection > Line: points with bars, handles, scaled heights (#179)
+#include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
 #include "regression/shortcuts_189.inc"     // Window > Keyboard Shortcuts...: the user's own keys for menu commands (#189)
 
 
@@ -32252,6 +32253,10 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("line selection: shape, scaled heights, cuts, saved (#179)", testLineSelectionModel179);
     SC_RUN_TEST ("line selection: clicks, double-click, handles, Scale (#179)", testLineSelectionInView179);
     SC_RUN_TEST ("line selection: Shift+L, toolbar, Esc / Enter (#179)", testLineSelectionMenusAndKeys179);
+    SC_RUN_TEST ("file menus: Clear Recent Files has an id of its own (#188)", testMenuIds188);
+    SC_RUN_TEST ("file menus: right-click on an Open Recent item (#188)", testRecentFileMenu188);
+    SC_RUN_TEST ("file menus: right-click on a Loaded Files item (#188)", testLoadedFileMenu188);
+    SC_RUN_TEST ("file menus: the right-click tracker (#188)", testMenuPressTracker188);
     SC_RUN_TEST ("keyboard shortcuts: the bindings and the search (#189)", testKeyBindingsModel189);
     SC_RUN_TEST ("keyboard shortcuts: set, refused, run, shown in the menus, saved (#189)", testUserShortcutsInApp189);
     SC_RUN_TEST ("keyboard shortcuts: the editor (#189)", testShortcutsEditor189);
