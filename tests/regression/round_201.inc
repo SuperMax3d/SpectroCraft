@@ -547,6 +547,11 @@ static void testBrushSizeInHz203()
                    && MainWindow::altModifierMeaning (SpectralSelMode::Line).isEmpty()
                    && MainWindow::altModifierMeaning (SpectralSelMode::TimeRange).isEmpty(),
                "#203: Paintbrush: a straight line; nothing for Line and Time Range");
+        // The footer shows the modifier hints only while the keyboard focus is
+        // on a track view or nowhere (where the windows are shown, CI, another
+        // component may hold it): no focus for these checks.
+        juce::Component::unfocusAllComponents();
+        if (juce::Component::getCurrentlyFocusedComponent() == nullptr)
         {
             const auto saved = juce::ModifierKeys::currentModifiers;
             juce::ModifierKeys::currentModifiers = juce::ModifierKeys (juce::ModifierKeys::altModifier);
@@ -567,6 +572,8 @@ static void testBrushSizeInHz203()
             CHECK (paint == "Paintbrush 4%  ->  Straight Line from the last point  -  Subtract Selection",
                    "#203: Alt and Ctrl held with the Paintbrush: " + paint);
         }
+        else
+            scSkip ("#203: the footer with Alt held: a component kept the keyboard focus");
 
         // ---- In the spectrogram: strokes and Line bars in Hz ---------------
         win->menuItemSelected (MainWindow::SelectionBrushInPercent, iSel);   // off again
