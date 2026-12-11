@@ -3005,9 +3005,15 @@ drawn with dashed edges). With the paintbrush, **Alt+click** draws a straight
 line from the last stroke's end point to the click position; the line is
 straight in *linear-frequency* space, so on a logarithmic frequency axis it
 appears slightly curved (switching the view to a linear scale shows it as a
-perfectly straight line). Shift/Ctrl combine with Alt for add/subtract lines. The paintbrush's pointer shows
-the brush, a circle as wide as its frequency span is tall at the current zoom (issue #201); a stroke keeps that
-width in seconds, so zooming in time afterwards makes it look wider or narrower (as any selection). The active tool and brush size are shown in the
+perfectly straight line). Shift/Ctrl combine with Alt for add/subtract lines. The paintbrush's pointer is
+the brush, a hollow circle as wide as its frequency span is tall at the current zoom (issues #201, #205); a stroke keeps that
+width in seconds, so zooming in time afterwards makes it look wider or narrower (as any selection).
+Each tool has its own mouse pointer over the spectrogram (issue #205): **Time Range** a vertical bar with a short bar
+at each end (like a roman "I"); **Marquee** (and its ellipse) and **Lasso** (and its polygon) a cross "+";
+**Paintbrush** and **Line** the hollow outline of what a click selects there, the size set by `[` / `]` (a brush larger
+than 400 pixels shows a cross, its outline drawn in the view); **Move** four arrows, as its toolbar icon (the corner
+handles of a selected drawing still show the resize pointers); the **Text** drawing tool the text cursor, the other
+drawing tools a cross. Outside the plot (axes, rulers) the pointer is the normal arrow. The active tool and brush size are shown in the
 status bar; while holding **Shift** or **Ctrl**, it additionally shows "Add Selection" / "Subtract Selection", and the mouse pointer carries a small **"+"** or **"-"** (issue #199), so you can always see how the next drag will edit the selection. While holding **Alt**, it shows what Alt does with the tool: "-> Ellipse" (Marquee), "-> Polygon: click the corners" (Lasso), "-> Straight Line from the last point" (Paintbrush). `[` / `]` step the brush size, and **Esc**
 clears the spectral selection without touching the time selection.
 
@@ -3241,8 +3247,7 @@ the spectrogram: **Text**, **Arrow**, **Rectangle** and **Free Drawing**.
   else, keeps it (with the Text tool, that click starts the next text);
   **Shift+Enter** starts a new line (the lines are left-aligned under the
   first one, which stays where a single line goes); **Esc** drops it. A click
-  with the Text tool on an existing text (the pointer
-  turns into a text cursor over it), or a **double-click** on it with **Move**,
+  with the Text tool on an existing text (the Text tool's pointer is the text cursor, issue #205), or a **double-click** on it with **Move**,
   edits that text in place, the caret where you clicked: Enter or a click
   elsewhere keeps the change (one undo step, *Edit Text*), Esc leaves it as it
   was, and a text emptied and kept is deleted (one undo step). The Drawing

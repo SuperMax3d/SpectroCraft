@@ -233,9 +233,16 @@ public:
     /** Drops the polygon being placed. False when there was none. */
     bool cancelPolygonDraft();
 
-    /** Issue #199: the cursor of the selection tools while Shift (add, true)
-        or Ctrl (subtract, false) is held: an arrow with a "+" or a "-". */
-    juce::MouseCursor selectionBadgeCursor (bool add);
+    /** Issue #205: the pointer of the tool in use at p (the plot, a file
+        open; elsewhere the normal one): Time Range an "I" bar, Rectangle and
+        Lasso a cross, Paintbrush and Line the hollow outline of what a click
+        selects there (the brush's size), Move four arrows, the Text drawing
+        tool the text cursor, another drawing tool a cross. `badge` (issue
+        #199, selectionBadgeAt): +1 puts a "+" on it, -1 a "-". */
+    juce::MouseCursor toolCursorAt (juce::Point<int> p, int badge);
+    /** The hollow outline the Paintbrush or the Line tool shows around p, in
+        pixels relative to p (empty for the other tools, or outside a row). */
+    juce::Path toolOutlineAt (juce::Point<int> p) const;
     /** +1 when a click at p would add to the selection ("+" cursor), -1 when
         it would subtract ("-"), 0 otherwise. */
     int selectionBadgeAt (juce::Point<int> p, juce::ModifierKeys mods) const;
@@ -656,7 +663,9 @@ private:
         previous one is no longer drawn (issue #199). */
     bool selectionGestureReplaces() const;
     void updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mods);
-    std::optional<juce::MouseCursor> addCursor_, subtractCursor_;
+    /** The brush's outline around (px, py) in view pixels (issue #201's
+        round brush: an ellipse in linear frequency). */
+    juce::Path brushOutline (int px, int py) const;
     /** The bar the next click would place (the mouse in the line's row);
         false when the mouse is outside the plot. */
     bool lineCursorBar (SpectralShape::LineBar& out) const;

@@ -32,6 +32,7 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/Actions.cpp     # recorded actions (record/replay/batch)
         ${CMAKE_SOURCE_DIR}/src/WaveformView.cpp
         ${CMAKE_SOURCE_DIR}/src/SelectionGain.cpp   # the volume slider on a selection (#162); upstream main omits it here
+        ${CMAKE_SOURCE_DIR}/src/ToolCursors.cpp     # the spectrogram tools' mouse pointers (issue #205)
         ${CMAKE_SOURCE_DIR}/src/SpectralView.cpp
         ${CMAKE_SOURCE_DIR}/src/Panels.cpp
         ${CMAKE_SOURCE_DIR}/src/Docking.cpp       # Adobe-style docking workspace

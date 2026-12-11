@@ -36,6 +36,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/TrackIndicators.cpp   # markers / transcription over the data tracks (issue #154)
         ${CMAKE_CURRENT_SOURCE_DIR}/TrackIndicatorsApp.cpp # the indicators' Application half (what a view shows)
         ${CMAKE_CURRENT_SOURCE_DIR}/SelectionGain.cpp     # the small volume slider on a selection (issue #162)
+        ${CMAKE_CURRENT_SOURCE_DIR}/ToolCursors.cpp       # the spectrogram tools' mouse pointers (issue #205)
         ${CMAKE_CURRENT_SOURCE_DIR}/MarkersFolder.cpp   # Markers panel folder-wide search (#93)
         ${CMAKE_CURRENT_SOURCE_DIR}/Favorites.cpp   # File > Open Favorite: files, folders, groups (issue #196)
         ${CMAKE_CURRENT_SOURCE_DIR}/CellEditor.cpp      # edit a list's cell in place (#94)

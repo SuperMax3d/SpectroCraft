@@ -186,6 +186,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   once (`selectionGestureReplaces`), the freehand lasso is not filled while drawn, a spectral selection's time band is half
   as opaque, and Shift / Ctrl put a "+" / "-" on the cursor (`selectionBadgeCursor`, `modifierKeysChanged`). Tests
   `tests/regression/selection_199.inc` (`SC_SEL199_SNAPSHOT=<folder>` writes pictures).
+  Issue #205: each tool's mouse pointer over the plot comes from `SpectralView::toolCursorAt` (the "+" / "-" badge
+  included), the pictures from `include/ToolCursors.h` + `src/ToolCursors.cpp` (`sc::cursors`: cross, Time Range's "I"
+  bar, Move's four arrows from the toolbar icon, and the hollow outline of the Paintbrush / Line point,
+  `SpectralView::toolOutlineAt`, cached by size); tests `tests/regression/cursors_205.inc`
+  (`SC_CURSORS205_SNAPSHOT=<folder>` writes the pictures).
   Issue #201: round brush and round Line points. A stroke keeps a half-width in seconds per point
   (`SpectralShape::strokeTimeRadii`, saved as `tr`; empty = a vertical band, older strokes) and `rasteriseStroke` stamps
   ellipses; a `LineBar` has a half-width `w` (saved apart as `barw`, so older readers keep `bars`; 0 = the #179 band). The
