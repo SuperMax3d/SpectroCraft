@@ -161,7 +161,8 @@ static void testOpenFavoriteMenu196()
         juce::Array<juce::PopupMenu> shown;
         win->fileItemMenuForTests = [&] (const juce::PopupMenu& m) { shown.add (m); };
 
-        // Just under Open Recent; empty: a placeholder and Add Folder....
+        // Just under Open Recent; empty: a placeholder, Add Folder... and (no
+        // file open) a greyed Add Open Files... (issue #215).
         {
             const auto m = fileMenu (*win);
             juce::StringArray top;
@@ -169,7 +170,7 @@ static void testOpenFavoriteMenu196()
                 top.add (it.getItem().text);
             CHECK (top.indexOf ("Open Favorite") == top.indexOf ("Open Recent") + 1 && top.contains ("Open Favorite"),
                    "#196: Open Favorite just under Open Recent: " + top.joinIntoString ("|"));
-            CHECK (names (favoriteMenu (*win)) == "(No favorites)-|Add Folder...",
+            CHECK (names (favoriteMenu (*win)) == "(No favorites)-|Add Folder...|Add Open Files...-",
                    "#196: an empty Open Favorite: " + names (favoriteMenu (*win)));
         }
 
@@ -182,7 +183,7 @@ static void testOpenFavoriteMenu196()
 
         // Left click on a file opens it; a right-click shows its menu.
         auto menu = favoriteMenu (*win);
-        CHECK (names (menu) == "alpha.wav|beta.wav|Add Folder...", "#196: the files by name: " + names (menu));
+        CHECK (names (menu) == "alpha.wav|beta.wav|Add Folder...|Add Open Files...-", "#196: the files by name: " + names (menu));
         const auto* alphaItem = item (menu, "alpha.wav");
         CHECK (alphaItem != nullptr && win->favoriteRefForId (alphaItem->itemID) != nullptr
                    && win->favoriteRefForId (alphaItem->itemID)->path == a,
@@ -211,7 +212,7 @@ static void testOpenFavoriteMenu196()
         win->runFavoriteItemMenuItem (alphaRef, MainWindow::FavChangeGroup);
         CHECK (app.favorites.find (a)->group == "Takes/Best", "#196: Change Group nests: " + app.favorites.find (a)->group);
         menu = favoriteMenu (*win);
-        CHECK (names (menu) == "Takes>|beta.wav|Add Folder...", "#196: the group is a submenu: " + names (menu));
+        CHECK (names (menu) == "Takes>|beta.wav|Add Folder...|Add Open Files...", "#196: the group is a submenu: " + names (menu));
         const auto* takes = item (menu, "Takes");
         CHECK (takes != nullptr && takes->subMenu != nullptr && names (*takes->subMenu) == "Best>",
                "#196: Takes holds Best");
@@ -280,7 +281,7 @@ static void testOpenFavoriteMenu196()
         // Remove Group: the group, its folder and its file go; beta stays.
         win->runFavoriteItemMenuItem (*win->favoriteRefForId (bestId), MainWindow::FavGroupRemove);
         CHECK (app.favorites.entries().size() == 1 && app.favorites.isFavoriteFile (b)
-                   && names (favoriteMenu (*win)) == "beta.wav|Add Folder...",
+                   && names (favoriteMenu (*win)) == "beta.wav|Add Folder...|Add Open Files...",
                "#196: Remove Group: " + names (favoriteMenu (*win)));
         // Remove from Favorite.
         menu = favoriteMenu (*win);
@@ -307,7 +308,7 @@ static void testOpenFavoriteMenu196()
         std::unique_ptr<MainWindow> win (new MainWindow (app, "fav196 restart"));
         CHECK (app.favorites.filesInFolder (folder).size() == 3,
                "#196: the folder is listed again at start: " + juce::String ((int) app.favorites.filesInFolder (folder).size()));
-        CHECK (names (favoriteMenu (*win)) == "folder>|Keep>|Add Folder...", "#196: menu after a restart: " + names (favoriteMenu (*win)));
+        CHECK (names (favoriteMenu (*win)) == "folder>|Keep>|Add Folder...|Add Open Files...-", "#196: menu after a restart: " + names (favoriteMenu (*win)));
     }
     store.deleteFile();
     dir.deleteRecursively();

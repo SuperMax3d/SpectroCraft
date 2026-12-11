@@ -1035,7 +1035,12 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   sub-groups) and **Open All** (the files of the group, its sub-groups and
   folders; asks first above 10 files); a folder also has **Change Group...**.
   **Add Folder...** also ends the Open Favorite menu, for when it is empty.
-  Saved in the same store as Open Recent (key `favorites`, JSON: kind, path,
+  **Add Open Files...** (issue #215), after it, asks for a group name (the
+  same dialog as Change Group...) and makes every open document's file a
+  favorite in that group, so the group's Open All opens the same files again.
+  A file that already is a favorite moves to that group; documents with no
+  file yet (new, not saved) are left out, and the status bar says so. Greyed
+  while no file is open. Saved in the same store as Open Recent (key `favorites`, JSON: kind, path,
   group). The model is `include/Favorites.h` + `src/Favorites.cpp`
   (`sc::fav`, no UI); the menus are `MainWindow::favoritesMenu` /
   `favoriteItemMenu` / `runFavoriteItemMenuItem`.
@@ -3932,6 +3937,10 @@ delays the window from appearing.
     or folder's right-click menu, a gone file refreshing its folder, Open All
     asking above 10 files, Add as Favorite in the four menus, and the
     favorites and folders back after a restart.
+    `tests/regression/favorites_215.inc` (issue #215): Add Open Files...
+    greyed with nothing open, Cancel, a nested group, favorites moved from
+    another group, a new document left out, an empty name, a favorite
+    folder's file, and the group back after a restart.
   - **History tab**: rows carry human-readable action names ("Changed gain by
     +6.00 dB", "Silenced selection", ...), undone actions are marked as future
     entries, and jumping to any row applies the right batch of undo/redo steps —
