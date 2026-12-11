@@ -13,6 +13,7 @@
 #include "MarkerManager.h"
 #include "TrackIndicators.h"
 #include "PngWriter.h"
+#include "LineBreakEditor.h"   // Shift+Enter in the text typed on the spectrogram (#202)
 #include "ToolCursors.h"   // the tools' pointers (issue #205)
 #include <algorithm>
 #include <chrono>
@@ -23,6 +24,52 @@
 // Time-pan speed: content moves this many px per cursor pixel (0.5 = half
 // speed, matching the waveform view's grab pan).
 static constexpr double kPanSpeedFactor = 0.5;
+
+namespace
+{
+    /** The editor of a text typed on the spectrogram: says at once when
+        characters went in, so the view widens it before it would scroll
+        (its own change message comes later, posted). */
+    class InPlaceTextEditor : public sc::ui::LineBreakEditor   // Shift+Enter: a new line
+    {
+    public:
+        std::function<void()> onInserted;
+        void insertTextAtCaret (const juce::String& t) override
+        {
+            juce::TextEditor::insertTextAtCaret (t);
+            if (onInserted) onInserted();
+        }
+    };
+}
+
+juce::StringArray SpectralView::textLines (const juce::String& text)
+{
+    juce::StringArray lines;
+    lines.addLines (text);   // "\n", "\r\n" or "\r"; a final line break gives an empty last line
+    if (lines.isEmpty())
+        lines.add ({});
+    return lines;
+}
+
+float SpectralView::textLineStep (float textSize)
+{
+    return juce::Font (juce::FontOptions (textSize)).getHeight();
+}
+
+juce::Rectangle<float> SpectralView::textScreenBox (float x, float anchorY, const juce::String& text,
+                                                    float textSize, float minWidth)
+{
+    // As drawDrawings writes it: left-aligned from the anchor, the first line
+    // centred a quarter of the size below it, the next ones one line step
+    // lower each.
+    const juce::Font font { juce::FontOptions (textSize) };
+    const auto lines = textLines (text);
+    float w = minWidth;
+    for (const auto& l : lines)
+        w = std::max (w, juce::GlyphArrangement::getStringWidth (font, l));
+    return { x, anchorY - 0.35f * textSize, w,
+             1.2f * textSize + (float) (lines.size() - 1) * textLineStep (textSize) };
+}
 
 juce::Rectangle<int> SpectralView::plotRect() const
 {
@@ -276,6 +323,9 @@ void SpectralView::paintOverChildren (juce::Graphics& g)
 
 void SpectralView::mouseDown (const juce::MouseEvent& e)
 {
+    // A press outside the text being typed keeps that text (the #202
+    // review), then does what it does.
+    endTextEdit (true);
     if (!app.audioEngine().isFileLoaded()) return;
     // Issue #179: another tool took over while a line was being placed.
     if (!lineDraft_.empty() && (app.selMode != SpectralSelMode::Line || app.moveTool))
@@ -385,10 +435,13 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    // New-drawing mode armed by the Drawing panel or the t/a/r/d/o shortcuts:
-    // a left click inside the plot starts the item (Text places immediately,
-    // the other kinds drag). Clicking outside the plot cancels the mode.
-    if (havePendingDraw_ && e.mods.isLeftButtonDown() && !e.mods.isRightButtonDown())
+    // A drawing tool armed by the Drawing panel, the toolbar or the t/a/r/d/o
+    // shortcuts: a left click inside the plot starts an item (Text places
+    // immediately, the other kinds drag). The tool stays armed for the next
+    // drawing (issue #202) until Esc or another tool is chosen.
+    if (havePendingDraw_ && !isPendingDraw())
+        havePendingDraw_ = false;   // a selection tool or Move was chosen since
+    if (isPendingDraw() && e.mods.isLeftButtonDown() && !e.mods.isRightButtonDown())
     {
         const auto pr = plotRect();
         const bool inPlot = e.x >= pr.getX() && e.x < pr.getRight()
@@ -399,12 +452,17 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
             const double f = freqAtY (e.y);
             if (pendingDraw_ == DrawingItem::Kind::Text)
             {
-                havePendingDraw_ = false;
-                repaint();
-                if (onNewTextPlaced) onNewTextPlaced (t, f, e.x, e.y);
+                // The text is typed right there (the #202 review); a
+                // click on an existing text edits it instead.
+                const auto row = rowAt (e.y);
+                const int hit = row.isEmpty() ? -1 : drawingHit (e.getPosition(), row);
+                const FileDoc* d = app.doc();
+                if (hit >= 0 && d != nullptr && d->drawings[(size_t) hit].kind == DrawingItem::Kind::Text)
+                    beginTextEdit (hit, 0.0, 0.0, e.getPosition());
+                else
+                    beginTextEdit (-1, t, f, e.getPosition());
                 return;
             }
-            havePendingDraw_ = false;   // each gesture consumes the armed mode
             drawingNew_ = true;
             drawStartX_ = e.x;  drawStartY_ = e.y;
             drawEndX_   = e.x;  drawEndY_   = e.y;
@@ -415,8 +473,8 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
             repaint();
             return;
         }
-        havePendingDraw_ = false;
-        repaint();
+        // Outside the plot (the axes, the ruler): what a click does there,
+        // the tool staying armed.
     }
 
     // Drawings, with the Move tool (V) only (issue #41; the selection tools
@@ -920,8 +978,7 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
     // discarded without creating an item.
     if (drawingNew_)
     {
-        drawingNew_ = false;
-        havePendingDraw_ = false;
+        drawingNew_ = false;   // the tool stays armed (issue #202)
 
         DrawingItem item;
         bool ok = false;
@@ -937,6 +994,9 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
                 item.kind = pendingDraw_;
                 std::pair<double, double> p0 { drawStartT_, drawStartF_ };
                 std::pair<double, double> p1 { tEnd, fEnd };
+                // An arrow's tip is its first point: where the mouse was
+                // released (issue #202; it used to be where the drag began).
+                if (pendingDraw_ == DrawingItem::Kind::Arrow) std::swap (p0, p1);
                 item.points.push_back (p0);
                 item.points.push_back (p1);
                 ok = true;
@@ -1330,7 +1390,21 @@ void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mod
 {
     juce::MouseCursor cursor = toolCursorAt (p, selectionBadgeAt (p, mods));
     const FileDoc* d = app.doc();
-    if (app.moveTool)
+    if (isPendingDraw())
+    {
+        // Issue #202: a drawing tool is in use (it stays until another tool).
+        // The Text tool over a text: the text cursor, a click edits it.
+        if (plotRect().contains (p))
+        {
+            cursor = juce::MouseCursor::CrosshairCursor;
+            if (pendingDraw_ == DrawingItem::Kind::Text && d != nullptr)
+                if (const auto row = rowAt (p.y); !row.isEmpty())
+                    if (const int hit = drawingHit (p, row);
+                        hit >= 0 && d->drawings[(size_t) hit].kind == DrawingItem::Kind::Text)
+                        cursor = juce::MouseCursor::IBeamCursor;
+        }
+    }
+    else if (app.moveTool)
     {
         const auto row = rowAt (p.y);
         bool onDrawing = false;
@@ -1358,7 +1432,7 @@ void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mod
 
     // Line tool: a point can be dragged (Ctrl+click removes it: the "-"
     // stays), a bar's end pulled up or down.
-    if (app.selMode == SpectralSelMode::Line && !app.moveTool && app.audioEngine().isFileLoaded())
+    if (app.selMode == SpectralSelMode::Line && !app.moveTool && !isPendingDraw() && app.audioEngine().isFileLoaded())
     {
         if (lineHover_.part == LinePart::centre && !mods.isCtrlDown())
             cursor = juce::MouseCursor::DraggingHandCursor;
@@ -1605,6 +1679,16 @@ void SpectralView::mouseDoubleClick (const juce::MouseEvent& e)
     // Two quick clicks on a channel number are two mute toggles, not a zoom.
     if (channelAtLabel (e.getPosition()) >= 0)
         return;
+    // With Move, a double-click on a text edits it in place (the #202
+    // review), the caret where it was clicked.
+    if (app.moveTool && app.showAllDrawings && plotRect().contains (e.getPosition()))
+        if (const auto row = rowAt (e.y); !row.isEmpty())
+            if (const int hit = drawingHit (e.getPosition(), row); hit >= 0)
+                if (const FileDoc* d = app.doc(); d != nullptr && d->drawings[(size_t) hit].kind == DrawingItem::Kind::Text)
+                {
+                    beginTextEdit (hit, 0.0, 0.0, e.getPosition());
+                    return;
+                }
     // Line tool (issue #179): the double-click's second press ended the line.
     if (app.selMode == SpectralSelMode::Line && !app.moveTool)
         return;
@@ -2063,6 +2147,7 @@ void SpectralView::paint (juce::Graphics& g)
 
     drawOverlays (g);
     drawDrawings (g);
+    placeTextEdit();   // the editor of a text being typed follows zoom and scroll
     drawTablesOverlay (g);
     drawTableHoverLabels (g);
 
@@ -3264,6 +3349,7 @@ void SpectralView::drawOverlays (juce::Graphics& g)
 void SpectralView::startPendingDraw (DrawingItem::Kind k)
 {
     havePendingDraw_ = true;
+    pendingDrawChoice_ = app.toolChoices;   // until another tool is chosen (#202)
     pendingDraw_ = k;
     drawingNew_ = false;
     freePts_.clear ();
@@ -3277,6 +3363,201 @@ void SpectralView::cancelPendingDraw()
     drawingNew_ = false;
     freePts_.clear ();
     repaint();
+}
+
+// ------------------------------------- text typed on the spectrogram (#202)
+
+bool SpectralView::beginTextEdit (int item, double t, double f, juce::Point<int> at)
+{
+    endTextEdit (true);   // one at a time: an open one is kept
+    const FileDoc* d = app.doc();
+    if (d == nullptr) return false;
+
+    DrawingItem it;
+    if (item >= 0)
+    {
+        if (item >= (int) d->drawings.size() || d->drawings[(size_t) item].kind != DrawingItem::Kind::Text)
+            return false;
+        it = d->drawings[(size_t) item];
+    }
+    else
+    {
+        it.kind       = DrawingItem::Kind::Text;
+        it.t0 = it.t1 = t;
+        it.f0 = it.f1 = f;
+        it.colourARGB = app.settings.drawColourARGB;
+        it.widthPx    = app.settings.drawWidth;
+        it.textSize   = app.settings.drawTextSize;
+    }
+
+    const auto rows = rowRects();
+    textEditRow_ = 0;
+    for (size_t r = 0; r < rows.size(); ++r)
+        if (at.y >= rows[r].getY() && at.y < rows[r].getBottom())
+            textEditRow_ = (int) r;
+
+    if (textEdit_ == nullptr)
+    {
+        auto ed = std::make_unique<InPlaceTextEditor>();
+        // Multi-line (Shift+Enter, sc::ui::LineBreakEditor); Enter alone
+        // ends the typing (onReturnKey).
+        ed->setScrollbarsShown (false);
+        ed->setIndents (kTextEditIndent, 0);
+        ed->setBorder ({});
+        ed->setSelectAllWhenFocused (false);
+        ed->setOpaque (false);
+        // Transparent: the view draws the text, with its halo, where it will
+        // stay; the editor shows only the caret and the selected characters.
+        for (const int id : { (int) juce::TextEditor::backgroundColourId, (int) juce::TextEditor::outlineColourId,
+                              (int) juce::TextEditor::focusedOutlineColourId, (int) juce::TextEditor::shadowColourId,
+                              (int) juce::TextEditor::textColourId, (int) juce::TextEditor::highlightedTextColourId })
+            ed->setColour (id, juce::Colours::transparentBlack);
+        ed->setColour (juce::TextEditor::highlightColourId, juce::Colours::white.withAlpha (0.35f));
+        ed->setTitle ("Drawing text");
+        ed->onInserted   = [this] { placeTextEdit(); repaint(); };
+        ed->onTextChange = [this] { placeTextEdit(); repaint(); };
+        ed->onReturnKey  = [this] { endTextEdit (true); };
+        ed->onEscapeKey  = [this] { endTextEdit (false); };
+        // Focus gone elsewhere (another panel, another application) keeps the
+        // text. The message comes posted: by then a click on the spectrogram
+        // may have ended this text and opened the next one, which has it.
+        ed->onFocusLost  = [this]
+        {
+            if (textEditActive_ && textEdit_ != nullptr && !textEdit_->hasKeyboardFocus (true))
+                endTextEdit (true);
+        };
+        textEdit_ = std::move (ed);
+        addChildComponent (*textEdit_);
+    }
+
+    textEditActive_ = true;
+    textEditItem_   = item;
+    textEditOrig_   = it;
+    textEditDocId_  = d->id;
+
+    const juce::Font font { juce::FontOptions (it.textSize) };
+    textEdit_->setColour (juce::CaretComponent::caretColourId, it.colour().withAlpha (1.0f));
+    textEdit_->setFont (font);
+    textEdit_->setText (it.text, false);
+    textEdit_->applyFontToAllText (font);
+    placeTextEdit();
+    textEdit_->setVisible (true);
+    // The caret: at the end of a new text, at the clicked character of an
+    // existing one.
+    int caret = textEdit_->getTotalNumChars();
+    if (item >= 0)
+        caret = juce::jlimit (0, textEdit_->getTotalNumChars(),
+                              textEdit_->getTextIndexAt (at - textEdit_->getPosition()));
+    textEdit_->setCaretPosition (caret);
+    if (textEdit_->isShowing())   // a view off screen (tests, exports) has no focus to give
+        textEdit_->grabKeyboardFocus();
+    repaint();
+    return true;
+}
+
+bool SpectralView::endTextEdit (bool commit)
+{
+    if (!textEditActive_) return false;
+    textEditActive_ = false;   // first: hiding the editor moves the focus, which calls back here
+
+    // One kind of line break, none at either end.
+    const juce::String typed = textEdit_ != nullptr
+        ? textEdit_->getText().replace ("\r\n", "\n").replaceCharacter ('\r', '\n').trim()
+        : juce::String();
+    if (textEdit_ != nullptr)
+    {
+        if (textEdit_->hasKeyboardFocus (true) && isShowing())
+            grabKeyboardFocus();   // the keys go to the view again (arrows, tools)
+        textEdit_->setVisible (false);
+    }
+
+    FileDoc* d = app.doc();
+    if (commit && d != nullptr && d->id == textEditDocId_)
+    {
+        // The box's far corner, for fitting the text into view: worked out
+        // from the anchor in the row it was typed in.
+        double t1 = textEditOrig_.t0, f1 = textEditOrig_.f0;
+        const auto rows = rowRects();
+        if (!rows.empty())
+        {
+            const auto& rr = rows[(size_t) std::clamp (textEditRow_, 0, (int) rows.size() - 1)];
+            estimateTextExtent ((int) timeToX (textEditOrig_.t0),
+                                rr.getY() + (int) freqToY (textEditOrig_.f0, rr.getHeight()),
+                                typed, textEditOrig_.textSize, t1, f1);
+        }
+        if (textEditItem_ < 0)
+        {
+            if (typed.isNotEmpty())
+            {
+                DrawingItem it = textEditOrig_;
+                it.text = typed;
+                it.t1 = std::max (it.t0, t1);
+                it.f1 = std::max (it.f0, f1);
+                app.addDrawing (it);
+            }
+        }
+        else if (const int i = textEditTarget(); i >= 0)
+            app.setDrawingText (i, typed, t1, f1);
+    }
+    textEditItem_ = -1;
+    textEditDocId_ = -1;
+    repaint();
+    return true;
+}
+
+int SpectralView::textEditTarget() const
+{
+    const FileDoc* d = app.doc();
+    if (textEditItem_ < 0 || d == nullptr || d->id != textEditDocId_) return -1;
+    auto same = [this] (const DrawingItem& it)
+    {
+        return it.kind == DrawingItem::Kind::Text && it.t0 == textEditOrig_.t0 && it.f0 == textEditOrig_.f0
+               && it.text == textEditOrig_.text;
+    };
+    if (textEditItem_ < (int) d->drawings.size() && same (d->drawings[(size_t) textEditItem_]))
+        return textEditItem_;
+    for (size_t i = 0; i < d->drawings.size(); ++i)   // the list changed meanwhile
+        if (same (d->drawings[i]))
+            return (int) i;
+    return -1;
+}
+
+void SpectralView::placeTextEdit()
+{
+    if (!textEditActive_ || textEdit_ == nullptr) return;
+    const FileDoc* d = app.doc();
+    if (d == nullptr || d->id != textEditDocId_)
+    {
+        // Another document is shown: what was typed is dropped (later, not
+        // from inside paint).
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<SpectralView> (this)]
+                                         { if (sp != nullptr) sp->endTextEdit (false); });
+        return;
+    }
+    const auto rows = rowRects();
+    if (rows.empty()) return;
+    const auto& rr = rows[(size_t) std::clamp (textEditRow_, 0, (int) rows.size() - 1)];
+    const float ts = textEditOrig_.textSize;
+    const juce::Font font { juce::FontOptions (ts) };
+    const auto lines = textLines (textEdit_->getText());
+    float textW = 0.0f;
+    for (const auto& l : lines)
+        textW = std::max (textW, juce::GlyphArrangement::getStringWidth (font, l));
+    // Where drawDrawings writes the text: from the anchor's x, its first line
+    // centred in a box from (int) ts above the anchor, (int) (2.5 ts) tall,
+    // the next ones a line step lower each. The editor's first line is at its
+    // top (no top indent): the caret sits on the text.
+    const float ay = (float) rr.getY() + freqToY (textEditOrig_.f0, rr.getHeight());
+    const float centreY = (float) ((int) ay - (int) ts) + 0.5f * (float) (int) (ts * 2.5f);
+    const float lineH = font.getHeight();
+    // Wider than the text and a line taller: a typed character or a new line
+    // (Shift+Enter) never makes it scroll before it grows.
+    const int w = kTextEditIndent + (int) std::ceil (textW) + std::max (24, (int) (2.0f * ts));
+    const int h = (int) std::ceil ((float) (lines.size() + 1) * lineH) + 2;
+    const juce::Rectangle<int> b ((int) timeToX (textEditOrig_.t0) - kTextEditIndent,
+                                  juce::roundToInt (centreY - 0.5f * lineH), w, h);
+    if (textEdit_->getBounds() != b)
+        textEdit_->setBounds (b);
 }
 
 void SpectralView::estimateTextExtent (int px, int py, const juce::String& text,
@@ -3295,8 +3576,12 @@ void SpectralView::estimateTextExtent (int px, int py, const juce::String& text,
     const float dfPerPx   = std::abs (yToFreq (1.0f, rr.getHeight ())
                                      - yToFreq (0.0f, rr.getHeight ()));
 
-    // Rough glyph metrics: ~55% of the font size per character, 120% line height.
-    const double wPx = (text.isEmpty () ? 4 : text.length ()) * 0.55 * textSizePx;
+    // Rough glyph metrics: ~55% of the font size per character (of the
+    // longest line), 120% line height.
+    int longest = 0;
+    for (const auto& l : textLines (text))
+        longest = std::max (longest, l.length ());
+    const double wPx = (text.isEmpty () ? 4 : longest) * 0.55 * textSizePx;
     const double hPx = textSizePx * 1.2;
 
     outT1 = xToTime ((double) px + wPx);
@@ -3393,11 +3678,26 @@ void SpectralView::drawDrawings (juce::Graphics& g, bool includeLivePreview)
         {
             std::pair<double, double> p0 { drawStartT_, drawStartF_ };
             std::pair<double, double> p1 { tEnd, fEnd };
+            if (pendingDraw_ == DrawingItem::Kind::Arrow) std::swap (p0, p1);   // the tip follows the mouse (#202)
             live.points.push_back (p0);
             live.points.push_back (p1);
         }
         live.normaliseBounds ();   // rectangles and ovals draw from their box
         haveLive = true;
+    }
+
+    // A text being typed in place (the #202 review): drawn as it will
+    // stay, from the editor's content; the drawing it edits is not drawn.
+    DrawingItem liveText;
+    bool haveLiveText = false;
+    if (includeLivePreview && textEditActive_ && textEdit_ != nullptr && d != nullptr && d->id == textEditDocId_)
+    {
+        liveText = textEditOrig_;
+        liveText.text = textEdit_->getText();
+        liveText.hidden = false;
+        if (const int i = textEditTarget(); i >= 0 && i < (int) items.size ())
+            items[(size_t) i].hidden = true;
+        haveLiveText = true;
     }
 
     const auto rows = rowRects ();
@@ -3435,29 +3735,36 @@ void SpectralView::drawDrawings (juce::Graphics& g, bool includeLivePreview)
                     const float x = timeToX (it.t0);
                     const float y = rr.getY () + freqToY (it.f0, rr.getHeight());
                     const juce::String txt = it.text.isEmpty () ? juce::String ("(text)") : it.text;
-                    // Halo: the same text in dark ink at 8 small offsets.
+                    // One line after another (Shift+Enter while typing), a
+                    // line step apart; the first one where a single line goes.
+                    const auto lines = textLines (txt);
+                    const float step = textLineStep (it.textSize);
                     const int off = std::max (1, (int) (it.textSize / 12.0f));
-                    g.setColour (halo);
                     static const int offs[3] = { -1, 0, 1 };
-                    for (int oi = 0; oi < 3; ++oi)
-                        for (int oj = 0; oj < 3; ++oj)
-                            if (offs[oi] != 0 || offs[oj] != 0)
-                                g.drawText (txt, (int) x + offs[oi] * off,
-                                            (int) y - (int) it.textSize + offs[oj] * off,
-                                            4096, (int) (it.textSize * 2.5f),
-                                            juce::Justification::centredLeft);
-                    g.setColour (ink);
-                    g.drawText (txt, (int) x, (int) y - (int) it.textSize,
-                                4096, (int) (it.textSize * 2.5f),
-                                juce::Justification::centredLeft);
+                    for (int li = 0; li < lines.size (); ++li)
+                    {
+                        if (lines[li].isEmpty ()) continue;
+                        const int top = (int) y - (int) it.textSize + juce::roundToInt ((float) li * step);
+                        // Halo: the same text in dark ink at 8 small offsets.
+                        g.setColour (halo);
+                        for (int oi = 0; oi < 3; ++oi)
+                            for (int oj = 0; oj < 3; ++oj)
+                                if (offs[oi] != 0 || offs[oj] != 0)
+                                    g.drawText (lines[li], (int) x + offs[oi] * off, top + offs[oj] * off,
+                                                4096, (int) (it.textSize * 2.5f),
+                                                juce::Justification::centredLeft);
+                        g.setColour (ink);
+                        g.drawText (lines[li], (int) x, top, 4096, (int) (it.textSize * 2.5f),
+                                    juce::Justification::centredLeft);
+                    }
                     break;
                 }
                 case DrawingItem::Kind::Arrow:
                 {
                     if (it.points.size () < 2) break;
-                    // The tip is at the drag start point: you place the arrowhead
-                    // first and pull the shaft back, so the arrow points toward
-                    // where you began dragging.
+                    // The tip is the first point: where the mouse was released
+                    // (issue #202). Arrows drawn before #202 kept the drag's
+                    // start there, so they still point where they did.
                     const float x0 = timeToX (it.points[0].first);
                     const float y0 = rr.getY () + freqToY (it.points[0].second, rr.getHeight());
                     const float x1 = timeToX (it.points[1].first);
@@ -3533,11 +3840,31 @@ void SpectralView::drawDrawings (juce::Graphics& g, bool includeLivePreview)
                 drawOne (it, false);
         if (haveLive)
             drawOne (live, true);
+        if (haveLiveText)
+        {
+            if (liveText.text.isNotEmpty ())
+                drawOne (liveText, false);
+            // A thin frame around it in the row it is typed in, so an empty
+            // text still shows where it goes.
+            if (&rr == &rows[(size_t) std::clamp (textEditRow_, 0, (int) rows.size () - 1)])
+            {
+                const auto frame = textScreenBox ((float) timeToX (liveText.t0),
+                                                  (float) rr.getY () + freqToY (liveText.f0, rr.getHeight ()),
+                                                  liveText.text, liveText.textSize, liveText.textSize)
+                                       .expanded (3.0f, 1.0f);
+                const float dashes[] = { 3.0f, 3.0f };
+                g.setColour (juce::Colours::white.withAlpha (0.6f));
+                g.drawDashedLine ({ frame.getTopLeft (), frame.getTopRight () }, dashes, 2);
+                g.drawDashedLine ({ frame.getTopRight (), frame.getBottomRight () }, dashes, 2);
+                g.drawDashedLine ({ frame.getBottomRight (), frame.getBottomLeft () }, dashes, 2);
+                g.drawDashedLine ({ frame.getBottomLeft (), frame.getTopLeft () }, dashes, 2);
+            }
+        }
 
         // The selected drawings (live view only): their box, and with the
         // Move tool its four corner handles - drag a handle to resize,
         // inside to move. The selection tools show the box only.
-        if (includeLivePreview && app.showAllDrawings && !app.selectedDrawings.empty ())
+        if (includeLivePreview && app.showAllDrawings && !app.selectedDrawings.empty () && !haveLiveText)
         {
             const auto box = selectionScreenBox (rr);
             if (!box.isEmpty ())
@@ -3577,11 +3904,9 @@ juce::Rectangle<float> SpectralView::drawingScreenBox (const DrawingItem& it, co
     if (it.kind == DrawingItem::Kind::Text)
     {
         // As drawn: left-aligned from the anchor, centred a quarter of the
-        // size below it.
-        const juce::Font font { juce::FontOptions (it.textSize) };
-        const juce::String txt = it.text.isEmpty () ? juce::String ("(text)") : it.text;
-        const float w = std::max (4.0f, juce::GlyphArrangement::getStringWidth (font, txt));
-        return { X (it.t0), Y (it.f0) - 0.35f * it.textSize, w, 1.2f * it.textSize };
+        // size below it, its other lines below.
+        return textScreenBox (X (it.t0), Y (it.f0), it.text.isEmpty () ? juce::String ("(text)") : it.text,
+                              it.textSize, 4.0f);
     }
     float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
     auto add = [&] (double t, double f)
@@ -4693,7 +5018,7 @@ void SpectralView::lineEditDrag (const juce::MouseEvent& e)
 
 void SpectralView::drawLineBars (juce::Graphics& g)
 {
-    if (app.selMode != SpectralSelMode::Line || app.moveTool) return;
+    if (app.selMode != SpectralSelMode::Line || app.moveTool || isPendingDraw()) return;
     const FileDoc* d = app.doc();
     if (d == nullptr) return;
     const auto rows = rowRects ();

@@ -214,9 +214,12 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   right-click **Edit...** and **Delete Selected**. New items are created from the
   panel's context menu or with **T / A / R / D / O** (O = oval, Shift for a
   circle) by clicking (text) or dragging
-  (the rest) in the spectrogram — arrows point toward where you started dragging,
-  so you place the arrowhead first and pull the shaft back; **Esc** cancels a
-  pending creation. Drawings persist with the file
+  (the rest) in the spectrogram — an arrow points where you release the mouse
+  (issue #202; arrows drawn before keep their direction). A text is typed right
+  on the spectrogram, no dialog (**Shift+Enter** starts a new line); a click on an existing text with the Text tool,
+  or a double-click on it with Move, edits it there. A drawing tool stays
+  in use for the next drawings until you choose another tool (a selection tool
+  or Move) or press **Esc**. Drawings persist with the file
   via [per-file metadata](#per-file-metadata), exactly like selections.
 - **Classic DAW waveform-editor layout** (the *Default* workspace; every
   panel can be moved, docked anywhere or undocked — see *Docking workspace*
@@ -694,7 +697,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       Drawing, Text, Arrow, Rectangle, Oval | Play, Pause, Stop, Record | Go
       to Start, Rewind, Fast Forward, Go to End |** your custom buttons, then
       the **calculator**. Every button's tooltip names its keyboard shortcut; the
-      tool in use is lit. The icons are drawn by SpectroCraft itself (vector
+      tool in use is lit (a drawing tool in use is lit instead of the selection
+      tool or Move, issue #202). The icons are drawn by SpectroCraft itself (vector
       paths in `src/MainToolbar.cpp`, no third-party icon set). Groups that do
       not fit a narrow window are left out, the custom buttons first. **View >
       Toolbar** shows or hides it (remembered).
@@ -3216,17 +3220,35 @@ the spectrogram: **Text**, **Arrow**, **Rectangle** and **Free Drawing**.
   frequency axes get a 10% margin on each side (clamped to the file).
 - New items are created from the panel's right-click menu (**New Text / New
   Arrow / New Rectangle / New Free Drawing / New Oval**) or with
-  **T / A / R / D / O**: the status bar shows "New drawing: click / drag in the
-  spectrogram", a single click places text (a dialog asks for its content) and
-  a drag draws an arrow, rectangle, oval (hold **Shift** for a circle) or
-  freehand stroke. **Esc** cancels a pending creation.
+  **T / A / R / D / O** (or the toolbar): the status bar says a drawing tool is
+  in use, a single click places text and a drag
+  draws an arrow - pointing where you release the mouse (issue #202) -, a
+  rectangle, an oval (hold **Shift** for a circle) or a freehand stroke. The tool
+  stays in use for the next drawings (issue #202), with a crosshair pointer, and
+  the toolbar lights it instead of the selection tool; choosing a selection tool
+  or Move (**V**, which then always turns Move on) puts it down, and so does
+  **Esc**.
+- **Text is typed on the spectrogram** (issue #202): the Text tool's
+  click puts a caret there and what you type is drawn in place, in the colour and
+  size it will keep, inside a thin dashed frame. **Enter**, or a click anywhere
+  else, keeps it (with the Text tool, that click starts the next text);
+  **Shift+Enter** starts a new line (the lines are left-aligned under the
+  first one, which stays where a single line goes); **Esc** drops it. A click
+  with the Text tool on an existing text (the pointer
+  turns into a text cursor over it), or a **double-click** on it with **Move**,
+  edits that text in place, the caret where you clicked: Enter or a click
+  elsewhere keeps the change (one undo step, *Edit Text*), Esc leaves it as it
+  was, and a text emptied and kept is deleted (one undo step). The Drawing
+  panel's **Edit...** still changes its text (on several lines there too:
+  Shift+Enter starts one, Enter is OK), colour and size.
 - **Selecting a drawing** takes the **Move** tool (**Selection > Move**, **V**;
   issue #41): click a drawing in the spectrogram (its line, or its text) or
   pick its row in the list; **Shift**+click adds one. The selection shows a
   dashed box with **four corner handles**: drag a handle to resize (the
   opposite corner stays; text changes size), drag inside the box to move. One
-  undo step per move or resize. A click elsewhere, or **Esc**, drops the
-  selection. Picking drawings in the spectrogram selects their rows without
+  undo step per move or resize. **Del** (or Backspace) deletes the selected
+  drawings, one undo step (issue #202; with a selection tool, Del still deletes
+  the selected audio). A click elsewhere, or **Esc**, drops the selection. Picking drawings in the spectrogram selects their rows without
   moving the view. The selection tools (Time Range, Marquee, Lasso,
   Paintbrush, Line) only make selections, over drawings too: a drawing picked in the
   list then shows its dashed box without handles.
