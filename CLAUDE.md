@@ -208,6 +208,18 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   wired in `MainWindow` (`runToolbarCommand`, `runCustomShortcut`, `setCustomShortcut`,
   `shortcutUsedBy` - add a key handled in `MainWindow::keyPressed` to `mainWindowKeys()` there
   so a custom shortcut cannot take it). Test "toolbar: tools, shortcuts 1-9 (#43)".
+- Drawing tools (issue #202): a tool armed by `SpectralView::startPendingDraw` stays for the next drawings until another
+  tool is chosen - `Application::toolChoices` counts `setSelectionTool` / `setMoveTool` calls and `isPendingDraw()` compares
+  it - or Esc; the toolbar and the Selection menu light it instead of the selection tool or Move. An arrow's tip is its
+  first point, now where the mouse is released. Del / Backspace with the Move tool deletes the selected drawings
+  (`Application::deleteSelectedDrawings`, an undo step with `Patch::hasDrawingState`). A text is typed on the
+  spectrogram, no dialog: `SpectralView::beginTextEdit` / `endTextEdit` (the Text tool's click, on a text to edit it;
+  Move's double-click on a text) show a transparent `TextEditor` child for the caret while `drawDrawings` draws the
+  text itself (`placeTextEdit` keeps them aligned); an edit is `Application::setDrawingText` (undo step "Edit Text").
+  A text may have several lines (Shift+Enter, `sc::ui::LineBreakEditor` in `include/LineBreakEditor.h`, also the
+  Drawing panel's Edit... dialog): `SpectralView::textLines` / `textLineStep` / `textScreenBox` are the one layout
+  that drawing, hit tests and the editor's place share.
+  Tests `tests/regression/drawings_202.inc` (`SC_DRAW202_SNAPSHOT=<folder>` writes pictures).
 - The user's own keyboard shortcuts (issue #189; Window > Keyboard Shortcuts...): a menu command (its path, as the
   custom buttons name it) gets a key of the user's; model `include/KeyBindings.h` (`sc::keys::Bindings`, `matches`),
   editor `include/KeyBindingsEditor.h` + `src/KeyBindingsEditor.cpp`; wired by `MainWindow::setUserShortcut` (checked

@@ -1736,6 +1736,7 @@ void Application::setSelection (juce::Range<double> s, bool snapEdges)
 
 void Application::setSelectionTool (SpectralSelMode m)
 {
+    ++toolChoices;   // a drawing tool armed before is put down (issue #202)
     selMode = m;
     moveTool = false;   // a selection tool replaces Move (V)
     // Leaving the spectral tools drops any active spectral selection: the time
@@ -1747,6 +1748,7 @@ void Application::setSelectionTool (SpectralSelMode m)
 
 void Application::setMoveTool (bool on)
 {
+    ++toolChoices;   // a drawing tool armed before is put down (issue #202)
     if (on && !audioEngine().isFileLoaded()) on = false;
     if (moveTool == on) return;
     moveTool = on;
@@ -1932,8 +1934,19 @@ void Application::deleteSelectedDrawings (const std::vector<int>& rowsIn)
 
     // Erase from the bottom up so earlier indices stay valid.
     std::sort (rows.begin (), rows.end (), std::greater<int>());
+    rows.erase (std::unique (rows.begin (), rows.end ()), rows.end ());
+    auto next = d->drawings;
     for (int r : rows)
-        d->drawings.erase (d->drawings.begin () + r);
+        next.erase (next.begin () + r);
+
+    // One undoable step that changes only the drawings (issue #202).
+    Patch p;
+    p.description = rows.size () == 1 ? "Delete Drawing" : "Delete Drawings";
+    p.hasDrawingState = true;
+    p.oldDrawings = d->drawings;
+    p.newDrawings = next;
+    d->drawings = std::move (next);
+    d->undo.record (std::move (p));
     d->metaDirty = true;
     setDrawingSelection ({});   // the indices moved
     if (onDrawingsChanged)
@@ -1954,6 +1967,38 @@ void Application::applyDrawingEdit (int row, const DrawingItem& updated)
     it.widthPx    = std::clamp (updated.widthPx, 0.5f, 20.0f);
     it.textSize   = std::clamp (updated.textSize, 6.0f, 72.0f);
 
+    d->metaDirty = true;
+    if (onDrawingsChanged)
+        onDrawingsChanged ();
+}
+
+void Application::setDrawingText (int row, const juce::String& text, double t1, double f1)
+{
+    FileDoc* d = doc ();
+    if (d == nullptr || row < 0 || row >= (int) d->drawings.size ()
+        || d->drawings[(size_t) row].kind != DrawingItem::Kind::Text)
+        return;
+    if (text.isEmpty ())
+    {
+        deleteSelectedDrawings ({ row });   // emptied: the text goes, one undo step
+        return;
+    }
+    if (d->drawings[(size_t) row].text == text) return;
+
+    auto next = d->drawings;
+    DrawingItem& it = next[(size_t) row];
+    it.text = text;
+    it.t1 = std::max (it.t0, t1);
+    it.f1 = std::max (it.f0, f1);
+
+    // One undoable step that changes only the drawings.
+    Patch p;
+    p.description = "Edit Text";
+    p.hasDrawingState = true;
+    p.oldDrawings = d->drawings;
+    p.newDrawings = next;
+    d->drawings = std::move (next);
+    d->undo.record (std::move (p));
     d->metaDirty = true;
     if (onDrawingsChanged)
         onDrawingsChanged ();
@@ -5481,8 +5526,12 @@ void Application::restorePatchSideState (FileDoc* d, const Patch& p, bool isRedo
 
     if (p.hasDrawingState)
     {
-        // A drawing moved or resized in the spectrogram.
+        // A drawing moved, resized or deleted in the spectrogram.
         d->drawings = isRedo ? p.newDrawings : p.oldDrawings;
+        // Deleted ones (issue #202) take their indices with them.
+        if (d == doc () && std::any_of (selectedDrawings.begin (), selectedDrawings.end (),
+                                        [d] (int i) { return i >= (int) d->drawings.size (); }))
+            setDrawingSelection ({});
         if (onDrawingsChanged) onDrawingsChanged ();
     }
 

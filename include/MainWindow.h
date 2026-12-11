@@ -821,7 +821,6 @@ public:
     void showGoToTimeDialog();
     /** The Scale form, kept open while the tracks keep reacting. */
     std::unique_ptr<ScaleFormWindow> scaleForm;
-    void showNewTextDialog (double tSecs, double fHz, int px, int py);
     /** Shows every channel in both views (View > All Channels; also the
         solo-off half of the Ctrl/Shift+click and Ctrl+Shift+N toggles). */
     void showEveryChannel();
