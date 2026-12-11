@@ -32006,6 +32006,7 @@ static void testWriteDataToNewChannels()
 #include "regression/directionality_185.inc" // Effects > Directionality Extractor: directions by the spectral stereo pan (#185)
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
+#include "regression/wheel_211.inc"         // Shift + wheel and trackpad pan / pinch zoom on the timelines (#211)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32302,6 +32303,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("favorites: Add as Favorite in four menus (#196)", testAddAsFavorite196);
     SC_RUN_TEST ("calculator: ranges, the list's model, one value per line (#206)", testCalculatorModel206);
     SC_RUN_TEST ("calculator: stored equations, Clear List, kept after a restart (#206)", testCalculatorWindow206);
+    SC_RUN_TEST ("wheel: gestures' rules, Shift + wheel pans, trackpad swipes and pinches (#211)", testWheelGestureRules211);
+    SC_RUN_TEST ("wheel: pan and zoom in the waveform, spectrogram and tables track (#211)", testWheelPanViews211);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);

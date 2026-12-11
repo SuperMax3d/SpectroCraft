@@ -1643,16 +1643,40 @@ void SpectralView::mouseExit (const juce::MouseEvent&)
 void SpectralView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
     if (!app.audioEngine().isFileLoaded()) return;
-    const double factor = wheel.deltaY > 0 ? 1.2 : (1.0 / 1.2);
+    // Issue #211 (include/WheelGestures.h): the wheel zooms in time, Shift +
+    // wheel or a sideways trackpad swipe pans in time; over the frequency axis
+    // (left or right) the wheel zooms the frequency range around the cursor
+    // and Shift + wheel or a trackpad swipe pans it.
+    const bool onAxis = onAxisX (e.x);
+    applyWheelAction (sc::wheel::forTrackView (wheel, e.mods.isShiftDown(), onAxis,
+                                               onAxis ? wheelRowHeight (e.y) : plotRect().getWidth()), e);
+}
 
-    // Wheel over the frequency axis (left or right, or Shift+wheel anywhere)
-    // zooms the frequency range around the cursor; otherwise it zooms in
-    // time at the cursor.
-    if (e.mods.isShiftDown() || onAxisX (e.x))
-        zoomFreqAtY ((float) e.y, factor);
-    else
-        zoomAtX (e.x, factor); // notifies via setWindow()
+void SpectralView::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
+{
+    if (!app.audioEngine().isFileLoaded()) return;
+    applyWheelAction (sc::wheel::forPinch (scaleFactor, onAxisX (e.x)), e);   // trackpad pinch (#211)
+}
 
+int SpectralView::wheelRowHeight (int y) const
+{
+    const auto rows = rowRects();
+    for (const auto& r : rows)
+        if (y >= r.getY() && y < r.getBottom()) return std::max (1, r.getHeight());
+    return rows.empty() ? std::max (1, plotRect().getHeight()) : std::max (1, rows.front().getHeight());
+}
+
+void SpectralView::applyWheelAction (const sc::wheel::Action& a, const juce::MouseEvent& e)
+{
+    using sc::wheel::Gesture;
+    switch (a.gesture)
+    {
+        case Gesture::ZoomTime:     zoomAtX (e.x, a.amount); break;   // notifies via setWindow()
+        case Gesture::PanTime:      panByTime (a.amount * (viewEnd - viewStart)); break;
+        case Gesture::ZoomVertical: zoomFreqAtY ((float) e.y, a.amount); break;
+        case Gesture::PanVertical:  panFrequencyBy (a.amount); break;
+        case Gesture::None:         return;
+    }
     repaint();
 }
 
@@ -2017,6 +2041,23 @@ void SpectralView::panFrequencyByCursorY (int y)
         else if (hi2 > nyq) hi2 = nyq;     // pin the top edge
         setFrequencyRange (lo2, hi2);
     }
+}
+
+void SpectralView::panFrequencyBy (double fraction)
+{
+    // Moves the frequency range by `fraction` of its span in the axis' own
+    // scale (log or linear), keeping the span at the limits (issue #211).
+    if (!std::isfinite (fraction) || fraction == 0.0) return;
+    const double nyq = app.audioEngine().sampleRate() * 0.5;
+    const double lo = std::max (1.0, freqMin), hi = std::min (nyq, freqMax);
+    if (!(hi > lo)) return;
+    const bool logAxis = settings_.logFrequency;
+    auto toAxis = [logAxis] (double f) { return logAxis ? std::log (f) : f; };
+    auto fromAxis = [logAxis] (double v) { return logAxis ? std::exp (v) : v; };
+    const double a0 = toAxis (lo), a1 = toAxis (hi), aMin = toAxis (1.0), aMax = toAxis (nyq);
+    const double shift = std::clamp ((a1 - a0) * fraction, aMin - a0, aMax - a1);
+    if (shift == 0.0) return;
+    setFrequencyRange (fromAxis (a0 + shift), fromAxis (a1 + shift));
 }
 
 void SpectralView::zoomFreqAtY (float y, double factor)

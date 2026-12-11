@@ -8,6 +8,7 @@
 #include "SelectionGain.h"   // the volume slider on a selection (issue #162)
 #include "TablesTrack.h"   // sc::tables::CursorLabel (table value readouts, issue #155)
 #include "TimeFormat.h"   // time / ruler / scale-label text helpers (UI-free)
+#include "WheelGestures.h"  // wheel / trackpad gestures (issue #211)
 #include <vector>
 #include <cstdint>
 #include <functional>
@@ -32,7 +33,9 @@ public:
     // drag starting on the left amplitude axis -> vertical only; drag starting
     // on the top time ruler -> horizontal only), plain right-click = context
     // menu, wheel over the plot or time ruler = horizontal zoom at cursor,
-    // wheel over the left amplitude axis (or Shift+wheel) = vertical zoom,
+    // Shift+wheel / trackpad swipe = time pan, wheel over the amplitude axis =
+    // vertical zoom, Shift+wheel / trackpad swipe there = amplitude pan,
+    // pinch = zoom (#211),
     // double-click = fit whole file. Clicking moves the playhead.
     /** Session files (issue #21): outlines and names, and the Move (V) drag. */
     void paintOverChildren (juce::Graphics& g) override;
@@ -45,6 +48,7 @@ public:
     void mouseMove (const juce::MouseEvent& e) override;   // status-bar probe
     void mouseExit (const juce::MouseEvent&) override;     // clears the probe
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    void mouseMagnify (const juce::MouseEvent& e, float scaleFactor) override;   // trackpad pinch (#211)
     void mouseDoubleClick (const juce::MouseEvent& e) override;
 
     // Reset the view to a time range (file open / fit).
@@ -414,6 +418,9 @@ private:
     /** Half-speed vertical grab measured from the last delivered cursor y
         (panLastY advances), shared by the axis drag and the middle-drag. */
     void panAmplitudeByCursorY (int y);
+    void panAmplitudeBy (double fraction);   // Shift + wheel / trackpad over the axis (#211)
+    int wheelRowHeight() const;              // one channel row's height, in pixels
+    void applyWheelAction (const sc::wheel::Action& a, const juce::MouseEvent& e);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaveformView)
 };

@@ -7,6 +7,7 @@
 // (time + value, half cursor speed).
 #include <JuceHeader.h>
 #include "Application.h"
+#include "WheelGestures.h"   // wheel / trackpad gestures (issue #211)
 
 namespace sc::tables
 {
@@ -33,6 +34,7 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float scaleFactor) override;   // trackpad pinch (#211)
 
     /** Copies the visible parameters' curve data to the clipboard in an
         Excel-friendly tab/CR grid. With an active time selection only the
@@ -117,6 +119,7 @@ private:
     /** Half-speed vertical grab measured from the last delivered cursor y
         (panLastY advances), shared by the value-axis drag and the middle-drag. */
     void panValueByCursorY (int y);
+    void applyWheelAction (const sc::wheel::Action& a, const juce::MouseEvent& e);   // issue #211
 
     Application& app;
     double t0 = 0.0, t1 = 1.0;      // shared time window

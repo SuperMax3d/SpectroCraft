@@ -579,23 +579,54 @@ void TablesTrackView::mouseExit (const juce::MouseEvent&)
 void TablesTrackView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
     if (!app.audioEngine().isFileLoaded() || vMax <= vMin) return;
+    // Issue #211 (include/WheelGestures.h), like the other tracks: the wheel
+    // zooms in time around the cursor (wheel up zooms in), Shift + wheel or a
+    // sideways trackpad swipe pans in time; over the value axis the wheel zooms
+    // the values and Shift + wheel or a trackpad swipe pans them.
+    const bool onAxis = onAxisX (e.x);
+    const auto pr = plotRect();
+    applyWheelAction (sc::wheel::forTrackView (wheel, e.mods.isShiftDown(), onAxis,
+                                               onAxis ? pr.getHeight() : pr.getWidth()), e);
+}
 
-    // Wheel over the value axis zooms vertically; anywhere else in the strip
-    // it zooms horizontally around the cursor, like the other tracks.
-    if (onAxisX (e.x))
+void TablesTrackView::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
+{
+    if (!app.audioEngine().isFileLoaded() || vMax <= vMin) return;
+    applyWheelAction (sc::wheel::forPinch (scaleFactor, onAxisX (e.x)), e);   // trackpad pinch (#211)
+}
+
+void TablesTrackView::applyWheelAction (const sc::wheel::Action& a, const juce::MouseEvent& e)
+{
+    using sc::wheel::Gesture;
+    if (a.gesture == Gesture::ZoomVertical)
     {
         const double pivot = valueAtY (e.y);
-        const double factor = std::pow (1.2, -wheel.deltaY);
-        const double nlo = pivot + (vMin - pivot) * factor;
-        const double nhi = pivot + (vMax - pivot) * factor;
+        const double nlo = pivot + (vMin - pivot) / a.amount;
+        const double nhi = pivot + (vMax - pivot) / a.amount;
         if (nhi - nlo < 1e-12 || !std::isfinite ((float) (nhi - nlo))) refit();
         else applyValueWindow (nlo, nhi);
         return;
     }
+    if (a.gesture == Gesture::PanVertical)
+    {
+        const double d = (vMax - vMin) * a.amount;
+        applyValueWindow (vMin + d, vMax + d);
+        return;
+    }
 
     if (!onTimeWindow || t1 <= t0) return;
+    const double dur = app.audioEngine().duration();
+    if (a.gesture == Gesture::PanTime)
+    {
+        const double w = t1 - t0;
+        const double ns = std::clamp (t0 + a.amount * w, 0.0, std::max (0.0, dur - w));
+        if (ns != t0) onTimeWindow (ns, ns + w);
+        return;
+    }
+    if (a.gesture != Gesture::ZoomTime) return;
+
     const auto pr = plotRect();
-    const double factor = std::pow (1.2, -wheel.deltaY);
+    const double factor = a.amount;
     const double tCur = t0 + ((double) e.x - (double) pr.getX()) / (double) pr.getWidth() * (t1 - t0);
     const double newHalf = (t1 - t0) * 0.5 / factor;
     const double ratio = std::clamp (((double) e.x - (double) pr.getX()) / (double) pr.getWidth(), 0.0, 1.0);
@@ -603,8 +634,8 @@ void TablesTrackView::mouseWheelMove (const juce::MouseEvent& e, const juce::Mou
     double ns = tCur - newHalf * (2.0 * ratio);
     double ne = tCur + newHalf * (2.0 - 2.0 * ratio);
     const double w = ne - ns;
-    if (ns < 0.0) { ns = 0.0; ne = std::min (w, app.audioEngine().duration()); }
-    if (ne > app.audioEngine().duration()) { ne = app.audioEngine().duration(); ns = std::max (0.0, ne - w); }
+    if (ns < 0.0) { ns = 0.0; ne = std::min (w, dur); }
+    if (ne > dur) { ne = dur; ns = std::max (0.0, ne - w); }
     if (ne <= ns) return;   // zoomed past the limits
     onTimeWindow (ns, ne);
 }
