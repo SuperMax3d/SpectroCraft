@@ -282,30 +282,35 @@ static void testSpectralSelectionInView199()
     useLine (tallBars());
     {
         const int x = xAt (0.5), y = yAt (3000.0);   // away from the line
+        const juce::Point<int> at (x, y);
         view.mouseMove (mkMouse (view, x, y, {}));
-        CHECK (view.getMouseCursor() == juce::MouseCursor::NormalCursor, "#199: no modifier: the normal cursor");
+        CHECK (view.getMouseCursor() == view.toolCursorAt (at, 0), "#199: no modifier: the tool's own pointer (#205)");
         view.mouseMove (mkMouse (view, x, y, juce::ModifierKeys::shiftModifier));
-        CHECK (view.getMouseCursor() == view.selectionBadgeCursor (true), "#199: Shift: the cursor with \"+\"");
+        CHECK (view.getMouseCursor() == view.toolCursorAt (at, 1), "#199: Shift: the cursor with \"+\"");
         view.mouseMove (mkMouse (view, x, y, juce::ModifierKeys::ctrlModifier));
-        CHECK (view.getMouseCursor() == view.selectionBadgeCursor (false), "#199: Ctrl: the cursor with \"-\"");
-        CHECK (!(view.selectionBadgeCursor (true) == view.selectionBadgeCursor (false)), "#199: two different cursors");
+        CHECK (view.getMouseCursor() == view.toolCursorAt (at, -1), "#199: Ctrl: the cursor with \"-\"");
+        CHECK (!(view.toolCursorAt (at, 1) == view.toolCursorAt (at, -1)) && !(view.toolCursorAt (at, 1) == view.toolCursorAt (at, 0)),
+               "#199: three different cursors");
         const auto& bars = d->spectralSel.shapes()[0].bars;
-        view.mouseMove (mkMouse (view, xAt (bars[1].t), yAt (bars[1].f), juce::ModifierKeys::ctrlModifier));
-        CHECK (view.getMouseCursor() == view.selectionBadgeCursor (false), "#199: Ctrl over a point: \"-\" (a click removes it)");
+        const juce::Point<int> onPoint (xAt (bars[1].t), yAt (bars[1].f));
+        view.mouseMove (mkMouse (view, onPoint.x, onPoint.y, juce::ModifierKeys::ctrlModifier));
+        CHECK (view.getMouseCursor() == view.toolCursorAt (onPoint, -1), "#199: Ctrl over a point: \"-\" (a click removes it)");
         view.mouseMove (mkMouse (view, xAt (bars[1].t), yAt (bars[1].hi), juce::ModifierKeys::shiftModifier));
         CHECK (view.getMouseCursor() == juce::MouseCursor::UpDownResizeCursor, "#199: Shift over a bar's end: it can be pulled");
         for (auto mode : { SpectralSelMode::Marquee, SpectralSelMode::Lasso, SpectralSelMode::Paintbrush })
         {
             app.setSelectionTool (mode);
             view.mouseMove (mkMouse (view, x, y, juce::ModifierKeys::shiftModifier));
-            const bool plus = view.getMouseCursor() == view.selectionBadgeCursor (true);
+            const bool plus = view.getMouseCursor() == view.toolCursorAt (at, 1);
             view.mouseMove (mkMouse (view, x, y, juce::ModifierKeys::ctrlModifier));
-            const bool minus = view.getMouseCursor() == view.selectionBadgeCursor (false);
-            CHECK (plus && minus, juce::String ("#199: \"+\" / \"-\" with ") + spectralSelModeName (mode));
+            const bool minus = view.getMouseCursor() == view.toolCursorAt (at, -1);
+            CHECK (plus && minus && !(view.toolCursorAt (at, 1) == view.toolCursorAt (at, 0)),
+                   juce::String ("#199: \"+\" / \"-\" with ") + spectralSelModeName (mode));
         }
         app.setSelectionTool (SpectralSelMode::TimeRange);
         view.mouseMove (mkMouse (view, x, y, juce::ModifierKeys::shiftModifier));
-        CHECK (view.getMouseCursor() == juce::MouseCursor::NormalCursor, "#199: not with the Time Range tool");
+        CHECK (view.getMouseCursor() == view.toolCursorAt (at, 0) && view.toolCursorAt (at, 0) == view.toolCursorAt (at, 1),
+               "#199: no badge with the Time Range tool");
         view.mouseMove (mkMouse (view, x, y, {}));
     }
 

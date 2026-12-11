@@ -13,6 +13,7 @@
 #include "MarkerManager.h"
 #include "TrackIndicators.h"
 #include "PngWriter.h"
+#include "ToolCursors.h"   // the tools' pointers (issue #205)
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -666,6 +667,8 @@ void SpectralView::mouseDrag (const juce::MouseEvent& e)
     // Keep the status-bar probe / brush cursor position current.
     probeX = e.x;
     probeY = e.y;
+    if (app.selMode == SpectralSelMode::Paintbrush && !app.moveTool && !isPendingDraw())
+        updateMouseCursor (e.getPosition(), e.mods);   // the brush's outline keeps its size there (#205)
     if (!lineDraft_.empty())   // the line's next bar follows a held mouse too
     {
         lineMouseX_ = e.x;
@@ -1317,15 +1320,15 @@ void SpectralView::mouseMove (const juce::MouseEvent& e)
         onCursorInfo (info);
 }
 
-/* One cursor for what a press would do here. With the Move tool (V): the
-   drawing handles first (resize on a corner handle, move inside the
-   selection's box or on a drawing), then the session's trim edge. With a
-   selection tool: an arrow with "+" or "-" while Shift or Ctrl make the next
-   shape add or subtract (issue #199; otherwise the normal cursor, issue #41),
-   and the Line tool's handles. The volume slider (#162) wins everywhere. */
+/* One cursor for what a press would do here. First the tool's own pointer
+   (issue #205, toolCursorAt), with "+" or "-" while Shift or Ctrl make the
+   next shape add or subtract (issue #199). With the Move tool (V): the
+   drawing handles' resize pointers, then the session's trim edge. The Line
+   tool's handles. A drawing tool in use: the Text tool's text cursor, a
+   cross for the others. The volume slider (#162) wins everywhere. */
 void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mods)
 {
-    juce::MouseCursor cursor (juce::MouseCursor::NormalCursor);
+    juce::MouseCursor cursor = toolCursorAt (p, selectionBadgeAt (p, mods));
     const FileDoc* d = app.doc();
     if (app.moveTool)
     {
@@ -1345,16 +1348,13 @@ void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mod
                       && selectionScreenBox (row).contains (p.toFloat()))
                      || drawingHit (p, row) >= 0)
             {
-                cursor = juce::MouseCursor::DraggingHandCursor;
-                onDrawing = true;
+                onDrawing = true;   // Move's four arrows (issue #205)
             }
         }
         if (!onDrawing && d != nullptr && d->session.active()
             && sc::session::TrimGesture::edgeAt (d->session, sessionGeometry(), p) >= 1)
             cursor = juce::MouseCursor::LeftRightResizeCursor;
     }
-    else if (const int badge = selectionBadgeAt (p, mods); badge != 0)
-        cursor = selectionBadgeCursor (badge > 0);
 
     // Line tool: a point can be dragged (Ctrl+click removes it: the "-"
     // stays), a bar's end pulled up or down.
@@ -1365,6 +1365,13 @@ void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mod
         else if (lineHover_.part == LinePart::top || lineHover_.part == LinePart::bottom)
             cursor = juce::MouseCursor::UpDownResizeCursor;
     }
+
+    // A drawing tool in use (issue #205): the Text tool types, the text
+    // cursor; the others draw, a cross.
+    if (isPendingDraw() && app.audioEngine().isFileLoaded() && plotRect().contains (p))
+        cursor = pendingDraw_ == DrawingItem::Kind::Text
+                     ? juce::MouseCursor (juce::MouseCursor::IBeamCursor)
+                     : sc::cursors::glyph (sc::cursors::Glyph::cross, 0);
 
     // Issue #162: the volume slider says it can be dragged up and down.
     const bool h = selectionGainHandle().contains (p);
@@ -1389,45 +1396,104 @@ int SpectralView::selectionBadgeAt (juce::Point<int> p, juce::ModifierKeys mods)
     return 0;
 }
 
-juce::MouseCursor SpectralView::selectionBadgeCursor (bool add)
+juce::MouseCursor SpectralView::toolCursorAt (juce::Point<int> p, int badge)
 {
-    auto& slot = add ? addCursor_ : subtractCursor_;
-    if (!slot.has_value())
+    namespace cur = sc::cursors;
+    if (!app.audioEngine().isFileLoaded() || !plotRect().contains (p))
+        return juce::MouseCursor::NormalCursor;
+    if (isPendingDraw())
+        return pendingDraw_ == DrawingItem::Kind::Text ? juce::MouseCursor (juce::MouseCursor::IBeamCursor)
+                                                       : cur::glyph (cur::Glyph::cross, 0);
+    if (app.moveTool)
+        return cur::glyph (cur::Glyph::move, 0);
+    switch (app.selMode)
     {
-        // Drawn at twice the size for sharp edges on high-density screens.
-        constexpr float k = 2.0f;
-        juce::Image img (juce::Image::ARGB, (int) (24 * k), (int) (24 * k), true);
+        case SpectralSelMode::TimeRange:
+            return cur::glyph (cur::Glyph::timeBar, 0);
+        case SpectralSelMode::Marquee:   // the ellipse (Alt) too
+        case SpectralSelMode::Lasso:     // the polygon (Alt) too
+            return cur::glyph (cur::Glyph::cross, badge);
+        case SpectralSelMode::Paintbrush:
+        case SpectralSelMode::Line:
         {
-            juce::Graphics g (img);
-            g.addTransform (juce::AffineTransform::scale (k));
-            // The arrow, its tip at (1, 1).
-            juce::Path arrow;
-            arrow.startNewSubPath (1.0f, 1.0f);
-            arrow.lineTo (1.0f, 16.5f);
-            arrow.lineTo (4.8f, 13.0f);
-            arrow.lineTo (7.6f, 19.2f);
-            arrow.lineTo (10.2f, 18.0f);
-            arrow.lineTo (7.4f, 12.0f);
-            arrow.lineTo (12.2f, 12.0f);
-            arrow.closeSubPath();
-            g.setColour (juce::Colours::white);
-            g.fillPath (arrow);
-            g.setColour (juce::Colours::black);
-            g.strokePath (arrow, juce::PathStrokeType (1.0f, juce::PathStrokeType::mitered));
-            // The badge: a small disc with "+" or "-", below right of the tip.
-            const juce::Rectangle<float> disc (13.0f, 12.5f, 10.0f, 10.0f);
-            g.setColour (juce::Colours::white);
-            g.fillEllipse (disc);
-            g.setColour (juce::Colours::black);
-            g.drawEllipse (disc, 1.0f);
-            const auto c = disc.getCentre();
-            g.fillRect (c.x - 3.0f, c.y - 0.75f, 6.0f, 1.5f);
-            if (add)
-                g.fillRect (c.x - 0.75f, c.y - 3.0f, 1.5f, 6.0f);
+            // The hollow outline of what a click selects; a brush too large
+            // for a pointer: a cross, the view draws the outline (paint).
+            const auto outline = toolOutlineAt (p);
+            if (cur::outlineFits (outline))
+                return cur::outline (outline, badge);
+            return cur::glyph (cur::Glyph::cross, badge);
         }
-        slot.emplace (juce::ScaledImage (img, (double) k), juce::Point<int> (1, 1));
     }
-    return *slot;
+    return juce::MouseCursor::NormalCursor;
+}
+
+juce::Path SpectralView::toolOutlineAt (juce::Point<int> p) const
+{
+    juce::Path out;
+    if (app.moveTool || isPendingDraw()) return out;
+    if (app.selMode == SpectralSelMode::Paintbrush)
+    {
+        out = brushOutline (p.x, p.y);
+    }
+    else if (app.selMode == SpectralSelMode::Line)
+    {
+        // The next point's oval (issue #201), where the next click puts it.
+        const auto rows = rowRects ();
+        const int ri = lineDraft_.empty() ? rowIndexAtY (p.y) : lineRow_;
+        if (ri < 0 || ri >= (int) rows.size()) return out;
+        const auto& r = rows[(size_t) ri];
+        const int yc = juce::jlimit (r.getY(), r.getBottom(), p.y);   // stays in the line's row
+        const double f = yToFreq ((float) (yc - r.getY()), r.getHeight());
+        const auto bar = roundLineBar (SpectralShape::lineBarFor (xToTime ((double) p.x), f, app.brushRadiusPct (),
+                                                                  app.brushRadiusHz ()), ri);
+        if (bar.w <= 0.0) return out;
+        const int rh = std::max (1, r.getHeight());
+        const auto pts = SpectralShape::lineBarOval (bar, 48);
+        for (size_t k = 0; k < pts.size(); ++k)
+        {
+            const float x = (float) timeToX (pts[k].first);
+            const float y = (float) r.getY() + freqToY (pts[k].second, rh);
+            if (k == 0) out.startNewSubPath (x, y); else out.lineTo (x, y);
+        }
+        out.closeSubPath();
+    }
+    if (!out.isEmpty())
+        out.applyTransform (juce::AffineTransform::translation ((float) -p.x, (float) -p.y));
+    return out;
+}
+
+juce::Path SpectralView::brushOutline (int px, int py) const
+{
+    // Round (issue #201): as many pixels wide as its frequency span is tall.
+    // What the brush selects is an ellipse in linear frequency, so on a
+    // logarithmic axis its lower half is a little taller.
+    juce::Path p;
+    const auto rows = rowRects ();
+    const int ri = rowIndexAtY (py);
+    if (ri < 0 || ri >= (int) rows.size()) return p;
+    const auto& row = rows[(size_t) ri];
+    const double f = freqAtY (py);
+    // The brush is a percentage of the cursor's own frequency, or a fixed
+    // size in Hz (Selection > Size in Percentage off, PR #203).
+    const double r = SpectralShape::brushHalfHeight (app.brushRadiusPct (), app.brushRadiusHz (), f);
+    const double lo = std::max (0.0, f - r);
+    const int rh = std::max (1, row.getHeight());
+    const double yTop = row.getY() + freqToY (f + r, rh);
+    const double yBot = row.getY() + freqToY (lo, rh);
+    const double halfW = 0.5 * std::abs (yBot - yTop);
+    if (!std::isfinite (halfW)) return p;
+    constexpr int n = 48;
+    for (int k = 0; k < n; ++k)
+    {
+        const double a = juce::MathConstants<double>::twoPi * (double) k / (double) n;
+        const double sn = std::sin (a);
+        const double fk = sn >= 0.0 ? f + r * sn : f + (f - lo) * sn;
+        const float x = (float) (px + halfW * std::cos (a));
+        const float y = (float) (row.getY() + freqToY (fk, rh));
+        if (k == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+    }
+    p.closeSubPath();
+    return p;
 }
 
 void SpectralView::modifierKeysChanged (const juce::ModifierKeys& mods)
@@ -3029,43 +3095,31 @@ void SpectralView::drawOverlays (juce::Graphics& g)
     drawLineBars (g);
     drawLassoDrafts (g);
 
-    // Paintbrush cursor: the brush at the current cursor position, round
-    // (issue #201): as many pixels wide as its frequency span is tall.
-    if (app.selMode == SpectralSelMode::Paintbrush && dragMode == DragMode::None && !isPendingDraw()
+    // Paintbrush: the pointer is the brush's hollow outline (issue #205);
+    // a brush too large for a pointer has its outline drawn here, at the
+    // brush's frequency in every channel row.
+    if (app.selMode == SpectralSelMode::Paintbrush && !app.moveTool && !isPendingDraw()
         && probeX >= pr.getX() && probeX <= pr.getRight()
         && probeY >= pr.getY() && probeY <= pr.getBottom())
     {
-        const double f = freqAtY (probeY);
-        // The brush is a percentage of the cursor's own frequency, or a
-        // fixed size in Hz (Selection > Size in Percentage off, PR #203).
-        const double r = SpectralShape::brushHalfHeight (app.brushRadiusPct (), app.brushRadiusHz (), f);
-        const double lo = std::max (0.0, f - r);
-        for (const auto& row : rowRects ())
+        const auto at = brushOutline (probeX, probeY);
+        const auto rows = rowRects ();
+        const int ri = rowIndexAtY (probeY);
+        if (!at.isEmpty() && ri >= 0 && ri < (int) rows.size()
+            && !sc::cursors::outlineFits (at))   // the size alone counts
         {
-            const juce::Graphics::ScopedSaveState save (g);
-            if (!g.reduceClipRegion (row)) continue;
-            const int rh = std::max (1, row.getHeight());
-            const double yTop = row.getY() + freqToY (f + r, rh);
-            const double yBot = row.getY() + freqToY (lo, rh);
-            const double halfW = 0.5 * std::abs (yBot - yTop);
-            // What the brush selects: an ellipse in linear frequency, so on
-            // a logarithmic axis its lower half is a little taller.
-            juce::Path p;
-            constexpr int n = 48;
-            for (int k = 0; k < n; ++k)
+            for (int i = 0; i < (int) rows.size(); ++i)
             {
-                const double a = juce::MathConstants<double>::twoPi * (double) k / (double) n;
-                const double sn = std::sin (a);
-                const double fk = sn >= 0.0 ? f + r * sn : f + (f - lo) * sn;
-                const float x = (float) (probeX + halfW * std::cos (a));
-                const float y = (float) (row.getY() + freqToY (fk, rh));
-                if (k == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+                const juce::Graphics::ScopedSaveState save (g);
+                if (!g.reduceClipRegion (rows[(size_t) i])) continue;
+                auto p = at;
+                p.applyTransform (juce::AffineTransform::translation (
+                    0.0f, (float) (rows[(size_t) i].getY() - rows[(size_t) ri].getY())));
+                g.setColour (juce::Colours::black.withAlpha (0.6f));
+                g.strokePath (p, juce::PathStrokeType (2.8f));
+                g.setColour (juce::Colours::white);
+                g.strokePath (p, juce::PathStrokeType (1.1f));
             }
-            p.closeSubPath();
-            g.setColour (juce::Colour::fromRGBA (96, 150, 255, 90));
-            g.fillPath (p);
-            g.setColour (juce::Colour::fromRGBA (140, 180, 255, 200));
-            g.strokePath (p, juce::PathStrokeType (1.0f));
         }
     }
 

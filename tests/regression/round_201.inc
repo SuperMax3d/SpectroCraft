@@ -282,23 +282,24 @@ static void testRoundSelectionInView201()
         const int x = xAt (1.0), y = yAt (2000.0);
         view.mouseMove (mkMouse (view, x, y, {}));
         {
-            // The brush follows the mouse: a circle as wide as it is tall.
-            const auto img = render (view, "brush-cursor");
+            // The brush follows the mouse: a circle as wide as it is tall,
+            // now the pointer itself (issue #205: a hollow outline).
             const double r = 0.16 * 2000.0;
             const int half = std::abs (yAt (2000.0 - r) - yAt (2000.0 + r)) / 2;
-            auto blue = [&] (int px, int py) { return (int) img.getPixelAt (px, py).getBlue(); };
-            const int bg = blue (x + 4 * half, y);   // the same row (a grid line may cross it)
-            CHECK (half > 5 && blue (x, y) > bg + 30 && blue (x + half * 6 / 10, y) > bg + 30
-                       && blue (x - half * 6 / 10, y) > bg + 30 && blue (x + half * 16 / 10, y) <= bg + 5,
-                   "#201: the brush under the mouse is drawn round (" + juce::String (2 * half) + " px)");
+            const auto ob = view.toolOutlineAt ({ x, y }).getBounds();
+            CHECK (half > 5 && std::abs (ob.getWidth() - 2.0f * (float) half) <= 2.0f
+                       && std::abs (ob.getHeight() - 2.0f * (float) half) <= 2.0f
+                       && std::abs (ob.getCentreX()) <= 1.0f,
+                   "#201: the brush under the mouse is round (" + juce::String (2 * half) + " px)");
+            CHECK (view.getMouseCursor() == view.toolCursorAt ({ x, y }, 0), "#201 / #205: the brush is the pointer");
         }
         // A drawing tool armed: its pointer, not the brush.
         view.startPendingDraw (DrawingItem::Kind::Arrow);
         {
-            const auto img = render (view, "brush-cursor-drawing");
-            const int half = std::abs (yAt (2000.0 - 0.16 * 2000.0) - yAt (2000.0 + 0.16 * 2000.0)) / 2;
-            CHECK (img.getPixelAt (x + half * 6 / 10, y).getBlue() <= img.getPixelAt (x + 4 * half, y).getBlue() + 5,
-                   "#201: no brush drawn while a drawing tool is armed");
+            view.mouseMove (mkMouse (view, x, y, {}));
+            CHECK (view.toolOutlineAt ({ x, y }).isEmpty()
+                       && view.getMouseCursor() == sc::cursors::glyph (sc::cursors::Glyph::cross, 0),
+                   "#201: no brush while a drawing tool is armed");
         }
         view.cancelPendingDraw();
         view.mouseDown (mkMouse (view, x, y, lmb));

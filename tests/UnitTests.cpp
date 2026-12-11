@@ -25,6 +25,7 @@
 #include "Settings.h"
 #include "PngWriter.h"
 #include "SpectralView.h"
+#include "ToolCursors.h"     // the tools' pointers (issue #205)
 #include "WaveformView.h"
 #include "Panels.h"
 #include "ScrollBars.h"
@@ -31988,6 +31989,7 @@ static void testWriteDataToNewChannels()
 #include "regression/round_201.inc"         // round Paintbrush and Line points, G for Line (#201)
 #include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
 #include "regression/playhead_186.inc"      // a Rectangle / Lasso click moves the playhead like the Time Range tool (#186)
+#include "regression/cursors_205.inc"       // the spectrogram tools' mouse pointers (#205)
 #include "regression/shortcuts_189.inc"     // Window > Keyboard Shortcuts...: the user's own keys for menu commands (#189)
 #include "regression/directionality_185.inc" // Effects > Directionality Extractor: directions by the spectral stereo pan (#185)
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
@@ -32270,6 +32272,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("file menus: right-click on a Loaded Files item (#188)", testLoadedFileMenu188);
     SC_RUN_TEST ("file menus: the right-click tracker (#188)", testMenuPressTracker188);
     SC_RUN_TEST ("rectangle / lasso click moves the playhead (#186)", testToolClickMovesPlayhead186);
+    SC_RUN_TEST ("tool cursors: the pictures (#205)", testToolCursorPictures205);
+    SC_RUN_TEST ("tool cursors: each tool's pointer in the spectrogram (#205)", testToolCursorsInView205);
     SC_RUN_TEST ("keyboard shortcuts: the bindings and the search (#189)", testKeyBindingsModel189);
     SC_RUN_TEST ("keyboard shortcuts: set, refused, run, shown in the menus, saved (#189)", testUserShortcutsInApp189);
     SC_RUN_TEST ("keyboard shortcuts: the editor (#189)", testShortcutsEditor189);
