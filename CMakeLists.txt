@@ -97,6 +97,7 @@ set(SC_CONTROL_SOURCES
     ${CMAKE_SOURCE_DIR}/src/control/commands/Edit.cpp
     ${CMAKE_SOURCE_DIR}/src/control/commands/Python.cpp
     ${CMAKE_SOURCE_DIR}/src/control/commands/Diag.cpp
+    ${CMAKE_SOURCE_DIR}/src/control/commands/Selections.cpp   # spectral and stored selections (issue #207)
     ${CMAKE_SOURCE_DIR}/src/control/PathPolicy.cpp
     ${CMAKE_SOURCE_DIR}/src/control/ControlServer.cpp)
 

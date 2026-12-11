@@ -8,6 +8,9 @@
 #include "control/StateJson.h"
 #include "control/StepRunner.h"
 #include "Application.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace sc::control {
 
@@ -428,6 +431,211 @@ Outcome tablesListCmd (Context& ctx)
     return Outcome::success (obj ({ { "tables", a }, { "mode", ctx.app.tablesMode() } }));
 }
 
+// Issue #207: read, rename, edit and delete tables and their parameters.
+
+/** The table named by "table": its index in tables.list, or its name. */
+int tableIndexOf (Context& ctx, Outcome& bad)
+{
+    auto& ts = ctx.app.activeTables();
+    const auto v = ctx.get ("table");
+    if (v.isString())
+    {
+        for (size_t i = 0; i < ts.size(); ++i)
+            if (ts[i].name == v.toString()) return (int) i;
+        bad = invalid ("table", "a table's name or index (tables.list)", "no table named \"" + v.toString() + "\"");
+        return -1;
+    }
+    const int i = (v.isInt() || v.isInt64() || v.isDouble()) ? (int) v : -1;
+    if (i < 0 || i >= (int) ts.size())
+    {
+        bad = invalid ("table", "a table's name or index 0.." + juce::String ((int) ts.size() - 1),
+                       ts.empty() ? "the document has no tables" : "no table at that index");
+        return -1;
+    }
+    return i;
+}
+
+/** The parameter named by "parameter" in table t (-1 when absent: the table
+    itself; -2 on error). */
+int paramIndexOf (Context& ctx, const sc::tables::TableData& t, Outcome& bad)
+{
+    if (!ctx.has ("parameter")) return -1;
+    const auto v = ctx.get ("parameter");
+    if (v.isString())
+    {
+        for (size_t i = 0; i < t.params.size(); ++i)
+            if (t.params[i].name == v.toString()) return (int) i;
+        bad = invalid ("parameter", "a parameter's name or index (tables.get)", "no parameter named \"" + v.toString() + "\"");
+        return -2;
+    }
+    const int i = (v.isInt() || v.isInt64() || v.isDouble()) ? (int) v : -1;
+    if (i < 0 || i >= (int) t.params.size())
+    {
+        bad = invalid ("parameter", "a parameter's name or index 0.." + juce::String ((int) t.params.size() - 1),
+                       "no parameter at that index");
+        return -2;
+    }
+    return i;
+}
+
+juce::var paramVar (const sc::tables::TableData& t, int i, bool withValues, int maxValues)
+{
+    const auto& p = t.params[(size_t) i];
+    auto v = obj ({ { "index", i }, { "name", p.name }, { "comment", p.comment }, { "visible", p.visible },
+                    { "count", (int) p.values.size() }, { "offsetSecs", p.offsetSecs }, { "scaleTime", p.scaleTime },
+                    { "colorIndex", p.colorIndex } });
+    if (withValues)
+    {
+        juce::Array<juce::var> a;
+        const int n = std::min ((int) p.values.size(), maxValues);
+        a.ensureStorageAllocated (n);
+        for (int k = 0; k < n; ++k) a.add (std::isfinite (p.values[(size_t) k]) ? juce::var (p.values[(size_t) k]) : juce::var());
+        set (v, "values", a);
+        if (n < (int) p.values.size()) set (v, "truncated", true);
+    }
+    return v;
+}
+
+juce::var tableVar (const sc::tables::TableData& t, int index, bool withValues, int maxValues)
+{
+    juce::Array<juce::var> ps;
+    for (int i = 0; i < (int) t.params.size(); ++i) ps.add (paramVar (t, i, withValues, maxValues));
+    return obj ({ { "index", index }, { "name", t.name }, { "comment", t.comment }, { "visible", t.visible },
+                  { "sampleRate", t.sampleRate }, { "offsetSecs", t.offsetSecs }, { "scaleTime", t.scaleTime },
+                  { "durationSec", t.duration() }, { "parameters", ps } });
+}
+
+void tablesChanged (Context& ctx)
+{
+    ctx.doc->metaDirty = true;   // saved with the file's metadata
+    if (ctx.app.onTablesChanged) ctx.app.onTablesChanged();
+    if (ctx.app.onStateChange) ctx.app.onStateChange();
+}
+
+Outcome tablesGetCmd (Context& ctx)
+{
+    Outcome bad;
+    const int ti = tableIndexOf (ctx, bad);
+    if (ti < 0) return bad;
+    const auto& t = ctx.app.activeTables()[(size_t) ti];
+    const int pi = paramIndexOf (ctx, t, bad);
+    if (pi == -2) return bad;
+    const bool values = ctx.flag ("values", true);
+    const int maxValues = ctx.integer ("maxValues", 100000);
+    if (pi >= 0)
+    {
+        auto v = paramVar (t, pi, values, maxValues);
+        set (v, "table", t.name);
+        set (v, "sampleRate", t.sampleRate);
+        return Outcome::success (v);
+    }
+    return Outcome::success (tableVar (t, ti, values, maxValues));
+}
+
+Outcome tablesRenameCmd (Context& ctx)
+{
+    Outcome bad;
+    const int ti = tableIndexOf (ctx, bad);
+    if (ti < 0) return bad;
+    auto& t = ctx.app.activeTables()[(size_t) ti];
+    const int pi = paramIndexOf (ctx, t, bad);
+    if (pi == -2) return bad;
+    const auto name = ctx.str ("name").trim();
+    if (name.isEmpty()) return invalid ("name", "a non-empty name", "a table or parameter keeps a name");
+    if (pi >= 0) t.params[(size_t) pi].name = name;
+    else t.name = name;
+    tablesChanged (ctx);
+    return Outcome::success (tableVar (t, ti, false, 0));
+}
+
+Outcome tablesDeleteCmd (Context& ctx)
+{
+    Outcome bad;
+    const int ti = tableIndexOf (ctx, bad);
+    if (ti < 0) return bad;
+    auto& ts = ctx.app.activeTables();
+    const int pi = paramIndexOf (ctx, ts[(size_t) ti], bad);
+    if (pi == -2) return bad;
+    juce::String what;
+    if (pi >= 0)
+    {
+        auto& ps = ts[(size_t) ti].params;
+        what = ps[(size_t) pi].name;
+        ps.erase (ps.begin() + pi);
+    }
+    else
+    {
+        what = ts[(size_t) ti].name;
+        ts.erase (ts.begin() + ti);
+    }
+    tablesChanged (ctx);
+    return Outcome::success (obj ({ { "deleted", what }, { "parameter", pi >= 0 }, { "tables", (int) ts.size() } }));
+}
+
+Outcome tablesEditCmd (Context& ctx)
+{
+    // The fields the Tables panel edits: comment, visibility, time
+    // alignment (offset, scale), the table's rows per second, a parameter's
+    // values and colour.
+    Outcome bad;
+    const int ti = tableIndexOf (ctx, bad);
+    if (ti < 0) return bad;
+    auto& t = ctx.app.activeTables()[(size_t) ti];
+    const int pi = paramIndexOf (ctx, t, bad);
+    if (pi == -2) return bad;
+    auto finite = [&] (const char* k, double lo, double hi, double& out) -> bool
+    {
+        if (!ctx.has (k)) return true;
+        const double v = ctx.num (k, 0.0);
+        if (!std::isfinite (v) || v < lo || v > hi)
+        {
+            bad = invalid (k, juce::String (lo) + ".." + juce::String (hi), juce::String (k) + " is out of range");
+            return false;
+        }
+        out = v;
+        return true;
+    };
+    if (pi < 0 && (ctx.has ("values") || ctx.has ("colorIndex")))
+        return invalid ("parameter", "a parameter (values and colours are per parameter)", "name the parameter to change");
+    if (pi >= 0 && ctx.has ("sampleRate"))
+        return invalid ("sampleRate", "the table (no parameter)", "the rows per second belong to the table");
+    double offset = pi >= 0 ? t.params[(size_t) pi].offsetSecs : t.offsetSecs;
+    double scale = pi >= 0 ? t.params[(size_t) pi].scaleTime : t.scaleTime;
+    double rate = t.sampleRate;
+    if (!finite ("offsetSecs", -1.0e7, 1.0e7, offset) || !finite ("scaleTime", 1.0e-6, 1.0e6, scale)
+        || !finite ("sampleRate", 1.0e-6, 1.0e7, rate))
+        return bad;
+    std::vector<double> values;
+    if (ctx.has ("values"))
+    {
+        const auto a = ctx.get ("values");
+        if (a.size() > 10000000) return invalid ("values", "at most 10000000 values", "too many values");
+        values.reserve ((size_t) a.size());
+        for (int k = 0; k < a.size(); ++k)
+            values.push_back (a[k].isVoid() ? std::numeric_limits<double>::quiet_NaN() : (double) a[k]);
+    }
+    if (pi >= 0)
+    {
+        auto& p = t.params[(size_t) pi];
+        if (ctx.has ("comment")) p.comment = ctx.str ("comment");
+        if (ctx.has ("visible")) p.visible = ctx.flag ("visible", p.visible);
+        if (ctx.has ("colorIndex")) p.colorIndex = std::max (0, ctx.integer ("colorIndex", p.colorIndex));
+        if (ctx.has ("values")) p.values = std::move (values);
+        p.offsetSecs = offset;
+        p.scaleTime = scale;
+    }
+    else
+    {
+        if (ctx.has ("comment")) t.comment = ctx.str ("comment");
+        if (ctx.has ("visible")) t.visible = ctx.flag ("visible", t.visible);
+        t.offsetSecs = offset;
+        t.scaleTime = scale;
+        t.sampleRate = rate;
+    }
+    tablesChanged (ctx);
+    return Outcome::success (tableVar (t, ti, false, 0));
+}
+
 Outcome tablesImportCmd (Context& ctx)
 {
     const juce::String p = ctx.str ("path");
@@ -515,6 +723,22 @@ void registerEditCommands (CommandRegistry& r)
     r.add ({ "tables.list", "Parameter tables of the document", "tables", {}, {}, NeedsDoc | Query, {}, tablesListCmd });
     r.add ({ "tables.importCsv", "Import a CSV table onto the document", "tables",
              { P ("path", PType::String).req(), P ("confirm", PType::Boolean) }, {}, NeedsDoc | ActiveDocOnly, {}, tablesImportCmd });
+    const auto table = P ("table", PType::Any).req().describe ("The table's name or its index in tables.list");
+    const auto param = P ("parameter", PType::Any).describe ("A parameter's name or index (omit: the table itself)");
+    r.add ({ "tables.get", "A table (or one parameter) with its settings and values", "tables",
+             { table, param, P ("values", PType::Boolean).def (true), P ("maxValues", PType::Integer).min (0).def (100000) },
+             {}, NeedsDoc | Query, {}, tablesGetCmd });
+    r.add ({ "tables.rename", "Rename a table or one of its parameters", "tables",
+             { table, param, P ("name", PType::String).req() }, {}, NeedsDoc, {}, tablesRenameCmd });
+    r.add ({ "tables.delete", "Delete a table, or one of its parameters", "tables",
+             { table, param }, {}, NeedsDoc, {}, tablesDeleteCmd });
+    r.add ({ "tables.edit", "Change a table's or a parameter's comment, visibility, time alignment (offsetSecs, scaleTime), "
+                            "the table's rows per second, a parameter's values or colour", "tables",
+             { table, param, P ("comment", PType::String), P ("visible", PType::Boolean),
+               P ("offsetSecs", PType::Number), P ("scaleTime", PType::Number), P ("sampleRate", PType::Number),
+               P ("values", PType::Array).describe ("A parameter's new values, one per row (null: no value)"),
+               P ("colorIndex", PType::Integer).min (0) },
+             {}, NeedsDoc, {}, tablesEditCmd });
 }
 
 } // namespace sc::control

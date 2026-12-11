@@ -327,7 +327,12 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   a garbage glyph. Use `...` in menus, or `juce::String::fromUTF8 (u8"…")` when a real
   non-ASCII character is wanted.
 - AI control code: `include/control/`, `src/control/` (command registry, `--json`, server);
-  per-lot handoff notes: `docs/ai-control/progress/`.
+  per-lot handoff notes: `docs/ai-control/progress/`. Issue #207: the spectral and stored selections' commands
+  (`selection.getSpectral` / `addRect` / `addPolygon` / `addLine` / `clone`, `selections.*`) are in
+  `src/control/commands/Selections.cpp`; `markers.update` / `delete` in `Transport.cpp`; `tables.get` / `rename` /
+  `edit` / `delete` in `Edit.cpp`; `analysis.settings` / `analysis.get` and the overlays of `export.spectrogram`
+  (through `UiBridge::spectralExportJob`, MainWindow's renderer) in `Measure.cpp`. Tests
+  `tests/regression/mcp_207.inc`. Regenerate `docs/commands.md` with `SpectroCraft --list-commands --markdown`.
 - Auto-update (Windows, macOS, Linux; issue #37): `include/Updates.h` + `src/Updates.cpp` (GitHub
   lookup, signed manifest, download/stage, per-platform install folder and layout), `include/Ed25519.h`
   + `src/Ed25519.cpp` (signature), `updater/` (`spectrocraft-updater`, a plain C++20 console program

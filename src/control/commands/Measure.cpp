@@ -7,6 +7,7 @@
 #include "control/ControlState.h"
 #include "control/PathPolicy.h"
 #include "control/StateJson.h"
+#include "control/UiBridge.h"
 #include "Application.h"
 #include "Measures.h"
 #include "SpectralEngine.h"
@@ -534,12 +535,46 @@ Outcome exportSpectrogramCmd (Context& ctx)
         return Outcome::failure (err::confirmRequired, "Target exists; resend with params.confirm=true",
                                  obj ({ { "path", png.getFullPathName() }, { "hint", "pass confirm:true" } }));
     const auto ov = ctx.get ("overlays");
+    bool anyOverlay = false;
     if (isObj (ov))
         for (const char* k : { "axes", "markers", "selections", "drawings", "filenameHeader" })
-            if ((bool) ov.getProperty (k, false))
-                return Outcome::failure (err::needsUi,
-                                         "overlays need the window's renderer (File > Export Spectral Image)",
-                                         obj ({ { "hint", "export without overlays, or use the menu" } }));
+            anyOverlay = anyOverlay || (bool) ov.getProperty (k, false);
+    if (anyOverlay)
+    {
+        // Issue #207: the window's renderer (File > Export Spectral Image):
+        // the spectrogram as the view shows it, with the overlays asked for.
+        if (ctx.ui == nullptr)
+            return Outcome::failure (err::needsUi,
+                                     "overlays need the open app's window (File > Export Spectral Image)",
+                                     obj ({ { "hint", "export without overlays, or open the app with AI control on" } }));
+        if (ctx.doc != ctx.app.doc())
+            return Outcome::failure (err::invalidParams, "overlays export what the window shows: activate the document first",
+                                     obj ({ { "path", "doc" }, { "hint", "doc.activate" } }));
+        if (ctx.has ("start") || ctx.has ("end"))
+        {
+            Region r; Outcome bad;
+            if (!regionOf (ctx, r, bad)) return bad;
+            ctx.ui->applyTimeWindow (r.t0, r.t1);   // the view shows that region first
+        }
+        auto job = ctx.ui->spectralExportJob (png, (bool) ov.getProperty ("axes", false), (bool) ov.getProperty ("markers", false),
+                                              (bool) ov.getProperty ("selections", false), (bool) ov.getProperty ("drawings", false),
+                                              (bool) ov.getProperty ("filenameHeader", false));
+        if (!job)
+            return Outcome::failure (err::failed, "nothing to export: the spectrogram is not shown",
+                                     obj ({ { "hint", "show the spectrogram (view.show)" } }));
+        const auto ovCopy = ov;
+        return runMeasure (ctx, "Exporting the spectrogram", true,
+            [job, png, ovCopy] (const ms::ProgressFn& prog) {
+                std::atomic<bool> cancel { false };
+                if (prog && !prog (0.0)) return Outcome::failure (err::cancelled, "cancelled");
+                if (!job (&cancel) || !png.existsAsFile())
+                    return Outcome::failure (err::failed, "could not render / write " + png.getFullPathName());
+                juce::Image img = juce::ImageFileFormat::loadFrom (png);
+                return Outcome::success (obj ({ { "path", png.getFullPathName() }, { "width", img.getWidth() },
+                                                { "height", img.getHeight() }, { "bytes", (juce::int64) png.getSize() },
+                                                { "overlays", ovCopy }, { "asShown", true } }));
+            });
+    }
     Region r; Outcome bad;
     if (!regionOf (ctx, r, bad)) return bad;
     const int w = ctx.integer ("width", 1920), h = ctx.integer ("height", 600);
@@ -558,6 +593,130 @@ Outcome exportSpectrogramCmd (Context& ctx)
                                             { "region", obj ({ { "start", r.t0 }, { "end", r.t1 } }) },
                                             { "overlays", false } }));
         });
+}
+
+// ---------------------------------------------------------------- the Frequency Analysis panel (issue #207)
+
+const juce::StringArray& graphNames()
+{
+    static const juce::StringArray g { "fftLinear", "fftLog", "thirdOctave", "freqVsTime", "ampVsTime", "ampVsFreq" };
+    return g;
+}
+const juce::StringArray& trackNames()  { static const juce::StringArray t { "max", "total", "weighted" }; return t; }
+const juce::StringArray& levelNames()  { static const juce::StringArray l { "track", "z", "a" }; return l; }
+const juce::StringArray& refTimeNames() { static const juce::StringArray r { "relative", "absolute" }; return r; }
+
+juce::var analysisSettingsVar (const Settings& s)
+{
+    return obj ({ { "graph", graphNames()[std::clamp (s.fftAxisMode, 0, 5)] },
+                  { "fftSize", s.fftLocalN },
+                  { "thirdOctaveOrder", s.fftThirdOctOrder },
+                  { "timeReference", refTimeNames()[std::clamp (s.fftRefTime, 0, 1)] },
+                  { "smoothing", s.fftSmooth },
+                  { "track", trackNames()[std::clamp (s.fftTrack, 0, 2)] },
+                  { "level", levelNames()[std::clamp (s.fftLevelMode, 0, 2)] } });
+}
+
+Outcome analysisSettingsCmd (Context& ctx)
+{
+    // The panel's own settings (they are the file's: saved like the panel
+    // saves them). Everything is checked before anything changes.
+    Settings s = ctx.app.settings;
+    if (ctx.has ("graph")) s.fftAxisMode = graphNames().indexOf (ctx.str ("graph"));
+    if (ctx.has ("fftSize"))
+    {
+        const int n = ctx.integer ("fftSize", s.fftLocalN);
+        if (n < 1024 || n > 65536 || (n & (n - 1)) != 0)
+            return invalid ("fftSize", "a power of two in 1024..65536", "the panel's FFT size is a power of two from 1024 to 65536");
+        s.fftLocalN = n;
+    }
+    if (ctx.has ("thirdOctaveOrder"))
+    {
+        const int o = ctx.integer ("thirdOctaveOrder", s.fftThirdOctOrder);
+        if (! juce::Array<int> ({ 1, 2, 3, 4, 5, 10, 20, 30, 40 }).contains (o))
+            return invalid ("thirdOctaveOrder", "1, 2, 3, 4, 5, 10, 20, 30 or 40", "not an order the panel offers");
+        s.fftThirdOctOrder = o;
+    }
+    if (ctx.has ("smoothing"))
+    {
+        const int sm = ctx.integer ("smoothing", s.fftSmooth);
+        if (! juce::Array<int> ({ 0, 3, 5, 7, 9, 11, 21, 51 }).contains (sm))
+            return invalid ("smoothing", "0 (none), 3, 5, 7, 9, 11, 21 or 51 frames", "not a smoothing the panel offers");
+        s.fftSmooth = sm;
+    }
+    if (ctx.has ("timeReference")) s.fftRefTime = refTimeNames().indexOf (ctx.str ("timeReference"));
+    if (ctx.has ("track")) s.fftTrack = trackNames().indexOf (ctx.str ("track"));
+    if (ctx.has ("level")) s.fftLevelMode = levelNames().indexOf (ctx.str ("level"));
+    const Settings& was = ctx.app.settings;
+    const bool changed = s.fftAxisMode != was.fftAxisMode || s.fftLocalN != was.fftLocalN
+                         || s.fftThirdOctOrder != was.fftThirdOctOrder || s.fftRefTime != was.fftRefTime
+                         || s.fftSmooth != was.fftSmooth || s.fftTrack != was.fftTrack || s.fftLevelMode != was.fftLevelMode;
+    if (changed)
+    {
+        ctx.app.settings = s;
+        ctx.app.saveSettings();
+        if (ctx.ui != nullptr) ctx.ui->frequencyAnalysisChanged();
+        if (ctx.app.onStateChange) ctx.app.onStateChange();
+    }
+    auto v = analysisSettingsVar (ctx.app.settings);
+    set (v, "changed", changed);
+    return Outcome::success (v);
+}
+
+Outcome analysisGetCmd (Context& ctx)
+{
+    // One of the panel's graphs, computed with the panel's settings
+    // (analysis.settings) over the given region, else the time selection,
+    // else the whole file: the same numbers as measure.spectrum /
+    // measure.thirdOctave / measure.curve.
+    const Settings& s = ctx.app.settings;
+    const int mode = ctx.has ("graph") ? graphNames().indexOf (ctx.str ("graph")) : std::clamp (s.fftAxisMode, 0, 5);
+    auto p = obj();
+    if (ctx.has ("start") || ctx.has ("end"))
+    {
+        if (ctx.has ("start")) set (p, "start", ctx.num ("start", 0.0));
+        if (ctx.has ("end")) set (p, "end", ctx.num ("end", 0.0));
+    }
+    else if (ctx.doc == ctx.app.doc() && ctx.app.selection.getLength() > 0.0)
+    {
+        set (p, "start", ctx.app.selection.getStart());
+        set (p, "end", ctx.app.selection.getEnd());
+    }
+    const bool curve = mode >= 3;
+    if (curve)
+        set (p, "channel", ctx.has ("channel") ? ctx.get ("channel") : juce::var (0));
+    else if (ctx.has ("channels"))
+        set (p, "channels", ctx.get ("channels"));
+    if (mode != 3 && mode != 4)   // the time curves use their own FFT size
+        set (p, "fftSize", ctx.has ("fftSize") ? ctx.get ("fftSize") : juce::var (s.fftLocalN));
+    Outcome o;
+    {
+        Context sub { ctx.app, ctx.state, ctx.ui, p, ctx.doc, ctx.source, ctx.cmd };
+        if (mode == 2)
+        {
+            set (p, "order", s.fftThirdOctOrder);
+            o = thirdOctaveCmd (sub);
+        }
+        else if (curve)
+        {
+            set (p, "kind", graphNames()[mode]);
+            set (p, "track", trackNames()[std::clamp (s.fftTrack, 0, 2)]);
+            set (p, "smooth", s.fftSmooth);
+            set (p, "useSpectralSelection", ctx.flag ("useSpectralSelection", false));
+            o = curveCmd (sub);
+        }
+        else
+        {
+            set (p, "values", true);
+            o = spectrumCmd (sub);
+        }
+    }
+    if (o.ok && !o.isJob())
+    {
+        set (o.result, "graph", graphNames()[mode]);
+        set (o.result, "settings", analysisSettingsVar (s));
+    }
+    return o;
 }
 
 Outcome markersExportCmd (Context& ctx)
@@ -656,16 +815,31 @@ void registerMeasureCommands (CommandRegistry& r)
                                           P ("fMax", PType::Number).min (0),
                                           P ("format", PType::String).oneOf ({ "auto", "inline", "f32", "csv" }).def ("auto") }),
              {}, f, {}, spectrogramDataCmd });
-    r.add ({ "export.spectrogram", "Render the spectrogram of a region to a PNG (no overlays)", "export",
+    r.add ({ "export.spectrogram", "Render the spectrogram of a region to a PNG; with overlays (open app): as the view shows it", "export",
              { P ("path", PType::String).req().describe ("Absolute .png path"),
                P ("start", PType::Number).min (0), P ("end", PType::Number).min (0),
                P ("width", PType::Integer).range (16, 16384).def (1920), P ("height", PType::Integer).range (16, 16384).def (600),
                P ("overlays", PType::Object).props ({ P ("axes", PType::Boolean), P ("markers", PType::Boolean),
                                                       P ("selections", PType::Boolean), P ("drawings", PType::Boolean),
                                                       P ("filenameHeader", PType::Boolean) })
-                   .describe ("Overlays need the window renderer: not available through the API yet"),
+                   .describe ("Overlays (open app only): the spectrogram as the window shows it, with them; start/end set "
+                              "the view's time window first; width/height do not apply"),
                P ("confirm", PType::Boolean).describe ("Overwrite / outside the allowed folders") },
              {}, NeedsDoc | LongRunning, {}, exportSpectrogramCmd });
+    r.add ({ "analysis.settings", "Read or change the Frequency Analysis panel's settings (graph, FFT size, 1/3-octave order, "
+                                  "time reference, smoothing, track, level)", "analysis",
+             { P ("graph", PType::String).oneOf (graphNames()), P ("fftSize", PType::Integer).range (1024, 65536),
+               P ("thirdOctaveOrder", PType::Integer).range (1, 40), P ("timeReference", PType::String).oneOf (refTimeNames()),
+               P ("smoothing", PType::Integer).range (0, 51), P ("track", PType::String).oneOf (trackNames()),
+               P ("level", PType::String).oneOf (levelNames()).describe ("Amp vs Time level: the track, Z (flat) or A-weighted") },
+             {}, None, {}, analysisSettingsCmd });
+    r.add ({ "analysis.get", "One of the Frequency Analysis panel's graphs with its settings (default: the panel's graph) "
+                             "over a region (default: the time selection, else the whole file)", "analysis",
+             { P ("graph", PType::String).oneOf (graphNames()), P ("start", PType::Number).min (0), P ("end", PType::Number).min (0),
+               P ("channels", PType::Array).items (PType::Integer, 0.0).describe ("FFT and 1/3-octave graphs (default all)"),
+               P ("channel", PType::Integer).min (0).describe ("Curve graphs (default 0)"),
+               fft, P ("useSpectralSelection", PType::Boolean).def (false).describe ("Curve graphs: only the spectral selection's bins") },
+             {}, NeedsDoc | LongRunning | Query, {}, analysisGetCmd });
     r.add ({ "markers.exportCsv", "Write the markers to a CSV file", "markers",
              { P ("path", PType::String).req(), P ("confirm", PType::Boolean) }, {}, NeedsDoc, {}, markersExportCmd });
     r.add ({ "markers.importCsv", "Add markers from a CSV file (same columns as exportCsv)", "markers",

@@ -2640,6 +2640,29 @@ required for destructive operations (overwriting a file, closing an unsaved docu
 script outside the scripts folder). CMake option `-DSC_ENABLE_CONTROL=OFF` for a build without
 the control server.
 
+What the commands reach beyond the steps (issue #207; the full list: [docs/commands.md](docs/commands.md)):
+
+- **The spectral selection**: `selection.getSpectral` reads its shapes (a rectangle's box, a polygon's
+  points, each **Line point with its size** - `t`, `f`, `lowHz` / `highHz`, `halfHeightHz`, `halfWidthSec` - and
+  a brush stroke's path and size); `selection.addRect` (or an ellipse), `selection.addPolygon` and
+  `selection.addLine` (points `[t, f]`, `[t, f, halfHeightHz]` or objects; a point without a size takes the
+  brush's) add to it, replace it or subtract from it (`mode`); `selection.clone` is Clone & Multiply.
+- **Stored selections** (Selection panel): `selections.list`, `selections.get` (with the shapes),
+  `selections.store` (the current selection, or one made of given `lines` / `rects`), `selections.edit`
+  (rename, comment; alias `selections.rename`), `selections.delete`, `selections.group` /
+  `selections.ungroup` / `selections.renameGroup`, `selections.recall`.
+- **Markers**: `markers.update` (title, comment, start, end: a region; `end` < 0 or `region:false`: a
+  point marker; a moved region keeps its length) and `markers.delete`, besides `markers.list` and
+  `markers.add` (now with a comment).
+- **Tables**: `tables.get` (a table or a parameter with its values), `tables.rename`, `tables.edit` (comment,
+  visibility, time alignment, rows per second, a parameter's values or colour) and `tables.delete`.
+- **Frequency Analysis**: `analysis.settings` reads or changes the panel's settings (graph, FFT size, 1/3-octave
+  order, time reference, smoothing, track, level; the open panel follows), `analysis.get` returns one of its
+  graphs with those settings over the given range, else the time selection, else the whole file.
+- **Spectrogram pictures with overlays**: `export.spectrogram` with `overlays` (axes, markers, selections,
+  drawings, file name) renders the spectrogram as the open window shows it (File > Export Spectral Image's
+  renderer; `start` / `end` set the view's time window first); without the window, overlays answer `needs_ui`.
+
 Details: [docs/ai-control/mcp.md](docs/ai-control/mcp.md) (macOS/Windows/Linux installation,
 troubleshooting); protocol: [docs/ai-control/REPORT.md](docs/ai-control/REPORT.md) §6; progress:
 [docs/ai-control/progress/](docs/ai-control/progress/).

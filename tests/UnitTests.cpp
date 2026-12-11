@@ -32004,6 +32004,7 @@ static void testWriteDataToNewChannels()
 #include "regression/cursors_205.inc"       // the spectrogram tools' mouse pointers (#205)
 #include "regression/shortcuts_189.inc"     // Window > Keyboard Shortcuts...: the user's own keys for menu commands (#189)
 #include "regression/directionality_185.inc" // Effects > Directionality Extractor: directions by the spectral stereo pan (#185)
+#include "regression/mcp_207.inc"          // AI control: selections, stored selections, markers, tables, analysis, export (#207)
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
 
@@ -32296,6 +32297,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("keyboard shortcuts: the editor (#189)", testShortcutsEditor189);
     SC_RUN_TEST ("directionality extractor: weights, presets, extraction (#185)", testDirectionalityDsp185);
     SC_RUN_TEST ("directionality extractor: menu, window, handles, new file / new tracks (#185)", testDirectionalityWindow185);
+    SC_RUN_TEST ("mcp #207: spectral and stored selections", testMcpSelections207);
+    SC_RUN_TEST ("mcp #207: markers and tables", testMcpMarkersTables207);
+    SC_RUN_TEST ("mcp #207: frequency analysis, export with overlays", testMcpAnalysisExport207);
     SC_RUN_TEST ("favorites: model, groups, folders, saved (#196)", testFavoritesModel196);
     SC_RUN_TEST ("favorites: File > Open Favorite and its menus (#196)", testOpenFavoriteMenu196);
     SC_RUN_TEST ("favorites: Open All asks above 10 files (#196)", testOpenAllAsks196);

@@ -2,6 +2,7 @@
 #include "control/CommandRegistry.h"
 #include "control/ControlState.h"
 #include "Application.h"
+#include <algorithm>
 
 namespace sc::control {
 
@@ -81,13 +82,135 @@ Outcome markersAddCmd (Context& ctx)
         return Outcome::failure (err::invalidParams, "start is beyond the end of the file",
                                  obj ({ { "path", "start" }, { "expected", "<= " + juce::String (dur) } }));
     const juce::String name = ctx.str ("name", "Marker");
-    int index = -1;
+    // The manager answers the new marker's id (stable); its index is its
+    // place in markers.list, which is sorted by time (issue #207: both).
+    int id = -1;
     if (ctx.has ("end") && ctx.num ("end", s) > s)
-        index = app.markers().addRegionMarker (s, std::min (dur, ctx.num ("end", s)), name);
+        id = app.markers().addRegionMarker (s, std::min (dur, ctx.num ("end", s)), name);
     else
-        index = app.markers().addPointMarker (s, name);
+        id = app.markers().addPointMarker (s, name);
+    if (ctx.has ("comment"))
+        app.markers().setComment (id, ctx.str ("comment"));
+    int index = -1;
+    const auto& ms = app.markers().markers();
+    for (int i = 0; i < (int) ms.size(); ++i)
+        if (ms[(size_t) i].id == id) index = i;
     if (app.onStateChange) app.onStateChange();
-    return Outcome::success (obj ({ { "index", index }, { "count", (int) app.markers().markers().size() } }));
+    return Outcome::success (obj ({ { "index", index }, { "id", id }, { "count", (int) ms.size() } }));
+}
+
+// Issue #207: a marker by its id (stable) or its index in markers.list.
+const Marker* markerOf (Context& ctx, Outcome& bad)
+{
+    const auto& ms = ctx.app.markers().markers();
+    if (ctx.has ("id"))
+    {
+        const int id = ctx.integer ("id", -1);
+        for (const auto& m : ms)
+            if (m.id == id) return &m;
+        bad = Outcome::failure (err::invalidParams, "no marker with that id",
+                                obj ({ { "path", "id" }, { "expected", "a marker id (markers.list)" } }));
+        return nullptr;
+    }
+    const int i = ctx.integer ("index", -1);
+    if (i < 0 || i >= (int) ms.size())
+    {
+        bad = Outcome::failure (err::invalidParams, ms.empty() ? "the document has no markers" : "no marker at that index",
+                                obj ({ { "path", "index" }, { "expected", "0.." + juce::String ((int) ms.size() - 1) } }));
+        return nullptr;
+    }
+    return &ms[(size_t) i];
+}
+
+juce::var markerById (Application& app, int id)
+{
+    const auto& ms = app.markers().markers();
+    for (int i = 0; i < (int) ms.size(); ++i)
+        if (ms[(size_t) i].id == id) return markerVar (ms[(size_t) i], i);
+    return {};
+}
+
+Outcome markersUpdateCmd (Context& ctx)
+{
+    // Title, comment and times of one marker (issue #207), as the Markers
+    // panel edits them. end < 0 (or region:false) makes it a point marker;
+    // an end after start makes it a region.
+    Outcome bad;
+    const Marker* m = markerOf (ctx, bad);
+    if (m == nullptr) return bad;
+    Application& app = ctx.app;
+    auto& mm = app.markers();
+    const int id = m->id;
+    const double dur = app.audioEngine().duration();
+    const bool wasRegion = m->end >= 0.0;
+    const double start = ctx.has ("start") ? ctx.num ("start", m->start) : m->start;
+    if (!(start >= 0.0 && start <= dur))
+        return Outcome::failure (err::invalidParams, "start is outside the file",
+                                 obj ({ { "path", "start" }, { "expected", "0.." + juce::String (dur) } }));
+    bool region = wasRegion;
+    double end = wasRegion ? m->end + (start - m->start) : -1.0;   // a moved region keeps its length
+    if (ctx.has ("region")) region = ctx.flag ("region", wasRegion);
+    if (ctx.has ("end"))
+    {
+        end = ctx.num ("end", end);
+        region = end >= 0.0 && (!ctx.has ("region") || ctx.flag ("region", true));
+    }
+    if (region)
+    {
+        if (!wasRegion && !ctx.has ("end"))
+            return Outcome::failure (err::invalidParams, "a region needs an end",
+                                     obj ({ { "path", "end" }, { "expected", "> start" } }));
+        end = std::min (end, dur);
+        if (!(end > start + 1e-9))
+            return Outcome::failure (err::invalidParams, "end must be after start",
+                                     obj ({ { "path", "end" }, { "expected", "> " + juce::String (start) } }));
+    }
+    if (ctx.has ("name"))
+    {
+        const auto n = ctx.str ("name").trim();
+        if (n.isEmpty())
+            return Outcome::failure (err::invalidParams, "a marker keeps a title",
+                                     obj ({ { "path", "name" }, { "expected", "a non-empty title" } }));
+        mm.renameMarker (id, n);
+    }
+    if (ctx.has ("comment")) mm.setComment (id, ctx.str ("comment"));
+    if (region)
+        mm.setRegion (id, start, end);
+    else
+    {
+        if (wasRegion) mm.setPoint (id);
+        mm.moveMarker (id, start);
+    }
+    if (app.onStateChange) app.onStateChange();
+    return Outcome::success (markerById (app, id));
+}
+
+Outcome markersDeleteCmd (Context& ctx)
+{
+    std::vector<int> ids;
+    const auto& ms = ctx.app.markers().markers();
+    if (ctx.has ("ids"))
+    {
+        const auto a = ctx.get ("ids");
+        for (int k = 0; k < a.size(); ++k)
+        {
+            const int id = (int) a[k];
+            if (std::none_of (ms.begin(), ms.end(), [id] (const Marker& m) { return m.id == id; }))
+                return Outcome::failure (err::invalidParams, "no marker with that id",
+                                         obj ({ { "path", "ids[" + juce::String (k) + "]" }, { "expected", "a marker id" } }));
+            ids.push_back (id);
+        }
+    }
+    else
+    {
+        Outcome bad;
+        const Marker* m = markerOf (ctx, bad);
+        if (m == nullptr) return bad;
+        ids.push_back (m->id);
+    }
+    for (int id : ids) ctx.app.markers().removeMarker (id);
+    if (ctx.app.onStateChange) ctx.app.onStateChange();
+    return Outcome::success (obj ({ { "deleted", (int) ids.size() }, { "count", (int) ctx.app.markers().count() } }));
 }
 
 } // namespace
@@ -107,8 +230,21 @@ void registerTransportCommands (CommandRegistry& r)
     r.add ({ "markers.list", "Markers of a document", "markers", {}, {}, NeedsDoc | Query, {}, markersListCmd });
     r.add ({ "markers.add", "Add a point marker, or a region when end > start", "markers",
              { P ("name", PType::String).describe ("Marker title"),
-               P ("start", PType::Number).req().min (0), P ("end", PType::Number).min (0) },
+               P ("start", PType::Number).req().min (0), P ("end", PType::Number).min (0),
+               P ("comment", PType::String) },
              {}, NeedsDoc, {}, markersAddCmd });
+    r.add ({ "markers.update", "Change a marker's title, comment, start, end (a region) or make it a point marker", "markers",
+             { P ("id", PType::Integer).describe ("The marker's id (markers.list)"),
+               P ("index", PType::Integer).min (0).describe ("Or its index in markers.list"),
+               P ("name", PType::String).describe ("New title"), P ("comment", PType::String),
+               P ("start", PType::Number).min (0).describe ("New start (s); a region keeps its length unless end is given"),
+               P ("end", PType::Number).describe ("New end (s): the marker becomes a region; < 0 makes it a point marker"),
+               P ("region", PType::Boolean).describe ("false: a point marker at start") },
+             {}, NeedsDoc, {}, markersUpdateCmd });
+    r.add ({ "markers.delete", "Delete a marker (id or index) or several (ids)", "markers",
+             { P ("id", PType::Integer), P ("index", PType::Integer).min (0),
+               P ("ids", PType::Array).items (PType::Integer) },
+             {}, NeedsDoc, {}, markersDeleteCmd });
 }
 
 } // namespace sc::control

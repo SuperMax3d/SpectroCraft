@@ -418,6 +418,7 @@ CommandRegistry::CommandRegistry()
     registerEditCommands (*this);
     registerPythonCommands (*this);
     registerDiagCommands (*this);
+    registerSelectionCommands (*this);
 }
 
 void CommandRegistry::add (Spec s)

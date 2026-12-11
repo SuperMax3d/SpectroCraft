@@ -358,6 +358,10 @@ public:
     void endJobDialog (void* handle) override;
     void setControlClients (int count) override;
     void requestQuit (bool discardUnsaved) override;
+    std::function<bool (const std::atomic<bool>*)> spectralExportJob (const juce::File& png, bool axes, bool markers,
+                                                                      bool selections, bool drawings,
+                                                                      bool filenameHeader) override;
+    void frequencyAnalysisChanged() override;
     /** Window > Allow AI control toggled: Main.cpp starts/stops the server. */
     std::function<void (bool)> onControlToggled;
     /** Help > Diagnostic Log toggled (after the setting was
