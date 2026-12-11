@@ -8,6 +8,7 @@
 #include "MarkerManager.h"
 #include "SelectionGain.h"   // the volume slider on a selection (issue #162)
 #include "TablesTrack.h"   // sc::tables::CursorLabel (table value readouts, issue #155)
+#include "WheelGestures.h"  // wheel / trackpad gestures (issue #211)
 #include <array>
 #include <optional>
 #include <utility>
@@ -51,8 +52,9 @@ public:
     // box's x span + frequency from its y span; drag starting on the left
     // frequency axis -> vertical only; drag starting on the top time ruler
     // -> horizontal only), plain right-click = context menu,
-    // wheel over the plot = time zoom at cursor, wheel over the left
-    // frequency axis (or Shift+wheel) = frequency-range zoom,
+    // wheel over the plot = time zoom at cursor, Shift+wheel / trackpad swipe =
+    // time pan, wheel over the frequency axis = frequency-range zoom,
+    // Shift+wheel / trackpad swipe there = frequency pan, pinch = zoom (#211),
     // double-click = fit whole file. Clicking moves the playhead.
     /** Session files (issue #21): outlines and names, and the Move (V) drag. */
     void paintOverChildren (juce::Graphics& g) override;
@@ -65,6 +67,7 @@ public:
     void mouseMove (const juce::MouseEvent& e) override;   // status-bar probe
     void mouseExit (const juce::MouseEvent&) override;     // clears the probe
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    void mouseMagnify (const juce::MouseEvent& e, float scaleFactor) override;   // trackpad pinch (#211)
     void mouseDoubleClick (const juce::MouseEvent& e) override;
 
     // Called by MainWindow after shared state changes
@@ -786,6 +789,9 @@ private:
         (panLastY advances), shared by the frequency-axis drag and the
         middle-drag. Log axes shift in log space. */
     void panFrequencyByCursorY (int y);
+    void panFrequencyBy (double fraction);   // Shift + wheel / trackpad over the axis (#211)
+    int wheelRowHeight (int y) const;        // the channel row at y (or the first), in pixels
+    void applyWheelAction (const sc::wheel::Action& a, const juce::MouseEvent& e);
     void zoomFreqAtY (float y, double factor);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SpectralView)

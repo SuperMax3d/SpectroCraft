@@ -843,13 +843,32 @@ static void testVideoTracksPanelHeadless()
 
     // The wheel zooms about the cursor; the time under it stays put.
     {
-        juce::MouseWheelDetails wd;
+        juce::MouseWheelDetails wd {};
         wd.deltaY = 1.0f;
         const double tBefore = p.timeAtX ((float) xa);
         p.mouseWheelMove (mkMouse (p, xa, 20 + 13, {}), wd);
         CHECK (p.getViewRange().getLength() < 10.0 - 1e-6, "tracks panel: wheel up zooms in");
         CHECK (std::abs (p.timeAtX ((float) xa) - tBefore) < 1e-6,
                "tracks panel: the cursor time stays under the cursor");
+
+        // Issue #211: Shift + wheel pans the zoomed view (down: later), up to
+        // the fitted extent's end; a pinch zooms about the fingers.
+        const auto r0 = p.getViewRange();
+        juce::MouseWheelDetails down {};
+        down.deltaY = -0.234f;
+        const juce::ModifierKeys shiftKey (juce::ModifierKeys::shiftModifier);
+        p.mouseWheelMove (mkMouse (p, xa, 20 + 13, shiftKey), down);
+        const auto r1 = p.getViewRange();
+        CHECK (r1.getStart() > r0.getStart() + 1e-6 && std::abs (r1.getLength() - r0.getLength()) < 1e-9,
+               "tracks panel: Shift + wheel down pans to later time (#211)");
+        for (int i = 0; i < 40; ++i)
+            p.mouseWheelMove (mkMouse (p, xa, 20 + 13, shiftKey), down);
+        CHECK (std::abs (p.getViewRange().getEnd() - 10.0) < 1e-9
+                   && std::abs (p.getViewRange().getLength() - r0.getLength()) < 1e-9,
+               "tracks panel: panning stops at the end of the tracks (#211)");
+        const double span = p.getViewRange().getLength();
+        p.mouseMagnify (mkMouse (p, xa, 20 + 13, {}), 2.0f);
+        CHECK (std::abs (p.getViewRange().getLength() - span / 2.0) < 1e-9, "tracks panel: a pinch zooms in (#211)");
     }
 
     // Context-menu ids: zoom items run locally; the rest go to the owner.

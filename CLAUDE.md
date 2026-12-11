@@ -209,6 +209,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   goes through `SpectralShape::brushHalfHeight (pct, hz, f)` (`Application::brushRadiusHz` is 0 in percentage mode). A
   stroke keeps it in `strokeRadiusHz` (saved as `hz`, beside the equivalent `pct` older readers use). The footer's
   Alt hint is `MainWindow::altModifierMeaning`. Tests in `round_201.inc` ("brush size in Hz").
+- Wheel and trackpad on the timelines (issue #211): the rules are `include/WheelGestures.h` (`sc::wheel::forTrackView`,
+  `forPinch`; no component): over the plot the wheel zooms in time, Shift + wheel and a sideways trackpad swipe pan,
+  a pinch zooms; over the vertical axis strip the wheel zooms it, Shift + wheel and a trackpad swipe pan it. Applied by
+  `WaveformView`, `SpectralView`, `TablesTrackView` (`applyWheelAction`, `mouseMagnify`) and `VideoTracksPanel`
+  (`panBy`). Tests `tests/regression/wheel_211.inc` and the tracks panel part of `video.inc`.
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

@@ -25,6 +25,7 @@
 
 #include "ScrollBars.h"
 #include "SplitterStyle.h"   // the shared 6 px separator bar with its 3-line grip
+#include "WheelGestures.h"   // wheel / trackpad gestures (issue #211)
 #include "VideoFrames.h"
 #include "VideoScaler.h"
 #include "FileMeta.h"
@@ -389,6 +390,10 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float scaleFactor) override;   // trackpad pinch (#211)
+    /** Shift + wheel / a sideways trackpad swipe (issue #211): moves the time
+        view by `fraction` of its span (> 0: later), within the fitted extent. */
+    void panBy (double fraction);
 
     // Owner callbacks (message thread).
     std::function<void(int)> onSelectTrack;            // -1 = clear selection

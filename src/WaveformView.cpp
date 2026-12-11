@@ -847,16 +847,53 @@ void WaveformView::mouseExit (const juce::MouseEvent&)
 void WaveformView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
     if (!app.audioEngine().isFileLoaded()) return;
-    const double factor = wheel.deltaY > 0 ? 1.2 : (1.0 / 1.2);
+    // Issue #211 (include/WheelGestures.h): the wheel zooms in time, Shift +
+    // wheel or a sideways trackpad swipe pans in time; over the amplitude axis
+    // (left or right) the wheel zooms vertically and Shift + wheel or a
+    // trackpad swipe pans the amplitude window.
+    const bool onAxis = onAxisX (e.x);
+    applyWheelAction (sc::wheel::forTrackView (wheel, e.mods.isShiftDown(), onAxis,
+                                               onAxis ? wheelRowHeight() : plotRect().getWidth()), e);
+}
 
-    // Wheel over the amplitude axis (left or right, or Shift+wheel anywhere)
-    // zooms vertically; otherwise it zooms in time around the cursor.
-    if (e.mods.isShiftDown() || onAxisX (e.x))
-        zoomVerticalBy (factor);
-    else
-        zoomAtX (e.x, factor); // notifies via setWindow()
+void WaveformView::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
+{
+    if (!app.audioEngine().isFileLoaded()) return;
+    applyWheelAction (sc::wheel::forPinch (scaleFactor, onAxisX (e.x)), e);   // trackpad pinch (#211)
+}
 
+int WaveformView::wheelRowHeight() const
+{
+    int visCount = 0;
+    for (int ch = 0; ch < app.audioEngine().numChannels(); ++ch)
+        if (ch < (int) chanVis.size() && chanVis[ch]) ++visCount;
+    return std::max (1, channelRowHeight (plotRect().getHeight(), visCount));
+}
+
+void WaveformView::applyWheelAction (const sc::wheel::Action& a, const juce::MouseEvent& e)
+{
+    using sc::wheel::Gesture;
+    switch (a.gesture)
+    {
+        case Gesture::ZoomTime:     zoomAtX (e.x, a.amount); break;   // notifies via setWindow()
+        case Gesture::PanTime:      panByTime (a.amount * (viewEnd - viewStart)); break;
+        case Gesture::ZoomVertical: zoomVerticalBy (a.amount); break;
+        case Gesture::PanVertical:  panAmplitudeBy (a.amount); break;
+        case Gesture::None:         return;
+    }
     repaint();
+}
+
+void WaveformView::panAmplitudeBy (double fraction)
+{
+    // A row shows 1 / (0.45 * vZoom) of amplitude; vOffset is the value at its
+    // centre, kept within the drag's -2..2 (issue #211).
+    if (!std::isfinite (fraction) || fraction == 0.0) return;
+    const double nv = std::clamp (vOffset + fraction / (0.45 * std::max (1e-9, vZoom)), -2.0, 2.0);
+    if (nv == vOffset) return;
+    vOffset = nv;
+    dirty = true;
+    if (onVerticalZoomChanged) onVerticalZoomChanged();
 }
 
 void WaveformView::mouseDoubleClick (const juce::MouseEvent& e)

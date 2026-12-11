@@ -1113,8 +1113,37 @@ void VideoTracksPanel::mouseUp (const juce::MouseEvent&)
 
 void VideoTracksPanel::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    if (wheel.deltaY == 0.0f) return;
-    zoomAbout (timeAtX ((float) e.getPosition().x), wheel.deltaY > 0.0f ? 1.0 / kZoomStep : kZoomStep);
+    // Issue #211 (include/WheelGestures.h): the wheel zooms about the cursor
+    // (one notch = kZoomStep), Shift + wheel or a sideways trackpad swipe pans.
+    const auto a = sc::wheel::forTrackView (wheel, e.mods.isShiftDown(), false, contentWidth());
+    if (a.gesture == sc::wheel::Gesture::PanTime)
+        panBy (a.amount);
+    else if (a.gesture == sc::wheel::Gesture::ZoomTime)
+    {
+        const double zoomIn = wheel.isSmooth ? a.amount : (a.amount > 1.0 ? kZoomStep : 1.0 / kZoomStep);
+        zoomAbout (timeAtX ((float) e.getPosition().x), 1.0 / zoomIn);
+    }
+}
+
+void VideoTracksPanel::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
+{
+    const auto a = sc::wheel::forPinch (scaleFactor, false);   // trackpad pinch (#211)
+    if (a.gesture == sc::wheel::Gesture::ZoomTime)
+        zoomAbout (timeAtX ((float) e.getPosition().x), 1.0 / a.amount);
+}
+
+void VideoTracksPanel::panBy (double fraction)
+{
+    // Like the scrollbar: within the fitted extent, and only when the view is
+    // narrower than it.
+    const double span = view_.getLength();
+    const auto [lo, hi] = fitRange();
+    if (!(span > 0.0) || !std::isfinite (fraction) || span >= hi - lo) return;
+    const double start = std::clamp (view_.getStart() + fraction * span, lo, hi - span);
+    if (start == view_.getStart()) return;
+    view_ = { start, start + span };
+    syncScrollbars();
+    repaint();
 }
 
 //==============================================================================
