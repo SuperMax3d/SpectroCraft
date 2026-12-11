@@ -32003,6 +32003,7 @@ static void testWriteDataToNewChannels()
 #include "regression/shortcuts_189.inc"     // Window > Keyboard Shortcuts...: the user's own keys for menu commands (#189)
 #include "regression/directionality_185.inc" // Effects > Directionality Extractor: directions by the spectral stereo pan (#185)
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
+#include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32295,6 +32296,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("favorites: File > Open Favorite and its menus (#196)", testOpenFavoriteMenu196);
     SC_RUN_TEST ("favorites: Open All asks above 10 files (#196)", testOpenAllAsks196);
     SC_RUN_TEST ("favorites: Add as Favorite in four menus (#196)", testAddAsFavorite196);
+    SC_RUN_TEST ("calculator: ranges, the list's model, one value per line (#206)", testCalculatorModel206);
+    SC_RUN_TEST ("calculator: stored equations, Clear List, kept after a restart (#206)", testCalculatorWindow206);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);

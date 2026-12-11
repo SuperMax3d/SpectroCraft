@@ -754,10 +754,23 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       1); unmatched parentheses close at the end or open at the start
       (`(1+2/2` = 2); `2(3)` is `2*3`. A comma makes a list and repeats the
       equation for each value: `(1,2,3)+1` = 2, 3, 4 (two lists combine
-      element by element). Division by zero, the log of a value <= 0 or an
-      unknown character give **Error**. Enter keeps the result as the new
-      expression, Esc clears it. Right-click the result: **Copy** puts its
-      value on the clipboard (issue #66). It can be hidden like a button.
+      element by element). A colon makes a range, as in MATLAB (issue #206):
+      `2:5` is the same as `2,3,4,5`, `0:0.5:2` counts by 0.5 (0, 0.5, 1,
+      1.5, 2), `5:-1:3` counts down; `+` and `-` bind more tightly (`1+1:3`
+      = 2, 3), the comma less (`1:3,10`), and `(1:3)*2` = 2, 4, 6. Division
+      by zero, the log of a value <= 0, a range that goes nowhere (`5:2`),
+      has a step of 0 or more than 100000 values, or an unknown character
+      give **Error**. The empty field reads *Calculator*. Enter keeps the
+      result as the new expression and stores the equation in a list (issue
+      #206): the arrow right of the field, or **Down** in it, shows the last
+      10 equations with their answers, newest first (an equation stored
+      again moves up); a click on one puts its formula back in the field and
+      computes its answer again. The list is kept after a restart (settings
+      key `calculator_history`); **Clear List** empties it (in the list, the
+      arrow's right-click menu and the field's right-click menu). Esc clears
+      the field. Right-click the result: **Copy** puts its values on the
+      clipboard, one per line, so a spreadsheet pastes them in one column
+      (issues #66, #206). It can be hidden like a button.
     - **View > Side Panels Visible** (Ctrl+Shift+Enter; was *Panels*)
       maximises the Editor's group to hide every other panel, and brings them
       back.
