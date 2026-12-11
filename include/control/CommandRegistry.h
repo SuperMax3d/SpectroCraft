@@ -247,5 +247,6 @@ void registerMeasureCommands (CommandRegistry&);
 void registerEditCommands (CommandRegistry&);
 void registerPythonCommands (CommandRegistry&);
 void registerDiagCommands (CommandRegistry&);
+void registerSelectionCommands (CommandRegistry&);   // issue #207: spectral and stored selections
 
 } // namespace sc::control

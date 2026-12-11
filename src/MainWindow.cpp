@@ -12819,6 +12819,31 @@ void MainWindow::setControlClients (int count)
                                              : juce::String());
 }
 
+std::function<bool (const std::atomic<bool>*)> MainWindow::spectralExportJob (const juce::File& png, bool axes, bool markers,
+                                                                              bool selections, bool drawings,
+                                                                              bool filenameHeader)
+{
+    // Issue #207 (export.spectrogram with overlays): File > Export Spectral
+    // Image's renderer, without its dialogs.
+    if (spectralView == nullptr) return {};
+    SpectralView::SpectralExportOptions o;
+    o.axes = axes;
+    o.markers = markers;
+    o.selections = selections;
+    o.drawings = drawings;
+    o.filenameHeader = filenameHeader;
+    return spectralView->preparePngExport (png, o);
+}
+
+void MainWindow::frequencyAnalysisChanged()
+{
+    if (fftPanel != nullptr)
+    {
+        fftPanel->resyncFromSettings();
+        fftPanel->repaint();
+    }
+}
+
 void MainWindow::requestQuit (bool discardUnsaved)
 {
     // Same refusals as systemRequestedQuit(), checked again now: a job or an

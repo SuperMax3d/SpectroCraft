@@ -47,6 +47,18 @@ public:
         discardUnsaved) a document has unsaved work - re-checked here, at
         quit time, not only when the command was accepted. */
     virtual void requestQuit (bool discardUnsaved) = 0;
+
+    /** Issue #207: a job that writes the spectrogram as the window shows it
+        (its time and frequency window) with the chosen overlays, to run on
+        any thread; empty when there is nothing to export. */
+    virtual std::function<bool (const std::atomic<bool>*)> spectralExportJob (const juce::File& png, bool axes, bool markers,
+                                                                              bool selections, bool drawings, bool filenameHeader)
+    {
+        juce::ignoreUnused (png, axes, markers, selections, drawings, filenameHeader);
+        return {};
+    }
+    /** Issue #207: the Frequency Analysis panel re-reads its settings. */
+    virtual void frequencyAnalysisChanged() {}
 };
 
 } // namespace sc::control
