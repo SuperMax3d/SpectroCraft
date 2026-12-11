@@ -25,6 +25,7 @@
 #include "Settings.h"
 #include "PngWriter.h"
 #include "SpectralView.h"
+#include "LineBreakEditor.h"
 #include "WaveformView.h"
 #include "Panels.h"
 #include "ScrollBars.h"
@@ -32267,6 +32268,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("drawings: tools that stay, arrow tip at the release (#202)", testDrawingTools202);
     SC_RUN_TEST ("drawings: toolbar, V, Del with Move, undo (#202)", testDrawingToolsInWindow202);
     SC_RUN_TEST ("drawings: text typed on the spectrogram, edited in place (#202)", testDrawingTextInPlace202);
+    SC_RUN_TEST ("drawings: text on several lines, Shift+Enter (#202)", testDrawingTextLines202);
     SC_RUN_TEST ("line selection: shape, scaled heights, cuts, saved (#179)", testLineSelectionModel179);
     SC_RUN_TEST ("line selection: clicks, double-click, handles, Scale (#179)", testLineSelectionInView179);
     SC_RUN_TEST ("line selection: Shift+L, toolbar, Esc / Enter (#179)", testLineSelectionMenusAndKeys179);

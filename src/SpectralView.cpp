@@ -13,6 +13,7 @@
 #include "MarkerManager.h"
 #include "TrackIndicators.h"
 #include "PngWriter.h"
+#include "LineBreakEditor.h"   // Shift+Enter in the text typed on the spectrogram (#202)
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -28,7 +29,7 @@ namespace
     /** The editor of a text typed on the spectrogram: says at once when
         characters went in, so the view widens it before it would scroll
         (its own change message comes later, posted). */
-    class InPlaceTextEditor : public juce::TextEditor
+    class InPlaceTextEditor : public sc::ui::LineBreakEditor   // Shift+Enter: a new line
     {
     public:
         std::function<void()> onInserted;
@@ -38,6 +39,35 @@ namespace
             if (onInserted) onInserted();
         }
     };
+}
+
+juce::StringArray SpectralView::textLines (const juce::String& text)
+{
+    juce::StringArray lines;
+    lines.addLines (text);   // "\n", "\r\n" or "\r"; a final line break gives an empty last line
+    if (lines.isEmpty())
+        lines.add ({});
+    return lines;
+}
+
+float SpectralView::textLineStep (float textSize)
+{
+    return juce::Font (juce::FontOptions (textSize)).getHeight();
+}
+
+juce::Rectangle<float> SpectralView::textScreenBox (float x, float anchorY, const juce::String& text,
+                                                    float textSize, float minWidth)
+{
+    // As drawDrawings writes it: left-aligned from the anchor, the first line
+    // centred a quarter of the size below it, the next ones one line step
+    // lower each.
+    const juce::Font font { juce::FontOptions (textSize) };
+    const auto lines = textLines (text);
+    float w = minWidth;
+    for (const auto& l : lines)
+        w = std::max (w, juce::GlyphArrangement::getStringWidth (font, l));
+    return { x, anchorY - 0.35f * textSize, w,
+             1.2f * textSize + (float) (lines.size() - 1) * textLineStep (textSize) };
 }
 
 juce::Rectangle<int> SpectralView::plotRect() const
@@ -3267,7 +3297,8 @@ bool SpectralView::beginTextEdit (int item, double t, double f, juce::Point<int>
     if (textEdit_ == nullptr)
     {
         auto ed = std::make_unique<InPlaceTextEditor>();
-        ed->setMultiLine (false);
+        // Multi-line (Shift+Enter, sc::ui::LineBreakEditor); Enter alone
+        // ends the typing (onReturnKey).
         ed->setScrollbarsShown (false);
         ed->setIndents (kTextEditIndent, 0);
         ed->setBorder ({});
@@ -3327,7 +3358,10 @@ bool SpectralView::endTextEdit (bool commit)
     if (!textEditActive_) return false;
     textEditActive_ = false;   // first: hiding the editor moves the focus, which calls back here
 
-    const juce::String typed = textEdit_ != nullptr ? textEdit_->getText().trim() : juce::String();
+    // One kind of line break, none at either end.
+    const juce::String typed = textEdit_ != nullptr
+        ? textEdit_->getText().replace ("\r\n", "\n").replaceCharacter ('\r', '\n').trim()
+        : juce::String();
     if (textEdit_ != nullptr)
     {
         if (textEdit_->hasKeyboardFocus (true) && isShowing())
@@ -3403,17 +3437,23 @@ void SpectralView::placeTextEdit()
     const auto& rr = rows[(size_t) std::clamp (textEditRow_, 0, (int) rows.size() - 1)];
     const float ts = textEditOrig_.textSize;
     const juce::Font font { juce::FontOptions (ts) };
-    const float textW = juce::GlyphArrangement::getStringWidth (font, textEdit_->getText());
-    // Where drawDrawings writes the text: from the anchor's x, its line
-    // centred in a box from (int) ts above the anchor, (int) (2.5 ts) tall.
-    // The editor's line is at its top (no top indent): the caret sits on it.
+    const auto lines = textLines (textEdit_->getText());
+    float textW = 0.0f;
+    for (const auto& l : lines)
+        textW = std::max (textW, juce::GlyphArrangement::getStringWidth (font, l));
+    // Where drawDrawings writes the text: from the anchor's x, its first line
+    // centred in a box from (int) ts above the anchor, (int) (2.5 ts) tall,
+    // the next ones a line step lower each. The editor's first line is at its
+    // top (no top indent): the caret sits on the text.
     const float ay = (float) rr.getY() + freqToY (textEditOrig_.f0, rr.getHeight());
     const float centreY = (float) ((int) ay - (int) ts) + 0.5f * (float) (int) (ts * 2.5f);
     const float lineH = font.getHeight();
-    // Wider than the text: a typed character never makes it scroll.
+    // Wider than the text and a line taller: a typed character or a new line
+    // (Shift+Enter) never makes it scroll before it grows.
     const int w = kTextEditIndent + (int) std::ceil (textW) + std::max (24, (int) (2.0f * ts));
+    const int h = (int) std::ceil ((float) (lines.size() + 1) * lineH) + 2;
     const juce::Rectangle<int> b ((int) timeToX (textEditOrig_.t0) - kTextEditIndent,
-                                  juce::roundToInt (centreY - 0.5f * lineH), w, (int) std::ceil (lineH) + 2);
+                                  juce::roundToInt (centreY - 0.5f * lineH), w, h);
     if (textEdit_->getBounds() != b)
         textEdit_->setBounds (b);
 }
@@ -3434,8 +3474,12 @@ void SpectralView::estimateTextExtent (int px, int py, const juce::String& text,
     const float dfPerPx   = std::abs (yToFreq (1.0f, rr.getHeight ())
                                      - yToFreq (0.0f, rr.getHeight ()));
 
-    // Rough glyph metrics: ~55% of the font size per character, 120% line height.
-    const double wPx = (text.isEmpty () ? 4 : text.length ()) * 0.55 * textSizePx;
+    // Rough glyph metrics: ~55% of the font size per character (of the
+    // longest line), 120% line height.
+    int longest = 0;
+    for (const auto& l : textLines (text))
+        longest = std::max (longest, l.length ());
+    const double wPx = (text.isEmpty () ? 4 : longest) * 0.55 * textSizePx;
     const double hPx = textSizePx * 1.2;
 
     outT1 = xToTime ((double) px + wPx);
@@ -3589,21 +3633,28 @@ void SpectralView::drawDrawings (juce::Graphics& g, bool includeLivePreview)
                     const float x = timeToX (it.t0);
                     const float y = rr.getY () + freqToY (it.f0, rr.getHeight());
                     const juce::String txt = it.text.isEmpty () ? juce::String ("(text)") : it.text;
-                    // Halo: the same text in dark ink at 8 small offsets.
+                    // One line after another (Shift+Enter while typing), a
+                    // line step apart; the first one where a single line goes.
+                    const auto lines = textLines (txt);
+                    const float step = textLineStep (it.textSize);
                     const int off = std::max (1, (int) (it.textSize / 12.0f));
-                    g.setColour (halo);
                     static const int offs[3] = { -1, 0, 1 };
-                    for (int oi = 0; oi < 3; ++oi)
-                        for (int oj = 0; oj < 3; ++oj)
-                            if (offs[oi] != 0 || offs[oj] != 0)
-                                g.drawText (txt, (int) x + offs[oi] * off,
-                                            (int) y - (int) it.textSize + offs[oj] * off,
-                                            4096, (int) (it.textSize * 2.5f),
-                                            juce::Justification::centredLeft);
-                    g.setColour (ink);
-                    g.drawText (txt, (int) x, (int) y - (int) it.textSize,
-                                4096, (int) (it.textSize * 2.5f),
-                                juce::Justification::centredLeft);
+                    for (int li = 0; li < lines.size (); ++li)
+                    {
+                        if (lines[li].isEmpty ()) continue;
+                        const int top = (int) y - (int) it.textSize + juce::roundToInt ((float) li * step);
+                        // Halo: the same text in dark ink at 8 small offsets.
+                        g.setColour (halo);
+                        for (int oi = 0; oi < 3; ++oi)
+                            for (int oj = 0; oj < 3; ++oj)
+                                if (offs[oi] != 0 || offs[oj] != 0)
+                                    g.drawText (lines[li], (int) x + offs[oi] * off, top + offs[oj] * off,
+                                                4096, (int) (it.textSize * 2.5f),
+                                                juce::Justification::centredLeft);
+                        g.setColour (ink);
+                        g.drawText (lines[li], (int) x, top, 4096, (int) (it.textSize * 2.5f),
+                                    juce::Justification::centredLeft);
+                    }
                     break;
                 }
                 case DrawingItem::Kind::Arrow:
@@ -3695,13 +3746,10 @@ void SpectralView::drawDrawings (juce::Graphics& g, bool includeLivePreview)
             // text still shows where it goes.
             if (&rr == &rows[(size_t) std::clamp (textEditRow_, 0, (int) rows.size () - 1)])
             {
-                const juce::Font font { juce::FontOptions (liveText.textSize) };
-                const float w = std::max (liveText.textSize,
-                                          juce::GlyphArrangement::getStringWidth (font, liveText.text));
-                const auto frame = juce::Rectangle<float> ((float) timeToX (liveText.t0),
-                                                           (float) rr.getY () + freqToY (liveText.f0, rr.getHeight ())
-                                                               - 0.35f * liveText.textSize,
-                                                           w, 1.2f * liveText.textSize).expanded (3.0f, 1.0f);
+                const auto frame = textScreenBox ((float) timeToX (liveText.t0),
+                                                  (float) rr.getY () + freqToY (liveText.f0, rr.getHeight ()),
+                                                  liveText.text, liveText.textSize, liveText.textSize)
+                                       .expanded (3.0f, 1.0f);
                 const float dashes[] = { 3.0f, 3.0f };
                 g.setColour (juce::Colours::white.withAlpha (0.6f));
                 g.drawDashedLine ({ frame.getTopLeft (), frame.getTopRight () }, dashes, 2);
@@ -3754,11 +3802,9 @@ juce::Rectangle<float> SpectralView::drawingScreenBox (const DrawingItem& it, co
     if (it.kind == DrawingItem::Kind::Text)
     {
         // As drawn: left-aligned from the anchor, centred a quarter of the
-        // size below it.
-        const juce::Font font { juce::FontOptions (it.textSize) };
-        const juce::String txt = it.text.isEmpty () ? juce::String ("(text)") : it.text;
-        const float w = std::max (4.0f, juce::GlyphArrangement::getStringWidth (font, txt));
-        return { X (it.t0), Y (it.f0) - 0.35f * it.textSize, w, 1.2f * it.textSize };
+        // size below it, its other lines below.
+        return textScreenBox (X (it.t0), Y (it.f0), it.text.isEmpty () ? juce::String ("(text)") : it.text,
+                              it.textSize, 4.0f);
     }
     float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
     auto add = [&] (double t, double f)

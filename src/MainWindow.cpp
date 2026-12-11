@@ -3183,7 +3183,7 @@ juce::String MainWindow::currentModeText() const
 
     // A text being typed on the spectrogram (the #202 review).
     if (spectralView != nullptr && spectralView->isEditingText ())
-        return "Typing text: Enter or a click elsewhere keeps it, Esc cancels";
+        return "Typing text: Enter or a click elsewhere keeps it, Shift+Enter starts a new line, Esc cancels";
 
     // Armed drawing creation overrides every other tool indicator.
     if (spectralView != nullptr &&

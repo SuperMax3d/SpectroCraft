@@ -443,3 +443,175 @@ static void testDrawingTextInPlace202()
     wav.deleteFile();
     wav2.deleteFile();
 }
+
+// Max's answer on #204: Shift+Enter starts a new line in the text typed on
+// the spectrogram (Enter alone keeps the text). The lines are drawn under
+// the first one, which stays where a single line goes; the text's box, the
+// editor and the caret follow them.
+static void testDrawingTextLines202()
+{
+    using namespace draw202;
+    const juce::File wav = makeTempFile ("draw202_lines.wav");
+    writeWav (wav, 1, 8000.0, 16000, [] (int, int64_t, double) { return 0.0f; });
+    Application app;
+    CHECK (app.openFile (wav), "#202 lines: wav opened");
+    auto* d = app.doc();
+    if (d == nullptr) { wav.deleteFile(); return; }
+    const int assertsBefore = scAssertCounter().count.load();
+
+    // ---- The key ----------------------------------------------------------------
+    const juce::KeyPress enter (juce::KeyPress::returnKey);
+    const juce::KeyPress shiftEnter (juce::KeyPress::returnKey, juce::ModifierKeys::shiftModifier, 0);
+    CHECK (sc::ui::isLineBreakKey (shiftEnter) && !sc::ui::isLineBreakKey (enter)
+               && !sc::ui::isLineBreakKey (juce::KeyPress (juce::KeyPress::returnKey,
+                                                           juce::ModifierKeys::shiftModifier
+                                                               | juce::ModifierKeys::commandModifier, 0))
+               && !sc::ui::isLineBreakKey (juce::KeyPress (juce::KeyPress::returnKey,
+                                                           juce::ModifierKeys::shiftModifier
+                                                               | juce::ModifierKeys::altModifier, 0)),
+           "#202 lines: Shift+Enter alone is the line break (not Enter, not Ctrl+Shift+Enter, not Alt)");
+    {
+        // The Drawing panel's Edit... field: Shift+Enter starts a line, Enter
+        // goes on to the dialog's OK button.
+        sc::ui::LineBreakEditor field;
+        field.setEscapeAndReturnKeysConsumed (false);
+        field.setText ("one", false);
+        field.moveCaretToEnd();
+        const bool lineBreakTaken = field.keyPressed (shiftEnter);
+        field.insertTextAtCaret ("two");
+        CHECK (lineBreakTaken && field.getText() == "one\ntwo" && !field.keyPressed (enter)
+                   && field.getText() == "one\ntwo",
+               "#202 lines: the dialog's field takes Shift+Enter, passes Enter on: " + field.getText().quoted());
+    }
+
+    // ---- Typing on the spectrogram -------------------------------------------------
+    SpectralView view (app);
+    view.setSize (500, 260);
+    view.setViewRange (0.0, 2.0);
+    view.setVisibleChannels ({ 0 });
+    view.setSettings (app.settings);
+    const juce::ModifierKeys lmb (juce::ModifierKeys::leftButtonModifier);
+    const auto pr = view.plotRect();
+    auto click = [&] (int x, int y)
+    {
+        view.mouseDown (mkMouse (view, x, y, lmb));
+        view.mouseUp   (mkMouse (view, x, y, lmb));
+    };
+    auto doubleClick = [&] (int x, int y)
+    {
+        click (x, y);
+        view.mouseDown (mkMouse (view, x, y, lmb, 2));
+        view.mouseUp   (mkMouse (view, x, y, lmb, 2));
+        view.mouseDoubleClick (mkMouse (view, x, y, lmb, 2));
+    };
+    auto lastUndo = [&]
+    {
+        return app.undo().canUndo() ? juce::String (app.undo().undoAt (app.undo().undoSize() - 1).description)
+                                    : juce::String();
+    };
+    const float ts = app.settings.drawTextSize;
+    const juce::Font font { juce::FontOptions (ts) };
+    const float step = SpectralView::textLineStep (ts);
+    const float topW = juce::GlyphArrangement::getStringWidth (font, "Top");
+    const float bottomW = juce::GlyphArrangement::getStringWidth (font, "Bottom line");
+
+    const int ax = pr.getX() + 60, ay = pr.getY() + 50;
+    view.startPendingDraw (DrawingItem::Kind::Text);
+    click (ax, ay);
+    auto* ed = view.textEditor();
+    CHECK (view.isEditingText() && ed != nullptr && ed->isMultiLine(), "#202 lines: the typing starts, multi-line");
+    if (ed == nullptr) { wav.deleteFile(); return; }
+    ed->insertTextAtCaret ("Top");
+    const int heightOneLine = ed->getHeight();
+    CHECK (ed->keyPressed (shiftEnter) && view.isEditingText() && ed->getText() == "Top\n",
+           "#202 lines: Shift+Enter starts a new line, the typing goes on: " + ed->getText().quoted());
+    ed->insertTextAtCaret ("Bottom line");
+    CHECK (ed->getHeight() > heightOneLine && (float) ed->getBottom() > (float) ay + 0.25f * ts + 1.5f * step,
+           "#202 lines: the editor grows to hold the new line: " + ed->getBounds().toString());
+    {
+        // The caret, drawn by the transparent editor, sits at the end of the
+        // second line the view draws, a line step under the first.
+        const auto caret = ed->getCaretRectangleForCharIndex (ed->getCaretPosition()) + ed->getPosition();
+        const float lineCentre = (float) ay + 0.25f * ts + step;
+        CHECK (std::abs ((float) caret.getX() - ((float) ax + bottomW)) <= 3.0f
+                   && std::abs ((float) caret.getCentreY() - lineCentre) <= 2.0f,
+               "#202 lines: the caret is at the end of the drawn second line: " + caret.toString()
+                   + ", the line ends at x " + juce::String ((float) ax + bottomW, 1) + ", its centre at y "
+                   + juce::String (lineCentre, 1));
+        const auto img = render (view, "text-lines-typing");
+        CHECK (inkAround (img, ax + (int) (topW / 2), ay + 3, 6) > 5
+                   && inkAround (img, ax + (int) (bottomW / 2), ay + 3 + (int) step, 6) > 5,
+               "#202 lines: both lines are drawn as they are typed");
+    }
+    // Enter alone keeps the text (it adds no line).
+    CHECK (ed->keyPressed (enter) && ed->getText() == "Top\nBottom line", "#202 lines: Enter adds no line");
+    CHECK (scPumpUntil ([&] { return !view.isEditingText(); }), "#202 lines: Enter keeps the text");
+    CHECK (d->drawings.size() == 1 && d->drawings[0].text == "Top\nBottom line"
+               && std::abs (d->drawings[0].t0 - view.xToTime (ax)) < 1e-9
+               && std::abs (d->drawings[0].f0 - view.freqAtY (ay)) < 1e-6,
+           "#202 lines: one text, its two lines, anchored at the click");
+    if (d->drawings.size() != 1) { wav.deleteFile(); return; }
+    CHECK (d->drawings[0].t1 >= view.xToTime ((double) ax + bottomW) - 1e-9,
+           "#202 lines: its box is as wide as its longest line");
+    {
+        const auto img = render (view, "text-lines-placed");
+        CHECK (inkAround (img, ax + (int) (topW / 2), ay + 3, 6) > 5
+                   && inkAround (img, ax + (int) (bottomW / 2), ay + 3 + (int) step, 6) > 5,
+               "#202 lines: and drawn there, the second line under the first");
+        CHECK (inkAround (img, ax + (int) (bottomW / 2), ay + 3 + (int) (2.0f * step), 4) < 3,
+               "#202 lines: nothing under the last line");
+    }
+    const auto box = SpectralView::textScreenBox ((float) ax, (float) ay, d->drawings[0].text, ts);
+    CHECK (box.getWidth() >= bottomW - 0.5f && box.getBottom() > (float) ay + 0.25f * ts + 1.4f * step,
+           "#202 lines: the text's box holds both lines: " + box.toString());
+
+    // ---- Move's double-click on the second line edits the text there -------------
+    app.setMoveTool (true);
+    app.setSelection ({ 0.0, 0.0 });
+    const float bottW = juce::GlyphArrangement::getStringWidth (font, "Bott");
+    doubleClick (ax + (int) bottW, ay + 3 + (int) step);
+    CHECK (view.isEditingText() && view.textEditItem() == 0 && ed->getText() == "Top\nBottom line",
+           "#202 lines: a double-click on the second line edits the text");
+    CHECK (ed->getCaretPosition() == 8, "#202 lines: the caret where it was clicked, in the second line: "
+                                            + juce::String (ed->getCaretPosition()));
+    ed->moveCaretToEnd();
+    ed->keyPressed (shiftEnter);
+    ed->insertTextAtCaret ("third");
+    ed->onReturnKey();
+    CHECK (!view.isEditingText() && d->drawings[0].text == "Top\nBottom line\nthird" && lastUndo() == "Edit Text",
+           "#202 lines: a third line, kept as one undo step: " + d->drawings[0].text.quoted());
+    {
+        const auto img = render (view, "text-lines-three");
+        CHECK (inkAround (img, ax + 8, ay + 3 + (int) (2.0f * step), 6) > 5, "#202 lines: the third line is drawn");
+    }
+    // The third line is a part of the text too: a double-click on it edits it.
+    doubleClick (ax + 8, ay + 3 + (int) (2.0f * step));
+    CHECK (view.isEditingText() && view.textEditItem() == 0, "#202 lines: a double-click on the third line edits it");
+    ed->onEscapeKey();
+    app.undoStep();
+    CHECK (d->drawings[0].text == "Top\nBottom line", "#202 lines: undone, two lines again");
+
+    // ---- Line breaks at either end are dropped; Windows line breaks become one ----
+    app.setSelectionTool (SpectralSelMode::Marquee);
+    view.startPendingDraw (DrawingItem::Kind::Text);
+    click (pr.getX() + 300, pr.getY() + 200);
+    ed->setText ("\n\nmiddle\r\nend\n\n", false);
+    ed->onReturnKey();
+    CHECK (d->drawings.size() == 2 && d->drawings[1].text == "middle\nend",
+           "#202 lines: line breaks at the ends dropped: " + (d->drawings.size() == 2 ? d->drawings[1].text.quoted()
+                                                                                       : juce::String ("none")));
+    view.cancelPendingDraw();
+
+    // ---- Saved with the file: the lines come back --------------------------------
+    {
+        sc::MetaBundle b;
+        b.drawings = d->drawings;
+        sc::MetaBundle back;
+        CHECK (sc::parseBundle (juce::String (sc::serialiseBundle (b, false)), back)
+                   && back.drawings.size() == 2 && back.drawings[0].text == "Top\nBottom line",
+               "#202 lines: the file's metadata keeps the lines");
+    }
+
+    CHECK (scAssertCounter().count.load() == assertsBefore, "#202 lines: no assertion");
+    wav.deleteFile();
+}

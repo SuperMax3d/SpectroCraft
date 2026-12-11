@@ -204,6 +204,9 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   spectrogram, no dialog: `SpectralView::beginTextEdit` / `endTextEdit` (the Text tool's click, on a text to edit it;
   Move's double-click on a text) show a transparent `TextEditor` child for the caret while `drawDrawings` draws the
   text itself (`placeTextEdit` keeps them aligned); an edit is `Application::setDrawingText` (undo step "Edit Text").
+  A text may have several lines (Shift+Enter, `sc::ui::LineBreakEditor` in `include/LineBreakEditor.h`, also the
+  Drawing panel's Edit... dialog): `SpectralView::textLines` / `textLineStep` / `textScreenBox` are the one layout
+  that drawing, hit tests and the editor's place share.
   Tests `tests/regression/drawings_202.inc` (`SC_DRAW202_SNAPSHOT=<folder>` writes pictures).
 - The user's own keyboard shortcuts (issue #189; Window > Keyboard Shortcuts...): a menu command (its path, as the
   custom buttons name it) gets a key of the user's; model `include/KeyBindings.h` (`sc::keys::Bindings`, `matches`),

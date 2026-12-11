@@ -272,6 +272,16 @@ public:
     /** Left indent of the editor's text, in pixels: the editor starts this
         far left of the anchor so the caret is never clipped. */
     static constexpr int kTextEditIndent = 2;
+    /** A Text drawing's lines (one at least; a final line break gives an
+        empty last line). */
+    static juce::StringArray textLines (const juce::String& text);
+    /** The distance between two lines of a Text drawing: the font's height,
+        as the in-place editor spaces them. */
+    static float textLineStep (float textSize);
+    /** Where a text is drawn on screen, its anchor at (x, anchorY): as wide
+        as its widest line (minWidth at least), its lines below the first. */
+    static juce::Rectangle<float> textScreenBox (float x, float anchorY, const juce::String& text,
+                                                 float textSize, float minWidth = 0.0f);
     // Fired when an Arrow/Rectangle/Freehand drag finished with a valid item.
     std::function<void(DrawingItem item)> onDrawingCreated;
 

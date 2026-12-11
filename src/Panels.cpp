@@ -10,6 +10,7 @@
 #include "OwningAlertWindow.h"   // dialogs with new-ed custom components
 #include "WorkProgress.h"
 #include "FileDialogs.h"   // system file dialogs everywhere (issue #71)
+#include "LineBreakEditor.h"   // a drawing's text on several lines (#202)
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -10559,9 +10560,23 @@ void DrawingPanel::showEditDialog (int row)
 
     juce::TextEditor* textEd = nullptr;
     if (it.kind == DrawingItem::Kind::Text)
-        dlg.addTextEditor ("text", it.text, "Text:");
+    {
+        // Several lines, as typed on the spectrogram: Shift+Enter starts one,
+        // Enter is OK (the #202 review). Three lines tall, then it scrolls.
+        auto* ed = new sc::ui::LineBreakEditor();
+        ed->setName ("Text:");   // AlertWindow draws this as a label above it, as "Comment:"
+        ed->setEscapeAndReturnKeysConsumed (false);   // Enter / Esc reach the dialog's buttons
+        ed->setColour (juce::TextEditor::outlineColourId, dlg.findColour (juce::ComboBox::outlineColourId));
+        ed->setFont (dlg.getLookAndFeel ().getAlertWindowMessageFont ());
+        ed->setScrollbarsShown (true);
+        ed->setText (it.text, false);
+        ed->setCaretPosition (it.text.length ());
+        ed->setTooltip ("The text drawn on the spectrogram. Shift+Enter starts a new line.");
+        ed->setSize (300, (int) std::ceil (3.0f * ed->getFont ().getHeight ()) + 8);
+        dlg.addCustomComponent (ed);
+        textEd = ed;
+    }
     dlg.addTextEditor ("comment", it.comment, "Comment:");
-    textEd      = dlg.getTextEditor ("text");
     auto* commentEd = dlg.getTextEditor ("comment");
 
     // Live preview swatch + R/G/B sliders for the ink colour.
@@ -10627,8 +10642,8 @@ void DrawingPanel::showEditDialog (int row)
     if (dlg.runModalLoop () != 1) return;
 
     DrawingItem updated = it;   // kind + geometry stay where the user placed them
-    if (textEd != nullptr)
-        updated.text = textEd->getText ();
+    if (textEd != nullptr)   // one kind of line break, none at either end
+        updated.text = textEd->getText ().replace ("\r\n", "\n").replaceCharacter ('\r', '\n').trim ();
     updated.comment    = commentEd->getText ();
     updated.colourARGB = juce::Colour::fromRGB ((juce::uint8) sliders[0]->getValue (),
                                                 (juce::uint8) sliders[1]->getValue (),
