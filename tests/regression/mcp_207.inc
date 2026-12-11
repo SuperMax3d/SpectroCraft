@@ -24,7 +24,7 @@ namespace mcp207
 
     static juce::var parse (const char* json) { return juce::JSON::parse (juce::String (json)); }
 
-    static bool near (const juce::var& v, double want, double tol = 1e-6)
+    static bool closeTo (const juce::var& v, double want, double tol = 1e-6)
     {
         return std::abs ((double) v - want) <= tol;
     }
@@ -34,7 +34,7 @@ static void testMcpSelections207()
 {
     using mcp207::call;
     using mcp207::parse;
-    using mcp207::near;
+    using mcp207::closeTo;
     Application app;
     const juce::File wav = ctlMakeWav ("mcp207_sel.wav", 1, 8000.0, 16000);   // 2 s, Nyquist 4 kHz
     CHECK (app.openFile (wav), "#207: open");
@@ -45,9 +45,9 @@ static void testMcpSelections207()
     // ---- The spectral selection -------------------------------------------------
     auto r = call (app, "selection.addRect", parse (R"({"start":0.2,"end":0.8,"lowHz":500,"highHz":1500})"));
     CHECK (ctlOk (r) && (int) ctlResult (r)["count"] == 1 && ctlResult (r)["shapes"][0]["kind"].toString() == "rect"
-               && near (ctlResult (r)["shapes"][0]["start"], 0.2) && near (ctlResult (r)["shapes"][0]["highHz"], 1500.0),
+               && closeTo (ctlResult (r)["shapes"][0]["start"], 0.2) && closeTo (ctlResult (r)["shapes"][0]["highHz"], 1500.0),
            "#207: selection.addRect makes a rectangle");
-    CHECK (near (ctlResult (r)["time"]["start"], 0.2) && near (ctlResult (r)["time"]["end"], 0.8),
+    CHECK (closeTo (ctlResult (r)["time"]["start"], 0.2) && closeTo (ctlResult (r)["time"]["end"], 0.8),
            "#207: ... and the time selection follows it");
 
     app.setBrushHz (100.0);
@@ -59,14 +59,14 @@ static void testMcpSelections207()
         const auto pts = line["points"];
         CHECK (ctlOk (r) && (int) ctlResult (r)["count"] == 2 && line["kind"].toString() == "line" && pts.size() == 3,
                "#207: selection.addLine adds a Line of three points");
-        CHECK (near (pts[0]["t"], 0.5) && near (pts[0]["f"], 1000.0) && near (pts[0]["halfHeightHz"], 50.0)
-                   && near (pts[1]["lowHz"], 1800.0) && near (pts[1]["highHz"], 2300.0)
-                   && near (pts[2]["halfHeightHz"], (double) app.brushHzValue()),
+        CHECK (closeTo (pts[0]["t"], 0.5) && closeTo (pts[0]["f"], 1000.0) && closeTo (pts[0]["halfHeightHz"], 50.0)
+                   && closeTo (pts[1]["lowHz"], 1800.0) && closeTo (pts[1]["highHz"], 2300.0)
+                   && closeTo (pts[2]["halfHeightHz"], (double) app.brushHzValue()),
                "#207: each point keeps its size (given, as a bar, or the brush's)");
     }
     const auto got = call (app, "selection.getSpectral");
     CHECK (ctlOk (got) && (int) ctlResult (got)["count"] == 2
-               && near (ctlResult (got)["shapes"][1]["points"][1]["f"], 2000.0),
+               && closeTo (ctlResult (got)["shapes"][1]["points"][1]["f"], 2000.0),
            "#207: selection.getSpectral reads the points back");
     CHECK (ctlCode (call (app, "selection.addLine", parse (R"({"points":[[0.5,1000]]})"))) == "invalid_params"
                && ctlCode (call (app, "selection.addLine", parse (R"({"points":[[0.5,1000],[3.0,1000]]})"))) == "invalid_params"
@@ -104,7 +104,7 @@ static void testMcpSelections207()
         const auto l = ctlResult (call (app, "selections.get", parse (R"({"name":"L"})")));
         const auto shapes = l["selection"]["shapes"];
         CHECK (shapes.size() == 2 && shapes[0]["kind"].toString() == "rect" && shapes[1]["kind"].toString() == "line"
-                   && near (shapes[1]["points"][1]["halfHeightHz"], 40.0) && near (shapes[1]["points"][1]["t"], 0.4),
+                   && closeTo (shapes[1]["points"][1]["halfHeightHz"], 40.0) && closeTo (shapes[1]["points"][1]["t"], 0.4),
                "#207: selections.get reads a stored line's points and sizes");
     }
     r = call (app, "selections.edit", parse (R"({"index":0,"newName":"B","comment":"changed"})"));
@@ -166,7 +166,7 @@ static void testMcpMarkersTables207()
 {
     using mcp207::call;
     using mcp207::parse;
-    using mcp207::near;
+    using mcp207::closeTo;
     Application app;
     const juce::File wav = ctlMakeWav ("mcp207_mk.wav", 1, 8000.0, 16000);
     CHECK (app.openFile (wav), "#207: open (markers)");
@@ -190,15 +190,15 @@ static void testMcpMarkersTables207()
 
     auto r = call (app, "markers.update", parse (R"({"index":0,"name":"a2","comment":"c2","start":0.6})"));
     CHECK (ctlOk (r) && ctlResult (r)["name"].toString() == "a2" && ctlResult (r)["comment"].toString() == "c2"
-               && near (ctlResult (r)["start"], 0.6) && !(bool) ctlResult (r)["region"],
+               && closeTo (ctlResult (r)["start"], 0.6) && !(bool) ctlResult (r)["region"],
            "#207: markers.update: title, comment, time");
     r = call (app, "markers.update", scctl::obj ({ { "id", idR }, { "start", 1.2 } }));
-    CHECK (ctlOk (r) && near (ctlResult (r)["start"], 1.2) && near (ctlResult (r)["end"], 1.7) && (bool) ctlResult (r)["region"],
+    CHECK (ctlOk (r) && closeTo (ctlResult (r)["start"], 1.2) && closeTo (ctlResult (r)["end"], 1.7) && (bool) ctlResult (r)["region"],
            "#207: a moved region keeps its length");
     r = call (app, "markers.update", scctl::obj ({ { "id", idR }, { "end", -1 } }));
-    CHECK (ctlOk (r) && !(bool) ctlResult (r)["region"] && near (ctlResult (r)["start"], 1.2), "#207: end < 0: a point marker");
+    CHECK (ctlOk (r) && !(bool) ctlResult (r)["region"] && closeTo (ctlResult (r)["start"], 1.2), "#207: end < 0: a point marker");
     r = call (app, "markers.update", scctl::obj ({ { "id", idA }, { "end", 0.9 } }));
-    CHECK (ctlOk (r) && (bool) ctlResult (r)["region"] && near (ctlResult (r)["end"], 0.9), "#207: an end: a region");
+    CHECK (ctlOk (r) && (bool) ctlResult (r)["region"] && closeTo (ctlResult (r)["end"], 0.9), "#207: an end: a region");
     CHECK (ctlCode (call (app, "markers.update", scctl::obj ({ { "id", idA }, { "end", 0.1 } }))) == "invalid_params"
                && ctlCode (call (app, "markers.update", scctl::obj ({ { "id", idA }, { "name", " " } }))) == "invalid_params"
                && ctlCode (call (app, "markers.update", scctl::obj ({ { "id", 999 } }))) == "invalid_params"
@@ -214,7 +214,7 @@ static void testMcpMarkersTables207()
     std::string err;
     CHECK (app.addTableFromCsv ("T", "time,a,b\n0,1,2\n0.1,3,4\n0.2,5,6\n", &err), "#207: a table " + juce::String (err));
     r = call (app, "tables.get", parse (R"({"table":"T","parameter":"a"})"));
-    CHECK (ctlOk (r) && ctlResult (r)["values"].size() == 3 && near (ctlResult (r)["values"][2], 5.0),
+    CHECK (ctlOk (r) && ctlResult (r)["values"].size() == 3 && closeTo (ctlResult (r)["values"][2], 5.0),
            "#207: tables.get reads a parameter's values");
     r = call (app, "tables.get", parse (R"({"table":0,"values":false})"));
     CHECK (ctlOk (r) && ctlResult (r)["name"].toString() == "T" && ctlResult (r)["parameters"].size() >= 2
@@ -228,12 +228,12 @@ static void testMcpMarkersTables207()
     r = call (app, "tables.edit", parse (R"({"table":"T2","parameter":"alpha","values":[7,null,9],"comment":"x","offsetSecs":0.5,"visible":false})"));
     {
         const auto p = ctlResult (call (app, "tables.get", parse (R"({"table":"T2","parameter":"alpha"})")));
-        CHECK (ctlOk (r) && d->metaDirty && p["values"].size() == 3 && near (p["values"][0], 7.0) && p["values"][1].isVoid()
-                   && p["comment"].toString() == "x" && near (p["offsetSecs"], 0.5) && !(bool) p["visible"],
+        CHECK (ctlOk (r) && d->metaDirty && p["values"].size() == 3 && closeTo (p["values"][0], 7.0) && p["values"][1].isVoid()
+                   && p["comment"].toString() == "x" && closeTo (p["offsetSecs"], 0.5) && !(bool) p["visible"],
                "#207: tables.edit changes a parameter (values, comment, alignment, eye)");
     }
     CHECK (ctlOk (call (app, "tables.edit", parse (R"({"table":"T2","sampleRate":20,"comment":"t"})")))
-               && near (d->tables[0].sampleRate, 20.0) && d->tables[0].comment == "t",
+               && closeTo (d->tables[0].sampleRate, 20.0) && d->tables[0].comment == "t",
            "#207: tables.edit changes the table");
     CHECK (ctlCode (call (app, "tables.edit", parse (R"({"table":"T2","values":[1]})"))) == "invalid_params"
                && ctlCode (call (app, "tables.edit", parse (R"({"table":"T2","parameter":"alpha","sampleRate":3})"))) == "invalid_params"
