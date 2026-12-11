@@ -1392,17 +1392,9 @@ void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mod
     const FileDoc* d = app.doc();
     if (isPendingDraw())
     {
-        // Issue #202: a drawing tool is in use (it stays until another tool).
-        // The Text tool over a text: the text cursor, a click edits it.
-        if (plotRect().contains (p))
-        {
-            cursor = juce::MouseCursor::CrosshairCursor;
-            if (pendingDraw_ == DrawingItem::Kind::Text && d != nullptr)
-                if (const auto row = rowAt (p.y); !row.isEmpty())
-                    if (const int hit = drawingHit (p, row);
-                        hit >= 0 && d->drawings[(size_t) hit].kind == DrawingItem::Kind::Text)
-                        cursor = juce::MouseCursor::IBeamCursor;
-        }
+        // A drawing tool in use (issue #202: it stays until another tool):
+        // toolCursorAt's text cursor for the Text tool everywhere in the plot
+        // (over a text a click edits it), a cross for the others (#205).
     }
     else if (app.moveTool)
     {
@@ -1439,13 +1431,6 @@ void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mod
         else if (lineHover_.part == LinePart::top || lineHover_.part == LinePart::bottom)
             cursor = juce::MouseCursor::UpDownResizeCursor;
     }
-
-    // A drawing tool in use (issue #205): the Text tool types, the text
-    // cursor; the others draw, a cross.
-    if (isPendingDraw() && app.audioEngine().isFileLoaded() && plotRect().contains (p))
-        cursor = pendingDraw_ == DrawingItem::Kind::Text
-                     ? juce::MouseCursor (juce::MouseCursor::IBeamCursor)
-                     : sc::cursors::glyph (sc::cursors::Glyph::cross, 0);
 
     // Issue #162: the volume slider says it can be dragged up and down.
     const bool h = selectionGainHandle().contains (p);

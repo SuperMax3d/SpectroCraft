@@ -3234,8 +3234,7 @@ the spectrogram: **Text**, **Arrow**, **Rectangle** and **Free Drawing**.
   else, keeps it (with the Text tool, that click starts the next text);
   **Shift+Enter** starts a new line (the lines are left-aligned under the
   first one, which stays where a single line goes); **Esc** drops it. A click
-  with the Text tool on an existing text (the pointer
-  turns into a text cursor over it), or a **double-click** on it with **Move**,
+  with the Text tool on an existing text (the Text tool's pointer is the text cursor, issue #205), or a **double-click** on it with **Move**,
   edits that text in place, the caret where you clicked: Enter or a click
   elsewhere keeps the change (one undo step, *Edit Text*), Esc leaves it as it
   was, and a text emptied and kept is deleted (one undo step). The Drawing
