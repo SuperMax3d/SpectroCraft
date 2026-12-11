@@ -172,11 +172,16 @@ namespace calc
     - Operators ( ) + - * / ^ and log (base 10); '.' is the decimal point.
     - A comma makes a list, and the expression repeats for each value:
       "(1,2,3)+1" gives 2, 3, 4. Two lists combine element by element.
+    - A colon makes a range, as in MATLAB (issue #206): "2:5" is 2, 3, 4, 5,
+      "start:step:end" counts by step ("0:0.5:2"); it binds less tightly
+      than + and - ("1+1:3" is 2:3) and the comma ("1:3,10"). A missing
+      start or end is the other one ("2:" = 2), a missing step is 1.
     - The input is completed rather than refused: a missing operand of * /
       or ^ is 1 ("1/" = 1), of + - is 0 ("1+" = 1); unmatched parentheses
       close at the end or open at the start ("(1+2/2" = 2); "2(3)" is 2*3.
-    - Division by zero, log of a value <= 0, lists of different lengths or
-      a character it does not know give an error.
+    - Division by zero, log of a value <= 0, lists of different lengths,
+      a range with a step of 0, that goes nowhere ("5:2") or of more than
+      kMaxRange values, or a character it does not know give an error.
     Empty input: `empty`, no value. */
 struct Result
 {
@@ -188,10 +193,25 @@ struct Result
 Result evaluate (const juce::String& text);
 /** A value as the calculator shows it: up to 10 significant digits. */
 juce::String format (double v);
+/** The most values a range may give ("1:100000"). */
+constexpr int kMaxRange = 100000;
+/** The answer's values for the clipboard: one per line (issue #206), so a
+    spreadsheet pastes them in one column. */
+juce::String clipboardText (const std::vector<double>& values, const juce::String& lineEnd = "\n");
+/** The stored equations, newest first (issue #206): `formula` goes on top,
+    an older copy of it leaves the list, and the list keeps `max` at most. */
+juce::StringArray remember (juce::StringArray list, const juce::String& formula, int max);
+/** The stored equations as the settings store keeps them (a JSON array),
+    and back (a missing or broken value is an empty list). */
+juce::String historyToText (const juce::StringArray& list);
+juce::StringArray historyFromText (const juce::String& text);
 } // namespace calc
 
 /** The calculator field right of the toolbar: type, the result follows. Enter
-    keeps the result as the new expression, Esc clears it. */
+    stores the equation in the list (issue #206) and keeps the result as the
+    new expression, Esc clears it. The arrow right of the field (or the Down
+    key) shows the last kMaxHistory equations with their answers: a click puts
+    one back in the field. The list is kept by the owner (onHistoryChanged). */
 class Calculator : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -200,29 +220,71 @@ public:
     /** The shown result ("= 2", "= Error", "" when empty). */
     juce::String resultText() const { return result_; }
     void setExpression (const juce::String& text);   // as if typed
-    /** Enter: the result becomes the expression (when there is one). */
+    /** Enter: the equation goes on top of the list and the result becomes
+        the expression (when there is one). */
     void commit();
     /** The value of the answer, as shown without "= " ("" when there is no
-        result or it is an error): what its Copy item copies (issue #66). */
+        result or it is an error). */
     juce::String answerValue() const;
+    /** What the answer's Copy item copies: one value per line (issue #206). */
+    juce::String answerClipboardText() const;
     /** The answer's area, right of the field (local coordinates). With the
         title bar hidden it moves the window like the empty row (issue #66). */
     juce::Rectangle<int> answerBounds() const;
+    /** The field and its list's arrow (local coordinates): where a click
+        types or opens the list, never moves the window. */
+    juce::Rectangle<int> inputBounds() const;
+    /** The arrow right of the field that shows the stored equations. */
+    juce::Rectangle<int> dropButtonBounds() const;
     /** Right-click on the answer: "Copy" (issue #66). */
     juce::PopupMenu answerMenu() const;
     void copyAnswer() const;
-    enum { kCopyAnswerId = 1 };
+
+    // The stored equations (issue #206), newest first.
+    const juce::StringArray& history() const noexcept { return history_; }
+    /** As kept by the owner (no onHistoryChanged); trimmed to kMaxHistory. */
+    void setHistory (const juce::StringArray& list);
+    void clearHistory();
+    /** One item per stored equation, "formula   = answer", then Clear List. */
+    juce::PopupMenu historyMenu() const;
+    /** A stored equation back in the field, its answer computed again. */
+    void pickHistory (int index);
+    /** Runs a historyMenu() / right-click menu choice. */
+    void runMenuChoice (int id);
+    /** Shows historyMenu() under the field (the arrow, the Down key). */
+    void showHistory();
+    std::function<void()> onHistoryChanged;
+    static constexpr int kMaxHistory = 10;
+
+    enum { kCopyAnswerId = 1, kClearHistoryId = 2, kHistoryBase = 100 };
     /** A right-click beside the field with no answer: the toolbar menu. */
     std::function<void()> onContextMenu;
     void resized() override;
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
     static constexpr int kWidth = 210;
+    static constexpr int kDropW = 14;
+
+    /** The field: Down shows the list, its right-click menu can clear it. */
+    class Field : public juce::TextEditor
+    {
+    public:
+        explicit Field (Calculator& c) : owner (c) {}
+        void addPopupMenuItems (juce::PopupMenu& m, const juce::MouseEvent* e) override;
+        void performPopupMenuAction (int id) override;
+        bool keyPressed (const juce::KeyPress& key) override;
+        /** The id of the field menu's Clear List (clear of JUCE's own). */
+        static constexpr int kClearListId = 0x7c01;
+    private:
+        Calculator& owner;
+    };
 
 private:
-    juce::TextEditor field_;
+    Field field_ { *this };
     juce::String result_;
+    std::vector<double> values_;   // the answer's values, for Copy
     bool error_ = false;
+    juce::StringArray history_;
     void update();
 };
 

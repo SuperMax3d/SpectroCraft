@@ -1095,7 +1095,7 @@ using Vec = std::vector<double>;
 
 struct Tok
 {
-    enum Type { num, op, open, close, comma, log, end };
+    enum Type { num, op, open, close, comma, colon, log, end };
     Type type = end;
     double value = 0.0;
     char c = 0;
@@ -1155,6 +1155,7 @@ bool tokenise (const juce::String& text, std::vector<Tok>& out)
             case '(': tok.type = Tok::open; break;
             case ')': tok.type = Tok::close; break;
             case ',': tok.type = Tok::comma; break;
+            case ':': tok.type = Tok::colon; break;   // a range (issue #206)
             default: return false;
         }
         out.push_back (tok);
@@ -1221,18 +1222,52 @@ private:
         return r;
     }
 
-    // list := expr (',' expr)*
+    // list := range (',' range)*
     std::optional<Vec> list()
     {
-        auto a = expr();
+        auto a = range();
         if (peek().type != Tok::comma) return a;
         Vec out = a.value_or (Vec { 0.0 });
         while (peek().type == Tok::comma)
         {
             ++at;
-            const auto b = expr().value_or (Vec { 0.0 });
+            const auto b = range().value_or (Vec { 0.0 });
             out.insert (out.end(), b.begin(), b.end());
         }
+        return out;
+    }
+
+    // range := expr (':' expr (':' expr)?)?, as in MATLAB (issue #206):
+    // start:end or start:step:end. A missing start or end is the other one
+    // ("2:" = 2 while typing "2:5"), a missing step is 1.
+    std::optional<Vec> range()
+    {
+        auto first = expr();
+        if (peek().type != Tok::colon) return first;
+        std::vector<std::optional<Vec>> parts { first };
+        while (peek().type == Tok::colon)
+        {
+            ++at;
+            parts.push_back (expr());
+        }
+        if (parts.size() > 3) { failed = true; return Vec { 0.0 }; }
+        for (const auto& part : parts)
+            if (part.has_value() && part->size() != 1) { failed = true; return Vec { 0.0 }; }   // one value each
+        auto valueOf = [] (const std::optional<Vec>& v) { return v.has_value() ? std::optional<double> ((*v)[0]) : std::nullopt; };
+        auto start = valueOf (parts.front()), end = valueOf (parts.back());
+        const auto step = parts.size() == 3 ? valueOf (parts[1]).value_or (1.0) : 1.0;
+        if (! start.has_value() && ! end.has_value()) return std::nullopt;   // only colons: nothing yet
+        if (! start.has_value()) start = end;
+        if (! end.has_value()) end = start;
+        if (step == 0.0 || ! std::isfinite (step)) { failed = true; return Vec { 0.0 }; }
+        // How many values: a hair of slack so 0:0.1:1 reaches 1.
+        const double span = (*end - *start) / step;
+        if (! std::isfinite (span) || span < -1e-9 || span > (double) kMaxRange) { failed = true; return Vec { 0.0 }; }
+        const int n = (int) std::floor (std::max (0.0, span) + 1e-9) + 1;
+        if (n > kMaxRange) { failed = true; return Vec { 0.0 }; }
+        Vec out ((size_t) n);
+        for (int i = 0; i < n; ++i)
+            out[(size_t) i] = *start + (double) i * step;
         return out;
     }
 
@@ -1355,13 +1390,51 @@ Result evaluate (const juce::String& text)
     r.text = parts.joinIntoString (", ");
     return r;
 }
+
+juce::String clipboardText (const std::vector<double>& values, const juce::String& lineEnd)
+{
+    juce::StringArray lines;
+    for (double v : values) lines.add (format (v));
+    return lines.joinIntoString (lineEnd);
+}
+
+juce::StringArray remember (juce::StringArray list, const juce::String& formula, int max)
+{
+    const auto f = formula.trim();
+    if (f.isEmpty()) return list;
+    list.removeString (f);
+    list.insert (0, f);
+    while (list.size() > std::max (0, max))
+        list.remove (list.size() - 1);
+    return list;
+}
+
+juce::String historyToText (const juce::StringArray& list)
+{
+    juce::Array<juce::var> arr;
+    for (const auto& f : list) arr.add (f);
+    return juce::JSON::toString (juce::var (arr), true);
+}
+
+juce::StringArray historyFromText (const juce::String& text)
+{
+    juce::StringArray out;
+    const auto v = juce::JSON::parse (text);
+    if (const auto* arr = v.getArray())
+        for (const auto& item : *arr)
+            if (item.isString() && item.toString().trim().isNotEmpty())
+                out.add (item.toString().trim());
+    return out;
+}
 } // namespace calc
 
 Calculator::Calculator()
 {
     setComponentID ("calculator");
     const juce::String tip ("Calculator: + - * / ^ ( ) log, '.' for decimals, a comma for a list: "
-                            "(1,2,3)+1 = 2, 3, 4. The result follows as you type; Enter keeps it, Esc clears.");
+                            "(1,2,3)+1 = 2, 3, 4; a colon for a range: 2:5 = 2, 3, 4, 5, 0:0.5:2 counts by 0.5. "
+                            "The result follows as you type; Enter keeps it and stores the equation, Esc clears. "
+                            "The arrow (or Down) lists the last 10 equations.");
     setTooltip (tip);
     field_.setTooltip (tip);
     field_.setComponentID ("calculator-field");
@@ -1372,7 +1445,7 @@ Calculator::Calculator()
     field_.setColour (juce::TextEditor::outlineColourId, juce::Colour (0xff3a3a3a));
     field_.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xff4ea1f5));
     field_.setColour (juce::TextEditor::textColourId, juce::Colour (0xffe0e0e0));
-    field_.setTextToShowWhenEmpty ("calc", juce::Colour (0xff6a6a6a));
+    field_.setTextToShowWhenEmpty ("Calculator", juce::Colour (0xff6a6a6a));
     field_.onTextChange = [this] { update(); };
     field_.onReturnKey = [this] { commit(); };
     field_.onEscapeKey = [this]
@@ -1392,15 +1465,27 @@ void Calculator::setExpression (const juce::String& text)
 
 void Calculator::commit()
 {
-    const auto r = calc::evaluate (field_.getText());
-    if (r.ok)
-        setExpression (r.text.removeCharacters (" "));
+    const auto formula = field_.getText().trim();
+    const auto r = calc::evaluate (formula);
+    if (! r.ok)
+        return;
+    // The equation goes on top of the list (issue #206), unless it is
+    // already only its own result (Enter pressed again).
+    const auto shown = r.text.removeCharacters (" ");
+    if (formula.removeCharacters (" ") != shown)
+    {
+        history_ = calc::remember (history_, formula, kMaxHistory);
+        if (onHistoryChanged) onHistoryChanged();
+        repaint();   // the list's arrow lights up
+    }
+    setExpression (shown);
 }
 
 void Calculator::update()
 {
     const auto r = calc::evaluate (field_.getText());
     error_ = ! r.empty && ! r.ok;
+    values_ = r.ok ? r.values : std::vector<double>();
     const auto shown = r.empty ? juce::String() : "= " + r.text;
     if (shown != result_)
     {
@@ -1411,7 +1496,19 @@ void Calculator::update()
 
 void Calculator::resized()
 {
-    field_.setBounds (getLocalBounds().withWidth (getWidth() * 11 / 20).reduced (0, 3));
+    const auto input = inputBounds();
+    field_.setBounds (input.withTrimmedRight (kDropW));
+}
+
+juce::Rectangle<int> Calculator::inputBounds() const
+{
+    return getLocalBounds().withWidth (getWidth() * 11 / 20).reduced (0, 3);
+}
+
+juce::Rectangle<int> Calculator::dropButtonBounds() const
+{
+    const auto input = inputBounds();
+    return input.withTrimmedLeft (input.getWidth() - kDropW);
 }
 
 juce::String Calculator::answerValue() const
@@ -1421,9 +1518,20 @@ juce::String Calculator::answerValue() const
     return result_.substring (2);
 }
 
+juce::String Calculator::answerClipboardText() const
+{
+    if (answerValue().isEmpty())
+        return {};
+   #if JUCE_WINDOWS
+    return calc::clipboardText (values_, "\r\n");
+   #else
+    return calc::clipboardText (values_, "\n");
+   #endif
+}
+
 juce::Rectangle<int> Calculator::answerBounds() const
 {
-    return getLocalBounds().withTrimmedLeft (field_.getRight());
+    return getLocalBounds().withTrimmedLeft (inputBounds().getRight());
 }
 
 juce::PopupMenu Calculator::answerMenu() const
@@ -1435,12 +1543,93 @@ juce::PopupMenu Calculator::answerMenu() const
 
 void Calculator::copyAnswer() const
 {
-    if (const auto v = answerValue(); v.isNotEmpty())
+    if (const auto v = answerClipboardText(); v.isNotEmpty())
         juce::SystemClipboard::copyTextToClipboard (v);
+}
+
+void Calculator::setHistory (const juce::StringArray& list)
+{
+    history_.clear();
+    for (int i = list.size(); --i >= 0;)   // oldest first, so the newest ends on top
+        history_ = calc::remember (history_, list[i], kMaxHistory);
+    repaint();
+}
+
+void Calculator::clearHistory()
+{
+    if (history_.isEmpty()) return;
+    history_.clear();
+    if (onHistoryChanged) onHistoryChanged();
+    repaint();
+}
+
+juce::PopupMenu Calculator::historyMenu() const
+{
+    juce::PopupMenu m;
+    if (history_.isEmpty())
+        m.addItem (kHistoryBase - 1, "No stored equations: Enter stores one", false);
+    for (int i = 0; i < history_.size(); ++i)
+    {
+        const auto r = calc::evaluate (history_[i]);
+        auto answer = r.text;
+        if (answer.length() > 40)
+            answer = answer.substring (0, 40).trimEnd() + "...";
+        m.addItem (kHistoryBase + i, history_[i] + "   = " + answer);
+    }
+    m.addSeparator();
+    m.addItem (kClearHistoryId, "Clear List", ! history_.isEmpty());
+    return m;
+}
+
+void Calculator::pickHistory (int index)
+{
+    if (! juce::isPositiveAndBelow (index, history_.size())) return;
+    setExpression (history_[index]);
+    field_.setCaretPosition (field_.getTotalNumChars());
+}
+
+void Calculator::runMenuChoice (int id)
+{
+    if (id == kCopyAnswerId) copyAnswer();
+    else if (id == kClearHistoryId) clearHistory();
+    else if (id >= kHistoryBase) pickHistory (id - kHistoryBase);
+}
+
+void Calculator::showHistory()
+{
+    juce::Component::SafePointer<Calculator> safe (this);
+    historyMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
+                                                           .withTargetScreenArea (localAreaToGlobal (inputBounds()))
+                                                           .withMinimumWidth (inputBounds().getWidth()),
+                                 [safe] (int id)
+                                 {
+                                     if (safe != nullptr && id != 0)
+                                     {
+                                         safe->runMenuChoice (id);
+                                         if (id >= kHistoryBase)
+                                             safe->field_.grabKeyboardFocus();
+                                     }
+                                 });
 }
 
 void Calculator::mouseDown (const juce::MouseEvent& e)
 {
+    // The list's arrow (issue #206): a click shows the list, a right-click
+    // offers Clear List.
+    if (dropButtonBounds().contains (e.getPosition()))
+    {
+        if (! e.mods.isPopupMenu())
+        {
+            showHistory();
+            return;
+        }
+        juce::PopupMenu m;
+        m.addItem (kClearHistoryId, "Clear List", ! history_.isEmpty());
+        juce::Component::SafePointer<Calculator> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
+                         [safe] (int id) { if (safe != nullptr && id != 0) safe->runMenuChoice (id); });
+        return;
+    }
     if (! e.mods.isPopupMenu())
         return;
     // The answer's own menu (issue #66); elsewhere, the toolbar menu.
@@ -1462,11 +1651,51 @@ void Calculator::mouseDown (const juce::MouseEvent& e)
 
 void Calculator::paint (juce::Graphics& g)
 {
+    // The list's arrow, joined to the field (issue #206).
+    const auto drop = dropButtonBounds().toFloat();
+    g.setColour (juce::Colour (0xff232327));
+    g.fillRect (drop);
+    g.setColour (juce::Colour (0xff3a3a3a));
+    g.drawRect (drop, 1.0f);
+    {
+        const auto c = drop.getCentre();
+        juce::Path tri;
+        tri.addTriangle (c.x - 3.5f, c.y - 1.5f, c.x + 3.5f, c.y - 1.5f, c.x, c.y + 2.5f);
+        g.setColour (history_.isEmpty() ? juce::Colour (0xff6a6a6a) : juce::Colour (0xffc8c8c8));
+        g.fillPath (tri);
+    }
+
     if (result_.isEmpty()) return;
-    const auto r = getLocalBounds().withTrimmedLeft (field_.getRight() + 5);
+    const auto r = getLocalBounds().withTrimmedLeft (inputBounds().getRight() + 5);
     g.setColour (error_ ? juce::Colour (0xffe8806a) : juce::Colour (0xffd8d8d8));
     g.setFont (juce::FontOptions (12.5f));
     g.drawFittedText (result_, r, juce::Justification::centredLeft, 1, 0.8f);
+}
+
+void Calculator::Field::addPopupMenuItems (juce::PopupMenu& m, const juce::MouseEvent* e)
+{
+    juce::TextEditor::addPopupMenuItems (m, e);
+    m.addSeparator();
+    m.addItem (kClearListId, "Clear List", ! owner.history().isEmpty());   // the stored equations (issue #206)
+}
+
+void Calculator::Field::performPopupMenuAction (int id)
+{
+    if (id == kClearListId)
+        owner.clearHistory();
+    else
+        juce::TextEditor::performPopupMenuAction (id);
+}
+
+bool Calculator::Field::keyPressed (const juce::KeyPress& key)
+{
+    // Down shows the stored equations, as in a combo box (issue #206).
+    if (key.getKeyCode() == juce::KeyPress::downKey && ! key.getModifiers().isAnyModifierKeyDown())
+    {
+        owner.showHistory();
+        return true;
+    }
+    return juce::TextEditor::keyPressed (key);
 }
 
 // ============================================================== manage buttons

@@ -207,7 +207,10 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   and the custom shortcuts' model in `include/MainToolbar.h` + `src/MainToolbar.cpp`;
   wired in `MainWindow` (`runToolbarCommand`, `runCustomShortcut`, `setCustomShortcut`,
   `shortcutUsedBy` - add a key handled in `MainWindow::keyPressed` to `mainWindowKeys()` there
-  so a custom shortcut cannot take it). Test "toolbar: tools, shortcuts 1-9 (#43)".
+  so a custom shortcut cannot take it). Test "toolbar: tools, shortcuts 1-9 (#43)". The calculator's stored equations
+  (issue #206: `Calculator::history`, `calc::remember`, settings key `calculator_history` saved by MainWindow through
+  `onHistoryChanged`), its ranges (`2:5`, `Parser::range`) and its one-value-per-line Copy are tested in
+  `tests/regression/calculator_206.inc`.
 - The user's own keyboard shortcuts (issue #189; Window > Keyboard Shortcuts...): a menu command (its path, as the
   custom buttons name it) gets a key of the user's; model `include/KeyBindings.h` (`sc::keys::Bindings`, `matches`),
   editor `include/KeyBindingsEditor.h` + `src/KeyBindingsEditor.cpp`; wired by `MainWindow::setUserShortcut` (checked

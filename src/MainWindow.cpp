@@ -893,6 +893,13 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     toolbar_->setHiddenIds (juce::StringArray::fromTokens (app.recentStore->getValue ("toolbar_hidden"), ",", ""));
     calculator_ = std::make_unique<sc::toolbar::Calculator> ();
     calculator_->onContextMenu = [this] { showToolbarMenu ("calculator"); };
+    // Its stored equations (issue #206), kept after a restart.
+    calculator_->setHistory (sc::toolbar::calc::historyFromText (app.recentStore->getValue ("calculator_history")));
+    calculator_->onHistoryChanged = [this]
+    {
+        app.recentStore->setValue ("calculator_history",
+                                   sc::toolbar::calc::historyToText (calculator_->history ()));
+    };
     juce::Component::addChildComponent (calculator_.get ());
 
     // View > Hide Title Bar (issue #52): the icon and the window buttons of
@@ -13022,11 +13029,12 @@ juce::Component::WindowControlKind MainWindow::findControlAtPoint (juce::Point<f
     }
     if (calculator_ != nullptr && calculator_->isVisible () && calculator_->getBounds ().toFloat ().contains (pt))
     {
-        // The field types; the answer beside it moves the window like the
-        // empty row (issue #66), except under a right-click, which must
-        // reach it for its Copy menu. The hit test runs while the system
-        // routes the button press, so the button is already down.
-        const auto field = calculator_->field ().getBounds () + calculator_->getPosition ();
+        // The field types and its arrow lists the stored equations (issue
+        // #206); the answer beside it moves the window like the empty row
+        // (issue #66), except under a right-click, which must reach it for
+        // its Copy menu. The hit test runs while the system routes the
+        // button press, so the button is already down.
+        const auto field = calculator_->inputBounds () + calculator_->getPosition ();
         if (field.toFloat ().contains (pt)
             || juce::ModifierKeys::getCurrentModifiersRealtime ().isRightButtonDown ())
             return Kind::client;
