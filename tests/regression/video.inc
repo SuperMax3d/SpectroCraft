@@ -843,7 +843,7 @@ static void testVideoTracksPanelHeadless()
 
     // The wheel zooms about the cursor; the time under it stays put.
     {
-        juce::MouseWheelDetails wd;
+        juce::MouseWheelDetails wd {};
         wd.deltaY = 1.0f;
         const double tBefore = p.timeAtX ((float) xa);
         p.mouseWheelMove (mkMouse (p, xa, 20 + 13, {}), wd);
@@ -854,7 +854,7 @@ static void testVideoTracksPanelHeadless()
         // Issue #211: Shift + wheel pans the zoomed view (down: later), up to
         // the fitted extent's end; a pinch zooms about the fingers.
         const auto r0 = p.getViewRange();
-        juce::MouseWheelDetails down;
+        juce::MouseWheelDetails down {};
         down.deltaY = -0.234f;
         const juce::ModifierKeys shiftKey (juce::ModifierKeys::shiftModifier);
         p.mouseWheelMove (mkMouse (p, xa, 20 + 13, shiftKey), down);
