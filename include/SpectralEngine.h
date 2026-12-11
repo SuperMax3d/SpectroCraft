@@ -115,20 +115,23 @@ public:
         return hop;
     }
 
-    /** Auto FFT-size mode: balances time resolution against frequency
-        resolution from the current zoom levels.
+    /** Auto FFT-size mode (issue #210): balances time resolution against
+        frequency resolution from the current zoom levels, with no parameter.
 
-        The TIME constraint caps the size: about `targetTimeSlices` FFT frames
-        should fit across the visible range, and with hop ~ FFT/4 that bounds
-        the largest useful window. The FREQUENCY constraint sets a floor:
-        keeping about `binsPerPixel` spectral bins per pixel of the frequency
-        axis needs deltaF = (maxFreq - minFreq) / (heightPixels * binsPerPixel),
-        i.e. an FFT of at least sampleRate / deltaF samples.
+        With secondsPerPixel = visibleSeconds / widthPixels and hertzPerPixel =
+        (maxFreq - minFreq) / heightPixels, a window of L seconds smears as
+        many pixels in time as in frequency when L^2 = secondsPerPixel /
+        hertzPerPixel. Auto takes L^3 = 0.5 s * secondsPerPixel /
+        hertzPerPixel: a third of the way (in log terms) from that balance to
+        a fixed half-second window, so it follows the zoom less than the
+        balance alone. Only the plot's shape counts, not its size. At 48 kHz
+        on a 2000 x 900 plot of a 45 s file: the whole file 4096, the whole
+        file at 0..2 kHz 8192, 6 s 2048, 1 s 1024.
 
-        The result is snapped up to a power of two and clamped to 256..16384. */
+        The result is the nearest power of two (in log terms), 256..16384. */
     static int chooseFftSize (double visibleSeconds, double sampleRate,
-                              int heightPixels, double minFreqHz, double maxFreqHz,
-                              double targetTimeSlices = 80.0, double binsPerPixel = 1.25);
+                              int widthPixels, int heightPixels,
+                              double minFreqHz, double maxFreqHz);
 
     /** Multi-resolution mode (Settings::fftMultiRes, issues #17 and #22): the
         picture is drawn from three FFT sizes, N, 4N and 16N, returned shortest
@@ -136,8 +139,17 @@ public:
         frequency zoom (512 / 2048 / 8192 at 48 kHz in the default view).
         Zooming in lengthens the windows up to Auto's longest (16384 at
         48 kHz): N stays within 128..4096 and never grows past 1024 because of
-        the zoom alone (a high sample rate may start above it). */
-    static std::array<int, 3> multiResFftSizes (double sampleRate, double freqZoom = 1.0);
+        the zoom alone (a high sample rate may start above it). Issue #210:
+        N is also multiplied by `timeScale` (multiResTimeScale), so zooming in
+        time shortens the windows (down to N = 128) as Auto's do. */
+    static std::array<int, 3> multiResFftSizes (double sampleRate, double freqZoom = 1.0,
+                                                double timeScale = 1.0);
+
+    /** Multi-resolution's time zoom (issue #210), Settings::multiResTimeScale:
+        the cube root, as in Auto, of the plot's seconds per pixel against 20 s
+        across a square plot (1 for 45 s across 2000 x 900 pixels), within
+        1/16..4. Below 1 the three windows and their crossovers shorten. */
+    static double multiResTimeScale (double visibleSeconds, int widthPixels, int heightPixels);
 
     /** How far the frequency axis of `s` is zoomed in, compared with the
         default 20 Hz..20 kHz view (clipped to Nyquist), in the axis' own
@@ -149,14 +161,15 @@ public:
     /** Share of each multi-resolution size (same order as multiResFftSizes)
         at a frequency; the three add up to 1. Each frequency asks for bins at
         most 5% of it apart, divided by the zoom (finer when zoomed in), i.e.
-        a window of about 20 * rate * zoom / f samples, and takes the size
+        a window of about 20 * rate * zoom * timeScale / f samples (issue
+        #210: coarser when zoomed in time), and takes the size
         that meets it: the short one where it suffices, the middle one, then
         the long one. Around each switch the two sizes blend over one octave
         (linear in log frequency), so no seam shows. Low notes therefore come
         from the long window (fine frequency detail), transients in the upper
         range from the short one (sharp in time). */
     static std::array<double, 3> multiResWeights (double freqHz, double sampleRate,
-                                                  double freqZoom = 1.0);
+                                                  double freqZoom = 1.0, double timeScale = 1.0);
 
     /** Combo / menu label: "Multi-resolution (512-2048-8192)", or plain
         "Multi-resolution" when the sizes are not known (zeros). */

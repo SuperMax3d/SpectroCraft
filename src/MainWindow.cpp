@@ -7159,22 +7159,14 @@ void MainWindow::handleContextMenuAction (int id)
             app.settings.fftAuto = true;
             app.settings.fftMultiRes = false;
             if (controlsPanel)
-            {
                 controlsPanel->setFftSizeSelection (SpectralControlsPanel::kFftAutoId);
-                controlsPanel->syncAutoControls();
-                controlsPanel->resized();   // show the auto parameter rows again
-            }
             updateAutoFftLabel ();
             break;
         case CtxFftMultiRes:
             app.settings.fftMultiRes = true;
             app.settings.fftAuto = false;
             if (controlsPanel)
-            {
                 controlsPanel->setFftSizeSelection (SpectralControlsPanel::kFftMultiResId);
-                controlsPanel->syncAutoControls();
-                controlsPanel->resized();   // hide the auto parameter rows
-            }
             break;
         case CtxAxisLinear:
             if (!app.settings.logFrequency) break;

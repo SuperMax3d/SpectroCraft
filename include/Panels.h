@@ -1128,15 +1128,6 @@ public:
     bool isShowHarmonicsOn() const { return showHarmonicsBtn.getToggleState(); }
     bool isShowNumbersOn()   const { return showNumbersBtn.getToggleState(); }
 
-    // Auto FFT-size fields (shown only while "Auto" is selected in the FFT size
-    // combo; persisted between sessions). Typed values are clamped to their
-    // ranges; false when rejected.
-    bool applyAutoSlicesText (const juce::String& text);   // 1..1000 target time slices
-    bool applyAutoBinsText (const juce::String& text);     // 0.1..16 bins per pixel
-    void syncAutoControls();                               // editors from settings
-    juce::String getAutoSlicesText() const { return autoSlicesEdit.getText(); }
-    juce::String getAutoBinsText() const { return autoBinsEdit.getText(); }
-
     // Set by MainWindow: resets the spectral view's frequency axis.
     std::function<void()> onResetFreq;
 
@@ -1175,8 +1166,6 @@ public:
     static constexpr int kFftAutoId = -1;   // combo item id of the "Auto" entry
     static constexpr int kFftMultiResId = -2;   // "Multi-resolution" entry (issue #17)
     juce::ComboBox& fftSizeComboRef() { return fftSizeCombo; }
-    LevelEdit& autoSlicesEditRef() { return autoSlicesEdit; }
-    LevelEdit& autoBinsEditRef() { return autoBinsEdit; }
 
     // Readability (issue #69): the toggle and the two balance sliders
     // (percent), enabled only while the toggle is on; synced from settings.
@@ -1206,12 +1195,10 @@ private:
     juce::Slider dBRangeSlider;
     LevelEdit dbRangeEdit, dbMinEdit, dbMaxEdit;
     LevelEdit harmMaxEdit, harmNEdit;                  // harmonic marker rows
-    LevelEdit autoSlicesEdit, autoBinsEdit;            // Auto FFT-size parameters (auto mode only)
     juce::TextButton logToggle;
     juce::TextButton showHarmonicsBtn, showNumbersBtn; // harmonic marker toggles
     juce::Label colourMapLab, dbRangeLab,
-                harmMaxLab, harmNLab,
-                autoSlicesLab, autoBinsLab;
+                harmMaxLab, harmNLab;
     juce::TextButton resetFreqBtn;
     juce::TextButton refreshBtn;
     juce::TextButton readabilityBtn;                     // issue #69 (display only)
@@ -1278,7 +1265,6 @@ private:
     MapPreview preview;
 
     bool applyHarmInt (const juce::String& text, int& target, int lo, int hi);
-    bool applyAutoDouble (const juce::String& text, double& target, double lo, double hi);
 
     JUCE_DECLARE_NON_COPYABLE (SpectralControlsPanel)
 };

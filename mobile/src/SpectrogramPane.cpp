@@ -339,10 +339,11 @@ void SpectrogramPane::requestRender()
     s.logFrequency = logAxis;
     s.minFrequency = (float) std::max (1.0, fLo);
     s.maxFrequency = (float) std::min (rate * 0.5, fHi);
-    if (s.fftAuto && ! s.fftMultiRes)
-        s.fftSize = SpectralEngine::chooseFftSize (r.t1 - r.t0, rate, std::max (1, r.h),
-                                                   s.minFrequency, s.maxFrequency,
-                                                   s.autoTargetTimeSlices, s.autoBinsPerPixel);
+    if (s.fftMultiRes)   // issue #210: its windows follow the time zoom too
+        s.multiResTimeScale = SpectralEngine::multiResTimeScale (r.t1 - r.t0, r.w, r.h);
+    else if (s.fftAuto)
+        s.fftSize = SpectralEngine::chooseFftSize (r.t1 - r.t0, rate, r.w, r.h,
+                                                   s.minFrequency, s.maxFrequency);
     r.settings = s;
     renderer->request (r);
 }

@@ -496,11 +496,16 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   - Bottom-left tab group: **Spectral Controls** (colour map + preview, dB
     range, Log/Linear toggle, Reset, FFT size — from **256**, the finest
     frequency resolution, up to 65536; an **Auto** option at the end of that
-    combo recomputes the size on every render from the current zoom levels:
-    about "Target time slices:" (default 80) FFT frames across the visible time
-    range sets a ceiling and "Bins per pixel:" (default 1.25) spectral bins per
-    pixel of the frequency axis sets a floor, snapped to a power of two in
-    256..16384 — both fields appear below the combo while Auto is selected).
+    combo recomputes the size on every render from the current zoom levels,
+    with no parameter (issue #210; the former "Target time slices" and "Bins
+    per pixel" fields are gone): with the plot's seconds per pixel and hertz
+    per pixel, a window of L seconds smears as many pixels in time as in
+    frequency when L² = seconds per pixel / hertz per pixel; Auto takes
+    L³ = 0.5 s × seconds per pixel / hertz per pixel, a third of the way (in
+    log terms) from that balance to a fixed half-second window, and the
+    nearest power of two in 256..16384. Only the plot's shape counts, not its
+    size. On a 45 s, 48 kHz file in a 2000 × 900 plot: the whole file 4096,
+    the whole file at 0–2 kHz 8192, 6 s 2048, 1 s 1024.
     **Multi-resolution**, the last entry, draws each frequency with the window
     that suits it: three sizes N, 4N and 16N (512 / 2048 / 8192 at 48 kHz; N
     is the power of two nearest 10.7 ms of audio) are blended by frequency, so
@@ -512,7 +517,12 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     frequency zoom: zoomed in N times (in the axis' own log or linear scale,
     compared with 20 Hz–20 kHz), each frequency asks for bins N times finer and
     the three sizes grow with it, up to 1024 / 4096 / 16384 (Auto's longest),
-    so a zoomed view keeps the detail per pixel of the default one. The combo
+    so a zoomed view keeps the detail per pixel of the default one. It also
+    follows the time zoom like Auto (issue #210): the three sizes and the
+    crossovers are multiplied by the cube root of the plot's seconds per pixel
+    against 20 s across a square plot (1 for 45 s across 2000 × 900 pixels),
+    within 1/16..4, so 1 s of that view uses 128 / 512 / 2048 and the bass of
+    a close-up is no longer smeared by a 170 ms window. The combo
     entry shows the sizes in use, e.g. `Multi-resolution (512-2048-8192)`, and
     so does the frequency axis' FFT Size submenu. The level readout under the
     mouse uses the same blend. Tones read the same level in every band; broad
@@ -563,8 +573,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     its defaults at once — Classic colour map, -120..0 dB window, log axis on,
     Readability off (70 % / 0 %),
     harmonic markers off (with 10 harmonics and N=1 configured, no numbers),
-    Auto FFT size
-    on with the default parameters (80 time slices / 1.25 bins per pixel),
+    Auto FFT size on,
     frequency range 20 Hz..20 kHz — and resets the spectral view's frequency
     axis to match. The full-width **Refresh F5** button below it forces a
     complete spectrogram recomputation by discarding every cached tile and
@@ -3929,7 +3938,7 @@ delays the window from appearing.
     slots of that file — all verified end-to-end through `del()` with undo and
     redo restoring every piece.
   - **Settings persistence**: spectrogram log/linear + FFT size (+ auto mode
-    with its target time slices / bins-per-pixel parameters), frequency-
+    and multi-resolution), frequency-
     analysis axis mode (all six modes) + its independent FFT size, the
     curve-mode options (Ref Time / Smooth / Track), and the zero-crossing snap
     toggle all survive an app restart via the properties file; stored

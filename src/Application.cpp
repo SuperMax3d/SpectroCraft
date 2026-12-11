@@ -175,14 +175,6 @@ void Application::loadSettings ()
     settings.fftSize       = roundUpPow2Clamped ((int) recentStore->getIntValue ("fft_size", settings.fftSize), 256, 65536);
     settings.fftAuto       = recentStore->getIntValue ("fft_auto", settings.fftAuto ? 1 : 0) != 0;
     settings.fftMultiRes   = recentStore->getIntValue ("fft_multires", settings.fftMultiRes ? 1 : 0) != 0;
-    {
-        const double ts = recentStore->getValue ("auto_time_slices",
-                                                 juce::String (settings.autoTargetTimeSlices)).getDoubleValue();
-        settings.autoTargetTimeSlices = std::isfinite (ts) ? std::clamp (ts, 1.0, 1000.0) : 80.0;
-        const double bp = recentStore->getValue ("auto_bins_per_pixel",
-                                                 juce::String (settings.autoBinsPerPixel)).getDoubleValue();
-        settings.autoBinsPerPixel = std::isfinite (bp) ? std::clamp (bp, 0.1, 16.0) : 1.25;
-    }
     settings.logFrequency  = recentStore->getIntValue ("log_freq", settings.logFrequency ? 1 : 0) != 0;
     // Spectral Controls > Readability (issue #69).
     settings.readability   = recentStore->getIntValue ("readability", settings.readability ? 1 : 0) != 0;
@@ -361,8 +353,8 @@ void Application::saveSettings ()
     recentStore->setValue ("fft_size", settings.fftSize);
     recentStore->setValue ("fft_auto", settings.fftAuto ? 1 : 0);
     recentStore->setValue ("fft_multires", settings.fftMultiRes ? 1 : 0);
-    recentStore->setValue ("auto_time_slices", settings.autoTargetTimeSlices);
-    recentStore->setValue ("auto_bins_per_pixel", settings.autoBinsPerPixel);
+    recentStore->removeValue ("auto_time_slices");      // Auto's parameters, gone since issue #210
+    recentStore->removeValue ("auto_bins_per_pixel");
     recentStore->setValue ("log_freq", settings.logFrequency ? 1 : 0);
     recentStore->setValue ("readability", settings.readability ? 1 : 0);
     recentStore->setValue ("readability_freq", (double) settings.freqBalance);
