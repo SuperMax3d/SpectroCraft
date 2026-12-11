@@ -222,7 +222,8 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   A text may have several lines (Shift+Enter, `sc::ui::LineBreakEditor` in `include/LineBreakEditor.h`, also the
   Drawing panel's Edit... dialog): `SpectralView::textLines` / `textLineStep` / `textScreenBox` are the one layout
   that drawing, hit tests and the editor's place share.
-  Tests `tests/regression/drawings_202.inc` (`SC_DRAW202_SNAPSHOT=<folder>` writes pictures).- The user's own keyboard shortcuts (issue #189; Window > Keyboard Shortcuts...): a menu command (its path, as the
+  Tests `tests/regression/drawings_202.inc` (`SC_DRAW202_SNAPSHOT=<folder>` writes pictures).
+- The user's own keyboard shortcuts (issue #189; Window > Keyboard Shortcuts...): a menu command (its path, as the
   custom buttons name it) gets a key of the user's; model `include/KeyBindings.h` (`sc::keys::Bindings`, `matches`),
   editor `include/KeyBindingsEditor.h` + `src/KeyBindingsEditor.cpp`; wired by `MainWindow::setUserShortcut` (checked
   with `shortcutUsedBy`), `shortcutRows`, `keyPressed` (after the custom buttons' keys) and `showUserKeysIn` (the key at
