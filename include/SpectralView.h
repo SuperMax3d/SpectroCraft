@@ -148,10 +148,10 @@ public:
     const Settings& renderSettings() const { return settings_; }
 
     // Effective FFT size for the current zoom levels: in auto mode this is
-    // recomputed from the time window + frequency axis + row height, otherwise
-    // it is just settings_.fftSize. (Also used by unit tests.)
-    int effectiveFftSizeForRender (int rowHeightPx) const
-    { return effectiveSettingsForRender (settings_, rowHeightPx).fftSize; }
+    // recomputed from the time window + frequency axis + plot width and row
+    // height, otherwise it is just settings_.fftSize. (Also used by unit tests.)
+    int effectiveFftSizeForRender (int widthPx, int rowHeightPx) const
+    { return effectiveSettingsForRender (settings_, widthPx, rowHeightPx).fftSize; }
 
     /** The FFT size Auto mode would resolve to at the current zoom levels,
         using the first channel row's height. Used by the Spectral Controls
@@ -159,8 +159,10 @@ public:
     int autoFftSizeForCurrentZoom() const;
 
     /** The three sizes Multi-resolution uses at the current frequency zoom
-        (issue #22), for the "Multi-resolution (x-y-z)" labels. */
+        (issue #22) and time zoom (issue #210), with the first channel row's
+        height, for the "Multi-resolution (x-y-z)" labels. */
     std::array<int, 3> multiResSizesForCurrentZoom() const;
+    int firstRowHeight() const;   // the first channel row's height on screen
 
     // Renders one frame into `img` using the view's current state (unit tests).
     bool renderSpectralContentForTest (juce::Image& img, const Settings& rs)
@@ -731,7 +733,7 @@ private:
         double sampleRate = 0.0;
     };
     RenderSnapshot makeRenderSnapshot() const;
-    static Settings effectiveSettingsFor (const Settings& base, int rowHeightPx,
+    static Settings effectiveSettingsFor (const Settings& base, int widthPx, int rowHeightPx,
                                           const RenderSnapshot& s);
     static bool renderSpectralRows (SpectralEngine& spectral, AudioEngine& audio,
                                     const RenderSnapshot& s, juce::Image& img,
@@ -740,8 +742,9 @@ private:
     // Resolves the settings to use when rendering one channel row: starts from
     // `base`, applies this view's live frequency-axis limits (which may have
     // been zoomed/panned since the panel last sent its settings), and in auto
-    // mode replaces fftSize with chooseFftSize() for the current zoom levels.
-    Settings effectiveSettingsForRender (const Settings& base, int rowHeightPx) const;
+    // mode replaces fftSize with chooseFftSize() for the current zoom levels
+    // (multi-resolution: sets multiResTimeScale, issue #210).
+    Settings effectiveSettingsForRender (const Settings& base, int widthPx, int rowHeightPx) const;
 
     void drawTimeRuler (juce::Graphics& g);
     void drawFrequencyRuler (juce::Graphics& g);

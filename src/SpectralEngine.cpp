@@ -25,34 +25,40 @@
 #include <mutex>
 #include <unordered_map>
 
-int SpectralEngine::chooseFftSize (double visibleSeconds, double sampleRate,
-                                   int heightPixels, double minFreqHz, double maxFreqHz,
-                                   double targetTimeSlices, double binsPerPixel)
+namespace
 {
-    // Time constraint (X zoom): keep about `targetTimeSlices` FFT frames across
-    // the visible range; with hop ~ FFT/4 that bounds the largest useful size.
-    const double maxHopSeconds = std::max (1e-9,
-                                           visibleSeconds / std::max (1e-9, targetTimeSlices));
-    int maxFftFromTime = (int) std::round (maxHopSeconds * sampleRate * 4.0);
+    // Issue #210: Auto's window is the cube root of this reference times the
+    // window that smears as many pixels in time as in frequency (see
+    // chooseFftSize). Fitted on five views of a 45 s, 48 kHz file judged by eye.
+    constexpr double kAutoReferenceSeconds = 0.5;
+    // Multi-resolution's time scale is 1 at 20 s of audio across a square plot
+    // (45 s across 2000 x 900 pixels): the views its sizes were tuned on.
+    constexpr double kMultiResReferenceSeconds = 20.0;
+}
 
-    // Frequency constraint (Y zoom): keep about `binsPerPixel` spectral bins per
-    // pixel of the frequency axis; that sets the smallest size that resolves it.
-    int minFftFromFreq = 256;
-    const double visibleFreqRange = maxFreqHz - minFreqHz;
-    if (visibleFreqRange > 0.0 && heightPixels > 0 && binsPerPixel > 0.0)
-        minFftFromFreq = (int) std::ceil (sampleRate
-                                          / (visibleFreqRange / ((double) heightPixels * binsPerPixel)));
+int SpectralEngine::chooseFftSize (double visibleSeconds, double sampleRate,
+                                   int widthPixels, int heightPixels,
+                                   double minFreqHz, double maxFreqHz)
+{
+    const double rate = (sampleRate > 0.0 && std::isfinite (sampleRate)) ? sampleRate : 48000.0;
+    if (!(visibleSeconds > 0.0) || !std::isfinite (visibleSeconds))
+        return 256;
+    double span = maxFreqHz - minFreqHz;
+    if (!(span > 0.0) || !std::isfinite (span))
+        span = rate * 0.5;   // degenerate axis: as if it showed the whole spectrum
 
-    // Combine: the frequency zoom sets a floor, the time zoom a ceiling.
-    int ideal = std::max (minFftFromFreq, 256);
-    ideal = std::min (ideal, maxFftFromTime);
+    // A window of L seconds smears L / secondsPerPixel pixels in time and
+    // (1 / L) / hertzPerPixel pixels in frequency; both are equal for
+    // L^2 = secondsPerPixel / hertzPerPixel. Auto keeps a third of the way
+    // (in log terms) from that balance to a fixed half-second window, which
+    // follows the zoom less than the balance alone: L^3 = 0.5 s * that ratio.
+    const double secondsPerPixel = visibleSeconds / (double) std::max (1, widthPixels);
+    const double hertzPerPixel = span / (double) std::max (1, heightPixels);
+    const double windowSeconds = std::cbrt (kAutoReferenceSeconds * secondsPerPixel / hertzPerPixel);
 
-    // Snap to power of two and clamp.
-    int fft = 256;
-    while (fft < ideal && fft < 16384)
-        fft <<= 1;
-
-    return juce::jlimit (256, 16384, fft);
+    // Nearest power of two (in log terms), 256..16384.
+    const int order = (int) std::lround (std::log2 (std::max (1.0, windowSeconds * rate)));
+    return 1 << std::clamp (order, 8, 14);
 }
 
 namespace
@@ -511,8 +517,8 @@ float SpectralEngine::probeMagnitude (const AudioEngine& engine, int channel,
     {
         // Same blend as the picture: the readout matches what is drawn.
         const double zoom = multiResZoom (s, rate);
-        const auto sizes = multiResFftSizes (rate, zoom);
-        const auto w = multiResWeights (freqHz, rate, zoom);
+        const auto sizes = multiResFftSizes (rate, zoom, s.multiResTimeScale);
+        const auto w = multiResWeights (freqHz, rate, zoom, s.multiResTimeScale);
         double v = 0.0, best = -300.0;
         for (int k = 0; k < 3; ++k)
         {
@@ -566,18 +572,38 @@ double rowFrequency (int y, int height, const Settings& s, double rate)
 }
 } // namespace
 
-std::array<int, 3> SpectralEngine::multiResFftSizes (double sampleRate, double freqZoom)
+namespace
+{
+double validTimeScale (double timeScale)
+{
+    return (timeScale > 0.0 && std::isfinite (timeScale)) ? timeScale : 1.0;
+}
+} // namespace
+
+std::array<int, 3> SpectralEngine::multiResFftSizes (double sampleRate, double freqZoom, double timeScale)
 {
     // 512 samples at 48 kHz = 10.7 ms; the nearest power of two in log terms.
     const double base = std::max (1.0, sampleRate) * 512.0 / 48000.0;
     const int baseOrder = std::clamp ((int) std::lround (std::log2 (base)), 7, 12);   // 128..4096
-    // Zooming in lengthens every window, up to N = 1024 (16N = 16384, Auto's
-    // longest) unless the sample rate alone already asks for more.
+    // Zooming in frequency lengthens every window, up to N = 1024 (16N = 16384,
+    // Auto's longest) unless the sample rate alone already asks for more; the
+    // time scale (issue #210) shortens them when zoomed in time, down to 128.
     const double zoom = std::max (1.0, std::isfinite (freqZoom) ? freqZoom : 1.0);
-    const int order = std::clamp ((int) std::lround (std::log2 (base * zoom)),
-                                  baseOrder, std::max (baseOrder, 10));
+    const int order = std::clamp ((int) std::lround (std::log2 (base * zoom * validTimeScale (timeScale))),
+                                  7, std::max (baseOrder, 10));
     const int n = 1 << order;
     return { n, n * 4, n * 16 };
+}
+
+double SpectralEngine::multiResTimeScale (double visibleSeconds, int widthPixels, int heightPixels)
+{
+    if (!(visibleSeconds > 0.0) || !std::isfinite (visibleSeconds) || widthPixels <= 0 || heightPixels <= 0)
+        return 1.0;
+    // Seconds per pixel against the reference's, both measured like Auto's
+    // (per pixel of the plot's height), and with Auto's cube root.
+    const double ratio = (visibleSeconds / (double) widthPixels)
+                         / (kMultiResReferenceSeconds / (double) heightPixels);
+    return std::clamp (std::cbrt (ratio), 1.0 / 16.0, 4.0);
 }
 
 double SpectralEngine::multiResZoom (const Settings& s, double sampleRate)
@@ -594,14 +620,15 @@ double SpectralEngine::multiResZoom (const Settings& s, double sampleRate)
 }
 
 std::array<double, 3> SpectralEngine::multiResWeights (double freqHz, double sampleRate,
-                                                       double freqZoom)
+                                                       double freqZoom, double timeScale)
 {
     if (!(freqHz > 0.0))
         return { 0.0, 0.0, 1.0 };
-    const auto n = multiResFftSizes (sampleRate, freqZoom);
+    const auto n = multiResFftSizes (sampleRate, freqZoom, timeScale);
     const double zoom = std::max (1.0, std::isfinite (freqZoom) ? freqZoom : 1.0);
-    // Window this frequency asks for: bins 5% of f apart, finer when zoomed in.
-    const double need = 20.0 * sampleRate * zoom / freqHz;
+    // Window this frequency asks for: bins 5% of f apart, finer when zoomed in
+    // frequency, coarser when zoomed in time (issue #210).
+    const double need = 20.0 * sampleRate * zoom * validTimeScale (timeScale) / freqHz;
     auto longer = [need] (int shorter)
     {   // share of the longer size of a pair: 0 while the shorter one meets the
         // need with a half-octave margin, 1 from a half octave past it
@@ -856,14 +883,15 @@ bool SpectralEngine::renderToDb (const AudioEngine& engine, const Settings& s,
         // long window when zoomed into the treble) is not computed at all.
         const double rate = engine.sampleRate();
         const double zoom = multiResZoom (s, rate);
-        const auto sizes = multiResFftSizes (rate, zoom);
+        const auto sizes = multiResFftSizes (rate, zoom, s.multiResTimeScale);
         // Each size only renders the rows where it has a share: the weights
         // follow the frequency monotonically, so those rows are one band.
         std::vector<std::array<double, 3>> rowW ((size_t) height);
         std::array<int, 3> yBegin { height, height, height }, yEnd { 0, 0, 0 };
         for (int y = 0; y < height; ++y)
         {
-            rowW[(size_t) y] = multiResWeights (rowFrequency (y, height, s, rate), rate, zoom);
+            rowW[(size_t) y] = multiResWeights (rowFrequency (y, height, s, rate), rate, zoom,
+                                                s.multiResTimeScale);
             for (size_t k = 0; k < 3; ++k)
                 if (rowW[(size_t) y][k] > 0.0)
                 {

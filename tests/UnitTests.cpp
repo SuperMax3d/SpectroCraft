@@ -9656,38 +9656,53 @@ static void testSpectralControlsAndAsyncLoad()
 
 static void testAutoFftSizeAlgorithm()
 {
-    // Default zoom: 10 s visible, full frequency range on a 300 px row. The
-    // frequency floor dominates -> 1024.
-    CHECK (SpectralEngine::chooseFftSize (10.0, 48000.0, 300, 20.0, 20000.0) == 1024,
-           "default zoom picks 1024");
+    // Issue #210: Max's five views of a 45 s, 48 kHz file, on a 2000 x 900
+    // plot, with the size he found best (4 and 5: smaller than the old 4096).
+    const double rate = 48000.0;
+    auto pick = [rate] (double seconds, double fLo, double fHi, int w = 2000, int h = 900)
+    { return SpectralEngine::chooseFftSize (seconds, rate, w, h, fLo, fHi); };
+    CHECK (pick (45.0, 0.0, 24000.0) == 4096, "auto #210: whole file, whole spectrum -> 4096");
+    CHECK (pick (45.0, 0.0, 2000.0) == 8192, "auto #210: whole file, 0..2 kHz -> 8192 (was 16384)");
+    const int narrow = pick (45.0, 1000.0, 1500.0);
+    CHECK (narrow == 8192 || narrow == 16384, "auto #210: whole file, 1..1.5 kHz -> 8192 or 16384 ("
+                                              + juce::String (narrow) + ")");
+    CHECK (pick (6.0, 0.0, 24000.0) == 2048, "auto #210: 6 s, whole spectrum -> 2048 (was 4096)");
+    CHECK (pick (1.0, 0.0, 24000.0) == 1024, "auto #210: 1 s, whole spectrum -> 1024 (was 4096)");
 
-    // Deep frequency zoom forces a larger FFT (capped at 16384).
-    CHECK (SpectralEngine::chooseFftSize (10.0, 48000.0, 300, 100.0, 1000.0) == 16384,
-           "deep frequency zoom caps at 16384");
+    // The same choices hold on plots of other shapes (height / width 0.3..0.6)...
+    bool sameChoices = true;
+    for (const auto wh : { std::pair<int, int> { 2400, 720 }, { 1600, 960 }, { 1000, 450 } })
+        sameChoices = sameChoices && pick (45.0, 0.0, 24000.0, wh.first, wh.second) == 4096
+                      && pick (45.0, 0.0, 2000.0, wh.first, wh.second) == 8192
+                      && pick (6.0, 0.0, 24000.0, wh.first, wh.second) == 2048
+                      && pick (1.0, 0.0, 24000.0, wh.first, wh.second) == 1024;
+    CHECK (sameChoices, "auto #210: the five views keep their sizes on plots of other shapes");
+    // ...and only the shape counts: half the pixels both ways, same size.
+    CHECK (pick (6.0, 0.0, 24000.0, 1000, 450) == pick (6.0, 0.0, 24000.0, 2000, 900),
+           "auto #210: the plot's size alone does not change the choice");
 
-    // Deep time zoom caps the size even when the frequency axis wants more.
-    CHECK (SpectralEngine::chooseFftSize (0.1, 48000.0, 300, 20.0, 20000.0) == 256,
-           "deep time zoom caps at 256");
+    // Zooming in time shortens the window, zooming in frequency lengthens it.
+    CHECK (pick (0.1, 0.0, 24000.0) < pick (1.0, 0.0, 24000.0)
+               && pick (1.0, 0.0, 24000.0) < pick (10.0, 0.0, 24000.0),
+           "auto: a deeper time zoom picks a shorter window");
+    CHECK (pick (10.0, 0.0, 24000.0) < pick (10.0, 0.0, 3000.0), "auto: a deeper frequency zoom picks a longer window");
+    // A shorter row (several channels) needs coarser frequency resolution.
+    CHECK (pick (10.0, 0.0, 24000.0, 2000, 150) < pick (10.0, 0.0, 24000.0, 2000, 900),
+           "auto: a shorter row lowers the FFT size");
+    // The sample rate scales the window in samples, not in seconds.
+    CHECK (SpectralEngine::chooseFftSize (6.0, 96000.0, 2000, 900, 0.0, 24000.0) == 4096,
+           "auto: twice the sample rate, twice the samples");
 
-    // More bins per pixel demands a larger FFT.
-    CHECK (SpectralEngine::chooseFftSize (10.0, 48000.0, 300, 20.0, 20000.0, 80.0, 4.0) == 4096,
-           "more bins per pixel raises the FFT size");
-
-    // A shorter row needs coarser frequency resolution -> smaller FFT.
-    CHECK (SpectralEngine::chooseFftSize (10.0, 48000.0, 150, 20.0, 20000.0) == 512,
-           "shorter row lowers the FFT size");
-
-    // More target time slices raise the time ceiling (here it still binds).
-    CHECK (SpectralEngine::chooseFftSize (1.0, 48000.0, 300, 1000.0, 10000.0) == 2048,
-           "mid zoom with default slices picks 2048");
-    CHECK (SpectralEngine::chooseFftSize (1.0, 48000.0, 300, 1000.0, 10000.0, 200.0) == 1024,
-           "more target slices lower the time ceiling");
-
-    // Degenerate inputs stay inside the valid range.
-    CHECK (SpectralEngine::chooseFftSize (0.0, 48000.0, 300, 20.0, 20000.0) == 256,
-           "zero visible time clamps to the minimum");
-    CHECK (SpectralEngine::chooseFftSize (10.0, 48000.0, 300, 20000.0, 20.0) >= 256,
-           "inverted frequency range stays valid");
+    // Bounds and degenerate inputs stay on the 256..16384 ladder.
+    CHECK (pick (0.01, 0.0, 24000.0) == 256, "auto: a very deep time zoom stops at 256");
+    CHECK (pick (45.0, 1000.0, 1010.0) == 16384, "auto: a very deep frequency zoom stops at 16384");
+    CHECK (pick (0.0, 0.0, 24000.0) == 256, "auto: zero visible time clamps to the minimum");
+    CHECK (pick (-1.0, 0.0, 24000.0) == 256, "auto: negative visible time clamps to the minimum");
+    const int inverted = pick (10.0, 20000.0, 20.0);
+    CHECK (inverted >= 256 && inverted <= 16384 && (inverted & (inverted - 1)) == 0,
+           "auto: an inverted frequency range stays valid");
+    CHECK (SpectralEngine::chooseFftSize (10.0, 48000.0, 0, 0, 0.0, 24000.0) >= 256,
+           "auto: an empty plot stays valid");
 }
 
 static void testSpectralControlsAutoFft()
@@ -9701,50 +9716,40 @@ static void testSpectralControlsAutoFft()
         CHECK (panel.hasFftSizeOption ("Auto"), "FFT size combo offers an Auto option");
         CHECK (app.settings.fftAuto, "auto mode is on by default");
 
-        // Selecting Auto keeps the mode on and shows the parameter rows.
+        // Selecting Auto keeps the mode on. Issue #210: Auto has no parameter
+        // rows any more ("Target time slices", "Bins per pixel").
         panel.fftSizeComboRef().setSelectedId (SpectralControlsPanel::kFftAutoId,
                                                juce::sendNotificationSync);
         CHECK (app.settings.fftAuto, "selecting Auto turns auto mode on");
-        CHECK (panel.autoSlicesEditRef().isVisible(), "time-slices row visible in auto mode");
-        CHECK (panel.autoBinsEditRef().isVisible(), "bins-per-pixel row visible in auto mode");
+        {
+            bool anyAutoRow = false;
+            std::vector<juce::Component*> stack { &panel };
+            while (!stack.empty())
+            {
+                auto* c = stack.back(); stack.pop_back();
+                if (auto* l = dynamic_cast<juce::Label*> (c))
+                    anyAutoRow = anyAutoRow || l->getText().containsIgnoreCase ("time slices")
+                                 || l->getText().containsIgnoreCase ("bins per pixel");
+                for (int k = 0; k < c->getNumChildComponents(); ++k)
+                    stack.push_back (c->getChildComponent (k));
+            }
+            CHECK (!anyAutoRow, "auto #210: no time-slices or bins-per-pixel row in Spectral Controls");
+        }
 
         // Leaving Auto restores a fixed size.
         panel.fftSizeComboRef().setSelectedId (4096, juce::sendNotificationSync);
         CHECK (!app.settings.fftAuto, "selecting a fixed size turns auto mode off");
         CHECK (app.settings.fftSize == 4096, "fixed size applied when leaving Auto");
-        CHECK (!panel.autoSlicesEditRef().isVisible(), "auto rows hidden in fixed-size mode");
 
-        // The parameter fields apply and clamp.
-        panel.fftSizeComboRef().setSelectedId (SpectralControlsPanel::kFftAutoId,
-                                               juce::sendNotificationSync);
-        CHECK (panel.applyAutoSlicesText ("120"), "valid time-slices value accepted");
-        CHECK (std::abs (app.settings.autoTargetTimeSlices - 120.0) < 1e-9, "time slices stored");
-        CHECK (panel.getAutoSlicesText() == "120", "whole number shown without decimals");
-
-        CHECK (panel.applyAutoBinsText ("3.5"), "valid bins-per-pixel value accepted");
-        CHECK (std::abs (app.settings.autoBinsPerPixel - 3.5) < 1e-9, "bins per pixel stored");
-        CHECK (panel.getAutoBinsText() == "3.500", "fractional value shown with three decimals");
-
-        CHECK (!panel.applyAutoSlicesText ("abc"), "non-numeric time-slices rejected");
-        CHECK (std::abs (app.settings.autoTargetTimeSlices - 120.0) < 1e-9,
-               "rejected value not stored");
-        CHECK (panel.getAutoSlicesText() == "120", "editor reverted to canonical text");
-
-        // Out-of-range values are clamped.
-        CHECK (panel.applyAutoSlicesText ("5000"), "large time-slices accepted and clamped");
-        CHECK (app.settings.autoTargetTimeSlices == 1000.0, "time slices clamped to 1000");
-        CHECK (panel.applyAutoBinsText ("99"), "large bins-per-pixel accepted and clamped");
-        CHECK (app.settings.autoBinsPerPixel == 16.0, "bins per pixel clamped to 16");
-
-        // Issue #17: Multi-resolution is the last entry; it leaves Auto and
-        // hides the Auto rows, and picking Auto again turns it off.
+        // Issue #17: Multi-resolution is the last entry; it leaves Auto, and
+        // picking Auto again turns it off.
         auto& combo = panel.fftSizeComboRef();
         CHECK (combo.getItemText (combo.getNumItems() - 1) == "Multi-resolution"
                    && combo.getItemId (combo.getNumItems() - 1) == SpectralControlsPanel::kFftMultiResId,
                "multires: last entry of the FFT size combo");
         combo.setSelectedId (SpectralControlsPanel::kFftMultiResId, juce::sendNotificationSync);
-        CHECK (app.settings.fftMultiRes && !app.settings.fftAuto && !panel.autoSlicesEditRef().isVisible(),
-               "multires: selecting it turns it on, Auto off, hides the Auto rows");
+        CHECK (app.settings.fftMultiRes && !app.settings.fftAuto,
+               "multires: selecting it turns it on, Auto off");
         combo.setSelectedId (1024, juce::sendNotificationSync);
         CHECK (!app.settings.fftMultiRes && app.settings.fftSize == 1024, "multires: a fixed size turns it off");
         combo.setSelectedId (SpectralControlsPanel::kFftMultiResId, juce::sendNotificationSync);
@@ -9759,16 +9764,19 @@ static void testSpectralControlsAutoFft()
         combo.setSelectedId (SpectralControlsPanel::kFftAutoId, juce::sendNotificationSync);
         CHECK (app.settings.fftAuto && !app.settings.fftMultiRes, "multires: picking Auto turns it off");
 
+        // A store written by an older version still carries Auto's parameters:
+        // saving the settings drops them.
+        app.recentStore->setValue ("auto_time_slices", 120.0);
+        app.recentStore->setValue ("auto_bins_per_pixel", 3.5);
         app.saveSettings();
+        CHECK (!app.recentStore->containsKey ("auto_time_slices")
+                   && !app.recentStore->containsKey ("auto_bins_per_pixel"),
+               "auto #210: saving drops the old time-slices / bins-per-pixel keys");
     }
 
     {
         Application b (store);
         CHECK (b.settings.fftAuto, "auto mode restored after restart");
-        CHECK (std::abs (b.settings.autoTargetTimeSlices - 1000.0) < 1e-9,
-               "time slices restored after restart");
-        CHECK (std::abs (b.settings.autoBinsPerPixel - 16.0) < 1e-9,
-               "bins per pixel restored after restart");
 
         SpectralControlsPanel panel2 (b);
         panel2.refresh();
@@ -9782,7 +9790,7 @@ static void testSpectralControlsAutoFft()
 static void testSpectralViewAutoFft()
 {
     const juce::File wav = makeTempFile ("auto_fft_view.wav");
-    writeWav (wav, 1, 8000.0, 48000, [] (int, int64_t f, double rate)
+    writeWav (wav, 1, 48000.0, 48000, [] (int, int64_t f, double rate)
     { return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi
                                       * 440.0 * (double) f / rate); });
 
@@ -9801,22 +9809,38 @@ static void testSpectralViewAutoFft()
     app.settings.fftAuto = false;
     app.settings.fftSize = 2048;
     view.setSettings (app.settings);
-    CHECK (view.effectiveFftSizeForRender (rowH) == 2048, "fixed mode keeps the manual size");
+    const int plotW = view.plotRect().getWidth();
+    CHECK (view.effectiveFftSizeForRender (plotW, rowH) == 2048, "fixed mode keeps the manual size");
 
     // Auto mode: recomputed from the current zoom levels.
     app.settings.fftAuto = true;
     view.setSettings (app.settings);
     const int expected = SpectralEngine::chooseFftSize (view.getViewEnd() - view.getViewStart(),
-                                                        rate, rowH,
+                                                        rate, plotW, rowH,
                                                         view.getFreqMin(), view.getFreqMax());
-    CHECK (view.effectiveFftSizeForRender (rowH) == expected, "auto mode matches chooseFftSize");
+    CHECK (view.effectiveFftSizeForRender (plotW, rowH) == expected, "auto mode matches chooseFftSize");
+    CHECK (view.autoFftSizeForCurrentZoom() == expected, "the Auto (N) label's size is the drawn one");
 
     // Zooming the time axis changes the effective size.
     view.setViewRange (0.0, 1.0);
-    const int zoomed = SpectralEngine::chooseFftSize (1.0, rate, rowH,
+    const int zoomed = SpectralEngine::chooseFftSize (1.0, rate, plotW, rowH,
                                                      view.getFreqMin(), view.getFreqMax());
-    CHECK (view.effectiveFftSizeForRender (rowH) == zoomed, "auto size follows the time zoom");
+    CHECK (view.effectiveFftSizeForRender (plotW, rowH) == zoomed, "auto size follows the time zoom");
     CHECK (zoomed != expected, "the zoom actually changed the effective size");
+
+    // Issue #210: Multi-resolution follows the time zoom too, and its label
+    // shows the sizes the picture uses.
+    app.settings.fftAuto = false;
+    app.settings.fftMultiRes = true;
+    view.setSettings (app.settings);
+    view.setViewRange (0.0, 10.0);
+    const auto wide = view.multiResSizesForCurrentZoom();
+    view.setViewRange (0.0, 0.5);
+    const auto close = view.multiResSizesForCurrentZoom();
+    CHECK (close[0] < wide[0] && close[2] < wide[2],
+           "multires #210: zooming in time shortens the three windows ("
+           + SpectralEngine::multiResLabel (wide) + " -> " + SpectralEngine::multiResLabel (close) + ")");
+    app.settings.fftMultiRes = false;
 
     wav.deleteFile();
 }
@@ -10020,8 +10044,6 @@ static void testSpectralControlsResetAndAutoLabel()
     app.settings.fftAuto = false;
     app.settings.fftSize = 1024;
     app.settings.fftMultiRes = true;
-    app.settings.autoTargetTimeSlices = 33.0;
-    app.settings.autoBinsPerPixel = 2.5;
     app.settings.logFrequency = false;
     app.settings.minFrequency = 50.0;
     app.settings.maxFrequency = 8000.0;
@@ -10038,9 +10060,6 @@ static void testSpectralControlsResetAndAutoLabel()
 
     CHECK (app.settings.fftAuto && !app.settings.fftMultiRes, "reset restores auto mode (multi-resolution off)");
     CHECK (app.settings.fftSize == 2048, "reset restores the default FFT size");
-    CHECK (std::abs (app.settings.autoTargetTimeSlices - 80.0) < 1e-9,
-           "reset restores target time slices");
-    CHECK (std::abs (app.settings.autoBinsPerPixel - 1.25) < 1e-9, "reset restores bins per pixel");
     CHECK (app.settings.logFrequency, "reset restores the log frequency axis");
     CHECK (std::abs (app.settings.minFrequency - 20.0) < 1e-9
           && std::abs (app.settings.maxFrequency - 20000.0) < 1e-9,
@@ -12219,7 +12238,7 @@ static void benchSpectralMultiResolution()
     for (const double visible : { 60.0, 10.0, 1.0 })
     {
         const double t0 = 30.0 - visible * 0.5, t1 = t0 + visible;
-        const int autoN = SpectralEngine::chooseFftSize (visible, rate, H, 20.0, 20000.0);
+        const int autoN = SpectralEngine::chooseFftSize (visible, rate, W, H, 20.0, 20000.0);
         struct Case { juce::String name; int n; bool multi; };
         const Case cases[] = { { "512", 512, false }, { "2048", 2048, false }, { "8192", 8192, false },
                                { "Auto (" + juce::String (autoN) + ")", autoN, false },
@@ -12245,7 +12264,7 @@ static void benchSpectralMultiResolution()
     // Issue #22: 10 s visible, frequency axis zoomed to log 100 Hz..1 kHz.
     {
         const double visible = 10.0, t0 = 25.0, t1 = 35.0;
-        const int autoN = SpectralEngine::chooseFftSize (visible, rate, H, 100.0, 1000.0);
+        const int autoN = SpectralEngine::chooseFftSize (visible, rate, W, H, 100.0, 1000.0);
         Settings zs;
         zs.logFrequency = true; zs.minFrequency = 100.0f; zs.maxFrequency = 1000.0f;
         const auto multi = SpectralEngine::multiResFftSizes (rate, SpectralEngine::multiResZoom (zs, rate));
@@ -12334,6 +12353,39 @@ static void testSpectralMultiResolution()
         CHECK (SpectralEngine::multiResLabel ({ 512, 2048, 8192 }) == "Multi-resolution (512-2048-8192)"
                    && SpectralEngine::multiResLabel ({ 0, 0, 0 }) == "Multi-resolution",
                "multires: label with its sizes");
+
+        // Issue #210: the windows follow the time zoom, as Auto's do.
+        const double tsRef = SpectralEngine::multiResTimeScale (45.0, 2000, 900);
+        const double tsSquare = SpectralEngine::multiResTimeScale (20.0, 700, 700);
+        const double tsClose = SpectralEngine::multiResTimeScale (1.0, 2000, 900);
+        CHECK (std::abs (tsRef - 1.0) < 0.01 && std::abs (tsSquare - 1.0) < 1e-9
+                   && std::abs (tsClose - std::cbrt (0.0005 / (20.0 / 900.0))) < 1e-9,
+               "multires #210: time scale 1 for 20 s across a square plot (45 s on 2000 x 900), "
+               "cube root of the seconds per pixel (" + juce::String (tsClose, 3) + " for 1 s)");
+        CHECK (SpectralEngine::multiResTimeScale (1e-6, 2000, 900) == 1.0 / 16.0
+                   && SpectralEngine::multiResTimeScale (1e6, 2000, 900) == 4.0
+                   && SpectralEngine::multiResTimeScale (0.0, 2000, 900) == 1.0
+                   && SpectralEngine::multiResTimeScale (10.0, 0, 900) == 1.0,
+               "multires #210: time scale within 1/16..4, 1 for an empty view");
+        const auto closeSizes = SpectralEngine::multiResFftSizes (48000.0, 1.0, tsClose);
+        const auto wideSizes = SpectralEngine::multiResFftSizes (48000.0, 1.0, 4.0);
+        CHECK (SpectralEngine::multiResFftSizes (48000.0, 1.0, 1.0) == at48
+                   && closeSizes[0] == 128 && closeSizes[2] == 2048
+                   && wideSizes[0] == 1024 && wideSizes[2] == 16384
+                   && SpectralEngine::multiResFftSizes (48000.0, 1.0, 1.0 / 16.0)[0] == 128,
+               "multires #210: 1 s of a 45 s view shortens the windows to 128-512-2048, "
+               "zoomed out they stop at 1024-4096-16384");
+        bool sumsToOneTime = true;
+        for (double f = 5.0; f < 24000.0; f *= 1.07)
+        {
+            const auto w = SpectralEngine::multiResWeights (f, 48000.0, 1.0, tsClose);
+            sumsToOneTime = sumsToOneTime && std::abs (w[0] + w[1] + w[2] - 1.0) < 1e-9;
+        }
+        const auto tw = SpectralEngine::multiResWeights (100.0, 48000.0, 1.0, tsClose);
+        const auto tw1k = SpectralEngine::multiResWeights (1000.0, 48000.0, 1.0, tsClose);
+        CHECK (sumsToOneTime && tw[2] == 1.0 && tw1k[2] == 0.0
+                   && SpectralEngine::multiResWeights (1000.0, 48000.0, 1.0, 1.0) == zw,
+               "multires #210: zoomed in time, the bass keeps the (shorter) long window, 1 kHz leaves it");
     }
 
     // 3 s at 48 kHz: 200 + 220 Hz tones throughout, single-sample clicks at 1 s and 2 s.
@@ -12424,6 +12476,15 @@ static void testSpectralMultiResolution()
         CHECK (std::abs (pMulti - pLong) < 0.01f && pLong > -20.0f,
                "multires: the readout at 200 Hz is the long window's ("
                + juce::String (pMulti, 2) + " / " + juce::String (pLong, 2) + " dB)");
+
+        // Issue #210: zoomed in time (1 s of a 45 s view), the long window is 2048.
+        Settings close = settingsFor (2048, true);
+        close.multiResTimeScale = SpectralEngine::multiResTimeScale (1.0, 2000, 900);
+        const float pClose = sp.probeMagnitude (eng, 0, 0.5, 200.0, close, 0);
+        const float p2048 = sp.probeMagnitude (eng, 0, 0.5, 200.0, settingsFor (2048, false), 0);
+        CHECK (std::abs (pClose - p2048) < 0.01f && std::abs (p2048 - pLong) > 0.1f,
+               "multires #210: zoomed in time, the readout at 200 Hz is the 2048 window's ("
+               + juce::String (pClose, 2) + " / " + juce::String (p2048, 2) + " dB)");
     }
 
     // A view of the upper half of the spectrum only needs the short window:

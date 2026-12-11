@@ -115,6 +115,12 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `modelPick*`), shown by `include/ModelPanel.h`; the spectrogram guide is
   `SpectralView::drawModelPickGuide`. Behaviour: `docs/model-panel.md`, tests
   `tests/regression/model.inc`.
+- FFT size Auto and Multi-resolution (issues #17, #22, #210): Auto has no parameters since #210,
+  `SpectralEngine::chooseFftSize` takes the plot width and row height (window L with L^3 = 0.5 s x seconds per pixel /
+  hertz per pixel, nearest power of two). Multi-resolution follows the frequency zoom (`multiResZoom`) and the time
+  zoom (`multiResTimeScale`, carried by `Settings::multiResTimeScale`); both are resolved per row by
+  `SpectralView::effectiveSettingsFor` (the picture, the readout and the labels share it). Tests
+  `SC_TEST_FILTER="auto fft,multi-resolution,auto label"`.
 - Spectrogram Readability (issue #69; Spectral Controls, display only): `SpectralEngine::balanceLevels`
   evens the dB picture's levels per frequency row / time column before `renderToPixels` colours it
   (`Settings::readability`, `freqBalance`, `timeBalance`); tests `tests/regression/readability.inc`.

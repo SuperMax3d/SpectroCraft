@@ -5481,8 +5481,6 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
             app.settings.fftAuto = false;
             app.settings.fftSize = id;   // the last manual size is kept for when Auto is left
         }
-        syncAutoControls();
-        resized();   // the auto parameter rows only exist while "Auto" is selected
         if (app.onStateChange) app.onStateChange();
     };
 
@@ -5548,20 +5546,8 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     harmNEdit.onEnter       = [this] { applyHarmInt (harmNEdit.getText(), app.settings.specHarmN, 1, 1000); };
     harmNEdit.onFocusLost   = [this] { applyHarmInt (harmNEdit.getText(), app.settings.specHarmN, 1, 1000); };
 
-    // Auto FFT-size parameters: only visible while "Auto" is selected.
-    styleLevelEdit (autoSlicesEdit);
-    autoSlicesEdit.setJustification (juce::Justification::centredRight);
-    autoSlicesEdit.onEnter       = [this] { applyAutoSlicesText (autoSlicesEdit.getText()); };
-    autoSlicesEdit.onFocusLost   = [this] { applyAutoSlicesText (autoSlicesEdit.getText()); };
-
-    styleLevelEdit (autoBinsEdit);
-    autoBinsEdit.setJustification (juce::Justification::centredRight);
-    autoBinsEdit.onEnter       = [this] { applyAutoBinsText (autoBinsEdit.getText()); };
-    autoBinsEdit.onFocusLost   = [this] { applyAutoBinsText (autoBinsEdit.getText()); };
-
     syncLevelControls();
     syncHarmControls();
-    syncAutoControls();
 
     logToggle.setClickingTogglesState (true);
     logToggle.setButtonText (app.settings.logFrequency ? "Logarithmic" : "Linear");
@@ -5578,8 +5564,6 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
         // Reset every Spectral Controls setting to its default.
         app.settings.fftAuto = true;
         app.settings.fftSize = 2048;
-        app.settings.autoTargetTimeSlices = 80.0;
-        app.settings.autoBinsPerPixel = 1.25;
         app.settings.logFrequency = true;
         app.settings.minFrequency = 20.0f;
         app.settings.maxFrequency = 20000.0f;
@@ -5603,7 +5587,6 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
         app.settings.fftMultiRes = false;
         syncLevelControls();
         syncHarmControls();
-        syncAutoControls();
         syncReadabilityControls();
         preview.repaint();
 
@@ -5691,14 +5674,9 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
                              "from the current time/frequency zoom levels on every render. "
                              "'Multi-resolution' uses a long window for low frequencies and a short "
                              "one for high frequencies (sharper transients); its sizes, shown in "
-                             "brackets, grow when you zoom in frequency. It takes about twice "
+                             "brackets, grow when you zoom in frequency and shrink when you zoom "
+                             "in time. It takes about twice "
                              "the time and five times the memory of a single 2048 size.");
-    autoSlicesEdit.setTooltip ("Auto FFT size - target time slices: how many FFT frames to fit across "
-                               "the visible time range. Higher values give finer time resolution but "
-                               "render more slowly.");
-    autoBinsEdit.setTooltip ("Auto FFT size - bins per pixel: spectral frequency bins per pixel of the "
-                             "frequency axis. Higher values force larger FFT sizes for finer frequency "
-                             "resolution, which renders more slowly.");
 
     colourMapLab.setText ("Color Map:", juce::dontSendNotification);
     dbRangeLab.setText ("dB Range:", juce::dontSendNotification);
@@ -5732,11 +5710,6 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     for (auto* lab : { &harmMaxLab, &harmNLab })
         lab->setFont (11.0f);
 
-    autoSlicesLab.setText ("Target time slices:", juce::dontSendNotification);
-    autoBinsLab.setText ("Bins per pixel:", juce::dontSendNotification);
-    for (auto* lab : { &autoSlicesLab, &autoBinsLab })
-        lab->setFont (11.0f);
-
     addAndMakeVisible (&colourMapLab);
     addAndMakeVisible (&colourMapCombo);
     addAndMakeVisible (&preview);
@@ -5748,14 +5721,6 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     addAndMakeVisible (&harmMaxEdit);
     addAndMakeVisible (&harmNLab);
     addAndMakeVisible (&harmNEdit);
-    addAndMakeVisible (&autoSlicesLab);
-    addAndMakeVisible (&autoSlicesEdit);
-    addAndMakeVisible (&autoBinsLab);
-    addAndMakeVisible (&autoBinsEdit);
-    autoSlicesLab.setVisible (app.settings.fftAuto);
-    autoSlicesEdit.setVisible (app.settings.fftAuto);
-    autoBinsLab.setVisible (app.settings.fftAuto);
-    autoBinsEdit.setVisible (app.settings.fftAuto);
     addAndMakeVisible (&dbRangeLab);
     addAndMakeVisible (&dBRangeSlider);
     addAndMakeVisible (&dbRangeEdit);
@@ -5788,7 +5753,6 @@ void SpectralControlsPanel::refresh()
                                 juce::dontSendNotification);
     syncLevelControls();
     syncHarmControls();
-    syncAutoControls();
     syncReadabilityControls();
     syncPanSensControls();
     logToggle.setToggleState (app.settings.logFrequency, juce::dontSendNotification);
@@ -5882,28 +5846,6 @@ void SpectralControlsPanel::resized()
         row2.removeFromLeft (110);
         timeBalanceLab.setBounds (row2.removeFromLeft (62));
         timeBalanceSlider.setBounds (row2);
-    }
-
-    {   // Auto FFT-size parameter rows: only present while "Auto" is selected.
-        const bool showAuto = app.settings.fftAuto;
-        autoSlicesLab.setVisible (showAuto);
-        autoSlicesEdit.setVisible (showAuto);
-        autoBinsLab.setVisible (showAuto);
-        autoBinsEdit.setVisible (showAuto);
-        if (showAuto)
-        {
-            auto row = b.removeFromTop (24);
-            autoSlicesLab.setBounds (row.removeFromLeft (std::max (0, row.getWidth() - 54)));
-            row.removeFromLeft (6);
-            autoSlicesEdit.setBounds (row.reduced (0, 3));
-        }
-        if (showAuto)
-        {
-            auto row = b.removeFromTop (24);
-            autoBinsLab.setBounds (row.removeFromLeft (std::max (0, row.getWidth() - 54)));
-            row.removeFromLeft (6);
-            autoBinsEdit.setBounds (row.reduced (0, 3));
-        }
     }
 
     {   // Harmonic marker toggles: "Show harmonics CTRL+H" + "Show harmonic numbers".
@@ -6144,57 +6086,6 @@ void SpectralControlsPanel::syncHarmControls()
     showNumbersBtn.setToggleState (app.settings.specHarmNumbers, juce::dontSendNotification);
     harmMaxEdit.setText (juce::String (app.settings.specHarmMaxK));
     harmNEdit.setText (juce::String (app.settings.specHarmN));
-}
-
-// Parses a plain decimal number (optional sign, one dot). Used by the auto
-// FFT-size fields.
-static bool parseAutoDouble (const juce::String& text, double& out)
-{
-    const auto t = text.trim();
-    if (t.isEmpty()) return false;
-    for (char16_t c : t)
-        if ((c < '0' || c > '9') && c != '-' && c != '+' && c != '.') return false;
-    out = t.getDoubleValue();
-    return std::isfinite (out);
-}
-
-// Whole numbers print without decimals, everything else with three places.
-static juce::String formatAutoDouble (double v)
-{
-    if (std::abs (v - std::round (v)) < 1e-9)
-        return juce::String ((int) std::lround (v));
-    return juce::String (v, 3);
-}
-
-bool SpectralControlsPanel::applyAutoDouble (const juce::String& text, double& target,
-                                             double lo, double hi)
-{
-    const auto t = text.trim();
-    if (!t.isEmpty())
-    {
-        double v;
-        if (!parseAutoDouble (t, v)) { syncAutoControls(); return false; }
-        target = std::clamp (v, lo, hi);
-    }
-    syncAutoControls();
-    if (app.onStateChange) app.onStateChange();
-    return true;
-}
-
-bool SpectralControlsPanel::applyAutoSlicesText (const juce::String& text)
-{
-    return applyAutoDouble (text, app.settings.autoTargetTimeSlices, 1.0, 1000.0);
-}
-
-bool SpectralControlsPanel::applyAutoBinsText (const juce::String& text)
-{
-    return applyAutoDouble (text, app.settings.autoBinsPerPixel, 0.1, 16.0);
-}
-
-void SpectralControlsPanel::syncAutoControls()
-{
-    autoSlicesEdit.setText (formatAutoDouble (app.settings.autoTargetTimeSlices));
-    autoBinsEdit.setText (formatAutoDouble (app.settings.autoBinsPerPixel));
 }
 
 // ---------------------------------------------------------------- Find dialog

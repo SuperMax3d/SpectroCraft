@@ -1331,7 +1331,8 @@ void SpectralView::mouseMove (const juce::MouseEvent& e)
     // Auto FFT-size mode: probe with the same effective size the image used,
     // so the tiles are already cached and the bin mapping matches.
     const float dB = spectral.probeMagnitude (app.audioEngine(), ch, t, freq,
-                                              effectiveSettingsForRender (settings_, row.getHeight()), level);
+                                              effectiveSettingsForRender (settings_, pr.getWidth(), row.getHeight()),
+                                              level);
 
     // With a scale calibration the probe shows absolute levels
     // (dB-SPL for Pascal files; linear V/g values for volts/grams files)
@@ -2167,9 +2168,9 @@ void SpectralView::paint (juce::Graphics& g)
 
 // Renders the spectral content (one row per visible channel with dark gaps)
 // into an ARGB image of size w×h. Used by paint() and saveAsPng().
-Settings SpectralView::effectiveSettingsForRender (const Settings& base, int rowHeightPx) const
+Settings SpectralView::effectiveSettingsForRender (const Settings& base, int widthPx, int rowHeightPx) const
 {
-    return effectiveSettingsFor (base, rowHeightPx, makeRenderSnapshot());
+    return effectiveSettingsFor (base, widthPx, rowHeightPx, makeRenderSnapshot());
 }
 
 SpectralView::RenderSnapshot SpectralView::makeRenderSnapshot() const
@@ -2185,7 +2186,7 @@ SpectralView::RenderSnapshot SpectralView::makeRenderSnapshot() const
     return s;
 }
 
-Settings SpectralView::effectiveSettingsFor (const Settings& base, int rowHeightPx,
+Settings SpectralView::effectiveSettingsFor (const Settings& base, int widthPx, int rowHeightPx,
                                              const RenderSnapshot& s)
 {
     Settings rs = base;
@@ -2194,20 +2195,18 @@ Settings SpectralView::effectiveSettingsFor (const Settings& base, int rowHeight
     // minFrequency/maxFrequency the caller's copy still carries.
     rs.minFrequency = (float) std::max (1.0, s.fMin);
     rs.maxFrequency = (float) std::min (s.sampleRate * 0.5, s.fMax);
-    if (rs.fftAuto && !rs.fftMultiRes)   // multi-resolution picks its own sizes
-        rs.fftSize = SpectralEngine::chooseFftSize (s.t1 - s.t0,
-                                                    s.sampleRate,
-                                                    std::max (1, rowHeightPx),
-                                                    s.fMin, s.fMax,
-                                                    rs.autoTargetTimeSlices,
-                                                    rs.autoBinsPerPixel);
+    if (rs.fftMultiRes)   // multi-resolution picks its own sizes, following the time zoom too
+        rs.multiResTimeScale = SpectralEngine::multiResTimeScale (s.t1 - s.t0, std::max (1, widthPx),
+                                                                  std::max (1, rowHeightPx));
+    else if (rs.fftAuto)
+        rs.fftSize = SpectralEngine::chooseFftSize (s.t1 - s.t0, s.sampleRate,
+                                                    std::max (1, widthPx), std::max (1, rowHeightPx),
+                                                    s.fMin, s.fMax);
     return rs;
 }
 
-int SpectralView::autoFftSizeForCurrentZoom() const
+int SpectralView::firstRowHeight() const
 {
-    if (!app.audioEngine().isFileLoaded())
-        return 2048;   // no file: fall back to the default manual size
     int h = std::max (1, plotRect().getHeight());
     if (!channels.empty ())
     {
@@ -2216,11 +2215,17 @@ int SpectralView::autoFftSizeForCurrentZoom() const
                                                          (int) channels.size());
         if (!rows.empty()) h = std::max (1, rows[0].getHeight());
     }
+    return h;
+}
+
+int SpectralView::autoFftSizeForCurrentZoom() const
+{
+    if (!app.audioEngine().isFileLoaded())
+        return 2048;   // no file: fall back to the default manual size
     return SpectralEngine::chooseFftSize (viewEnd - viewStart,
                                           app.audioEngine().sampleRate(),
-                                          h, freqMin, freqMax,
-                                          settings_.autoTargetTimeSlices,
-                                          settings_.autoBinsPerPixel);
+                                          std::max (1, plotRect().getWidth()), firstRowHeight(),
+                                          freqMin, freqMax);
 }
 
 std::array<int, 3> SpectralView::multiResSizesForCurrentZoom() const
@@ -2229,7 +2234,11 @@ std::array<int, 3> SpectralView::multiResSizesForCurrentZoom() const
     Settings s = settings_;
     s.minFrequency = (float) std::max (1.0, freqMin);
     s.maxFrequency = (float) std::min (rate * 0.5, freqMax);
-    return SpectralEngine::multiResFftSizes (rate, SpectralEngine::multiResZoom (s, rate));
+    const double timeScale = app.audioEngine().isFileLoaded()
+        ? SpectralEngine::multiResTimeScale (viewEnd - viewStart, std::max (1, plotRect().getWidth()),
+                                             firstRowHeight())
+        : 1.0;
+    return SpectralEngine::multiResFftSizes (rate, SpectralEngine::multiResZoom (s, rate), timeScale);
 }
 
 bool SpectralView::renderSpectralContent (juce::Image& img, const Settings& rs,
@@ -2269,7 +2278,7 @@ bool SpectralView::renderSpectralRows (SpectralEngine& spectral, AudioEngine& au
         // Auto FFT-size mode: the effective size depends on this row's height
         // and the current zoom levels, so it is resolved per row from the
         // caller's base settings (which carry the live frequency limits).
-        const Settings rsRow = effectiveSettingsFor (rs, rr.getHeight(), s);
+        const Settings rsRow = effectiveSettingsFor (rs, w, rr.getHeight(), s);
         if (s.stereoPan)
             spectral.renderPanToPixels (audio, rsRow, w, rr.getHeight(), s.t0, s.t1, 0, 1, pixels, cancel);
         else

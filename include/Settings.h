@@ -67,7 +67,7 @@ struct Settings
     int fftSize = 2048;
     // Auto FFT-size mode (Spectral Controls): when true the effective FFT size
     // is recomputed from the current zoom levels on every render - see
-    // SpectralEngine::chooseFftSize(). The two parameters below are persisted.
+    // SpectralEngine::chooseFftSize() (no parameters since issue #210).
     // On by default: the combo shows "Auto (N)" with N = resolved size.
     bool fftAuto = true;
     // Multi-resolution spectrogram (issue #17, Spectral Controls FFT size
@@ -75,8 +75,10 @@ struct Settings
     // SpectralEngine::multiResWeights(). Overrides fftSize and fftAuto while
     // on; persisted.
     bool fftMultiRes = false;
-    double autoTargetTimeSlices = 80.0;   // target time slices across the visible range
-    double autoBinsPerPixel = 1.25;       // spectral bins per pixel on the frequency axis
+    // Multi-resolution's time zoom (issue #210, SpectralEngine::multiResTimeScale):
+    // resolved per render by the view from its time window and plot size, like
+    // Auto's fftSize; 1 = the sizes of issues #17 / #22. Not persisted.
+    double multiResTimeScale = 1.0;
     int hopSize = 512;
     int windowType = 1;   // 0=rect 1=hann 2=hamming
     bool logFrequency = true;
@@ -270,8 +272,6 @@ struct Settings
     bool operator== (const Settings& o) const
     {
         return fftSize == o.fftSize && fftAuto == o.fftAuto && fftMultiRes == o.fftMultiRes
-            && autoTargetTimeSlices == o.autoTargetTimeSlices
-            && autoBinsPerPixel == o.autoBinsPerPixel
             && readability == o.readability && freqBalance == o.freqBalance
             && timeBalance == o.timeBalance
             && hopSize == o.hopSize && windowType == o.windowType
@@ -287,8 +287,6 @@ struct Settings
     bool samePersistent (const Settings& o) const
     {
         return fftSize == o.fftSize && fftAuto == o.fftAuto && fftMultiRes == o.fftMultiRes
-            && autoTargetTimeSlices == o.autoTargetTimeSlices
-            && autoBinsPerPixel == o.autoBinsPerPixel
             && logFrequency == o.logFrequency
             && snapToZeroCrossings == o.snapToZeroCrossings
             && fftAxisMode == o.fftAxisMode && fftLocalN == o.fftLocalN
