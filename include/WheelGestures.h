@@ -17,6 +17,9 @@
  *   - Shift + wheel, or two fingers up / down on a trackpad: pan that axis
  *     (wheel down shows lower values);
  *   - pinch: zoom that axis.
+ * Anywhere, over the plot or the axis strip (issue #216):
+ *   - Ctrl + wheel: pan the vertical axis (wheel down shows lower values);
+ *   - Alt + wheel: zoom the vertical axis around the cursor (wheel up zooms in).
  * Directions follow the system's scrolling direction, like any scrolled view.
  */
 
@@ -62,32 +65,60 @@ inline double zoomFactor (const juce::MouseWheelDetails& w, float delta)
     return delta > 0.0f ? 1.2 : 1.0 / 1.2;
 }
 
+/** The modifier keys the rules read. */
+struct Keys
+{
+    bool shift = false, ctrl = false, alt = false;
+    static Keys of (const juce::ModifierKeys& m) { return { m.isShiftDown(), m.isCtrlDown(), m.isAltDown() }; }
+};
+
 /** What a wheel event does over a timeline view. `onVerticalAxis`: the mouse
-    is over the amplitude / frequency / value axis strip. `pixels`: the plot's
-    width over the plot, the row's height over the axis (a trackpad pan
-    follows the fingers over that many pixels). A macOS mouse wheel with Shift
-    arrives as a horizontal scroll: it pans like Shift + wheel elsewhere. */
-inline Action forTrackView (const juce::MouseWheelDetails& w, bool shift, bool onVerticalAxis, int pixels)
+    is over the amplitude / frequency / value axis strip. A trackpad pan
+    follows the fingers over `timePixels` (the plot's width) in time and over
+    `verticalPixels` (the row's height) on the vertical axis. A macOS mouse
+    wheel with Shift arrives as a horizontal scroll: it pans like Shift +
+    wheel elsewhere. Ctrl + wheel pans and Alt + wheel zooms the vertical axis
+    from anywhere (issue #216; Alt first when both are held). */
+inline Action forTrackView (const juce::MouseWheelDetails& w, Keys keys, bool onVerticalAxis,
+                            int timePixels, int verticalPixels)
 {
     const bool horizontal = std::abs (w.deltaX) > std::abs (w.deltaY);
     const float along = horizontal ? w.deltaX : w.deltaY;
     if (along == 0.0f || ! std::isfinite (along))
         return {};
 
+    if (keys.alt || keys.ctrl)
+    {
+        if (horizontal && w.isSmooth)
+            return {};   // a sideways trackpad swipe: nothing to move vertically
+        if (keys.alt)
+            return w.isInertial ? Action {} : Action { Gesture::ZoomVertical, zoomFactor (w, along) };
+        return { Gesture::PanVertical, panFraction (w, along, verticalPixels) };
+    }
+
     if (! onVerticalAxis)
     {
-        if (shift || horizontal)
-            return { Gesture::PanTime, -panFraction (w, along, pixels) };
+        if (keys.shift || horizontal)
+            return { Gesture::PanTime, -panFraction (w, along, timePixels) };
         if (w.isInertial)
             return {};   // no momentum zoom after a trackpad swipe
         return { Gesture::ZoomTime, zoomFactor (w, w.deltaY) };
     }
 
-    if (horizontal && ! shift)
+    if (horizontal && ! keys.shift)
         return {};   // sideways over the vertical axis: nothing to move
-    if (shift || w.isSmooth)
-        return { Gesture::PanVertical, panFraction (w, along, pixels) };
+    if (keys.shift || w.isSmooth)
+        return { Gesture::PanVertical, panFraction (w, along, verticalPixels) };
     return { Gesture::ZoomVertical, zoomFactor (w, w.deltaY) };
+}
+
+/** Shift alone, with one pixel size for both axes (`pixels`: the plot's
+    width over the plot, the row's height over the axis). For views with no
+    vertical axis, such as the Video window's tracks, where Ctrl and Alt keep
+    the plain wheel's zoom. */
+inline Action forTrackView (const juce::MouseWheelDetails& w, bool shift, bool onVerticalAxis, int pixels)
+{
+    return forTrackView (w, Keys { shift, false, false }, onVerticalAxis, pixels, pixels);
 }
 
 /** A trackpad pinch (Component::mouseMagnify, > 1 when the fingers spread):
