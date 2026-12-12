@@ -1687,6 +1687,14 @@ public:
     void showCloneNumbersDialog();
     // Toggles the interactive "Clone Harmonics by Mouse" pick mode on/off.
     void toggleClonePick ();
+    /** Right-click "Select Harmonics..." / "Store Harmonics as Group..."
+        (issue #219) on the selected stored selections (a group's row = its
+        members): opens the settings dialog (include/HarmonicsDialog.h) on
+        them. Their other harmonics join them in the live selection, or are
+        stored one per harmonic in a group that holds them too: the group
+        whose row is selected, else a new one they move into. False (a
+        message says why) when no stored selection is selected. */
+    bool harmonicsOfSelected (bool store);
 
     // Right-click "Edit...": dialog to rename the primary selected stored
     // selection and change its comment.

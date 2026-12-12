@@ -55,6 +55,8 @@ enum ContextMenuIDs : int
     CtxSessionRemoveFile  = 41,   // the referenced file under the mouse
     CtxSessionRemoveTrack = 42,   // the empty track under the mouse
     CtxTableFromSpectralSel = 43, // spectrogram: Tables > Table from Spectral Selection (issue #51)
+    CtxSelectHarmonics    = 44,   // spectrogram: the selected partial's other harmonics (issue #219)
+    CtxStoreHarmonicsGroup = 45,  // spectrogram: each harmonic stored, in a new group (issue #219)
     CtxAltRefTimeBase     = 100,  // + index: edit an existing time reference
     CtxAltRefFreqBase     = 200   // + index: edit an existing frequency reference
 };

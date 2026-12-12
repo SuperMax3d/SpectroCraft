@@ -3,6 +3,7 @@
  */
 
 #include "Panels.h"
+#include "HarmonicsDialog.h"   // Select Harmonics... settings (issue #219)
 #include "AlertGate.h"
 #include "Diagnostics.h"
 #include "WaveformView.h"   // formatFooterTime / parseTimeText (shared time text)
@@ -9113,6 +9114,10 @@ juce::PopupMenu SelectionPanel::buildContextMenu ()
         m.addItem (44, "Expand All Groups", anyGroup);
     }
     m.addSeparator();
+    // Issue #219: the other harmonics of the selected stored selections,
+    // found in the spectrum.
+    m.addItem (22, "Select Harmonics...", nSel > 0);
+    m.addItem (23, "Store Harmonics as Group...", nSel > 0);
     m.addItem (20, "Clone Harmonics by Numbers...", hasLive);
     m.addItem (21, app.isClonePicking () ? "Stop Picking" : "Clone Harmonics by Mouse", hasLive);
     m.addSeparator();
@@ -9139,6 +9144,8 @@ void SelectionPanel::runContextMenuItem (int id)
         app.setSelectionGroupCollapsed (0, id == 43);
         refresh ();
     }
+    else if (id == 22 || id == 23)
+        harmonicsOfSelected (id == 23);
     else if (id == 20)
         showCloneNumbersDialog();
     else if (id == 21)
@@ -9451,6 +9458,44 @@ void SelectionPanel::showCloneNumbersDialog()
     const auto mults = Application::parseMultiplierList (ed->getText (), &err);
     if (!app.cloneAndMultiplySelection (mults, &err))
         showSelectionMessage ("Clone Harmonics by Numbers", juce::String (err));
+}
+
+bool SelectionPanel::harmonicsOfSelected (bool store)
+{
+    auto* d = app.doc ();
+    if (d == nullptr) return false;
+    const auto rows = selectedRowIndices ();
+    const auto items = itemsOfRows (rows);
+    SpectralSelection from;
+    for (int i : items)
+        if (i >= 0 && i < (int) d->savedSelections.size ())
+            from.appendShapesFrom (d->savedSelections[(size_t) i].data);
+    if (from.empty ())
+    {
+        sc::alert::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                        store ? "Store Harmonics as Group" : "Select Harmonics",
+                                        "Select a stored selection first.", "", this);
+        return false;
+    }
+    HarmonicsView::Request rq;
+    rq.store = store;
+    rq.from = from;
+    rq.reveal = true;
+    // The initial selection goes into the group (Max on PR #221): a group's
+    // row takes the harmonics in that group; stored selections move into a
+    // new group named after them.
+    rq.originals = items;
+    if (rows.size () == 1 && groupOfRow (rows.front ()) != 0)
+        rq.intoGroup = groupOfRow (rows.front ());
+    else if (items.size () == 1)
+        rq.baseName = d->savedSelections[(size_t) items.front ()].name;
+    juce::Component::SafePointer<SelectionPanel> safe (this);
+    HarmonicsView::show (app, std::move (rq), this, [safe, store] (bool accepted)
+    {
+        if (safe != nullptr && accepted && store)
+            safe->refresh ();   // the group's rows
+    });
+    return true;
 }
 
 void SelectionPanel::toggleClonePick ()
