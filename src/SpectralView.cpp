@@ -1352,6 +1352,15 @@ void SpectralView::mouseMove (const juce::MouseEvent& e)
     const double factor = (app.specFreqScaleMode == 1) ? app.specFreqFactor : 1.0;
     juce::String info = tText + "   f=" + formatFreqAxisLabel (freq, factor)
                         + "   " + ScaleCalibration::formatSpectralLevel (dB, app.scale(), ch);
+    if (isCoherenceMap (spectral.getColourMap()))
+    {
+        // Issue #220: what the Coherence map's colour stands for, here.
+        const float coh = spectral.probeCoherence (app.audioEngine(), ch, t, freq,
+                                                   effectiveSettingsForRender (settings_, pr.getWidth(), row.getHeight()),
+                                                   level);
+        if (coh >= 0.0f)
+            info += "   coherence=" + juce::String (coh, 2);
+    }
 
     // The secondary axes ("Axis and Footer" and "Footer Only"), each in its
     // own unit - exactly what its axis strip shows. This used the derived

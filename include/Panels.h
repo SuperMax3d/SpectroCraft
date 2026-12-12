@@ -1183,6 +1183,14 @@ public:
     juce::Label& panSensLabRef() { return panSensLab; }
     void syncPanSensControls();
 
+    // Coherence sensitivity (issue #220; unit tests): the slider row is only
+    // visible while the Coherence map is chosen. syncPanSensControls() syncs it.
+    juce::Slider& cohSensSliderRef() { return cohSensSlider; }
+    juce::Label& cohSensLabRef() { return cohSensLab; }
+    // The coherence's own FFT size (Settings::cohFftSize; id 1 = the same as
+    // the level, else the size), visible with the Coherence maps.
+    juce::ComboBox& cohFftComboRef() { return cohFftCombo; }
+
     // Harmonic marker toggle buttons (unit tests).
     juce::TextButton& showHarmonicsBtnRef() { return showHarmonicsBtn; }
     juce::TextButton& showNumbersBtnRef()   { return showNumbersBtn; }
@@ -1206,6 +1214,10 @@ private:
     juce::Label freqBalanceLab, timeBalanceLab;
     juce::Slider panSensSlider;                          // Stereo Pan sensitivity
     juce::Label panSensLab;
+    juce::Slider cohSensSlider;                          // Coherence sensitivity (issue #220)
+    juce::Label cohSensLab;
+    juce::ComboBox cohFftCombo;                          // the coherence's FFT size (issue #220)
+    juce::Label cohFftLab;
 
     class MapPreview : public juce::Component
     {
@@ -1223,6 +1235,8 @@ private:
             const bool stereo = app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2;
             if (isStereoPanMap (app.colourMap) && stereo)
                 paintPanScales (g, grad);   // issue #97: level (grey) over pan (hues)
+            else if (isCoherenceMap (app.colourMap))
+                paintCoherenceScales (g, grad);   // issue #220: level (grey) over coherence (hues)
             else
             {
                 // Colour-map gradient: left end = quietest (bottom of the dB range),
@@ -1258,6 +1272,10 @@ private:
             level from black to white over the pan from left to right in
             the map's hues. */
         void paintPanScales (juce::Graphics& g, juce::Rectangle<int> area);
+        /** The Coherence maps' legend (issue #220): the level from black to
+            white over the coherence, from noise (the pan's L colour) to
+            coherent (its R colour) in the map's hues. */
+        void paintCoherenceScales (juce::Graphics& g, juce::Rectangle<int> area);
     private:
         Application& app;
     };
