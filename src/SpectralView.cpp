@@ -7,6 +7,7 @@
  */
 
 #include "SpectralView.h"
+#include "MusicNotation.h"   // the Music Sheet's notes over the spectrogram (issue #225)
 #include "Diagnostics.h"
 #include "WaveformView.h"   // niceTimeStep / formatTimeTickLabel (shared ruler style)
 #include "AudioEngine.h"
@@ -3233,6 +3234,15 @@ void SpectralView::drawOverlays (juce::Graphics& g)
     drawTimeSelectionOverlay (g);
     drawSpectralShapesOverlay (g, true);
     drawMarkersOverlay (g, showMarkerTitles, false);
+    // Issue #225: the Music Sheet's notes and bar lines, while its panel or
+    // its track is shown.
+    if (app.musicOverlayShown && app.musicOverlayShown())
+        if (const FileDoc* d = app.doc())
+            sc::music::draw::drawOverlay (g, d->musicSheet, pr, rowRects(),
+                                          [this] (double t) { return (float) timeToX (t); },
+                                          [this] (double f, const juce::Rectangle<int>& row)
+                                          { return (float) row.getY() + freqToY (f, row.getHeight()); },
+                                          getViewStart(), getViewEnd(), app.musicSelectedNote, app.musicSelectedBar);
     drawModelPickGuide (g);
     drawLineBars (g);
     drawLassoDrafts (g);

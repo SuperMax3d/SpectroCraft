@@ -548,6 +548,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     selectionPanel = std::make_unique<SelectionPanel> (app);
     drawingPanel   = std::make_unique<DrawingPanel> (app);
     modelPanel     = std::make_unique<ModelPanel> (app);
+    musicPanel     = std::make_unique<MusicSheetPanel> (app);   // issue #225
     fileInfoPanel  = std::make_unique<FileInfoPanel> (app);   // issue #67
     fileInfoPanel->onEdited = [this] { updateTitle (); };
     fileInfoPanel->onCloseRequested = [this] { setPanelVisible ("fileinfo", false); };
@@ -603,6 +604,22 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
 
     tablesSep     = std::make_unique<ViewSplitter>();
     tablesSep->onDrag = [this] (const juce::MouseEvent& e) { handleTablesSepDrag (e); };
+
+    // The Music Sheet's dedicated track (issue #225) and its separator: drag
+    // it to give the staff more or less height.
+    musicTrack = std::make_unique<MusicTrackView> (app);
+    musicTrack->onTimeWindow = [this] (double a, double b) { applyTimeWindow (a, b); };
+    musicSep = std::make_unique<ViewSplitter>();
+    musicSep->setTooltip ("Drag to resize the music track.");
+    musicSep->onDrag = [this] (const juce::MouseEvent& e)
+    {
+        if (! e.eventComponent || ! editorPanel_) return;
+        const auto edTL = editorPanel_->localPointToGlobal (juce::Point<int> (0, 0));
+        const auto gp = e.eventComponent->localPointToGlobal (e.getPosition());
+        musicTrackH_ = std::clamp ((int) std::lround ((double) (gp.y - edTL.y) - musicSepAnchorY_), 50,
+                                   std::max (50, editorPanel_->getHeight() / 2));
+        resized();
+    };
     tablesVScroll = std::make_unique<ValueScrollBar>();
     tablesVScroll->setTooltip ("Visible value range of the dedicated tables track: drag the "
                                "thumb to pan, drag an edge to zoom, click outside the thumb to jump.");
@@ -675,6 +692,8 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     selectionPanel->onCloseRequested  = [this] { setPanelVisible ("selection", false); };
     drawingPanel->onCloseRequested    = [this] { setPanelVisible ("drawing", false); };
     modelPanel->onCloseRequested      = [this] { setPanelVisible ("model", false); };
+    musicPanel->onCloseRequested      = [this] { setPanelVisible ("musicsheet", false); };
+    musicPanel->onTrackToggled        = [this] { resized(); };
     // Render Selection writes a new channel: a streamed file is loaded into
     // memory first (runDestructiveEdit), then the render runs here.
     modelPanel->onRenderSelectionRequested = [this]
@@ -728,6 +747,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     dock_->setClosedByDefault ("fileinfo");   // issue #67: also in layouts saved before it existed
     dock_->setClosedByDefault ("markersfolder");   // #93: floats on demand from the Folder... button
     dock_->setClosedByDefault ("soundmap");   // #146: opened from the Window menu or by a map's ZIP
+    dock_->setClosedByDefault ("musicsheet");   // #225: off for new users, opened from the Window menu
     // A panel with no remembered place joins its default group (the one of
     // Frequency Analysis or Spectral Controls).
     for (const auto& e : leftPanelEntries ())
@@ -1122,6 +1142,26 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         if (modelPanel) modelPanel->refresh();
         if (spectralView) spectralView->repaint();
     };
+    // Music Sheet (issue #225): the notes, the settings or the picked note /
+    // bar changed: the panel, the track and the spectrogram's overlay follow.
+    app.onMusicSheetChanged = [this]
+    {
+        if (musicPanel) musicPanel->refresh();
+        if (musicTrack)
+        {
+            musicTrack->refresh();
+            if (musicTrack->isVisible() != musicTrackWanted()
+                || (musicTrack->isVisible() && musicTrackH_ < 0 && musicTrack->getHeight() != musicTrack->preferredHeight()))
+                resized();
+        }
+        if (spectralView) spectralView->repaint();
+    };
+    app.musicOverlayShown = [this]
+    {
+        const auto* s = app.doc() != nullptr ? &app.doc()->musicSheet : nullptr;
+        return s != nullptr && s->display.showOverlay && ! s->notes.empty()
+               && (isPanelOpen ("musicsheet") || musicTrackWanted());
+    };
     app.onModelPickChanged = [this]
     {
         if (modelPanel) modelPanel->refresh();
@@ -1187,6 +1227,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         if (waveformView) waveformView->setPlayhead (t);
         if (spectralView) spectralView->setPlayhead (t);
         if (tablesTrack) tablesTrack->setPlayhead (t);
+        if (musicTrack) musicTrack->setPlayhead (t);
         if (tablesPanel) tablesPanel->plotView().setPlayhead (t);
         if (videoWindow) videoWindow->getTracksPanel().setPlayhead (t);
         // A single click in either view re-analyses the spectrum: centred on
@@ -1437,6 +1478,8 @@ void MainWindow::setupViews()
     // Dedicated tables track strip + its separator and vertical scrollbar.
     // Hidden unless the Tables panel is in "Dedicated track" mode.
     editorPanel_->addAndMakeVisible (tablesTrack.get());
+    editorPanel_->addChildComponent (musicTrack.get());   // shown by layoutEditor() (issue #225)
+    editorPanel_->addChildComponent (musicSep.get());
     editorPanel_->addAndMakeVisible (tablesSep.get());
     editorPanel_->addAndMakeVisible (tablesVScroll.get());
 
@@ -1551,6 +1594,7 @@ void MainWindow::applyTimeWindow (double t0, double t1)
     if (waveformView) waveformView->setSelection (app.selection);
     if (spectralView) spectralView->setSelection (app.selection);
     if (tablesTrack) tablesTrack->setTimeRange (t0, t1);
+    if (musicTrack) musicTrack->setTimeRange (t0, t1);
 
     refreshPanels();
     updateScrollBars();
@@ -1716,6 +1760,10 @@ void MainWindow::layoutEditor()
     if (tablesTrack)   tablesTrack->setVisible (showTablesTrack);
     if (tablesSep)     tablesSep->setVisible (showTablesTrack);
     if (tablesVScroll) tablesVScroll->setVisible (showTablesTrack);
+    // The Music Sheet's track (issue #225) sits above the tables strip.
+    const bool showMusicTrack = haveFile && musicTrackWanted();
+    if (musicTrack) musicTrack->setVisible (showMusicTrack);
+    if (musicSep)   musicSep->setVisible (showMusicTrack);
 
     // The tracks' shared axis width grows with the axes in the Scale form, and
     // so does the ruler stack: the bars have to follow them, or the horizontal
@@ -1734,31 +1782,41 @@ void MainWindow::layoutEditor()
     juce::Rectangle<int> tablesRect;
     if (showTablesTrack)
         trackH = std::max (30, (int) std::lround ((double) tablesRefH * tablesTrackRatio));
+    int musicH = 0;
+    if (showMusicTrack && musicTrack)
+        musicH = std::clamp (musicTrackH_ > 0 ? musicTrackH_ : musicTrack->preferredHeight(), 50,
+                             std::max (50, tablesRefH / 2));
+    const int musicBlock = showMusicTrack ? musicH + sepH : 0;
+    const int stripInset = (showTablesTrack ? trackH + sepH : 0) + musicBlock;
 
     // Reserve the strip: inside the owning view via its top inset, or from the
     // top of the main area when no view owns a top ruler.
     if (waveformView)
-        waveformView->setTablesTopInset (showTablesTrack && topRulerOwner == waveformView.get ()
-                                          ? trackH + sepH : 0);
+        waveformView->setTablesTopInset (topRulerOwner == waveformView.get () ? stripInset : 0);
     if (spectralView)
-        spectralView->setTablesTopInset (showTablesTrack && topRulerOwner == spectralView.get ()
-                                          ? trackH + sepH : 0);
-    if (showTablesTrack && topRulerOwner == nullptr)
-        mainArea.removeFromTop (trackH + sepH);
+        spectralView->setTablesTopInset (topRulerOwner == spectralView.get () ? stripInset : 0);
+    if (stripInset > 0 && topRulerOwner == nullptr)
+        mainArea.removeFromTop (stripInset);
 
     auto placeTablesStrip = [&] (juce::Rectangle<int> area) -> void
     {
-        if (!showTablesTrack || !tablesTrack) return;
+        if (stripInset <= 0) return;
         // Same horizontal span as the data views: full width minus the
         // scrollbar strip. The view draws its own value-axis strip (left or
         // right, per the View menu) inside these bounds.
-        tablesRect = juce::Rectangle<int> (area.getX(), area.getY(),
+        const int stripTop = topRulerOwner != nullptr ? area.getY() + app.rulerStackHeight()   // below the top ruler
+                                                      : area.getY() - stripInset;              // in the removed strip above
+        if (showMusicTrack && musicTrack)
+        {
+            musicTrack->setBounds (area.getX(), stripTop, std::max (0, area.getWidth() - vScrollW), musicH);
+            if (musicSep)
+                musicSep->setBounds (area.getX(), stripTop + musicH, std::max (0, area.getWidth() - vScrollW), sepH);
+            musicSepAnchorY_ = (double) stripTop;
+        }
+        if (!showTablesTrack || !tablesTrack) return;
+        tablesRect = juce::Rectangle<int> (area.getX(), stripTop + musicBlock,
                                            std::max (0, area.getWidth() - vScrollW),
                                            trackH);
-        if (topRulerOwner != nullptr)
-            tablesRect.setY (area.getY() + app.rulerStackHeight());   // below the top ruler
-        else
-            tablesRect.setY (area.getY() - trackH - sepH);          // in the removed strip above
         tablesTrack->setBounds (tablesRect);
         if (tablesSep)
             tablesSep->setBounds (tablesRect.getX(), tablesRect.getBottom (),
@@ -1863,6 +1921,12 @@ void MainWindow::handleTablesSepDrag (const juce::MouseEvent& e)
     resized();
 }
 
+bool MainWindow::musicTrackWanted() const
+{
+    const auto* d = app.doc();
+    return d != nullptr && d->musicSheet.display.showTrack && app.audioEngine().isFileLoaded();
+}
+
 // ------------------------------------------------- Left panel layout
 
 const char* MainWindow::panelIdFor (juce::Component* c) const
@@ -1884,6 +1948,7 @@ const char* MainWindow::panelIdFor (juce::Component* c) const
     if (c == modelPanel.get())          return "model";
     if (c == fileInfoPanel.get())       return "fileinfo";
     if (c == soundMapPanel_.get())      return "soundmap";
+    if (c == musicPanel.get())          return "musicsheet";
     return nullptr;
 }
 
@@ -1918,6 +1983,9 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         // Sound Map (issue #146): closed everywhere until opened from the
         // Window menu, File > Open Sound Map... or a dropped map ZIP.
         { "soundmap",    "Sound Map",          true  },
+        // Music Sheet (issue #225): closed everywhere until opened from the
+        // Window menu.
+        { "musicsheet",  "Music Sheet",        true  },
     };
 }
 
@@ -1941,6 +2009,7 @@ juce::Component* MainWindow::panelForId (const juce::String& id) const
     if (id == "model")       return modelPanel.get ();
     if (id == "fileinfo")    return fileInfoPanel.get ();
     if (id == "soundmap")    return soundMapPanel_.get ();
+    if (id == "musicsheet")  return musicPanel.get ();
     return nullptr;
 }
 
@@ -2047,8 +2116,8 @@ void MainWindow::applyDockLayout (const juce::var& layout)
 
 void MainWindow::handlePanelOpenChanged (const juce::String& id, bool open)
 {
-    if (id == "fft")
-        repaintTracks();   // its stored curves' ranges show only while it is open (#171)
+    if (id == "fft" || id == "musicsheet")
+        repaintTracks();   // its stored curves' ranges / the notes show only while it is open (#171, #225)
     if (id == "video" && ! dockLoading_)
     {
         if (open)
@@ -2078,6 +2147,7 @@ void MainWindow::repaintTracks()
     if (waveformView) waveformView->repaint();
     if (spectralView) spectralView->repaint();
     if (tablesTrack)  tablesTrack->repaint();
+    if (musicTrack)   musicTrack->repaint();
 }
 
 bool MainWindow::areLeftPanelsVisible() const
@@ -2191,7 +2261,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockGroup ({ "tables", "video" }), 0.26 } }), 0.57 },
             { dockSplit (false, {
                   { dockGroup ({ "controls", "drawing" }), 0.55 },
-                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap" });
+                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet" });
 
     if (id == "analysis")
         // A wide Frequency Analysis beside the Editor, three groups below.
@@ -2202,7 +2272,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
             { dockSplit (true, {
                   { dockGroup ({ "controls", "selection", "drawing" }), 0.34 },
                   { dockGroup ({ "markers", "transcription", "history" }), 0.33 },
-                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap" });
+                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet" });
 
     if (id == "video")
         // The picture large above the Editor.
@@ -2214,7 +2284,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockSplit (true, {
                         { dockGroup ({ "video" }), 0.55 },
                         { dockGroup ({ "controls", "fft" }), 0.45 } }), 0.46 },
-                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap" });
+                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet" });
 
     // "default": the classic arrangement - a left column with two groups
     // beside the Editor. Frequency Analysis is the selected tab, Model sits
@@ -2224,7 +2294,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
         { dockSplit (false, {
               { dockGroup ({ "fft", "python", "tables", "model", "video" }, "fft"), 0.52 },
               { dockGroup ({ "controls", "markers", "transcription", "selection", "drawing" }), 0.48 } }), 0.245 },
-        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap" });
+        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet" });
 }
 
 std::vector<sc::dock::Workspaces::Entry> MainWindow::builtInWorkspaces() const
@@ -2262,6 +2332,7 @@ juce::var MainWindow::legacyLeftLayout() const
     closed.addIfNotAlreadyThere ("model");   // newer than the old column: closed, like in the workspaces
     closed.addIfNotAlreadyThere ("fileinfo");
     closed.addIfNotAlreadyThere ("soundmap");
+    closed.addIfNotAlreadyThere ("musicsheet");
     juce::StringArray top = ids (sep < 0 ? saved : saved.substring (0, sep));
     juce::StringArray bottom = ids (sep < 0 ? juce::String () : saved.substring (sep + 1));
     for (const auto& id : closed)
@@ -2598,6 +2669,7 @@ void MainWindow::timerCallback()
     waveformView->setPlayhead (pos);
     spectralView->setPlayhead (pos);
     if (tablesTrack) tablesTrack->setPlayhead (pos);   // keep the dedicated track in step
+    if (musicTrack) musicTrack->setPlayhead (pos);
     if (tablesPanel) tablesPanel->plotView().setPlayhead (pos);   // ... and the Tables preview plot
     if (videoWindow) videoWindow->getTracksPanel().setPlayhead (pos);
     if (statusBar) statusBar->setPlayhead (pos);
@@ -3351,6 +3423,11 @@ void MainWindow::syncSharedState()
         tablesPanel->plotView().setSelection (app.selection);   // blue band in the preview plot
     }
     if (videoWindow) videoWindow->getTracksPanel().setSelection (app.selection);
+    if (musicTrack)
+    {
+        musicTrack->setPlayhead (app.playhead);
+        musicTrack->setSelection (app.selection);
+    }
     if (tablesTrack)
     {
         tablesTrack->setPlayhead (app.playhead);
@@ -3438,6 +3515,7 @@ void MainWindow::refreshPanels()
     if (selectionPanel)   selectionPanel->refresh();
     if (drawingPanel)     drawingPanel->refresh();
     if (modelPanel)       modelPanel->refresh();
+    if (musicPanel)       musicPanel->refresh();
     if (fileInfoPanel)    fileInfoPanel->refresh();
     if (markersFolderPanel) markersFolderPanel->refreshOpenFiles();   // its "(open)" marks (#117)
     if (tablesPanel)      tablesPanel->refresh();
@@ -4096,6 +4174,15 @@ void MainWindow::activateDocUI()
         // on screen. Application::activate() already cleared the tile cache, so
         // force a re-render from the newly active engine.
         spectralView->invalidateImage();
+    }
+    // Music Sheet (issue #225): another file, another sheet; nothing picked.
+    app.musicSelectedNote = 0;
+    app.musicSelectedBar = INT_MIN;
+    if (musicPanel) musicPanel->refresh();
+    if (musicTrack)
+    {
+        musicTrack->refresh();
+        musicTrack->setTimeRange (app.viewStart, app.viewEnd);
     }
 
     // Re-install the playback mask for this doc's spectral selection (or clear

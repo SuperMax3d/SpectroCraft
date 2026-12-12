@@ -12,6 +12,16 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
 
 ## Features
 
+- **Music Sheet panel** (Window > Music Sheet, issue #225; closed until
+  opened): finds the notes of the time selection (or the whole file), a
+  melody or chords, and writes them on a staff with bars from a tempo that can
+  be estimated and remapped bar by bar. A click on a note or a bar moves the
+  playhead there and shows it on the spectrogram, where every note is drawn;
+  notes are corrected by hand (pitch, start, length, added, removed); the
+  written notes can be transposed; the sheet prints and saves as PNG; a
+  dedicated track shows the notes above the data tracks, in time with them.
+  The sheet is saved in the file's metadata. Details:
+  [music-sheet.md](music-sheet.md).
 - **Model panel** (Window > Model, issue #40): learns a sound model of the
   recording, i.e. **harmonic** components (whines at orders of a fundamental
   that follows a Tables parameter, or tracks measured in stored selections)

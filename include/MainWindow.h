@@ -24,6 +24,8 @@
 #include "ContentAwareTimeScale.h"
 #include "control/UiBridge.h"   // AI control: what commands may ask of this window
 #include "ModelPanel.h"
+#include "MusicSheetPanel.h"
+#include "MusicTrack.h"
 #include "FileInfoPanel.h"   // WAV text metadata (issue #67)
 #include "MarkersFolder.h"   // folder-wide marker search panel (#93)
 #include "MenuPress.h"       // right-click on a File > Open Recent / Loaded Files item (#188)
@@ -685,6 +687,8 @@ public:
     bool isPanelOpen (const juce::String& id) const;
     void setPanelVisible (const juce::String& id, bool visible);
     juce::Component* panelForId (const juce::String& id) const;   // unit tests
+    /** The Music Sheet's dedicated track (issue #225; unit tests). */
+    MusicTrackView* musicTrackView() const { return musicTrack.get(); }
     void showMarkersFolderPanel();   // Folder... button: detach into a floating window
 
     /** onApplied (optional) is called with the success flag once the effect
@@ -1213,6 +1217,14 @@ private:
     std::unique_ptr<FileInfoPanel> fileInfoPanel;             // WAV text metadata (issue #67); closed by default
     std::unique_ptr<SoundMapViewer> soundMapPanel_;           // a phone's sound map in 3D (issue #146); closed by default
     std::unique_ptr<ModelPanel> modelPanel;                   // sound model (issue #40); closed by default
+    std::unique_ptr<MusicSheetPanel> musicPanel;              // music sheet (issue #225); closed by default
+    // The Music Sheet's dedicated track (issue #225) above the data views, with its separator.
+    std::unique_ptr<MusicTrackView> musicTrack;
+    std::unique_ptr<ViewSplitter> musicSep;
+    int musicTrackH_ = -1;            // dragged height; -1 = the track's preferred one
+    double musicSepAnchorY_ = 0.0;    // the track's top in Editor coordinates (the drag)
+    /** True when the active file's sheet asks for its dedicated track. */
+    bool musicTrackWanted() const;
     std::unique_ptr<TablesPanel> tablesPanel;                 // imported CSV tables (top group)
     std::unique_ptr<HistoryPanel> historyPanel;
     std::unique_ptr<ActionsPanel> actionsPanel;              // recorded actions (top group)

@@ -1,0 +1,822 @@
+/*
+ * MusicNotation.cpp - draws the Music Sheet (issue #225): the panel's page,
+ * its PNG and printed pages, the dedicated track and the spectrogram's
+ * overlay. See include/MusicNotation.h.
+ */
+#include "MusicNotation.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+namespace sc::music::draw
+{
+Style Style::page()
+{
+    return Style();
+}
+
+Style Style::track()
+{
+    Style s;
+    s.ink = juce::Colour (0xffd8dce4);
+    s.faint = juce::Colour (0xff8a93a3);
+    s.selected = juce::Colour (0xffffb020);
+    s.barHighlight = juce::Colour (0x3040a0ff);
+    return s;
+}
+
+int StaffGeom::staffAtY (float y) const
+{
+    if (! grand) return 0;
+    return y < (bottomLineOf (0) + top1) * 0.5f ? 0 : 1;
+}
+
+int StaffGeom::stepAtY (int staff, float y) const
+{
+    return bottomStepOf (staff) + (int) std::lround ((bottomLineOf (staff) - y) / (sp * 0.5f));
+}
+
+int Hits::noteAt (juce::Point<float> p, float slack) const
+{
+    int best = 0;
+    float bestD = std::numeric_limits<float>::max();
+    for (const auto& h : notes)
+        if (h.box.expanded (slack).contains (p))
+        {
+            const float d = h.box.getCentre().getDistanceFrom (p);
+            if (d < bestD) { bestD = d; best = h.noteId; }
+        }
+    return best;
+}
+
+const BarHit* Hits::barAt (juce::Point<float> p) const
+{
+    for (const auto& b : bars)
+        if (b.box.contains (p)) return &b;
+    return nullptr;
+}
+
+double BarHit::posAt (float x) const
+{
+    if (posX.empty()) return 0.0;
+    if (x <= posX.front().second) return posX.front().first;
+    for (size_t i = 1; i < posX.size(); ++i)
+        if (x <= posX[i].second)
+        {
+            const auto& a = posX[i - 1];
+            const auto& b = posX[i];
+            const double f = (b.second - a.second) > 1e-6f ? (double) (x - a.second) / (double) (b.second - a.second) : 0.0;
+            return a.first + f * (b.first - a.first);
+        }
+    return posX.back().first;
+}
+
+float BarPlace::xOf (double pos) const
+{
+    if (posX.empty()) return x0;
+    if (posX.size() == 1 || pos <= posX.front().first) return posX.front().second;
+    for (size_t i = 1; i < posX.size(); ++i)
+        if (pos <= posX[i].first)
+        {
+            const auto& a = posX[i - 1];
+            const auto& b = posX[i];
+            const double f = (b.first - a.first) > 1e-12 ? (pos - a.first) / (b.first - a.first) : 0.0;
+            return (float) (a.second + f * (b.second - a.second));
+        }
+    return posX.back().second;
+}
+
+namespace
+{
+float headW (float sp) { return sp * 1.25f; }
+
+/** Room a value takes on the page, before any stretching. */
+float valueWidth (int value, float sp)
+{
+    switch (value)
+    {
+        case 1: return 4.6f * sp;
+        case 2: return 3.7f * sp;
+        case 4: return 3.0f * sp;
+        case 8: return 2.6f * sp;
+        case 16: return 2.3f * sp;
+        default: return 2.1f * sp;
+    }
+}
+
+void drawHead (juce::Graphics& g, float x, float y, float sp, int value)
+{
+    juce::Path p;
+    if (value == 1)
+    {
+        p.addEllipse (0.0f, -0.45f * sp, 1.45f * sp, 0.9f * sp);
+        juce::Path hole;
+        hole.addEllipse (-0.28f * sp, -0.36f * sp, 0.56f * sp, 0.72f * sp);
+        hole.applyTransform (juce::AffineTransform::rotation (0.5f).translated (0.72f * sp, 0.0f));
+        p.addPath (hole);
+        p.setUsingNonZeroWinding (false);
+        g.fillPath (p, juce::AffineTransform::translation (x - 0.1f * sp, y));
+        return;
+    }
+    p.addEllipse (-0.62f * sp, -0.4f * sp, 1.24f * sp, 0.8f * sp);
+    if (value == 2)
+    {
+        juce::Path hole;
+        hole.addEllipse (-0.5f * sp, -0.17f * sp, 1.0f * sp, 0.34f * sp);
+        p.addPath (hole);
+        p.setUsingNonZeroWinding (false);
+    }
+    p.applyTransform (juce::AffineTransform::rotation (-0.35f).translated (x + 0.62f * sp, y));
+    g.fillPath (p);
+}
+
+void drawSharp (juce::Graphics& g, float x, float y, float sp)
+{
+    const float t = std::max (1.0f, 0.12f * sp);
+    g.drawLine (x + 0.3f * sp, y - 1.2f * sp, x + 0.3f * sp, y + 1.35f * sp, t);
+    g.drawLine (x + 0.7f * sp, y - 1.35f * sp, x + 0.7f * sp, y + 1.2f * sp, t);
+    for (float dy : { -0.42f, 0.48f })
+    {
+        juce::Path bar;
+        bar.startNewSubPath (x, y + (dy + 0.14f) * sp);
+        bar.lineTo (x + 1.0f * sp, y + (dy - 0.14f) * sp);
+        g.strokePath (bar, juce::PathStrokeType (std::max (1.2f, 0.3f * sp)));
+    }
+}
+
+void drawFlat (juce::Graphics& g, float x, float y, float sp)
+{
+    const float t = std::max (1.0f, 0.13f * sp);
+    g.drawLine (x + 0.2f * sp, y - 1.7f * sp, x + 0.2f * sp, y + 0.5f * sp, t);
+    juce::Path bowl;
+    bowl.startNewSubPath (x + 0.2f * sp, y + 0.5f * sp);
+    bowl.cubicTo (x + 0.75f * sp, y + 0.1f * sp, x + 1.05f * sp, y - 0.55f * sp, x + 0.55f * sp, y - 0.5f * sp);
+    bowl.cubicTo (x + 0.4f * sp, y - 0.48f * sp, x + 0.28f * sp, y - 0.35f * sp, x + 0.2f * sp, y - 0.2f * sp);
+    g.strokePath (bowl, juce::PathStrokeType (std::max (1.2f, 0.22f * sp)));
+}
+
+void drawNatural (juce::Graphics& g, float x, float y, float sp)
+{
+    const float t = std::max (1.0f, 0.12f * sp);
+    g.drawLine (x + 0.2f * sp, y - 1.35f * sp, x + 0.2f * sp, y + 0.55f * sp, t);
+    g.drawLine (x + 0.8f * sp, y - 0.55f * sp, x + 0.8f * sp, y + 1.35f * sp, t);
+    for (float dy : { -0.4f, 0.42f })
+    {
+        juce::Path bar;
+        bar.startNewSubPath (x + 0.2f * sp, y + (dy + 0.12f) * sp);
+        bar.lineTo (x + 0.8f * sp, y + (dy - 0.12f) * sp);
+        g.strokePath (bar, juce::PathStrokeType (std::max (1.2f, 0.28f * sp)));
+    }
+}
+
+void drawFlags (juce::Graphics& g, float sx, float sy, float sp, int count, bool up)
+{
+    for (int i = 0; i < count; ++i)
+    {
+        const float d = up ? 1.0f : -1.0f;
+        const float y0 = sy + d * (float) i * 0.85f * sp;
+        juce::Path f;
+        f.startNewSubPath (sx, y0);
+        f.cubicTo (sx + 0.15f * sp, y0 + d * 0.9f * sp, sx + 1.25f * sp, y0 + d * 1.1f * sp,
+                   sx + 0.85f * sp, y0 + d * 2.4f * sp);
+        g.strokePath (f, juce::PathStrokeType (std::max (1.2f, 0.24f * sp)));
+    }
+}
+
+void drawRest (juce::Graphics& g, const ScoreEvent& e, float x, const StaffGeom& geom, float sp)
+{
+    const float top = geom.topOf (e.staff);
+    const float mid = top + 2.0f * sp;
+    if (e.value == 1)
+    {
+        g.fillRect (x, top + sp, 1.25f * sp, 0.5f * sp);
+    }
+    else if (e.value == 2)
+    {
+        g.fillRect (x, mid - 0.5f * sp, 1.25f * sp, 0.5f * sp);
+    }
+    else if (e.value == 4)
+    {
+        juce::Path z;
+        z.startNewSubPath (x + 0.35f * sp, mid - 1.5f * sp);
+        z.lineTo (x + 0.95f * sp, mid - 0.75f * sp);
+        z.lineTo (x + 0.4f * sp, mid - 0.1f * sp);
+        z.lineTo (x + 0.95f * sp, mid + 0.6f * sp);
+        z.cubicTo (x + 0.35f * sp, mid + 0.35f * sp, x + 0.15f * sp, mid + 0.95f * sp, x + 0.6f * sp, mid + 1.4f * sp);
+        g.strokePath (z, juce::PathStrokeType (std::max (1.4f, 0.32f * sp), juce::PathStrokeType::mitered));
+    }
+    else
+    {
+        const int flags = e.value == 8 ? 1 : e.value == 16 ? 2 : 3;
+        const float sx0 = x + 1.15f * sp, sy0 = mid - 1.0f * sp;
+        const float len = (1.8f + 0.9f * (float) (flags - 1)) * sp;
+        g.drawLine (sx0, sy0, sx0 - 0.45f * sp, sy0 + len, std::max (1.0f, 0.14f * sp));
+        for (int i = 0; i < flags; ++i)
+        {
+            const float yy = sy0 + (float) i * 0.95f * sp;
+            const float xx = sx0 - 0.2f * sp * (float) i;
+            g.fillEllipse (xx - 0.95f * sp, yy - 0.3f * sp, 0.55f * sp, 0.55f * sp);
+            juce::Path c;
+            c.startNewSubPath (xx - 0.75f * sp, yy + 0.2f * sp);
+            c.quadraticTo (xx - 0.3f * sp, yy + 0.35f * sp, xx, yy);
+            g.strokePath (c, juce::PathStrokeType (std::max (1.0f, 0.14f * sp)));
+        }
+    }
+    if (e.dotted)
+        g.fillEllipse (x + 1.6f * sp, mid - 0.7f * sp, 0.36f * sp, 0.36f * sp);
+}
+
+struct TiePoint { float x, y; bool below; };
+} // namespace
+
+float clefWidth (float sp) { return 3.6f * sp; }
+float timeSignatureWidth (float sp) { return 2.4f * sp; }
+
+void drawClef (juce::Graphics& g, Clef clef, float x, const StaffGeom& geom, int staff, juce::Colour ink)
+{
+    const float u = geom.sp;
+    const float top = geom.topOf (staff);
+    g.setColour (ink);
+    if (clef == Clef::bass)
+    {
+        // The F clef: a ball on the F line, a curve around it, two dots.
+        const float yF = top + u;
+        const float cx = x + 0.4f * u;
+        g.fillEllipse (cx - 0.05f * u, yF - 0.3f * u, 0.6f * u, 0.6f * u);
+        juce::Path p;
+        p.startNewSubPath (cx + 0.1f * u, yF);
+        p.cubicTo (cx + 0.0f * u, yF - 0.7f * u, cx + 0.6f * u, yF - 1.0f * u, cx + 1.1f * u, yF - 0.95f * u);
+        p.cubicTo (cx + 1.7f * u, yF - 0.9f * u, cx + 2.05f * u, yF - 0.45f * u, cx + 2.0f * u, yF + 0.2f * u);
+        p.cubicTo (cx + 1.95f * u, yF + 1.3f * u, cx + 1.1f * u, yF + 2.2f * u, cx + 0.1f * u, yF + 2.7f * u);
+        g.strokePath (p, juce::PathStrokeType (std::max (1.4f, 0.26f * u), juce::PathStrokeType::curved,
+                                               juce::PathStrokeType::rounded));
+        g.fillEllipse (cx + 2.35f * u, yF - 0.62f * u, 0.32f * u, 0.32f * u);
+        g.fillEllipse (cx + 2.35f * u, yF + 0.3f * u, 0.32f * u, 0.32f * u);
+        return;
+    }
+    // The G clef: a spiral round the G line, a loop above the staff, a
+    // stem down to a hook below it.
+    const float yG = top + 3.0f * u;
+    const float cx = x + 1.35f * u;
+    auto P = [&] (float px, float py) { return juce::Point<float> (cx + px * u, yG + py * u); };
+    juce::Path p;
+    p.startNewSubPath (P (0.2f, -0.05f));
+    p.cubicTo (P (0.25f, 0.45f), P (-0.25f, 0.65f), P (-0.5f, 0.45f));
+    p.cubicTo (P (-0.95f, 0.15f), P (-0.85f, -0.75f), P (-0.1f, -1.05f));
+    p.cubicTo (P (0.55f, -1.25f), P (1.1f, -0.75f), P (1.0f, -0.05f));
+    p.cubicTo (P (0.95f, 0.65f), P (0.4f, 1.0f), P (-0.15f, 0.95f));
+    p.cubicTo (P (-0.85f, 0.9f), P (-1.3f, 0.3f), P (-1.15f, -0.45f));
+    p.cubicTo (P (-1.0f, -1.4f), P (0.1f, -2.2f), P (0.45f, -3.1f));
+    p.cubicTo (P (0.75f, -3.9f), P (0.65f, -4.75f), P (0.3f, -4.75f));
+    p.cubicTo (P (-0.15f, -4.75f), P (-0.35f, -3.9f), P (-0.2f, -3.2f));
+    p.cubicTo (P (-0.05f, -2.0f), P (0.2f, 0.6f), P (0.3f, 1.9f));
+    p.cubicTo (P (0.38f, 2.55f), P (0.0f, 2.85f), P (-0.4f, 2.6f));
+    g.strokePath (p, juce::PathStrokeType (std::max (1.3f, 0.2f * u), juce::PathStrokeType::curved,
+                                           juce::PathStrokeType::rounded));
+    const auto ball = P (-0.35f, 2.3f);
+    g.fillEllipse (ball.x - 0.33f * u, ball.y - 0.33f * u, 0.66f * u, 0.66f * u);
+}
+
+void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, const std::vector<BarPlace>& bars,
+                 float left, float right, bool clef, bool timeSignature, const Style& st, Hits* hits,
+                 int systemIndex, bool finalBarLine)
+{
+    const float sp = geom.sp;
+    const float lineT = std::max (1.0f, 0.1f * sp);
+    if (hits != nullptr)
+    {
+        if ((int) hits->systems.size() <= systemIndex) hits->systems.resize ((size_t) systemIndex + 1);
+        hits->systems[(size_t) systemIndex] = geom;
+    }
+
+    // Bar highlight under everything.
+    for (const auto& bp : bars)
+        if (bp.scoreBar >= 0 && bp.scoreBar < (int) score.bars.size()
+            && score.bars[(size_t) bp.scoreBar].bar == st.selectedBar)
+        {
+            g.setColour (st.barHighlight);
+            g.fillRect (juce::Rectangle<float> (bp.x0, geom.top0 - 2.5f * sp, bp.x1 - bp.x0,
+                                                geom.bottomLineOf (geom.staves() - 1) + 2.5f * sp - (geom.top0 - 2.5f * sp)));
+        }
+
+    g.setColour (st.ink);
+    for (int s = 0; s < geom.staves(); ++s)
+        for (int l = 0; l < 5; ++l)
+        {
+            const float y = geom.topOf (s) + (float) l * sp;
+            g.drawLine (left, y, right, y, lineT);
+        }
+    const float blockTopLine = geom.top0, blockBottomLine = geom.bottomLineOf (geom.staves() - 1);
+    g.drawLine (left, blockTopLine, left, blockBottomLine, lineT);
+    if (geom.grand)
+    {
+        // The brace's place: a heavy line joining the two staves.
+        g.fillRect (left - 0.55f * sp, blockTopLine, 0.3f * sp, blockBottomLine - blockTopLine);
+    }
+
+    float x = left + 0.4f * sp;
+    if (clef)
+    {
+        for (int s = 0; s < geom.staves(); ++s)
+            drawClef (g, geom.clefOf (s), x, geom, s, st.ink);
+        x += clefWidth (sp);
+    }
+    if (timeSignature)
+    {
+        g.setColour (st.ink);
+        g.setFont (juce::Font (juce::FontOptions (2.3f * sp, juce::Font::bold)));
+        for (int s = 0; s < geom.staves(); ++s)
+        {
+            const float top = geom.topOf (s);
+            g.drawText (juce::String (score.beatsPerBar), juce::Rectangle<float> (x, top - 0.15f * sp, 1.8f * sp, 2.2f * sp),
+                        juce::Justification::centred, false);
+            g.drawText (juce::String (score.beatUnit), juce::Rectangle<float> (x, top + 1.95f * sp, 1.8f * sp, 2.2f * sp),
+                        juce::Justification::centred, false);
+        }
+    }
+
+    const float hw = headW (sp);
+    std::map<int, TiePoint> pendingTies[2];
+    for (size_t bi = 0; bi < bars.size(); ++bi)
+    {
+        const auto& bp = bars[bi];
+        if (bp.scoreBar < 0 || bp.scoreBar >= (int) score.bars.size()) continue;
+        const auto& bar = score.bars[(size_t) bp.scoreBar];
+        if (st.barNumbers)
+        {
+            g.setColour (st.faint);
+            g.setFont (juce::Font (juce::FontOptions (std::max (8.0f, 1.25f * sp))));
+            g.drawText (juce::String (bar.bar + 1), juce::Rectangle<float> (bp.x0 + 2.0f, geom.top0 - 2.4f * sp, 4.0f * sp, 1.6f * sp),
+                        juce::Justification::centredLeft, false);
+        }
+        for (const auto& e : bar.events)
+        {
+            const int staff = std::clamp (e.staff, 0, geom.staves() - 1);
+            const float ex = e.wholeBarRest ? (bp.x0 + bp.x1) * 0.5f - 0.6f * sp : bp.xOf (e.pos);
+            g.setColour (st.ink);
+            if (e.rest)
+            {
+                drawRest (g, e, ex, geom, sp);
+                continue;
+            }
+            if (e.notes.empty()) continue;
+            const int bottomStep = geom.bottomStepOf (staff);
+            const int middle = bottomStep + 4;
+            double avg = 0.0;
+            for (const auto& n : e.notes) avg += n.step;
+            avg /= (double) e.notes.size();
+            const bool up = avg < (double) middle;
+            // Heads a step apart sit on either side of the stem.
+            std::vector<float> dx (e.notes.size(), 0.0f);
+            for (size_t k = 1; k < e.notes.size(); ++k)
+                if (e.notes[k].step - e.notes[k - 1].step == 1 && dx[k - 1] == 0.0f)
+                    dx[k] = up ? hw - 0.1f * sp : -(hw - 0.1f * sp);
+            if (! up)   // stem down: the lower of a pair moves instead
+                for (size_t k = 0; k < e.notes.size(); ++k)
+                    if (dx[k] != 0.0f) { dx[k] = 0.0f; dx[k - 1] = -(hw - 0.1f * sp); }
+
+            // Ledger lines.
+            const int topStep = bottomStep + 8;
+            int lowest = e.notes.front().step, highest = e.notes.back().step;
+            g.setColour (st.ink);
+            for (int s = bottomStep - 2; s >= lowest; s -= 2)
+                g.drawLine (ex - 0.45f * sp, geom.yOfStep (staff, s), ex + hw + 0.45f * sp, geom.yOfStep (staff, s), lineT);
+            for (int s = topStep + 2; s <= highest; s += 2)
+                g.drawLine (ex - 0.45f * sp, geom.yOfStep (staff, s), ex + hw + 0.45f * sp, geom.yOfStep (staff, s), lineT);
+
+            int accSlot = 0;
+            for (size_t k = 0; k < e.notes.size(); ++k)
+            {
+                const auto& n = e.notes[k];
+                const float y = geom.yOfStep (staff, n.step);
+                const float hx = ex + dx[k];
+                const bool sel = n.noteId == st.selectedNote;
+                g.setColour (sel ? st.selected : st.ink);
+                drawHead (g, hx, y, sp, e.value);
+                if (n.accidental != 0)
+                {
+                    const float ax = ex - 1.25f * sp - (float) (accSlot % 2) * 1.1f * sp
+                                     + std::min (0.0f, dx[k]);
+                    ++accSlot;
+                    if (n.accidental == 1) drawSharp (g, ax, y, sp);
+                    else if (n.accidental == -1) drawFlat (g, ax, y, sp);
+                    else drawNatural (g, ax, y, sp);
+                }
+                if (e.dotted)
+                {
+                    float dy = 0.0f;
+                    if (((n.step - bottomStep) % 2 + 2) % 2 == 0) dy = -0.5f * sp;
+                    g.fillEllipse (ex + std::max (0.0f, dx[k]) + hw + 0.35f * sp, y + dy - 0.19f * sp, 0.38f * sp, 0.38f * sp);
+                }
+                if (hits != nullptr)
+                    hits->notes.push_back ({ juce::Rectangle<float> (hx - 0.1f * sp, y - 0.55f * sp, hw + 0.2f * sp, 1.1f * sp),
+                                             n.noteId, staff });
+                // Ties: from the head that started one to this one.
+                auto& pend = pendingTies[staff];
+                if (const auto it = pend.find (n.noteId); it != pend.end())
+                {
+                    const auto& tp = it->second;
+                    juce::Path tie;
+                    const float d = tp.below ? 1.0f : -1.0f;
+                    const float ty = tp.y + d * 0.55f * sp;
+                    tie.startNewSubPath (tp.x, ty);
+                    tie.quadraticTo ((tp.x + hx) * 0.5f, ty + d * 0.9f * sp, hx, ty);
+                    g.setColour (st.ink);
+                    g.strokePath (tie, juce::PathStrokeType (std::max (1.0f, 0.16f * sp)));
+                    pend.erase (it);
+                }
+                if (n.tieToNext)
+                    pend[n.noteId] = { hx + hw, y, up };
+            }
+            g.setColour (st.ink);
+            if (e.value >= 2)
+            {
+                const float yLow = geom.yOfStep (staff, lowest), yHigh = geom.yOfStep (staff, highest);
+                const float stemLen = (3.4f + (e.value >= 16 ? 0.6f * (e.value == 16 ? 1.0f : 2.0f) : 0.0f)) * sp;
+                const float sx = up ? ex + hw - 0.06f * sp : ex + 0.06f * sp;
+                const float sy0 = up ? yLow : yHigh;
+                // Reaches the middle line at least, as engravers do for notes far off the staff.
+                float sy1 = up ? yHigh - stemLen : yLow + stemLen;
+                const float midY = geom.yOfStep (staff, middle);
+                sy1 = up ? std::min (sy1, midY) : std::max (sy1, midY);
+                g.drawLine (sx, sy0, sx, sy1, std::max (1.0f, 0.12f * sp));
+                const int flags = e.value == 8 ? 1 : e.value == 16 ? 2 : e.value >= 32 ? 3 : 0;
+                if (flags > 0) drawFlags (g, sx, sy1, sp, flags, up);
+            }
+        }
+        g.setColour (st.ink);
+        const bool last = finalBarLine && bi + 1 == bars.size();
+        if (last)
+        {
+            g.drawLine (bp.x1 - 0.7f * sp, blockTopLine, bp.x1 - 0.7f * sp, blockBottomLine, lineT);
+            g.fillRect (bp.x1 - 0.4f * sp, blockTopLine, 0.4f * sp, blockBottomLine - blockTopLine);
+        }
+        else
+            g.drawLine (bp.x1, blockTopLine, bp.x1, blockBottomLine, lineT);
+        if (hits != nullptr)
+            hits->bars.push_back ({ juce::Rectangle<float> (bp.x0, geom.blockTop(), bp.x1 - bp.x0,
+                                                            geom.blockBottom() - geom.blockTop()),
+                                    bar.bar, bar.t0, bar.t1, systemIndex, bp.posX });
+    }
+    // Ties that go on in the next line.
+    g.setColour (st.ink);
+    for (auto& pend : pendingTies)
+        for (const auto& [id, tp] : pend)
+        {
+            juce::Path tie;
+            const float d = tp.below ? 1.0f : -1.0f;
+            const float ty = tp.y + d * 0.55f * sp;
+            const float x1 = std::min (right, tp.x + 2.5f * sp);
+            tie.startNewSubPath (tp.x, ty);
+            tie.quadraticTo ((tp.x + x1) * 0.5f, ty + d * 0.8f * sp, x1, ty + d * 0.3f * sp);
+            g.strokePath (tie, juce::PathStrokeType (std::max (1.0f, 0.16f * sp)));
+        }
+}
+
+// ----------------------------------------------------------------- page ----
+namespace
+{
+StaffGeom geomAt (const Score& score, float blockTop, float sp)
+{
+    StaffGeom geo;
+    geo.sp = sp;
+    geo.grand = score.grand;
+    geo.clef = score.clef;
+    geo.top0 = blockTop + 5.0f * sp;
+    geo.top1 = geo.top0 + 11.0f * sp;
+    return geo;
+}
+
+/** A bar's slots on the page: (position, accidental room, width), and its natural width. */
+struct Slots { std::vector<std::tuple<double, float, float>> slots; float width = 0.0f; bool onlyRest = true; };
+
+Slots barSlots (const ScoreBar& bar, float sp)
+{
+    std::map<double, std::pair<float, float>> m;   // pos -> (acc room, width)
+    Slots s;
+    for (const auto& e : bar.events)
+    {
+        if (e.wholeBarRest) continue;
+        s.onlyRest = false;
+        int accs = 0;
+        for (const auto& n : e.notes) if (n.accidental != 0) ++accs;
+        const float acc = accs == 0 ? 0.0f : (accs == 1 ? 1.4f : 2.5f) * sp;
+        bool second = false;
+        for (size_t k = 1; k < e.notes.size(); ++k)
+            if (e.notes[k].step - e.notes[k - 1].step == 1) second = true;
+        const float w = valueWidth (e.value, sp) + (e.dotted ? 0.6f * sp : 0.0f) + (second ? headW (sp) : 0.0f)
+                      + (e.value >= 8 && ! e.rest ? 0.6f * sp : 0.0f);
+        auto& slot = m[std::round (e.pos * 1e6) / 1e6];
+        slot.first = std::max (slot.first, acc);
+        slot.second = std::max (slot.second, w);
+    }
+    s.width = 1.0f * sp;
+    for (const auto& [pos, aw] : m)
+    {
+        s.slots.emplace_back (pos, aw.first, aw.second);
+        s.width += aw.first + aw.second;
+    }
+    s.width += 0.6f * sp;
+    if (s.onlyRest) s.width = 6.0f * sp;
+    return s;
+}
+} // namespace
+
+PageLayout layoutPage (const Score& score, float width, float sp, float top, float margin)
+{
+    PageLayout L;
+    std::vector<Slots> slots;
+    slots.reserve (score.bars.size());
+    for (const auto& b : score.bars) slots.push_back (barSlots (b, sp));
+
+    float y = top;
+    size_t i = 0;
+    bool first = true;
+    while (i < score.bars.size())
+    {
+        PageSystem sys;
+        sys.geom = geomAt (score, y, sp);
+        sys.left = margin;
+        sys.right = width - margin;
+        sys.timeSignature = first;
+        const float start = sys.left + 0.4f * sp + clefWidth (sp) + (first ? timeSignatureWidth (sp) : 0.0f) + 0.3f * sp;
+        const float avail = std::max (10.0f * sp, sys.right - start);
+        size_t j = i;
+        float sum = 0.0f;
+        while (j < score.bars.size() && (j == i || sum + slots[j].width <= avail))
+            sum += slots[j++].width;
+        const bool lastLine = j >= score.bars.size();
+        const float scale = (lastLine && sum < avail * 0.75f) ? 1.0f : avail / std::max (1.0f, sum);
+        float x = start;
+        for (size_t k = i; k < j; ++k)
+        {
+            BarPlace bp;
+            bp.scoreBar = (int) k;
+            bp.x0 = x;
+            bp.x1 = x + slots[k].width * scale;
+            float cx = x + 1.0f * sp * scale;
+            for (const auto& [pos, acc, w] : slots[k].slots)
+            {
+                bp.posX.emplace_back (pos, cx + acc * scale);
+                cx += (acc + w) * scale;
+            }
+            bp.posX.emplace_back (score.quartersPerBar, bp.x1);
+            x = bp.x1;
+            sys.bars.push_back (std::move (bp));
+        }
+        if (lastLine && scale == 1.0f) sys.right = x;
+        y = sys.geom.blockBottom() + 1.0f * sp;
+        L.systems.push_back (std::move (sys));
+        i = j;
+        first = false;
+    }
+    L.height = y;
+    return L;
+}
+
+float titleHeight (const juce::String& title, const juce::String& subtitle, float sp)
+{
+    if (title.isEmpty() && subtitle.isEmpty()) return 0.0f;
+    return (title.isNotEmpty() ? 3.4f * sp : 0.0f) + (subtitle.isNotEmpty() ? 2.2f * sp : 0.0f) + 1.0f * sp;
+}
+
+namespace
+{
+void drawTitle (juce::Graphics& g, float width, float sp, const juce::String& title, const juce::String& subtitle,
+                const Style& st, float margin)
+{
+    float y = 1.0f * sp;
+    g.setColour (st.ink);
+    if (title.isNotEmpty())
+    {
+        g.setFont (juce::Font (juce::FontOptions (2.4f * sp, juce::Font::bold)));
+        g.drawText (title, juce::Rectangle<float> (0.0f, y, width, 3.0f * sp), juce::Justification::centred, true);
+        y += 3.4f * sp;
+    }
+    if (subtitle.isNotEmpty())
+    {
+        g.setFont (juce::Font (juce::FontOptions (1.4f * sp)));
+        g.drawText (subtitle, juce::Rectangle<float> (margin, y, width - 2.0f * margin, 1.8f * sp),
+                    juce::Justification::centredLeft, true);
+    }
+}
+} // namespace
+
+PageLayout drawPage (juce::Graphics& g, const Score& score, float width, float sp, const juce::String& title,
+                     const juce::String& subtitle, const Style& st, Hits* hits)
+{
+    const float th = titleHeight (title, subtitle, sp);
+    drawTitle (g, width, sp, title, subtitle, st, 2.0f * sp);
+    auto L = layoutPage (score, width, sp, th, 2.0f * sp);
+    if (hits != nullptr) hits->clear();
+    const auto clip = g.getClipBounds().toFloat();
+    for (size_t s = 0; s < L.systems.size(); ++s)
+    {
+        const auto& sys = L.systems[s];
+        if (sys.geom.blockBottom() < clip.getY() || sys.geom.blockTop() > clip.getBottom())
+        {
+            // Off screen: only its places, for the clicks.
+            if (hits != nullptr)
+            {
+                juce::Image none (juce::Image::ARGB, 1, 1, true);
+                juce::Graphics dummy (none);
+                dummy.reduceClipRegion (0, 0, 0, 0);
+                drawSystem (dummy, score, sys.geom, sys.bars, sys.left, sys.right, true, sys.timeSignature, st, hits,
+                            (int) s, s + 1 == L.systems.size());
+            }
+            continue;
+        }
+        drawSystem (g, score, sys.geom, sys.bars, sys.left, sys.right, true, sys.timeSignature, st, hits, (int) s,
+                    s + 1 == L.systems.size());
+    }
+    return L;
+}
+
+juce::Image renderImage (const Score& score, int width, const juce::String& title, const juce::String& subtitle)
+{
+    width = std::clamp (width, 200, 8000);
+    const float sp = (float) width / 140.0f;
+    const float th = titleHeight (title, subtitle, sp);
+    const auto L = layoutPage (score, (float) width, sp, th, 2.0f * sp);
+    const int height = std::clamp ((int) std::ceil (L.height + 2.0f * sp), 50, 30000);
+    juce::Image img (juce::Image::RGB, width, height, true);
+    juce::Graphics g (img);
+    g.fillAll (juce::Colours::white);
+    drawPage (g, score, (float) width, sp, title, subtitle, Style::page(), nullptr);
+    return img;
+}
+
+std::vector<juce::Image> renderPages (const Score& score, int pageW, int pageH, const juce::String& title,
+                                      const juce::String& subtitle)
+{
+    pageW = std::clamp (pageW, 200, 8000);
+    pageH = std::clamp (pageH, 200, 12000);
+    const float sp = (float) pageW / 140.0f;
+    const float margin = 4.0f * sp;
+    const float th = titleHeight (title, subtitle, sp);
+    const auto L = layoutPage (score, (float) pageW, sp, 0.0f, margin);
+
+    // Systems on pages: never cut, the title on the first one.
+    std::vector<std::vector<std::pair<size_t, float>>> pages (1);   // (system, dy)
+    float y = margin + th;
+    for (size_t s = 0; s < L.systems.size(); ++s)
+    {
+        const auto& geo = L.systems[s].geom;
+        const float h = geo.blockBottom() - geo.blockTop();
+        if (y + h > (float) pageH - margin - 2.0f * sp && ! pages.back().empty())
+        {
+            pages.emplace_back();
+            y = margin;
+        }
+        pages.back().emplace_back (s, y - geo.blockTop());
+        y += h + 1.0f * sp;
+    }
+    std::vector<juce::Image> out;
+    const auto st = Style::page();
+    for (size_t p = 0; p < pages.size(); ++p)
+    {
+        juce::Image img (juce::Image::RGB, pageW, pageH, true);
+        juce::Graphics g (img);
+        g.fillAll (juce::Colours::white);
+        if (p == 0)
+        {
+            juce::Graphics::ScopedSaveState save (g);
+            g.addTransform (juce::AffineTransform::translation (0.0f, margin - 1.0f * sp));
+            drawTitle (g, (float) pageW, sp, title, subtitle, st, margin);
+        }
+        for (const auto& [s, dy] : pages[p])
+        {
+            auto sys = L.systems[s];
+            sys.geom.top0 += dy;
+            sys.geom.top1 += dy;
+            drawSystem (g, score, sys.geom, sys.bars, sys.left, sys.right, true, sys.timeSignature, st, nullptr,
+                        (int) s, s + 1 == L.systems.size());
+        }
+        if (pages.size() > 1)
+        {
+            g.setColour (st.faint);
+            g.setFont (juce::Font (juce::FontOptions (1.3f * sp)));
+            g.drawText (juce::String ((int) p + 1) + " / " + juce::String ((int) pages.size()),
+                        juce::Rectangle<float> (0.0f, (float) pageH - margin, (float) pageW, 1.6f * sp),
+                        juce::Justification::centred, false);
+        }
+        out.push_back (img);
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- track ----
+StaffGeom trackGeom (const Score& score, juce::Rectangle<float> area)
+{
+    StaffGeom geo;
+    geo.grand = score.grand;
+    geo.clef = score.clef;
+    geo.sp = std::clamp (area.getHeight() / (score.grand ? 20.0f : 10.0f), 3.0f, 9.0f);
+    const float block = score.grand ? 15.0f * geo.sp : 4.0f * geo.sp;
+    geo.top0 = area.getCentreY() - block * 0.5f + (score.grand ? 0.0f : 0.5f * geo.sp);
+    geo.top1 = geo.top0 + 11.0f * geo.sp;
+    return geo;
+}
+
+void drawTrack (juce::Graphics& g, const Score& score, const BarMap& map, juce::Rectangle<float> area,
+                const std::function<float (double)>& timeToX, double t0, double t1, const Style& stIn, Hits* hits)
+{
+    if (hits != nullptr) hits->clear();
+    const auto geo = trackGeom (score, area);
+    std::vector<BarPlace> places;
+    juce::ignoreUnused (map);
+    for (size_t i = 0; i < score.bars.size(); ++i)
+    {
+        const auto& b = score.bars[i];
+        if (b.t1 < t0 || b.t0 > t1) continue;
+        BarPlace bp;
+        bp.scoreBar = (int) i;
+        bp.x0 = timeToX (b.t0);
+        bp.x1 = timeToX (b.t1);
+        // Inside a bar the time is even (anchors sit on bar lines).
+        bp.posX = { { 0.0, bp.x0 }, { score.quartersPerBar, bp.x1 } };
+        places.push_back (std::move (bp));
+    }
+    auto st = stIn;
+    // Bar numbers only where there is room for them.
+    if (! places.empty())
+    {
+        const float w = (places.front().x1 - places.front().x0);
+        st.barNumbers = w > 3.0f * geo.sp;
+    }
+    juce::Graphics::ScopedSaveState save (g);
+    g.reduceClipRegion (area.toNearestInt());
+    drawSystem (g, score, geo, places, area.getX(), area.getRight(), false, false, st, hits, 0, false);
+}
+
+// ---------------------------------------------------------- spectrogram ----
+void drawOverlay (juce::Graphics& g, const Sheet& sheet, juce::Rectangle<int> plot,
+                  const std::vector<juce::Rectangle<int>>& rows, const std::function<float (double)>& timeToX,
+                  const std::function<float (double hz, const juce::Rectangle<int>& row)>& freqToY,
+                  double t0, double t1, int selectedNote, int selectedBar)
+{
+    const BarMap map (sheet.tempo);
+    const double b0 = std::floor (map.barAt (t0)), b1 = std::ceil (map.barAt (t1));
+    const bool barsFit = (b1 - b0) < (double) plot.getWidth() / 6.0;
+    const double q = std::pow (2.0, 1.0 / 24.0);
+    g.setFont (juce::Font (juce::FontOptions (11.0f)));
+    for (const auto& rowIn : rows)
+    {
+        const auto row = rowIn.getIntersection (plot);
+        if (row.isEmpty()) continue;
+        juce::Graphics::ScopedSaveState save (g);
+        g.reduceClipRegion (row);
+        if (selectedBar != INT_MIN)
+        {
+            const float x0 = timeToX (map.timeOfBar (selectedBar)), x1 = timeToX (map.timeOfBar (selectedBar + 1));
+            g.setColour (juce::Colour (0x3340a0ff));
+            g.fillRect (juce::Rectangle<float> (x0, (float) row.getY(), x1 - x0, (float) row.getHeight()));
+        }
+        if (barsFit)
+        {
+            const bool labels = (b1 - b0) < (double) plot.getWidth() / 28.0;
+            for (double b = b0; b <= b1; b += 1.0)
+            {
+                const float x = timeToX (map.timeOfBar (b));
+                g.setColour (juce::Colours::white.withAlpha (0.28f));
+                g.drawVerticalLine ((int) std::lround (x), (float) row.getY(), (float) row.getBottom());
+                if (labels)
+                {
+                    g.setColour (juce::Colours::white.withAlpha (0.6f));
+                    g.drawText (juce::String ((int) b + 1), juce::Rectangle<float> (x + 2.0f, (float) row.getY() + 1.0f, 30.0f, 12.0f),
+                                juce::Justification::centredLeft, false);
+                }
+            }
+        }
+        for (const auto& n : sheet.notes)
+        {
+            if (n.end < t0 || n.start > t1) continue;
+            const double f = n.frequency();
+            const float x0 = timeToX (n.start), x1 = std::max (x0 + 2.0f, timeToX (n.end));
+            float yTop = freqToY (f * q, row), yBot = freqToY (f / q, row);
+            if (yBot - yTop < 4.0f)
+            {
+                const float c = (yTop + yBot) * 0.5f;
+                yTop = c - 2.0f;
+                yBot = c + 2.0f;
+            }
+            const juce::Rectangle<float> r (x0, yTop, x1 - x0, yBot - yTop);
+            const bool sel = n.id == selectedNote;
+            g.setColour (sel ? juce::Colour (0x80ffb020) : juce::Colour (0x5530d0ff));
+            g.fillRect (r);
+            g.setColour (sel ? juce::Colour (0xffffb020) : juce::Colour (0xc030d0ff));
+            g.drawRect (r, sel ? 2.0f : 1.0f);
+            if (x1 - x0 >= 16.0f || sel)
+            {
+                g.setColour (sel ? juce::Colour (0xffffd080) : juce::Colours::white.withAlpha (0.85f));
+                // The picked note also says its frequency.
+                const auto label = sel ? noteName (n.midi, sheet.display.spelling) + "  " + juce::String (f, 1) + " Hz"
+                                       : noteName (n.midi, sheet.display.spelling);
+                g.drawText (label, juce::Rectangle<float> (x0 + 1.0f, yTop - 13.0f, sel ? 120.0f : 60.0f, 12.0f),
+                            juce::Justification::centredLeft, false);
+            }
+        }
+    }
+}
+} // namespace sc::music::draw

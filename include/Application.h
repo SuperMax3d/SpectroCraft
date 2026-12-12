@@ -924,6 +924,44 @@ public:
     bool modelPickClick (double t, double fHz);
     std::function<void()> onModelPickChanged;
 
+    // ---- Music Sheet panel (issue #225): the active file's notes -----------
+    // Model: include/MusicSheet.h; drawing: include/MusicNotation.h; actions:
+    // src/ApplicationMusic.cpp; behaviour: docs/music-sheet.md.
+    /** The active document's sheet (nullptr when no file is open). */
+    sc::music::Sheet* musicSheet();
+    /** Call after changing the sheet: marks the file's metadata dirty and
+        fires onMusicSheetChanged. */
+    void musicSheetChanged();
+    /** Set by MainWindow: the sheet, or the note / bar picked, changed
+        (the panel, the track and the spectrogram's overlay follow). */
+    std::function<void()> onMusicSheetChanged;
+    /** The note and the bar picked in the sheet, the track or the panel
+        (0 / INT_MIN: none); the spectrogram shows them highlighted. */
+    int musicSelectedNote = 0;
+    int musicSelectedBar = INT_MIN;
+    /** Picks a note: the playhead goes to its start and the views show it
+        (time, and the frequency when the spectrogram's axis does not). */
+    void selectMusicNote (int id);
+    /** Picks a bar (0 = bar 1): the playhead goes to its start and the views
+        show it. */
+    void selectMusicBar (int bar);
+    /** Forgets the picked note and bar (another file, the notes replaced). */
+    void clearMusicSelection();
+    /** The band Detect searches: the override when Auto is off, else the
+        spectral selection's band when there is one, else 50 - 2000 Hz. */
+    std::pair<double, double> musicDetectionBand() const;
+    /** The time range Detect analyses: the time selection, else the whole file. */
+    juce::Range<double> musicDetectionSpan() const;
+    /** The active file's visible channels mixed to mono, for the detection. */
+    sc::music::Source musicSource (const FileDoc& d) const;
+    /** Detects the notes of musicDetectionSpan() with the sheet's settings and
+        replaces the notes that start in it. */
+    bool detectMusicNotes (juce::String* err = nullptr, const std::function<bool (double)>& progress = {});
+    /** Set by MainWindow: true while the notes are drawn over the spectrogram
+        (the Music Sheet panel open or its track shown, and the sheet's
+        "Spectrogram" option on). */
+    std::function<bool()> musicOverlayShown;
+
     /** The active document's tables (empty vector when no file is open). */
     std::vector<sc::tables::TableData>& activeTables();
     int  tablesMode() const;
@@ -1080,6 +1118,7 @@ public:
         std::vector<DrawingItem> drawings;
         std::vector<ScttSegment> scttSegments;
         std::vector<sc::tables::TableData> tables;
+        sc::music::Sheet music;         // issue #225
         sc::session::Session session;   // issue #21
     };
 

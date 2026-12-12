@@ -5701,6 +5701,12 @@ void Application::restorePatchSideState (FileDoc* d, const Patch& p, bool isRedo
         d->drawings      = isRedo ? p.newDrawings : p.oldDrawings;
         d->sctt.segments = isRedo ? p.newScttSegs : p.oldScttSegs;
         d->tables        = isRedo ? p.newTables  : p.oldTables;
+        // The notes keep the settings changed since (only their times moved).
+        const auto& m = isRedo ? p.newMusic : p.oldMusic;
+        d->musicSheet.notes = m.notes;
+        d->musicSheet.tempo = m.tempo;
+        d->musicSheet.nextId = std::max (d->musicSheet.nextId, m.nextId);
+        if (onMusicSheetChanged) onMusicSheetChanged ();
     }
 
     // The table rows moved back with the audio: refresh the Tables panel and
@@ -5727,6 +5733,7 @@ Application::TimeAnchoredState Application::captureTimeAnchored () const
         t.drawings      = d->drawings;
         t.scttSegments  = d->sctt.segments;
         t.tables        = d->tables;   // warped by the same timeline edits
+        t.music         = d->musicSheet;   // issue #225
         t.session       = d->session;  // file offsets warp too (issue #21)
     }
     return t;
@@ -5744,6 +5751,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
     p.oldScttSegs  = before.scttSegments;
 
     p.oldTables    = before.tables;
+    p.oldMusic     = before.music;
     p.newPlayhead  = playhead;
     p.newSel       = selection;
     if (d != nullptr)
@@ -5752,6 +5760,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
         p.newDrawings  = d->drawings;
         p.newScttSegs  = d->sctt.segments;
         p.newTables    = d->tables;   // warped by the edit that just ran
+        p.newMusic     = d->musicSheet;
         if (before.session != d->session)
         {
             p.hasSessionState = true;

@@ -178,6 +178,13 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
         if (mv.isObject())
             sc::model::Model::fromVar (mv, soundModel);
     }
+    // Music sheet (issue #225): unified > SCMD.
+    musicSheet = {};
+    {
+        const juce::var& mv = unifiedB.haveMusicSheet ? unifiedB.musicSheet : scmdB.musicSheet;
+        if (mv.isObject())
+            sc::music::Sheet::fromVar (mv, musicSheet);
+    }
 
     // Video tracks: unified > SCMD. A document opened from a video file has
     // no explicit list and falls back to its implicit `videoFile` track.
@@ -305,6 +312,8 @@ std::string FileDoc::buildScmdJson () const
         b.session = pendingSession;   // not opened as a session (files missing): keep the entry
     if (!soundModel.empty ())
         b.soundModel = soundModel.toVar ();
+    if (!musicSheet.isDefault ())
+        b.musicSheet = musicSheet.toVar ();
     b.storedPlots = storedPlots;
     b.soundMapPoint = soundMapPoint;
     b.micCompensation = micCompensation;
@@ -338,6 +347,8 @@ std::string FileDoc::buildMetaJson () const
         b.session = pendingSession;
     if (!soundModel.empty ())
         b.soundModel = soundModel.toVar ();
+    if (!musicSheet.isDefault ())
+        b.musicSheet = musicSheet.toVar ();
     b.storedPlots = storedPlots;
     b.soundMapPoint = soundMapPoint;
     b.micCompensation = micCompensation;
@@ -358,6 +369,8 @@ void FileDoc::applyBundle (const sc::MetaBundle& b)
     if (b.haveSession) pendingSession = b.session;          // opened by Application
     soundModel = {};
     if (b.soundModel.isObject ()) sc::model::Model::fromVar (b.soundModel, soundModel);
+    musicSheet = {};
+    if (b.musicSheet.isObject ()) sc::music::Sheet::fromVar (b.musicSheet, musicSheet);
     if (b.haveStoredPlots) storedPlots = b.storedPlots;
     if (b.haveSoundMapPoint) soundMapPoint = b.soundMapPoint;
     if (b.haveMicCompensation) micCompensation = b.micCompensation;
@@ -437,6 +450,31 @@ namespace
                 ++i;
             }
         }
+    }
+
+    /** The music sheet's notes and bar lines follow the timeline (issue #225):
+        a note that collapses to nothing (inside a deleted range) is dropped. */
+    template <typename WarpFn>
+    void warpMusicSheet (sc::music::Sheet& sheet, WarpFn&& W)
+    {
+        if (sheet.notes.empty () && sheet.tempo.anchors.empty () && sheet.tempo.firstBar == 0.0)
+            return;
+        for (size_t i = 0; i < sheet.notes.size ();)
+        {
+            auto& n = sheet.notes[i];
+            const double s = W (n.start), e = W (n.end);
+            if (e <= s + 1e-6)
+                sheet.notes.erase (sheet.notes.begin () + (long long) i);
+            else
+            {
+                n.start = s;
+                n.end = e;
+                ++i;
+            }
+        }
+        sheet.tempo.firstBar = W (sheet.tempo.firstBar);
+        for (auto& a : sheet.tempo.anchors)
+            a.second = W (a.second);
     }
 
     template <typename AdjustFn>
@@ -531,6 +569,7 @@ void FileDoc::remapForDeletion (double a, double b)
     markers.adjustForDeletion (a, b);
     remapSpectralState (*this, [&] (auto& sel) { sel.adjustForDeletion (a, b); });
     warpDrawings (drawings, [&](double t) { return warpDeletion (t, a, b); });
+    warpMusicSheet (musicSheet, [&](double t) { return warpDeletion (t, a, b); });
     for (auto& tb : tables)
         sc::tables::warpTableForDeletion (tb, a, b);   // table curves follow the timeline
 
@@ -567,6 +606,7 @@ void FileDoc::remapForInsertion (double a, double lenSecs)
     markers.adjustForInsertion (a, lenSecs);
     remapSpectralState (*this, [&] (auto& sel) { sel.adjustForInsertion (a, lenSecs); });
     warpDrawings (drawings, [&](double t) { return warpInsertion (t, a, lenSecs); });
+    warpMusicSheet (musicSheet, [&](double t) { return warpInsertion (t, a, lenSecs); });
     for (auto& tb : tables)
         sc::tables::warpTableForInsertion (tb, a, lenSecs);   // table curves follow the timeline
     warpScttSegments (sctt.segments, [&](double t) { return warpInsertion (t, a, lenSecs); });
@@ -589,6 +629,7 @@ void FileDoc::remapForStretch (double a, double bOld, double bNew)
     markers.adjustForStretch (a, bOld, bNew);
     remapSpectralState (*this, [&] (auto& sel) { sel.adjustForStretch (a, bOld, bNew); });
     warpDrawings (drawings, [&](double t) { return warpStretch (t, a, bOld, bNew); });
+    warpMusicSheet (musicSheet, [&](double t) { return warpStretch (t, a, bOld, bNew); });
     for (auto& tb : tables)
         sc::tables::warpTableForStretch (tb, a, bOld, bNew);   // table curves follow the timeline
     warpScttSegments (sctt.segments, [&](double t) { return warpStretch (t, a, bOld, bNew); });

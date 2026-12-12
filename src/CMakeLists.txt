@@ -73,6 +73,12 @@ target_sources (SpectroCraft
         ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmInterp.cpp   # the Surface's interpolation (issue #146)
         ${CMAKE_CURRENT_SOURCE_DIR}/ApplicationModel.cpp   # Model panel: actions on the active file (issue #40)
         ${CMAKE_CURRENT_SOURCE_DIR}/ModelPanel.cpp    # Model panel UI (issue #40)
+        ${CMAKE_CURRENT_SOURCE_DIR}/MusicSheet.cpp        # Music Sheet: notes, tempo map, detection, score (issue #225)
+        ${CMAKE_CURRENT_SOURCE_DIR}/MusicNotation.cpp     # ... the staff drawn (page, track, spectrogram)
+        ${CMAKE_CURRENT_SOURCE_DIR}/MusicSheetPanel.cpp   # ... the panel
+        ${CMAKE_CURRENT_SOURCE_DIR}/MusicTrack.cpp        # ... the dedicated track
+        ${CMAKE_CURRENT_SOURCE_DIR}/ApplicationMusic.cpp  # ... the actions on the active file
+        ${CMAKE_CURRENT_SOURCE_DIR}/PrintImages.cpp       # printing pictures (the sheet's Print...)
         ${CMAKE_CURRENT_SOURCE_DIR}/RiffInfo.cpp   # WAV text metadata: LIST/INFO + DISP (issue #67)
         ${CMAKE_CURRENT_SOURCE_DIR}/Markdown.cpp   # basic Markdown of the File Info panel (issue #67)
         ${CMAKE_CURRENT_SOURCE_DIR}/FileInfoPanel.cpp   # File Info panel (issue #67)
@@ -111,6 +117,13 @@ target_sources (SpectroCraft
 # (tests/TestWindows_mac.mm).
 if (APPLE)
     target_sources (SpectroCraft PRIVATE ${CMAKE_SOURCE_DIR}/tests/TestWindows_mac.mm)
+endif ()
+
+# Printing (issue #225): the system's print dialog on macOS and Windows.
+if (APPLE)
+    target_sources (SpectroCraft PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/PrintImages_mac.mm)
+elseif (WIN32)
+    target_sources (SpectroCraft PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/PrintImages_win.cpp)
 endif ()
 
 # AI module (OpenVINO plumbing + model manager). Only compiled when the
