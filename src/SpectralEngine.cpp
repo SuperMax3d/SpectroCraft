@@ -109,6 +109,31 @@ namespace
             return it->second.get();
         }
     }
+
+    // The Coherence tiles' windows (issue #220): Hann (the same symmetric
+    // one as getWindow's) and its derivative in samples, interleaved
+    // [h0, dh0, h1, dh1, ...]. Cached per size, shared across threads.
+    const std::vector<float>& hannAndDerivative (int fftSize)
+    {
+        static std::mutex mutex;
+        static std::unordered_map<int, std::shared_ptr<std::vector<float>>> cache;
+        {
+            const std::lock_guard<std::mutex> lk (mutex);
+            if (auto it = cache.find (fftSize); it != cache.end())
+                return *it->second;
+        }
+        auto w = std::make_shared<std::vector<float>> ((size_t) fftSize * 2, 0.0f);
+        const double pi = juce::MathConstants<double>::pi;
+        const double denom = (double) std::max (1, fftSize - 1);
+        for (int i = 0; i < fftSize; ++i)
+        {
+            const double a = 2.0 * pi * (double) i / denom;
+            (*w)[(size_t) i * 2] = (float) (0.5 * (1.0 - std::cos (a)));
+            (*w)[(size_t) i * 2 + 1] = (float) (pi / denom * std::sin (a));
+        }
+        const std::lock_guard<std::mutex> lk (mutex);
+        return *cache.emplace (fftSize, w).first->second;   // the stored one if another thread won
+    }
 } // namespace
 
 SpectralEngine::SpectralEngine()
@@ -135,8 +160,14 @@ void SpectralEngine::computeFrames (SpectralTile& tile, const AudioEngine& engin
                                     int channel, int64_t tileStartSample,
                                     int frameStart, int frameCount,
                                     int fftSize, int hopSize, int windowType,
-                                    int64_t windowOffset) const
+                                    int64_t windowOffset, TileKind kind) const
 {
+    if (kind == TileKind::Coherence)
+    {
+        computeCoherenceFrames (tile, engine, channel, tileStartSample, frameStart, frameCount,
+                                fftSize, hopSize, windowOffset);
+        return;
+    }
     if (frameCount <= 0 || frameStart >= tile.numFrames)
         return;
 
@@ -237,11 +268,146 @@ void SpectralEngine::computeFrames (SpectralTile& tile, const AudioEngine& engin
     }
 }
 
+// ---------------------------------------------------------------------------
+// Coherence tiles (issue #220): the method is described in SpectralEngine.h
+// ("Coherence map"). Same frame layout as computeFrames().
+// ---------------------------------------------------------------------------
+void SpectralEngine::computeCoherenceFrames (SpectralTile& tile, const AudioEngine& engine,
+                                             int channel, int64_t tileStartSample,
+                                             int frameStart, int frameCount,
+                                             int fftSize, int hopSize, int64_t windowOffset) const
+{
+    if (frameCount <= 0 || frameStart >= tile.numFrames)
+        return;
+    const int frames = std::min (frameCount, tile.numFrames - frameStart);
+    const int numBins = tile.numBins;
+    const int64_t totalSamples = engine.numSamples();
+
+    // Five looks per frame, an eighth of the window apart; the middle one is
+    // the frame's own window.
+    constexpr int kLooks = 5;
+    const int step = std::max (1, fftSize / 8);
+    const int64_t reach = (int64_t) (kLooks / 2) * step;
+    const int64_t span = (int64_t) fftSize + 2 * reach;   // one frame's samples
+
+    // The first frame's first look starts here; frames past the end of the
+    // audio keep the cap the tile was filled with.
+    const int64_t s0 = tileStartSample + windowOffset + (int64_t) frameStart * hopSize - reach;
+    if (s0 + reach >= totalSamples)
+        return;
+
+    auto readSpan = [&engine, channel, totalSamples] (int64_t from, int64_t count, float* dst)
+    {
+        std::fill (dst, dst + count, 0.0f);
+        const int64_t a = std::max<int64_t> (0, from), b = std::min (totalSamples, from + count);
+        if (b > a)
+            engine.readSamples (channel, a, b - a, dst + (a - from));
+    };
+    // Frames further apart than their own span read their samples alone (as
+    // computeFrames does when zoomed out, issue #126).
+    const bool sparse = hopSize > span;
+    const int64_t n = sparse ? span : (int64_t) (frames - 1) * hopSize + span;
+    std::vector<float> samples ((size_t) n, 0.0f);
+    if (! sparse)
+        readSpan (s0, n, samples.data());
+
+    const auto& win = hannAndDerivative (fftSize);
+    const int order = (int) std::log2 ((double) fftSize);
+    thread_local std::vector<float> bufH, bufD;
+    thread_local std::vector<double> omega;
+    const size_t need = (size_t) fftSize * 2;
+    if (bufH.size() < need) bufH.resize (need);
+    if (bufD.size() < need) bufD.resize (need);
+    omega.assign ((size_t) kLooks * (size_t) numBins, 0.0);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double binsPerRadian = (double) fftSize / (2.0 * juce::MathConstants<double>::pi);
+
+    for (int f = frameStart; f < frameStart + frames; ++f)
+    {
+        int64_t off = (int64_t) (f - frameStart) * hopSize;
+        if (sparse)
+        {
+            readSpan (s0 + off, n, samples.data());
+            off = 0;
+        }
+
+        // The reassigned frequency of every bin in each look, in bins:
+        // k - Im (X_dh conj (X_h)) / |X_h|^2 * N / (2 pi); NaN without energy.
+        for (int look = 0; look < kLooks; ++look)
+        {
+            const int64_t at = off + (int64_t) look * step;
+            for (int i = 0; i < fftSize; ++i)
+            {
+                const int64_t j = at + i;
+                const float v = j < n ? samples[(size_t) j] : 0.0f;
+                bufH[(size_t) i] = v * win[(size_t) i * 2];
+                bufD[(size_t) i] = v * win[(size_t) i * 2 + 1];
+            }
+            scfft::realForward (bufH.data(), order);
+            scfft::realForward (bufD.data(), order);
+            double* om = omega.data() + (size_t) look * numBins;
+            for (int b = 0; b < numBins; ++b)
+            {
+                const double hr = bufH[(size_t) b * 2], hi = bufH[(size_t) b * 2 + 1];
+                const double dr = bufD[(size_t) b * 2], di = bufD[(size_t) b * 2 + 1];
+                const double power = hr * hr + hi * hi;
+                om[b] = power > 1e-30 ? (double) b - binsPerRadian * (di * hr - dr * hi) / power : nan;
+            }
+        }
+
+        float* row = tile.mag.data() + (size_t) f * numBins;
+        for (int b = 0; b < numBins; ++b)
+        {
+            // Over time: the scatter of the five readings around their line.
+            double mean = 0.0;
+            bool ok = true;
+            for (int look = 0; look < kLooks && ok; ++look)
+            {
+                const double v = omega[(size_t) look * numBins + b];
+                ok = ! std::isnan (v);
+                mean += v;
+            }
+            if (! ok)
+            {
+                row[b] = kMaxCoherenceError;
+                continue;
+            }
+            mean /= kLooks;
+            double sxy = 0.0, sxx = 0.0;
+            for (int look = 0; look < kLooks; ++look)
+            {
+                const double t = (double) look - (kLooks - 1) * 0.5;
+                sxy += t * (omega[(size_t) look * numBins + b] - mean);
+                sxx += t * t;
+            }
+            const double slope = sxy / sxx;
+            double scatter = 0.0, across = 0.0;
+            for (int look = 0; look < kLooks; ++look)
+            {
+                const double* om = omega.data() + (size_t) look * numBins;
+                const double t = (double) look - (kLooks - 1) * 0.5;
+                const double r = om[b] - mean - slope * t;
+                scatter += r * r;
+                // Across frequency: the nearer neighbour's reading (a
+                // neighbour without energy never agrees).
+                double d = (double) kMaxCoherenceError;
+                if (b > 0 && ! std::isnan (om[b - 1]))
+                    d = std::min (d, std::abs (om[b] - om[b - 1]));
+                if (b + 1 < numBins && ! std::isnan (om[b + 1]))
+                    d = std::min (d, std::abs (om[b] - om[b + 1]));
+                across += d * d;
+            }
+            const double err = scatter / (kLooks - 2) + across / kLooks;
+            row[b] = (float) std::min ((double) kMaxCoherenceError, err);
+        }
+    }
+}
+
 // ---- Whole-tile computation (public API kept for tests/diagnostics) ----
 std::shared_ptr<SpectralTile> SpectralEngine::computeTile (
     const AudioEngine& engine, int channel,
     int64_t startSample, int64_t numSamples,
-    int fftSize, int hopSize, int windowType) const
+    int fftSize, int hopSize, int windowType, TileKind kind) const
 {
     auto tile = std::make_shared<SpectralTile>();
     tile->startSample = startSample;
@@ -252,10 +418,12 @@ std::shared_ptr<SpectralTile> SpectralEngine::computeTile (
     tile->numFrames = (int) ((numSamples + hopSize - 1) / hopSize);
     if (tile->numFrames <= 0)
         tile->numFrames = 1;
-    tile->mag.assign ((size_t) tile->numBins * tile->numFrames, -300.0f);
+    tile->kind = kind;
+    tile->mag.assign ((size_t) tile->numBins * tile->numFrames,
+                      kind == TileKind::Coherence ? kMaxCoherenceError : -300.0f);
 
     computeFrames (*tile, engine, channel, startSample, 0, tile->numFrames,
-                   fftSize, hopSize, windowType, 0);
+                   fftSize, hopSize, windowType, 0, kind);
     return tile;
 }
 
@@ -288,9 +456,11 @@ bool SpectralEngine::tileStaleLocked (const SpectralTile& t, const AudioEngine& 
     // Appended since: the tile is stale if the samples its frames read
     // (windows centred on [start, start + (kFramesPerTile-1)*hop], so up to
     // that + fftSize/2) were not all available when it was computed but
-    // more are now.
+    // more are now. A Coherence tile's frames read a quarter window further
+    // (their last look, issue #220).
+    const int64_t reach = t.fftSize / 2 + (t.kind == TileKind::Coherence ? t.fftSize / 4 : 0);
     const int64_t need = std::min (total, t.startSample
-                                          + (int64_t) (kFramesPerTile - 1) * t.hopSize + t.fftSize / 2);
+                                          + (int64_t) (kFramesPerTile - 1) * t.hopSize + reach);
     return t.availSamples < need;
 }
 
@@ -313,7 +483,7 @@ std::vector<std::shared_ptr<SpectralTile>>
 SpectralEngine::getTiles (const AudioEngine& engine, int channel,
                           int64_t startSample, int64_t endSample, int level,
                           const Settings& s,
-                          const std::atomic<bool>* cancel)
+                          const std::atomic<bool>* cancel, TileKind kind)
 {
     std::vector<std::shared_ptr<SpectralTile>> out;
 
@@ -340,7 +510,7 @@ SpectralEngine::getTiles (const AudioEngine& engine, int channel,
         noteContentLocked (engine, version, total);
         for (int64_t t = firstTile; t <= lastTile; ++t)
         {
-            TileKey key{ t, channel, level, s.fftSize, s.hopSize, s.windowType };
+            TileKey key{ t, channel, level, s.fftSize, s.hopSize, s.windowType, (int) kind };
             auto it = cache_.find (key);
             if (it != cache_.end() && !tileStaleLocked (*it->second, engine, version, total))
             {
@@ -395,7 +565,9 @@ SpectralEngine::getTiles (const AudioEngine& engine, int channel,
         tile->numFrames = (int) ((n + hop - 1) / hop);
         if (tile->numFrames <= 0)
             tile->numFrames = 1;
-        tile->mag.assign ((size_t) tile->numBins * tile->numFrames, -300.0f);
+        tile->kind = kind;
+        tile->mag.assign ((size_t) tile->numBins * tile->numFrames,
+                          kind == TileKind::Coherence ? kMaxCoherenceError : -300.0f);
         tile->source = &engine;
         tile->contentVersion = version;
         tile->availSamples = total;
@@ -427,7 +599,7 @@ SpectralEngine::getTiles (const AudioEngine& engine, int channel,
         const AudioEngine* eng = &engine;
         // engine / this / cancel are only touched after a chunk was claimed,
         // i.e. while the caller is still waiting below.
-        auto work = [this, w, eng, channel, fftSize, hop, windowType, cancel]
+        auto work = [this, w, eng, channel, fftSize, hop, windowType, cancel, kind]
         {
             const int numChunks = (int) w->chunks.size();
             for (;;)
@@ -441,7 +613,7 @@ SpectralEngine::getTiles (const AudioEngine& engine, int channel,
                     computeFrames (*w->missTiles[c.missIdx], *eng, channel,
                                    w->missTiles[c.missIdx]->startSample,
                                    c.frameStart, c.frameCount,
-                                   fftSize, hop, windowType, -(int64_t) (fftSize / 2));
+                                   fftSize, hop, windowType, -(int64_t) (fftSize / 2), kind);
                 }
                 if (w->done.fetch_add (1) + 1 == numChunks)
                     w->finished.signal();
@@ -472,7 +644,7 @@ SpectralEngine::getTiles (const AudioEngine& engine, int channel,
         {
             const auto& tile = w->missTiles[mi];
             jobs[missJobIndices[mi]].result = tile;
-            TileKey key{ missTileIndices[mi], channel, level, s.fftSize, s.hopSize, s.windowType };
+            TileKey key{ missTileIndices[mi], channel, level, s.fftSize, s.hopSize, s.windowType, (int) kind };
             auto it = cache_.find (key);
             if (it != cache_.end())
             {
@@ -551,6 +723,57 @@ float SpectralEngine::probeMagnitude (const AudioEngine& engine, int channel,
         const double frameF = ((double) pos - (double) tile->startSample) / hop;
         for (int f = (int) std::floor (frameF); f <= (int) std::ceil (frameF); ++f)
             best = std::max (best, tile->get (f, bin));
+    }
+    return best;
+}
+
+float SpectralEngine::probeCoherence (const AudioEngine& engine, int channel,
+                                      double tSec, double freqHz, const Settings& s, int level)
+{
+    const float err = probeCoherenceError (engine, channel, tSec, freqHz, s, level);
+    return err < 0.0f ? -1.0f : coherenceFromError (err, s.cohSens);
+}
+
+float SpectralEngine::probeCoherenceError (const AudioEngine& engine, int channel,
+                                           double tSec, double freqHz, const Settings& s, int level)
+{
+    if (!engine.isFileLoaded() || channel < 0 || channel >= engine.numChannels())
+        return -1.0f;
+    const double rate = engine.sampleRate();
+    if (s.fftMultiRes)
+    {
+        // Same blend as the picture (renderField).
+        const double zoom = multiResZoom (s, rate);
+        const auto sizes = multiResFftSizes (rate, zoom, s.multiResTimeScale);
+        const auto w = multiResWeights (freqHz, rate, zoom, s.multiResTimeScale);
+        double v = 0.0;
+        for (int k = 0; k < 3; ++k)
+        {
+            if (!(w[(size_t) k] > 0.0)) continue;
+            Settings sk = s;
+            sk.fftMultiRes = false;
+            sk.fftSize = sizes[(size_t) k];
+            const float ek = probeCoherenceError (engine, channel, tSec, freqHz, sk, level);
+            if (ek < 0.0f) return -1.0f;
+            v += w[(size_t) k] * ek;
+        }
+        return (float) std::min ((double) kMaxCoherenceError, v);
+    }
+
+    const int64_t pos = std::clamp ((int64_t) std::llround (tSec * rate),
+                                    (int64_t) 0, engine.numSamples() - 1);
+    auto tiles = getTiles (engine, channel, pos, pos + 1, level, s, nullptr, TileKind::Coherence);
+    if (tiles.empty()) return -1.0f;
+    const int hop = effectiveHop (level, s);
+    const int bin = (int) std::clamp ((double) std::llround (freqHz * s.fftSize / rate),
+                                      0.0, (double) (tiles.front()->numBins - 1));
+    float best = kMaxCoherenceError;
+    for (const auto& tile : tiles)
+    {
+        const double frameF = ((double) pos - (double) tile->startSample) / hop;
+        for (int f = (int) std::floor (frameF); f <= (int) std::ceil (frameF); ++f)
+            if (f >= 0 && f < tile->numFrames)
+                best = std::min (best, tile->get (f, bin));
     }
     return best;
 }
@@ -654,6 +877,8 @@ bool SpectralEngine::renderToPixels (const AudioEngine& engine, const Settings& 
                                      std::vector<uint8_t>& rgba,
                                      const std::atomic<bool>* cancel)
 {
+    if (isCoherenceMap (colourMap_))   // issue #220: grey levels, coherent signals in colour
+        return renderCoherenceToPixels (engine, s, width, height, t0, t1, channels, rgba, cancel);
     rgba.assign ((size_t) std::max (0, width) * (size_t) std::max (0, height) * 4, 0);
     if (!engine.isFileLoaded() || width <= 0 || height <= 0 || channels.empty())
         return true;
@@ -772,6 +997,74 @@ bool SpectralEngine::renderPanToPixels (const AudioEngine& engine, const Setting
     return true;
 }
 
+float SpectralEngine::coherenceFromError (float err, float sens)
+{
+    const double sigma2 = 0.04 * std::clamp ((double) sens, 0.25, 4.0);
+    const double e = std::isfinite (err) ? std::max (0.0, (double) err) : (double) kMaxCoherenceError;
+    return (float) std::exp (-e / (2.0 * sigma2));
+}
+
+juce::Colour SpectralEngine::coherenceColour (float level, float coherence)
+{
+    level = juce::jlimit (0.0f, 1.0f, level);
+    coherence = juce::jlimit (0.0f, 1.0f, coherence);
+    const float saturation = juce::jlimit (0.0f, 1.0f, (coherence - 0.2f) / 0.5f);
+    if (saturation <= 0.0f)
+        return juce::Colour::fromHSV (0.0f, 0.0f, level, 1.0f);
+    // The Classic map's own colours, from its magenta (0.45) to its yellow end.
+    static const auto lut = buildColourLUT (ColourMap::Classic);
+    const float pos = 0.45f + 0.55f * juce::jlimit (0.0f, 1.0f, (coherence - 0.2f) / 0.8f);
+    const int i = juce::jlimit (0, 255, (int) std::lround (pos * 255.0f));
+    const auto c = juce::Colour::fromRGB (lut[(size_t) i * 4], lut[(size_t) i * 4 + 1], lut[(size_t) i * 4 + 2]);
+    return juce::Colour::fromHSV (c.getHue(), c.getSaturation() * saturation, level, 1.0f);
+}
+
+bool SpectralEngine::renderCoherenceToPixels (const AudioEngine& engine, const Settings& s,
+                                              int width, int height, double t0, double t1,
+                                              const std::vector<int>& channels, std::vector<uint8_t>& rgba,
+                                              const std::atomic<bool>* cancel)
+{
+    rgba.assign ((size_t) std::max (0, width) * (size_t) std::max (0, height) * 4, 0);
+    if (! engine.isFileLoaded() || width <= 0 || height <= 0 || channels.empty())
+        return true;
+    std::vector<float> db, err;
+    if (! renderToDb (engine, s, width, height, t0, t1, channels, db, cancel)
+        || ! renderCoherenceError (engine, s, width, height, t0, t1, channels, err, cancel))
+        return false;
+    balanceLevels (db, width, height, s);   // Readability (issue #69); display only
+
+    // coherenceColour() at full level, per 1/255 of coherence: the level only
+    // scales it (an HSV value), so a pixel is three multiplications.
+    static const auto fullLevel = []
+    {
+        std::array<std::array<float, 3>, 256> t {};
+        for (int i = 0; i < 256; ++i)
+        {
+            const auto c = coherenceColour (1.0f, (float) i / 255.0f);
+            t[(size_t) i] = { (float) c.getRed(), (float) c.getGreen(), (float) c.getBlue() };
+        }
+        return t;
+    }();
+
+    const double range = std::max (1e-6, (double) s.dbMaxDb - (double) s.dbMinDb);
+    const size_t n = std::min (db.size(), err.size());
+    for (size_t i = 0; i < n; ++i)
+    {
+        const size_t o = i * 4;
+        rgba[o + 3] = 255;
+        if (db[i] <= -299.0f)
+            continue;   // beyond the audio: black
+        const double norm = (((double) db[i] - (double) s.dbMinDb) / range) * (double) s.gain + (double) s.bias;
+        const float level = (float) std::clamp (norm, 0.0, 1.0);
+        const int k = (int) std::lround (coherenceFromError (err[i], s.cohSens) * 255.0f);
+        const auto& c = fullLevel[(size_t) std::clamp (k, 0, 255)];
+        rgba[o + 0] = (uint8_t) std::lround (c[0] * level);
+        rgba[o + 1] = (uint8_t) std::lround (c[1] * level);
+        rgba[o + 2] = (uint8_t) std::lround (c[2] * level);
+    }
+    return true;
+}
+
 void SpectralEngine::balanceLevels (std::vector<float>& db, int width, int height, const Settings& s)
 {
     if (! s.readability || width <= 0 || height <= 0 || db.size() < (size_t) width * (size_t) height)
@@ -874,8 +1167,24 @@ bool SpectralEngine::renderToDb (const AudioEngine& engine, const Settings& s,
                                  const std::vector<int>& channels, std::vector<float>& db,
                                  const std::atomic<bool>* cancel)
 {
+    return renderField (engine, s, width, height, t0, t1, channels, db, cancel, TileKind::Magnitude);
+}
+
+bool SpectralEngine::renderCoherenceError (const AudioEngine& engine, const Settings& s,
+                                           int width, int height, double t0, double t1,
+                                           const std::vector<int>& channels, std::vector<float>& err,
+                                           const std::atomic<bool>* cancel)
+{
+    return renderField (engine, s, width, height, t0, t1, channels, err, cancel, TileKind::Coherence);
+}
+
+bool SpectralEngine::renderField (const AudioEngine& engine, const Settings& s,
+                                  int width, int height, double t0, double t1,
+                                  const std::vector<int>& channels, std::vector<float>& db,
+                                  const std::atomic<bool>* cancel, TileKind kind)
+{
     if (!s.fftMultiRes || !engine.isFileLoaded() || width <= 0 || height <= 0 || channels.empty())
-        return renderSingleSizeDb (engine, s, width, height, t0, t1, channels, db, cancel);
+        return renderSingleSizeDb (engine, s, width, height, t0, t1, channels, db, cancel, 0, -1, kind);
 
     {
         // Multi-resolution: one dB picture per size, blended row by row. A
@@ -908,8 +1217,28 @@ bool SpectralEngine::renderToDb (const AudioEngine& engine, const Settings& s,
             sk.fftMultiRes = false;
             sk.fftSize = sizes[k];
             if (!renderSingleSizeDb (engine, sk, width, height, t0, t1, channels, parts[k], cancel,
-                                     yBegin[k], yEnd[k]))
+                                     yBegin[k], yEnd[k], kind))
                 return false;
+        }
+
+        if (kind == TileKind::Coherence)
+        {
+            // The stray blends linearly; a size with no share in a row adds nothing.
+            db.assign ((size_t) width * height, kMaxCoherenceError);
+            for (int y = 0; y < height; ++y)
+            {
+                const auto& w = rowW[(size_t) y];
+                for (int x = 0; x < width; ++x)
+                {
+                    const size_t i = (size_t) y * width + x;
+                    double v = 0.0;
+                    for (int k = 0; k < 3; ++k)
+                        if (w[(size_t) k] > 0.0)
+                            v += w[(size_t) k] * (double) parts[(size_t) k][i];
+                    db[i] = (float) std::min ((double) kMaxCoherenceError, v);
+                }
+            }
+            return true;
         }
 
         // Blend in dB. Values below the dB window are lifted to just under it
@@ -943,11 +1272,15 @@ bool SpectralEngine::renderToDb (const AudioEngine& engine, const Settings& s,
 bool SpectralEngine::renderSingleSizeDb (const AudioEngine& engine, const Settings& s,
                                          int width, int height, double t0, double t1,
                                          const std::vector<int>& channels, std::vector<float>& db,
-                                         const std::atomic<bool>* cancel, int yBegin, int yEnd)
+                                         const std::atomic<bool>* cancel, int yBegin, int yEnd,
+                                         TileKind kind)
 {
     auto cancelled = [cancel] { return cancel != nullptr && cancel->load(); };
 
-    db.assign ((size_t) std::max (0, width) * (size_t) std::max (0, height), -300.0f);
+    // Levels: -300 = nothing; the Coherence tiles' stray: the cap.
+    const bool stray = kind == TileKind::Coherence;
+    const double none = stray ? (double) kMaxCoherenceError : -300.0;
+    db.assign ((size_t) std::max (0, width) * (size_t) std::max (0, height), (float) none);
     if (!engine.isFileLoaded() || width <= 0 || height <= 0 || channels.empty())
         return true;
 
@@ -972,7 +1305,7 @@ bool SpectralEngine::renderSingleSizeDb (const AudioEngine& engine, const Settin
     std::vector<std::vector<std::shared_ptr<SpectralTile>>> perCh;
     for (int ch : channels)
     {
-        auto ts = getTiles (engine, ch, s0, s1, level, s, cancel);
+        auto ts = getTiles (engine, ch, s0, s1, level, s, cancel, kind);
         if (cancelled())
             return false;   // stop before sampling; no partial tiles were cached
         perCh.push_back (std::move (ts));
@@ -987,8 +1320,8 @@ bool SpectralEngine::renderSingleSizeDb (const AudioEngine& engine, const Settin
     // is the following tile's first frame, since tiles are contiguous in
     // sample space), so no dark seam appears at tile edges. Out-of-range
     // frames/bins clamp instead of reading -300 dB sentinels.
-    auto sampleMag = [] (const std::vector<std::shared_ptr<SpectralTile>>& tiles,
-                          double frame, double bin) -> double
+    auto sampleMag = [none] (const std::vector<std::shared_ptr<SpectralTile>>& tiles,
+                              double frame, double bin) -> double
     {
         double acc = 0.0;
         for (size_t ti = 0; ti < tiles.size(); ++ti)
@@ -1023,7 +1356,7 @@ bool SpectralEngine::renderSingleSizeDb (const AudioEngine& engine, const Settin
             }
             acc += t->numFrames;
         }
-        return -300.0; // beyond the data: render as silence (dark), never a bright block
+        return none; // beyond the data: render as silence (dark), never a bright block
     };
 
     const int64_t firstTileStart = (s0 / ((int64_t) kFramesPerTile * hop)) * ((int64_t) kFramesPerTile * hop);
@@ -1052,9 +1385,10 @@ bool SpectralEngine::renderSingleSizeDb (const AudioEngine& engine, const Settin
             // are covered too.
             const double frame = (double) (sample - firstTileStart) / hop;
 
-            double v = -300.0;
-            for (auto& tiles : perCh)
-                v = std::max (v, sampleMag (tiles, frame, bin));
+            double v = none;
+            for (auto& tiles : perCh)   // the loudest channel; the most coherent one
+                v = stray ? std::min (v, sampleMag (tiles, frame, bin))
+                          : std::max (v, sampleMag (tiles, frame, bin));
             db[(size_t) y * width + x] = (float) v;
         }
     }

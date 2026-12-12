@@ -108,6 +108,29 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     Stereo Pan map the legend under **Color Map:** in Spectral Controls is two
     thinner bars: the level from black to white (the dB window) over the pan
     from left (L) to right (R) in the map's hues.
+  - **Coherence (Whine Enhancer)** colour map (issue #220; any file, one row
+    per channel): the level is drawn in grey (through the dB window and
+    Readability), and coherent signals - a whine, a hum, a voice's harmonics,
+    any steady or smoothly gliding tone - are coloured, from the Classic map's
+    magenta (weakly coherent) to its yellow (fully coherent). Noise and clicks
+    stay grey. **Coh. Sens:** (shown under the harmonic rows while this map is
+    chosen, 0.25 - 4 x, kept between sessions) sets how strict the test is:
+    higher values colour weaker whines and faster glides, and more of the
+    noise. The legend is a level bar over a coherence bar (Noise .. Coherent),
+    and the spectrogram's readout adds `coherence=` (0 - 1) under the mouse.
+    How it is measured: each analysis frame looks at its window five times, an
+    eighth of the window apart, with a Hann window and its derivative; the
+    ratio of the two spectra gives the frequency each bin's energy really comes
+    from (the reassigned frequency). A coherent signal keeps that frequency on
+    a straight line over the five looks (a glide is a straight line) and the
+    neighbouring bins agree on it; in noise it wanders, and a click makes every
+    bin point at itself. The stray from both, in squared bins, gives the
+    coherence exp (-stray / (2 x 0.04 x sensitivity)). At the default
+    sensitivity a steady tone 10 dB above the noise in its bin reads about 0.5,
+    while about 1 % of plain noise does. The measure always uses a Hann window
+    (the picture's level uses the chosen window), costs about ten FFTs per
+    frame (the tiles are cached like the level's), and works with every FFT
+    size, Auto and Multi-resolution.
 - **Markers**: point & region markers with editable **Title and Comments**
   (multi-line box starting on the label row), editable Begin/End times plus an
   editable **Length** field that stays in sync with End (editing Length moves

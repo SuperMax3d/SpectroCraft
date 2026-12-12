@@ -18,6 +18,14 @@
 // samples outside the document read as zeros. Every displayed time therefore
 // has a frame centred near it, the first and last fftSize/2 samples included.
 // computeTile() frames instead START at startSample + f*hop (raw data export).
+
+/** What a tile holds. Magnitude tiles hold dB levels; Coherence tiles (issue
+    #220, the Coherence colour map) hold, per frame and bin, how far the
+    signal's reassigned frequency strays from a steady or smoothly gliding
+    line, in squared bins (0 = perfectly coherent, capped at
+    SpectralEngine::kMaxCoherenceError; see computeCoherenceFrames). */
+enum class TileKind : int { Magnitude = 0, Coherence = 1 };
+
 class SpectralTile
 {
 public:
@@ -27,7 +35,9 @@ public:
     int hopSize = 512;
     int numBins = 0;
     int numFrames = 0;
-    std::vector<float> mag; // [frame * numBins + bin], dB values (e.g. -120..0)
+    TileKind kind = TileKind::Magnitude;
+    std::vector<float> mag; // [frame * numBins + bin], dB values (e.g. -120..0);
+                            // a Coherence tile's frequency stray (TileKind)
 
     // Validity stamp for the tile cache: the engine and its content version
     // the tile was computed from, and how many samples the engine held then
@@ -52,10 +62,12 @@ struct TileKey
     int fftSize;      // tiles depend on FFT size + base hop + window
     int hopBase;
     int windowType;
+    int kind = 0;     // TileKind
     bool operator== (const TileKey& o) const
     {
         return tileIndex == o.tileIndex && channel == o.channel && level == o.level
-            && fftSize == o.fftSize && hopBase == o.hopBase && windowType == o.windowType;
+            && fftSize == o.fftSize && hopBase == o.hopBase && windowType == o.windowType
+            && kind == o.kind;
     }
 };
 
@@ -69,6 +81,7 @@ struct TileKeyHash
         h = h * 31u + (size_t) k.fftSize;
         h = h * 31u + (size_t) k.hopBase;
         h = h * 31u + (size_t) k.windowType;
+        h = h * 31u + (size_t) k.kind;
         return h;
     }
 };
@@ -87,10 +100,12 @@ public:
     // Get tiles covering [startSample, endSample) at a level (0 = base hop).
     // Missing tiles are computed in parallel via the thread pool. If cancel
     // points at an atomic set to true, returns empty without caching partials.
+    // `kind` picks dB levels or the Coherence map's frequency stray (#220).
     std::vector<std::shared_ptr<SpectralTile>>
         getTiles (const AudioEngine& engine, int channel, int64_t startSample, int64_t endSample,
                   int level, const Settings& s,
-                  const std::atomic<bool>* cancel = nullptr);
+                  const std::atomic<bool>* cancel = nullptr,
+                  TileKind kind = TileKind::Magnitude);
 
     // Pick the mipmap level so one FFT frame ~ one pixel column.
     static int pickMipLevel (double samplesPerPixel, int baseHop)
@@ -235,6 +250,64 @@ public:
         `saturation` 0 (grey) .. 1. */
     static juce::Colour panColour (ColourMap map, float level, float pan, float saturation);
 
+    // ---- Coherence map (issue #220, "Whine Enhancer") ----
+    //
+    // A coherent signal - a whine, a hum, a voice's harmonics, any steady or
+    // smoothly gliding tone - keeps one frequency that every nearby
+    // measurement agrees on; noise and clicks do not. Each Coherence tile
+    // frame looks at its window five times, an eighth of the window apart
+    // (the middle one is the frame's own window), with a Hann window and its
+    // derivative: the ratio of the two spectra gives, for every bin, the
+    // frequency its energy really comes from (the reassigned frequency, in
+    // bins). The frame stores, per bin, the frequency stray in squared bins:
+    //   - over time: the scatter of the five readings around their straight
+    //     line (a glide is a straight line, so it costs nothing);
+    //   - across frequency: how far the bin's reading is from the nearer of
+    //     its two neighbours' (the bins of one tone all point at it; a click
+    //     makes every bin point at itself, one bin apart; noise points
+    //     anywhere).
+    // The stray is capped at kMaxCoherenceError (also the value of a bin
+    // with no energy). Pixels are coloured by coherenceFromError().
+
+    static constexpr float kMaxCoherenceError = 4.0f;
+
+    /** Coherence 0..1 of a pixel from its frequency stray (squared bins):
+        exp (-err / (2 sigma^2)) with sigma^2 = 0.04 bin^2 x `sens`
+        (Settings::cohSens, 0.25..4): at 1, a steady tone 10 dB above the
+        noise in its bin reads about 0.5, while 1 % of plain noise pixels
+        do. */
+    static float coherenceFromError (float err, float sens);
+
+    /** The colour of one Coherence pixel (pure; tests, legend): grey of
+        brightness `level` (0..1, after the dB window) when `coherence` is
+        below 0.2, then more and more saturated up to 0.7, its hue running
+        along the Classic map from magenta (0.2) to yellow (1). */
+    static juce::Colour coherenceColour (float level, float coherence);
+
+    /** The frequency stray of every pixel (same layout and multi-resolution
+        blend as renderToDb(); the channels' smallest stray wins), capped at
+        kMaxCoherenceError; pixels beyond the audio read the cap. Returns
+        false when cancelled. */
+    bool renderCoherenceError (const AudioEngine& engine, const Settings& s,
+                               int width, int height, double t0, double t1,
+                               const std::vector<int>& channels, std::vector<float>& err,
+                               const std::atomic<bool>* cancel = nullptr);
+
+    /** The coherence (0..1, Settings::cohSens) at a time / frequency point,
+        as the Coherence map draws it there (the readout); -1 when there is no
+        audio. Same tiles and level as probeMagnitude(). */
+    float probeCoherence (const AudioEngine& engine, int channel, double tSec,
+                          double freqHz, const Settings& s, int level);
+
+    /** The Coherence map's picture (issue #220): the level from renderToDb()
+        (Readability included) in grey, the colour from the coherence
+        (Settings::cohSens), coherenceColour(). Same layout and return value
+        as renderToPixels(), which calls it while the map is Coherence. */
+    bool renderCoherenceToPixels (const AudioEngine& engine, const Settings& s,
+                                  int width, int height, double t0, double t1,
+                                  const std::vector<int>& channels, std::vector<uint8_t>& rgba,
+                                  const std::atomic<bool>* cancel = nullptr);
+
     // Offline: render whole-file spectrogram to a PNG.
     bool renderToPng (const AudioEngine& engine, const Settings& s,
                       const juce::File& audioFile, const juce::File& pngFile,
@@ -248,19 +321,36 @@ public:
     /** Memory budget of the tile cache (evicts least-recently-used tiles). */
     void setMaxCacheBytes (size_t bytes);
 
-    // Exposed for unit tests / diagnostics. Returns dB magnitudes (no gain/bias/dB scaling).
+    // Exposed for unit tests / diagnostics. Returns dB magnitudes (no gain/bias/dB scaling),
+    // or the frequency stray of a Coherence tile (`kind`).
     // Frame f's window starts at startSample + f*hopSize (not centred).
     std::shared_ptr<SpectralTile> computeTile (const AudioEngine& engine, int channel,
                                                int64_t startSample, int64_t numSamples,
-                                               int fftSize, int hopSize, int windowType) const;
+                                               int fftSize, int hopSize, int windowType,
+                                               TileKind kind = TileKind::Magnitude) const;
 
 private:
     // renderToDb() for one FFT size (s.fftSize; fftMultiRes ignored). Only rows
     // [yBegin, yEnd) are computed (yEnd < 0 = all); the others read -300.
+    // With TileKind::Coherence: the frequency stray instead, the channels'
+    // smallest, rows outside and pixels beyond the audio at the cap.
     bool renderSingleSizeDb (const AudioEngine& engine, const Settings& s,
                              int width, int height, double t0, double t1,
                              const std::vector<int>& channels, std::vector<float>& db,
-                             const std::atomic<bool>* cancel, int yBegin = 0, int yEnd = -1);
+                             const std::atomic<bool>* cancel, int yBegin = 0, int yEnd = -1,
+                             TileKind kind = TileKind::Magnitude);
+
+    // probeCoherence()'s frequency stray (the two frames around tSec: the
+    // smaller); multi-resolution blends the sizes. Negative = no audio.
+    float probeCoherenceError (const AudioEngine& engine, int channel, double tSec,
+                               double freqHz, const Settings& s, int level);
+
+    // renderToDb() / renderCoherenceError(): the multi-resolution blend of
+    // renderSingleSizeDb() pictures (in dB for levels, linear for the stray).
+    bool renderField (const AudioEngine& engine, const Settings& s,
+                      int width, int height, double t0, double t1,
+                      const std::vector<int>& channels, std::vector<float>& out,
+                      const std::atomic<bool>* cancel, TileKind kind);
 
     // Fill tile->mag for frames [frameStart, frameStart+frameCount). Frame f's
     // window starts at tileStartSample + f*hopSize + windowOffset (-fftSize/2
@@ -270,7 +360,15 @@ private:
                         int channel, int64_t tileStartSample,
                         int frameStart, int frameCount,
                         int fftSize, int hopSize, int windowType,
-                        int64_t windowOffset) const;
+                        int64_t windowOffset, TileKind kind = TileKind::Magnitude) const;
+
+    // computeFrames() of a Coherence tile (issue #220): the frequency stray
+    // of frames [frameStart, frameStart+frameCount), always with a Hann
+    // window (the method needs its derivative), whatever windowType says.
+    void computeCoherenceFrames (SpectralTile& tile, const AudioEngine& engine,
+                                 int channel, int64_t tileStartSample,
+                                 int frameStart, int frameCount,
+                                 int fftSize, int hopSize, int64_t windowOffset) const;
     ColourMap colourMap_ = ColourMap::Classic;
     std::array<uint8_t, 256 * 4> lut_ = buildColourLUT (ColourMap::Classic);
 

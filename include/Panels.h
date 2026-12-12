@@ -1183,6 +1183,11 @@ public:
     juce::Label& panSensLabRef() { return panSensLab; }
     void syncPanSensControls();
 
+    // Coherence sensitivity (issue #220; unit tests): the slider row is only
+    // visible while the Coherence map is chosen. syncPanSensControls() syncs it.
+    juce::Slider& cohSensSliderRef() { return cohSensSlider; }
+    juce::Label& cohSensLabRef() { return cohSensLab; }
+
     // Harmonic marker toggle buttons (unit tests).
     juce::TextButton& showHarmonicsBtnRef() { return showHarmonicsBtn; }
     juce::TextButton& showNumbersBtnRef()   { return showNumbersBtn; }
@@ -1206,6 +1211,8 @@ private:
     juce::Label freqBalanceLab, timeBalanceLab;
     juce::Slider panSensSlider;                          // Stereo Pan sensitivity
     juce::Label panSensLab;
+    juce::Slider cohSensSlider;                          // Coherence sensitivity (issue #220)
+    juce::Label cohSensLab;
 
     class MapPreview : public juce::Component
     {
@@ -1223,6 +1230,8 @@ private:
             const bool stereo = app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2;
             if (isStereoPanMap (app.colourMap) && stereo)
                 paintPanScales (g, grad);   // issue #97: level (grey) over pan (hues)
+            else if (isCoherenceMap (app.colourMap))
+                paintCoherenceScales (g, grad);   // issue #220: level (grey) over coherence (hues)
             else
             {
                 // Colour-map gradient: left end = quietest (bottom of the dB range),
@@ -1258,6 +1267,9 @@ private:
             level from black to white over the pan from left to right in
             the map's hues. */
         void paintPanScales (juce::Graphics& g, juce::Rectangle<int> area);
+        /** The Coherence map's legend (issue #220): the level from black to
+            white over the coherence, from grey (noise) to the map's yellow. */
+        void paintCoherenceScales (juce::Graphics& g, juce::Rectangle<int> area);
     private:
         Application& app;
     };

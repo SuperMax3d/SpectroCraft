@@ -101,6 +101,13 @@ struct Settings
     // spread wider and quieter detail shows its pan (SpectralEngine::
     // renderPanToPixels). Persisted.
     float panSens = 1.0f;
+    // Coherence map only (issue #220), display-only: how strict the test of a
+    // coherent signal is. The engine measures, per pixel, how far the
+    // signal's frequency strays from a steady or smoothly gliding line
+    // (SpectralEngine::coherenceFromError); a higher sensitivity tolerates
+    // more stray, so weaker tones and faster glides get colour, and so does
+    // more of the noise. 0.25..4, persisted.
+    float cohSens = 1.0f;
     // Spectral Controls > Readability (issue #69), display only: the audio
     // is never changed. Frequency balance brings every frequency band of the
     // visible picture toward the same average level (like an HDR tone map
@@ -279,7 +286,7 @@ struct Settings
             && maxFrequency == o.maxFrequency
             && dbMinDb == o.dbMinDb && dbMaxDb == o.dbMaxDb
             && gain == o.gain && bias == o.bias && smoothing == o.smoothing
-            && panSens == o.panSens;
+            && panSens == o.panSens && cohSens == o.cohSens;
     }
 
     // Compares exactly the fields that are persisted between sessions. Used by
@@ -293,7 +300,7 @@ struct Settings
             && fftThirdOctOrder == o.fftThirdOctOrder
             && fftRefTime == o.fftRefTime && fftSmooth == o.fftSmooth
             && fftTrack == o.fftTrack && fftLevelMode == o.fftLevelMode
-            && panSens == o.panSens
+            && panSens == o.panSens && cohSens == o.cohSens
             && allowMultipleInstances == o.allowMultipleInstances
             && controlEnabled == o.controlEnabled
             && diagLogEnabled == o.diagLogEnabled
@@ -350,10 +357,18 @@ enum class ColourMap : int
     // takes its hues from the Classic map (left = purple ... right = yellow),
     // PanRGB is blue = left, green = centre, red = right. Other files are
     // drawn with Classic.
-    PanPalette, PanRGB
+    PanPalette, PanRGB,
+    // Coherence (issue #220, "Whine Enhancer"): brightness = the level in
+    // grey, and the pixels whose signal is coherent (a steady or smoothly
+    // gliding tone: a whine, a voice's harmonics) take a colour from the
+    // Classic map's hues, magenta for weakly coherent to yellow for fully
+    // coherent. Any file, one row per channel (SpectralEngine::
+    // renderCoherenceToPixels).
+    Coherence
 };
 
 inline bool isStereoPanMap (ColourMap m) { return m == ColourMap::PanPalette || m == ColourMap::PanRGB; }
+inline bool isCoherenceMap (ColourMap m) { return m == ColourMap::Coherence; }
 
 // Control points for the colour maps: { position, r, g, b }
 struct ColourStop { float pos; uint8_t r, g, b; };
@@ -393,7 +408,8 @@ inline const std::array<std::array<ColourStop, 8>, 8>& colourMapStops()
 // Build a 256-entry RGBA LUT for a colour map
 inline std::array<uint8_t, 256 * 4> buildColourLUT (ColourMap map)
 {
-    // The pan maps colour single channels (mono files) like Classic.
+    // The pan maps colour single channels (mono files) like Classic; the
+    // Coherence map has no palette of its own either (Classic).
     const int index = (int) map >= 0 && (int) map < (int) colourMapStops().size() ? (int) map : 0;
     const auto& stops = colourMapStops()[(size_t) index];
     std::array<uint8_t, 256 * 4> lut{};
