@@ -167,6 +167,16 @@ public:
     std::array<int, 3> multiResSizesForCurrentZoom() const;
     int firstRowHeight() const;   // the first channel row's height on screen
 
+    /** The right-click menu of the plot at (clickT, clickF): zoom, the
+        spectral selection's actions (Move / Scale when on it; Table from
+        Spectral Selection, Select Harmonics and Store Harmonics as Group,
+        issue #219, when there is one), edit, Scale..., and the FFT Size
+        submenu when onFreqAxis. Shown by the right button's mouseUp. */
+    static juce::PopupMenu contextMenuFor (Application& app, double clickT, double clickF,
+                                           bool onFreqAxis, int autoFftSize,
+                                           const std::array<int, 3>& multiResSizes,
+                                           int sessionClip, int sessionLane);
+
     // Renders one frame into `img` using the view's current state (unit tests).
     bool renderSpectralContentForTest (juce::Image& img, const Settings& rs)
     { return renderSpectralContent (img, rs); }

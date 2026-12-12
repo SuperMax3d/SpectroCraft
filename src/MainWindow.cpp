@@ -10,6 +10,7 @@
  */
 
 #include "MainWindow.h"
+#include "HarmonicsDialog.h"   // Select Harmonics... settings (issue #219)
 #include "AlertGate.h"
 #include "Application.h"
 #include "Recorder.h"
@@ -1170,6 +1171,9 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     app.onSetSpectralFreqRange = [this] (double lo, double hi)
     { if (spectralView) spectralView->setFrequencyRange (lo, hi); };
 
+    app.roundLineHalfWidth = [this] (double lo, double hi)
+    { return spectralView != nullptr ? spectralView->roundHalfWidth (lo, hi, -1) : 0.0; };
+
     app.getSpectralFreqRange = [this] () -> std::pair<double, double>
     { return spectralView != nullptr ? std::make_pair (spectralView->getFreqMin (),
                                                      spectralView->getFreqMax ())
@@ -1393,6 +1397,8 @@ MainWindow::~MainWindow()
     app.onTablesChanged = nullptr;
     app.onArmTableAlignClick = nullptr;
     app.onSetSpectralFreqRange = nullptr;
+    app.getSpectralFreqRange = nullptr;
+    app.roundLineHalfWidth = nullptr;
     app.onPlayheadChanged = nullptr;
     app.onActiveDocChanged = nullptr;
     app.onBeforeActiveDocChange = nullptr;
@@ -7086,6 +7092,25 @@ void MainWindow::handleContextMenuAction (int id)
                         "Table from Spectral Selection", juce::String (err), "", this);
             }
             break;
+        case CtxSelectHarmonics:
+        case CtxStoreHarmonicsGroup:
+        {
+            // Issue #219: the selected partial's other harmonics, through the
+            // settings dialog (its preview is the live selection).
+            const FileDoc* d = app.doc ();
+            if (d == nullptr || d->spectralSel.empty ()) break;
+            const bool store = id == CtxStoreHarmonicsGroup;
+            HarmonicsView::Request rq;
+            rq.store = store;
+            rq.from = d->spectralSel;
+            juce::Component::SafePointer<MainWindow> safe (this);
+            HarmonicsView::show (app, std::move (rq), this, [safe, store] (bool accepted)
+            {
+                if (safe != nullptr && accepted && store)
+                    safe->setPanelVisible ("selection", true);   // the new group in sight
+            });
+            break;
+        }
         case CtxSelectAll:       app.selectAll(); break; // notifies via setSelection()
         case CtxCut:             runDestructiveEdit ([&] (std::string* e) { return app.cut (e); }); break;
         case CtxCopy:            app.copy();  break;   // read-only
