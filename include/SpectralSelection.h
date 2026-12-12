@@ -64,8 +64,18 @@ struct SpectralShape
     };
     std::vector<LineBar> bars;
 
+    // Line only (issue #226, Selection > Smooth Line): the path through the
+    // points is a smooth curve (a centripetal Catmull-Rom spline through
+    // every point; the bars' heights and widths follow it smoothly) instead
+    // of straight segments. The area is built along the curve: the bars of
+    // linePathBars(), lineSmoothSteps() per segment. Lines of two points are
+    // straight either way.
+    bool smooth = false;
+
     // Line only (issue #201): the area as convex pieces, one per pair of
     // neighbouring bars (the hull of their two ovals), with their bounds.
+    // Smooth lines (issue #226): one per pair of neighbouring bars along the
+    // curve (linePathBars()).
     // Rebuilt from the bars by rebuildLineOutline(); never edited directly.
     struct LinePiece
     {
@@ -170,6 +180,31 @@ struct SpectralShape
         bar a to bar b - its point on the line, its ends on the outline - so
         inserting it there leaves the selected area as it was. */
     static LineBar lineBarAlong (const LineBar& a, const LineBar& b, double u);
+
+    /** Line only (issue #226): the bar at fraction u (0..1) of segment seg
+        (from bars[seg] to bars[seg + 1]) of the line's path: lineBarAlong()
+        when straight; when smooth (three bars or more), the point on the
+        curve through every point (centripetal Catmull-Rom, its distances
+        measured in the line's own extent so a scaling of either axis scales
+        the curve) with the bar's half-heights and half-width following it
+        smoothly, never beyond those of the segment's two bars. u = 0 and 1
+        give the segment's bars exactly. A bad seg gives a default bar. */
+    static LineBar lineBarOnPath (const std::vector<LineBar>& bars, int seg, double u, bool smooth);
+
+    /** Line only (issue #226): lineBarOnPath() at u = 0, 1/steps, ..., 1 on
+        segment seg (steps + 1 bars; the line's extent measured once). */
+    static std::vector<LineBar> lineSegmentSamples (const std::vector<LineBar>& bars, int seg, int steps, bool smooth);
+
+    /** Line only (issue #226): the number of steps a smooth line takes per
+        segment (24, fewer on lines of more than 10 segments: 240 in all,
+        never fewer than 4). */
+    static int lineSmoothSteps (int segments);
+
+    /** Line only (issue #226): the bars along the line's path: the bars
+        themselves when straight (or with fewer than three bars); when
+        smooth, lineSmoothSteps() bars per segment on the curve
+        (lineBarOnPath()), each user's bar among them, the last one last. */
+    static std::vector<LineBar> linePathBars (const std::vector<LineBar>& bars, bool smooth);
 
     /** Line only (issue #199): bar b made k times as tall about its point
         (each end's distance to the point times k; issue #201: its width
@@ -290,9 +325,14 @@ public:
     /** Adds a Line shape (issue #179) from its bars, in the order they were
         placed. Each bar is put in order (lo <= f <= hi, lo >= 0). Fewer than
         two bars select nothing: nothing is added. Same replace/subtract
-        semantics as the other shapes. */
+        semantics as the other shapes. smooth (issue #226): a curve through
+        the points (SpectralShape::smooth). */
     void addLine (std::vector<SpectralShape::LineBar> bars,
-                  bool subtract, bool replace = true);
+                  bool subtract, bool replace = true, bool smooth = false);
+
+    /** Issue #226 (Selection > Smooth Line): makes every Line shape smooth
+        (or straight) and rebuilds its area. Returns how many changed. */
+    int setLinesSmooth (bool smooth);
 
     /** Replaces bar `bar` of the Line shape `shape` (the bars' handles in the
         spectrogram) and rebuilds its outline. The bar is put in order as in

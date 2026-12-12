@@ -114,6 +114,14 @@ public:
     double brushRadiusHz () const { return brushSizeInPercent () ? 0.0 : (double) brushHzValue (); }
     /** The brush size as the menus and the footer show it: "4%" or "50 Hz". */
     juce::String brushSizeText () const;
+    /** Issue #226 (Selection > Smooth Line, settings.smoothLine, on for a new
+        user): the Line tool's new lines are smooth curves through their
+        points. */
+    bool smoothLine () const { return settings.smoothLine; }
+    /** Turns Smooth Line on or off (saved with the settings by the caller)
+        and makes the active file's lines in the spectral selection follow,
+        so the change shows at once. */
+    void setSmoothLine (bool on);
     bool playSpectralSel = false;
 
     // Clone & Multiply interactive picking (Selection panel): the first click

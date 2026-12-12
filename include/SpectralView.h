@@ -233,6 +233,12 @@ public:
         shape == -1 when none is that close. */
     LineSegHit lineSegmentAt (juce::Point<int> p) const;
     static constexpr int kLineNearPx = 8;
+    /** How many steps the white line through a Line's points takes from bar
+        a to bar b on screen (drawLineBars() and lineSegmentAt() share it):
+        one every 4 pixels across when straight, more along a curve (issue
+        #226: curved = a smooth line of three points or more). */
+    int linePathSteps (const SpectralShape::LineBar& a, const SpectralShape::LineBar& b,
+                       int rowHeight, bool curved) const;
 
     // ---- Polygon lasso (Lasso tool + Alt, issue #199) --------------------
     // Alt+click with the Lasso tool starts a polygon: each click places a

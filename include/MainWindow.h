@@ -1052,6 +1052,7 @@ public:
         SelectionToolPaintbrush, SelectionClear, SelectionBrushSmaller,
         SelectionBrushLarger, SelectionToolLine,   // Line: issue #179
         SelectionBrushInPercent,   // Selection > Size in Percentage (PR #203), persisted
+        SelectionSmoothLine,       // Selection > Smooth Line (issue #226), persisted
         TransportPlay = 4000, TransportStop, TransportPause, TransportLoop,
         TransportPlaySpectralSel,
         TransportRecord,          // start/stop recording (plugin-based capture; Shift+F10)

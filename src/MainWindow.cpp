@@ -5992,9 +5992,16 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
             app.settings.brushSizeInPercent = ! app.settings.brushSizeInPercent;
             if (spectralView) spectralView->repaint();   // the brush under the mouse
             break;
+        case SelectionSmoothLine:
+            // Issue #226: the Line tool's curve through its points (on) or
+            // straight segments (off); the selection's lines follow at once,
+            // syncSharedState() saves the choice.
+            app.setSmoothLine (! app.smoothLine ());
+            if (spectralView) spectralView->repaint();
+            break;
         default: break;
     }
-    if (menuItemID >= SelectionToolTimeRange && menuItemID <= SelectionBrushInPercent)
+    if (menuItemID >= SelectionToolTimeRange && menuItemID <= SelectionSmoothLine)
     {
         syncSharedState ();
         return;
@@ -12008,6 +12015,9 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         // PR #203: the brush and the Line bars in % of the frequency (on) or
         // in Hz (off, the default); remembered between launches.
         menu.addItem (SelectionBrushInPercent, "Size in Percentage", true, app.brushSizeInPercent ());
+        // Issue #226: the Line tool joins its points with a smooth curve (on
+        // for a new user; remembered between launches).
+        menu.addItem (SelectionSmoothLine, "Smooth Line", true, app.smoothLine ());
         menu.addSeparator ();
         menu.addItem (SelectionClear, "Clear Spectral Selection\tEsc",
                       app.hasSpectralSelection (), false);

@@ -32073,6 +32073,7 @@ static void testWriteDataToNewChannels()
 #include "regression/wheel_211.inc"         // Shift + wheel and trackpad pan / pinch zoom on the timelines (#211)
 #include "regression/wheel_216.inc"         // Ctrl + wheel pans, Alt + wheel zooms vertically; pans stop at 0 Hz / Nyquist (#216)
 #include "regression/harmonics_219.inc"     // Select Harmonics / Store Harmonics as Group: a partial's other harmonics (#219)
+#include "regression/smooth_line_226.inc"   // Selection > Smooth Line: a curve through the Line's points (#226)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32385,6 +32386,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("harmonics: the spectrogram's and the Selection panel's menus (#219)", testHarmonicsMenus219);
     SC_RUN_TEST ("harmonics: the settings dialog, options, Nyquist and round ends (#219)", testHarmonicsDialog219);
     SC_RUN_TEST ("harmonics: timings with SC_HARM219_BENCH=1 (#219)", testHarmonicsBench219);
+    SC_RUN_TEST ("smooth line: the curve, its area, transforms, saved (#226)", testSmoothLineModel226);
+    SC_RUN_TEST ("smooth line: the menu item, the Line tool, Shift+click, AI control, remembered (#226)", testSmoothLineInApp226);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
