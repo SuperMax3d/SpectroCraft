@@ -585,9 +585,9 @@ static void testCoherenceFft220()
         std::sort (v.begin (), v.end ());
         return v[v.size () / 2];
     };
-    Settings small = s;
-    small.cohFftSize = 256;
-    const float longFft = medianAlong (s), shortFft = medianAlong (small);
+    Settings shortCoh = s;
+    shortCoh.cohFftSize = 256;
+    const float longFft = medianAlong (s), shortFft = medianAlong (shortCoh);
     CHECK (shortFft > longFft + 0.2f && shortFft > 0.5f,
            "#220 Coh. FFT: the vibrato is coherent with a 256 FFT, not with the level's 4096: "
                + juce::String (shortFft, 3) + " vs " + juce::String (longFft, 3));
@@ -595,11 +595,11 @@ static void testCoherenceFft220()
     // The level (the grey) is the same whatever Coh. FFT says; the colour is not.
     std::vector<float> db1, db2;
     se.renderToDb (app.audioEngine (), s, W, H, 0.0, 4.0, { 0 }, db1);
-    se.renderToDb (app.audioEngine (), small, W, H, 0.0, 4.0, { 0 }, db2);
+    se.renderToDb (app.audioEngine (), shortCoh, W, H, 0.0, 4.0, { 0 }, db2);
     se.setColourMap (ColourMap::CoherenceRGB);
     std::vector<uint8_t> p1, p2;
     se.renderToPixels (app.audioEngine (), s, W, H, 0.0, 4.0, { 0 }, p1);
-    se.renderToPixels (app.audioEngine (), small, W, H, 0.0, 4.0, { 0 }, p2);
+    se.renderToPixels (app.audioEngine (), shortCoh, W, H, 0.0, 4.0, { 0 }, p2);
     CHECK (db1 == db2 && p1 != p2, "#220 Coh. FFT: the level keeps its FFT size, the colour changes");
     if (const auto dir = juce::SystemStats::getEnvironmentVariable ("SC_COH220_SNAPSHOT", {}); dir.isNotEmpty ())
     {
