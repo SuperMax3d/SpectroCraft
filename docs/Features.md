@@ -3222,7 +3222,7 @@ harmonics of whatever is currently selected.
   tables / parameters or model components.
 - Right-clicking a row offers **Recall**, **Edit...**, **Delete Selected**,
   **Group** / **Ungroup** / **Rename Group...** / **Collapse All Groups** /
-  **Expand All Groups**, **Select Harmonics**, **Store Harmonics as Group**,
+  **Expand All Groups**, **Select Harmonics...**, **Store Harmonics as Group...**,
   **Clone Harmonics by Numbers...**, **Clone Harmonics by Mouse** / **Stop
   Picking** and **Fit View to Selected**. Double-clicking a row recalls it the
   same way.
@@ -3236,7 +3236,7 @@ harmonics of whatever is currently selected.
   Group...** (or a double-click on the group's name, or **Edit...** on its row)
   names the group; an empty name goes back to *Group N*. Groups, their names
   and whether they are folded are saved with the file.
-- **Select Harmonics** (issue #219; also in the spectrogram's right-click menu
+- **Select Harmonics...** (issue #219; also in the spectrogram's right-click menu
   when there is a spectral selection) finds the other harmonics of the sound
   whose partial is selected, in the spectrum itself: select any one harmonic
   (it does not have to be the fundamental) with any tool. The partial is
@@ -3248,13 +3248,29 @@ harmonics of whatever is currently selected.
   overlaps a harmonic's place but follows its own frequency pattern is left
   out (it drifts against the prediction), and a harmonic found in less than a
   quarter of the time is dropped. Each harmonic is added as Line shapes along
-  its peaks, its band the selected band's height times its order ratio (never
-  more than 0.4 of the fundamental, so neighbours do not overlap). The search
-  goes up to the top of the spectrogram's view (harmonic 40 at most).
-  **Store Harmonics as Group** stores each harmonic as its own selection
-  ("H3 660 Hz", the selected partial as it was drawn; the comment gives the
-  order, the fundamental, how much of the time it was found and how far it
-  stands above the floor) in a new group, "Harmonics of <name>". The search
+  its peaks, with round ends (as a Line drawn at the current zoom), never more
+  than 0.4 of the fundamental tall so neighbours do not overlap. The search
+  goes up to Nyquist.
+  Both items open a settings dialog whose result shows at once as the live
+  selection while the settings change (a search takes well under a second
+  for a few seconds of selection): **Highest harmonic** (2 to 200, or
+  Nyquist, the default), **Harmonics** (all, or only those above / below the
+  selected one), **Peak threshold** (how far a peak stands above the
+  spectrum's floor, 6 dB by default), **Presence** (the share of the time a
+  harmonic must be found, 25 % by default), **Band height** (the selected
+  band's height times the order ratio, as Clone Harmonics; the same height for
+  every harmonic; or each harmonic's own peak width 6 dB under its top) and
+  whether lines of another pattern are left out. OK remembers the choice for
+  the next time; **Reset** brings the defaults back; **Cancel** puts the
+  selection back as it was.
+  **Store Harmonics as Group...** stores each harmonic as its own selection
+  ("H3 660 Hz"; the comment gives the order, the fundamental, how much of the
+  time it was found and how far it stands above the floor) in a group with
+  the initial selection: from the spectrogram, the live selection is stored
+  too, as its harmonic, in a new group "Harmonics of <fundamental>"; from the
+  Selection panel, the selected stored selections move into a new group
+  "Harmonics of <name>" (a group's row: the harmonics join that group), the
+  harmonics below and above them in order. The search
   runs in the spectrum's peaks only: two sounds whose harmonics sit at the same
   frequency the whole time cannot be told apart, and a fast glide in a long
   selection limits how high a harmonic the selected partial can be found to be.

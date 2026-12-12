@@ -213,9 +213,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   selection, `CtxSelectHarmonics` / `CtxStoreHarmonicsGroup`, and the Selection panel's, items 22 / 23): the search is the
   headless `include/HarmonicSelect.h` + `src/HarmonicSelect.cpp` (`sc::harmonics::find`: the selected partial's track,
   its order by a two-way match of peaks and harmonic slots, the harmonics frame by frame, lines of another pattern
-  left out; method in the header), wired by `Application::findHarmonics` (visible channels mixed, up to the view's top) /
-  `selectHarmonics` / `storeHarmonicsAsGroup`; the spectrogram's menu is `SpectralView::contextMenuFor`. Tests
-  `tests/regression/harmonics_219.inc` (`SC_HARM219_VERBOSE=1` prints each result).
+  left out; method in the header), wired by `Application::findHarmonics` (visible channels mixed, up to Nyquist; round
+  ends through `sc::harmonics::roundEnds` and `Application::roundLineHalfWidth`, the view's `roundHalfWidth`) /
+  `storeHarmonics` (the initial selection in the group); the spectrogram's menu is `SpectralView::contextMenuFor`. Both
+  menus open the settings dialog `include/HarmonicsDialog.h` + `src/HarmonicsDialog.cpp` (`HarmonicsView`: live preview
+  as the live selection, OK / Reset / Cancel, the choice in `Application::harmonicOptions`, settings key
+  `harmonic_options`; tests answer it through `HarmonicsView::answerForTests`). Tests
+  `tests/regression/harmonics_219.inc` (`SC_HARM219_VERBOSE=1` prints each result, `SC_HARM219_BENCH=1` times the search).
 - Wheel and trackpad on the timelines (issue #211): the rules are `include/WheelGestures.h` (`sc::wheel::forTrackView`,
   `forPinch`; no component): over the plot the wheel zooms in time, Shift + wheel and a sideways trackpad swipe pan,
   a pinch zooms; over the vertical axis strip the wheel zooms it, Shift + wheel and a trackpad swipe pan it. Applied by

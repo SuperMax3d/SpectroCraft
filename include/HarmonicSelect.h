@@ -37,11 +37,15 @@
 //     fewer than Options::minCoverage of the partial's frames is dropped.
 //
 // Each harmonic becomes Line shapes (issue #179) through its peaks, one per
-// run of frames where it was found. Its band is the selected band's height
-// at that time times k / n (as Clone Harmonics scales it), never narrower
-// than the selected band or one bin, never more than 0.4 of the fundamental
-// (neighbours do not overlap). No UI and no Application: the caller gives
-// the samples (Application::findHarmonics mixes the visible channels).
+// run of frames where it was found. Its band (Options::band) is the selected
+// band's height at that time times k / n (as Clone Harmonics scales it,
+// never narrower than the selected band or one bin), the selected band's
+// height, or the peak's own width 6 dB under its top (a median over the
+// frames around); never more than 0.4 of the fundamental (neighbours do not
+// overlap). Options::which keeps only the harmonics above or below the
+// selected one. No UI and no Application: the caller gives the samples
+// (Application::findHarmonics mixes the visible channels). The settings
+// dialog is include/HarmonicsDialog.h (issue #219's follow-up).
 
 #include <JuceHeader.h>
 #include "SpectralSelection.h"
@@ -51,17 +55,45 @@
 
 namespace sc::harmonics
 {
+    /** Which harmonics are searched besides the selected one. */
+    enum class Which { all, above, below };
+    /** How tall each harmonic's band is. */
+    enum class Band
+    {
+        scaled,     // the selected band's height x k / n (as Clone Harmonics)
+        sameHeight, // the selected band's height, the same in Hz for each
+        peakWidth   // the harmonic's peak width 6 dB under its top
+    };
+
     struct Options
     {
-        int maxOrder = 40;               // the highest harmonic searched (k x the fundamental)
+        int maxOrder = 0;                // the highest harmonic searched (k x the fundamental); 0 = up to maxFreqHz
         int maxSelectedOrder = 12;       // the selected partial is harmonic 1 .. this
         double minFundamentalHz = 15.0;  // never a fundamental below this
         double maxFreqHz = 0.0;          // the highest frequency searched; 0 = 0.95 x Nyquist
         double minContrastDb = 6.0;      // a peak stands this much above the spectrum's floor
         double minCoverage = 0.25;       // the share of the partial's frames a harmonic needs
         bool excludeOtherPatterns = true;
+        Which which = Which::all;
+        Band band = Band::scaled;
         int maxFrames = 400;             // frames analysed over the selection's time
+
+        bool operator== (const Options&) const = default;
     };
+
+    /** The dialog's ranges (fromVar clamps to them; maxOrder 0 = no limit,
+        up to Nyquist). */
+    constexpr int kMaxOrderLimit = 200;
+    constexpr double kMinContrastLow = 3.0, kMinContrastHigh = 30.0;
+    constexpr double kMinCoverageLow = 0.05;
+
+    /** The dialog's settings (highest harmonic, which, threshold, presence,
+        band, other patterns) as JSON for the settings store (key
+        "harmonic_options"). */
+    juce::var toVar (const Options& o);
+    /** Options from toVar's JSON: a missing or bad value keeps its default,
+        numbers are clamped to the dialog's ranges. */
+    Options fromVar (const juce::var& v);
 
     struct Harmonic
     {
@@ -98,6 +130,13 @@ namespace sc::harmonics
         numSamples is the file's length; frames past its ends read silence. */
     Result find (const SpectralSelection& sel, double sampleRate, int64_t numSamples,
                  const ReadFn& read, const Options& opts = {});
+
+    /** Gives the harmonics' Line shapes (not the selected partial's) round
+        ends, as a Line drawn by hand (issue #201; Max on PR #221): each bar
+        gets the half-width in seconds `halfWidthOf (lo, hi)` returns (the
+        view's: round on screen), and a line's first and last bars move in by
+        it, so the line keeps its time span. */
+    void roundEnds (Result& r, const std::function<double (double lo, double hi)>& halfWidthOf);
 
     /** A harmonic's name in the Selection panel: "H3 660 Hz". */
     juce::String nameOf (const Harmonic& h);

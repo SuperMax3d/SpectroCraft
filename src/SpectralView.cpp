@@ -243,9 +243,10 @@ juce::PopupMenu SpectralView::contextMenuFor (Application& app, double clickT, d
         if (! onSpectralSel) m.addSeparator();
         m.addItem (CtxTableFromSpectralSel, "Table from Spectral Selection");
         // Issue #219: the selected partial's other harmonics, found in the
-        // spectrum (sc::harmonics), added to the selection or stored.
-        m.addItem (CtxSelectHarmonics, "Select Harmonics");
-        m.addItem (CtxStoreHarmonicsGroup, "Store Harmonics as Group");
+        // spectrum (sc::harmonics) through a settings dialog, added to the
+        // selection or stored.
+        m.addItem (CtxSelectHarmonics, "Select Harmonics...");
+        m.addItem (CtxStoreHarmonicsGroup, "Store Harmonics as Group...");
     }
 
     m.addSeparator();

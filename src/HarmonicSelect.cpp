@@ -17,6 +17,7 @@ namespace
         double f = 0.0;          // Hz, between bins (a parabola through the dB values)
         double db = 0.0;         // level
         double contrast = 0.0;   // dB above the spectrum's floor there
+        double halfWidth = 0.0;  // Hz: half its width 6 dB under its top (Band::peakWidth)
     };
 
     // One analysis frame: its peaks (by frequency) and the selected partial.
@@ -126,10 +127,36 @@ namespace
             for (size_t i = 0; i < out.size(); ++i)
                 if (! drop[i]) out[w++] = out[i];
             out.resize (w);
+            for (auto& p : out)
+                p.halfWidth = halfWidthOf (p);
             return true;
         }
 
     private:
+        // Half the peak's width 6 dB under its top (3 dB over the floor when
+        // it stands less than 9 dB out of it), the crossings placed between
+        // bins; at most 32 bins each way.
+        double halfWidthOf (const Peak& p) const
+        {
+            const int nb = n / 2;
+            const double centre = p.f / binHz();
+            const int k = std::clamp ((int) std::lround (centre), 1, nb - 1);
+            const double cut = std::max (p.db - 6.0, (double) floorDb[(size_t) k] + 3.0);
+            auto edge = [&] (int dir)
+            {
+                int i = k;
+                while (i + dir >= 0 && i + dir <= nb && std::abs (i + dir - k) <= 32
+                       && (double) db[(size_t) (i + dir)] > cut)
+                    i += dir;
+                double x = (double) i;
+                const int j = i + dir;
+                if (j >= 0 && j <= nb && (double) db[(size_t) i] > cut && (double) db[(size_t) j] <= cut)
+                    x += dir * ((double) db[(size_t) i] - cut) / ((double) db[(size_t) i] - (double) db[(size_t) j]);
+                return std::abs (x - centre);
+            };
+            return 0.5 * (edge (-1) + edge (1)) * binHz();
+        }
+
         // The floor: the median level of blocks of 32 bins, joined linearly
         // between the blocks' centres (it follows the spectrum's tilt).
         void computeFloor()
@@ -324,7 +351,7 @@ namespace
     struct Meas
     {
         bool found = false, kept = false;
-        double pred = 0.0, tol = 0.0, f = 0.0, contrast = 0.0;
+        double pred = 0.0, tol = 0.0, f = 0.0, contrast = 0.0, halfWidth = 0.0;
     };
 
     struct BarPt { double t, f, h; };
@@ -540,7 +567,9 @@ Result find (const SpectralSelection& sel, double rate, int64_t numSamples,
     }
     double f0Min = 1e300;
     for (size_t j : okIdx) f0Min = std::min (f0Min, f0[j]);
-    const int K = std::max (0, std::min (opts.maxOrder, (int) std::floor (fLimit / std::max (1e-9, f0Min))));
+    // maxOrder 0: every harmonic up to fLimit (Nyquist by default).
+    const int maxK = opts.maxOrder > 0 ? opts.maxOrder : 4000;
+    const int K = std::max (0, std::min (maxK, (int) std::floor (fLimit / std::max (1e-9, f0Min))));
 
     std::vector<int> orders;
     for (int k = 1; k <= K; ++k)
@@ -561,6 +590,7 @@ Result find (const SpectralSelection& sel, double rate, int64_t numSamples,
                     m.found = true;
                     m.f = p->f;
                     m.contrast = p->contrast;
+                    m.halfWidth = p->halfWidth;
                 }
             }
     };
@@ -615,10 +645,17 @@ Result find (const SpectralSelection& sel, double rate, int64_t numSamples,
         res.fundamentalHz = sum / (double) okIdx.size();
     }
 
+    // Every order was searched (they all refine the fundamental); only the
+    // ones asked for are kept.
+    auto wanted = [&opts, order] (int k)
+    {
+        return opts.which == Which::all || (opts.which == Which::above ? k > order : k < order);
+    };
     std::vector<Harmonic> found;
     for (size_t oi = 0; oi < orders.size(); ++oi)
     {
         const int k = orders[oi];
+        if (! wanted (k)) continue;
         auto& ms = meas[oi];
         std::vector<double> ratios;
         for (size_t j : okIdx)
@@ -713,8 +750,24 @@ Result find (const SpectralSelection& sel, double rate, int64_t numSamples,
             for (size_t i = j; i <= e; ++i)
             {
                 const double hSel = frames[i].halfBand;
-                const double half = std::clamp ((double) k / order * hSel, std::min (hSel, binHz),
-                                                std::max (std::min (hSel, binHz), 0.4 * f0[i]));
+                const double floorH = std::min (hSel, binHz);
+                const double cap = std::max (floorH, 0.4 * f0[i]);
+                double half = 0.0;
+                switch (opts.band)
+                {
+                    case Band::scaled:     half = std::clamp ((double) k / order * hSel, floorH, cap); break;
+                    case Band::sameHeight: half = std::min (hSel, cap); break;
+                    case Band::peakWidth:
+                    {
+                        // The median of the peak widths found within two
+                        // frames (a bridged frame has none of its own).
+                        std::vector<double> w;
+                        for (size_t q = (i >= j + 2 ? i - 2 : j); q <= std::min (e, i + 2); ++q)
+                            if (ms[q].found && ms[q].kept) w.push_back (ms[q].halfWidth);
+                        half = std::clamp (w.empty() ? 0.5 * binHz : median (w), std::min (0.5 * binHz, cap), cap);
+                        break;
+                    }
+                }
                 pts.push_back ({ frames[i].t, ms[i].f, half });
                 minH = std::min (minH, half);
             }
@@ -753,9 +806,87 @@ Result find (const SpectralSelection& sel, double rate, int64_t numSamples,
     std::sort (found.begin(), found.end(), [] (const Harmonic& a, const Harmonic& b) { return a.order < b.order; });
     res.harmonics = std::move (found);
     if (res.foundCount() == 0)
-        res.error = "No other harmonic of the selected partial (" + hz (res.selectedHarmonic()->meanHz)
-                    + ") was found.";
+    {
+        if (opts.which == Which::below && order == 1)
+            res.error = "The selected partial (" + hz (res.selectedHarmonic()->meanHz)
+                        + ") is the fundamental: there is no harmonic below it.";
+        else
+            res.error = "No other harmonic of the selected partial (" + hz (res.selectedHarmonic()->meanHz) + ")"
+                        + (opts.which == Which::above ? " above it" : opts.which == Which::below ? " below it" : "")
+                        + " was found.";
+    }
     return res;
+}
+
+juce::var toVar (const Options& o)
+{
+    auto* d = new juce::DynamicObject();
+    d->setProperty ("maxOrder", o.maxOrder);
+    d->setProperty ("which", o.which == Which::above ? "above" : o.which == Which::below ? "below" : "all");
+    d->setProperty ("minContrastDb", o.minContrastDb);
+    d->setProperty ("minCoverage", o.minCoverage);
+    d->setProperty ("band", o.band == Band::sameHeight ? "same" : o.band == Band::peakWidth ? "peak" : "scaled");
+    d->setProperty ("excludeOtherPatterns", o.excludeOtherPatterns);
+    return juce::var (d);
+}
+
+Options fromVar (const juce::var& v)
+{
+    Options o;
+    if (! v.isObject()) return o;
+    auto num = [&v] (const char* key, double def)
+    {
+        const auto x = v.getProperty (key, {});
+        const double d = x.isInt() || x.isInt64() || x.isDouble() ? (double) x : def;
+        return std::isfinite (d) ? d : def;
+    };
+    auto text = [&v] (const char* key) { return v.getProperty (key, {}).toString(); };
+    const int mo = (int) std::lround (num ("maxOrder", o.maxOrder));
+    o.maxOrder = mo <= 0 ? 0 : std::clamp (mo, 2, kMaxOrderLimit);   // 0: up to Nyquist
+    o.minContrastDb = std::clamp (num ("minContrastDb", o.minContrastDb), kMinContrastLow, kMinContrastHigh);
+    o.minCoverage = std::clamp (num ("minCoverage", o.minCoverage), kMinCoverageLow, 1.0);
+    if (const auto b = v.getProperty ("excludeOtherPatterns", {}); b.isBool())
+        o.excludeOtherPatterns = (bool) b;
+    const auto w = text ("which");
+    o.which = w == "above" ? Which::above : w == "below" ? Which::below : Which::all;
+    const auto b = text ("band");
+    o.band = b == "same" ? Band::sameHeight : b == "peak" ? Band::peakWidth : Band::scaled;
+    return o;
+}
+
+void roundEnds (Result& r, const std::function<double (double lo, double hi)>& halfWidthOf)
+{
+    if (! halfWidthOf) return;
+    for (auto& h : r.harmonics)
+    {
+        if (h.selected) continue;
+        const auto& list = h.shapes.shapes();
+        for (int i = 0; i < (int) list.size(); ++i)
+        {
+            if (list[(size_t) i].kind != SpectralShape::Kind::Line) continue;
+            auto bars = list[(size_t) i].bars;
+            if (bars.size() < 2) continue;
+            for (auto& b : bars)
+            {
+                const double w = halfWidthOf (b.lo, b.hi);
+                b.w = std::isfinite (w) && w > 0.0 ? w : 0.0;
+            }
+            // The ends move in by their half-width (at most halfway to the
+            // next bar): the line's oval ends stay in its time span.
+            auto& first = bars.front();
+            auto& last = bars.back();
+            const double a = first.t, b = last.t;
+            first.t = std::min (a + first.w, 0.5 * (a + bars[1].t));
+            last.t = std::max (b - last.w, 0.5 * (b + bars[bars.size() - 2].t));
+            if (bars.size() == 2 && first.t >= last.t)
+            {
+                // Too short for both caps: two ovals around the middle.
+                first.t = a + 0.25 * (b - a);
+                last.t = b - 0.25 * (b - a);
+            }
+            h.shapes.setLineBars (i, std::move (bars));
+        }
+    }
 }
 
 juce::String nameOf (const Harmonic& h)

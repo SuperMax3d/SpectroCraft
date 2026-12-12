@@ -700,24 +700,47 @@ public:
 
     // ---- Harmonics of a selected partial (issue #219) ----
     /** The other harmonics of the partial `sel` selects in the active
-        document (its visible channels mixed): sc::harmonics::find, searched
-        up to the top of the spectrogram's view. */
-    sc::harmonics::Result findHarmonics (const SpectralSelection& sel) const;
-    /** The spectrogram's and the Selection panel's "Select Harmonics": the
-        live spectral selection becomes `from` plus every harmonic found.
-        False (errOut says why) when none is found; summaryOut gets
-        sc::harmonics::summaryOf. */
+        document (its visible channels mixed): sc::harmonics::find with
+        `opts` (up to Nyquist unless opts.maxFreqHz says otherwise). */
+    sc::harmonics::Result findHarmonics (const SpectralSelection& sel, const sc::harmonics::Options& opts) const;
+    /** The spectrogram's half-width in seconds that makes a Line bar from lo
+        to hi Hz round on screen (SpectralView::roundHalfWidth; set by
+        MainWindow): the harmonics' Line ends are round. */
+    std::function<double (double lo, double hi)> roundLineHalfWidth;
+    /** The same with harmonicOptions. */
+    sc::harmonics::Result findHarmonics (const SpectralSelection& sel) const
+    { return findHarmonics (sel, harmonicOptions); }
+    /** "Select Harmonics" without the dialog: the live spectral selection
+        becomes `from` plus every harmonic found. False (errOut says why)
+        when none is found; summaryOut gets sc::harmonics::summaryOf. */
     bool selectHarmonics (const SpectralSelection& from, std::string* errOut = nullptr,
                           juce::String* summaryOut = nullptr);
-    /** "Store Harmonics as Group": one stored selection per harmonic ("H3
-        660 Hz"; the selected partial is `from` itself) in a new group named
-        "Harmonics of <baseName>" (or of the fundamental when baseName is
-        empty). Returns the group's id, 0 (errOut says why) when no other
-        harmonic is found. */
+    /** "Store Harmonics as Group" without the dialog: findHarmonics, then
+        storeHarmonics. Returns the group's id, 0 (errOut says why) when no
+        other harmonic is found. */
     int storeHarmonicsAsGroup (const SpectralSelection& from, const juce::String& baseName,
-                               std::string* errOut = nullptr, juce::String* summaryOut = nullptr);
-    /** The search's settings (tests change them). */
+                               std::string* errOut = nullptr, juce::String* summaryOut = nullptr,
+                               const std::vector<int>& originals = {}, int intoGroup = 0);
+    /** Stores a search's harmonics, one stored selection each ("H3 660 Hz",
+        its comment from sc::harmonics::commentOf), in one group, the initial
+        selection included:
+        - originals empty (the spectrogram's live selection): `from` is stored
+          too, as the selected harmonic;
+        - otherwise the stored selections `originals` (indices) are the
+          initial selection: they move into the group as they are, and the
+          harmonics below / above them are inserted just before / after them,
+          so the group lists them by order.
+        The group is `intoGroup` when non-zero (its name kept), else a new one
+        named "Harmonics of <baseName>" (of the fundamental when baseName is
+        empty). Returns the group's id; 0 when `r` found nothing. */
+    int storeHarmonics (const SpectralSelection& from, const sc::harmonics::Result& r,
+                        const juce::String& baseName, const std::vector<int>& originals = {},
+                        int intoGroup = 0);
+    /** The search's settings: the dialog's remembered choice (settings key
+        "harmonic_options", loaded by loadSettings). */
     sc::harmonics::Options harmonicOptions;
+    /** Saves harmonicOptions under "harmonic_options". */
+    void rememberHarmonicOptions();
 
     // ---- Move/Scale selection gesture (spectral view right-click menu) ----
     /** Starts a Move or Scale gesture on the active doc's spectral selection.

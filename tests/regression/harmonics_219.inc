@@ -280,7 +280,7 @@ static void testHarmonicsOtherPattern219()
     CHECK (own, "#219 other pattern: the sound's own harmonics stay: " + orders (r));
 }
 
-// The menus: the spectrogram's and the Selection panel's.
+// The menus: the spectrogram's and the Selection panel's (through the dialog).
 static void testHarmonicsMenus219()
 {
     using namespace harm219;
@@ -352,38 +352,73 @@ static void testHarmonicsMenus219()
                "#219: the selected partial stored as itself, each harmonic alone: " + d->savedSelections[4].comment);
 
         // The Selection panel: a stored selection of harmonic 3, right-click.
+        // The items open the settings dialog; the tests answer it.
         d->savedSelections.clear ();
         d->selectionGroups = {};
         SavedSpectralSelection third;
         third.name = "Third";
         third.data.addRect (0.3, 1.2, 640.0, 680.0, false);
+        SavedSpectralSelection other;
+        other.name = "Other";
+        other.data.addRect (0.3, 1.2, 3000.0, 3200.0, false);
+        d->addSavedSelection (other);
         d->addSavedSelection (third);
         d->spectralSel.clear ();
         SelectionPanel panel (app);
         panel.setSize (360, 380);
         panel.refresh ();
         juce::SparseSet<int> rows;
-        rows.addRange ({ 0, 1 });
+        rows.addRange ({ 1, 2 });
         panel.listTable ().setSelectedRows (rows, juce::dontSendNotification);
         const auto pm = menuIds (panel.buildContextMenu ());
         CHECK (pm.count (22) && pm.at (22) && pm.count (23) && pm.at (23),
                "#219: the Selection panel's menu offers Select Harmonics and Store Harmonics as Group");
+        juce::String seen;
+        HarmonicsView::answerForTests = [&seen] (HarmonicsView& v)
+        {
+            seen = v.okButton ().getButtonText () + " | " + v.statusText ();
+            v.accept ();
+        };
         panel.runContextMenuItem (22);
         bool live = d->spectralSel.contains (0.75, 660.0);
         for (int k : { 1, 2, 4, 5, 6 })
             live = live && d->spectralSel.contains (0.75, 220.0 * k);
-        CHECK (live, "#219: Select Harmonics on a stored selection: it and its harmonics are the live selection");
+        CHECK (live && seen.startsWith ("Select | The selection is harmonic 3 of 2"),
+               "#219: Select Harmonics... on a stored selection: the dialog, then it and its harmonics are the "
+               "live selection: " + seen);
+        d->spectralSel.clear ();
         panel.runContextMenuItem (23);
-        const int g2 = d->savedSelections.size () == 7 ? d->savedSelections.back ().group : 0;
-        CHECK (g2 > 0 && d->savedSelections.front ().group == 0 && d->selectionGroups.nameOf (g2) == "Harmonics of Third"
-                   && d->savedSelections[3].name == "H3 660 Hz" && d->savedSelections[3].group == g2
-                   && panel.numListRows () == 8,
-               "#219: Store Harmonics as Group on a stored selection: a new group named after it, the original "
-               "left as it was: " + juce::String ((int) d->savedSelections.size ()) + " / "
-               + d->selectionGroups.nameOf (g2) + " / rows " + juce::String (panel.numListRows ()));
+        const int g2 = d->savedSelections.size () == 7 ? d->savedSelections[1].group : 0;
+        juce::StringArray stored;
+        for (const auto& st : d->savedSelections)
+            stored.add (st.name + (st.group == g2 ? "" : "(out)"));
+        CHECK (g2 > 0 && seen.startsWith ("Store as Group | ")
+                   && stored.joinIntoString (",") == "Other(out),H1 220 Hz,H2 440 Hz,Third,H4 880 Hz,H5 1100 Hz,H6 1320 Hz"
+                   && d->selectionGroups.nameOf (g2) == "Harmonics of Third" && panel.numListRows () == 8
+                   && d->spectralSel.empty (),
+               "#219: Store Harmonics as Group... on a stored selection: the original moves into the new group, "
+               "the harmonics around it by order, the live selection as it was: " + stored.joinIntoString (",")
+               + " / " + d->selectionGroups.nameOf (g2) + " / rows " + juce::String (panel.numListRows ()));
 
-        // None found: a message, nothing stored.
-        sc::alert::clearSuppressedMessages ();
+        // A group's row: the harmonics join that group, its name kept.
+        d->savedSelections.clear ();
+        d->selectionGroups = {};
+        third.group = 5;
+        d->addSavedSelection (third);
+        d->selectionGroups.setName (5, "Mine");
+        panel.refresh ();
+        juce::SparseSet<int> groupRow;
+        groupRow.addRange ({ 0, 1 });   // the group's own row
+        panel.listTable ().setSelectedRows (groupRow, juce::dontSendNotification);
+        panel.runContextMenuItem (23);
+        bool inMine = d->savedSelections.size () == 6;
+        for (const auto& st : d->savedSelections)
+            inMine = inMine && st.group == 5;
+        CHECK (inMine && d->selectionGroups.nameOf (5) == "Mine" && d->savedSelections[2].name == "Third",
+               "#219: Store Harmonics as Group... on a group's row: the harmonics join it: "
+               + juce::String ((int) d->savedSelections.size ()));
+
+        // None found: the dialog says why, OK stores nothing.
         d->savedSelections.clear ();
         d->selectionGroups = {};
         SavedSpectralSelection quiet;
@@ -391,14 +426,284 @@ static void testHarmonicsMenus219()
         quiet.data.addRect (0.3, 1.2, 3000.0, 3200.0, false);
         d->addSavedSelection (quiet);
         panel.refresh ();
-        panel.listTable ().setSelectedRows (rows, juce::dontSendNotification);
-        CHECK (! panel.harmonicsOfSelected (true) && d->savedSelections.size () == 1
-                   && sc::alert::suppressedMessages ().joinIntoString ("|").contains ("No partial stands out"),
-               "#219: nothing found: a message, nothing stored: "
-               + sc::alert::suppressedMessages ().joinIntoString ("|"));
+        panel.listTable ().setSelectedRows (groupRow, juce::dontSendNotification);
+        bool okEnabled = true, accepted = true;
+        HarmonicsView::answerForTests = [&] (HarmonicsView& v)
+        {
+            seen = v.statusText ();
+            okEnabled = v.okButton ().isEnabled ();
+            accepted = v.accept ();
+        };
+        CHECK (panel.harmonicsOfSelected (true) && ! okEnabled && ! accepted && d->savedSelections.size () == 1
+                   && seen.contains ("No partial stands out"),
+               "#219: nothing found: the dialog says why, OK is off, nothing stored: " + seen);
+
+        // The spectrogram's items go through MainWindow (Store: the group).
+        d->savedSelections.clear ();
+        HarmonicsView::answerForTests = [] (HarmonicsView& v) { v.accept (); };
+        {
+            std::unique_ptr<MainWindow> win (new MainWindow (app, "harmonics 219"));
+            auto* wd = app.doc ();
+            CHECK (wd != nullptr, "#219: MainWindow's document");
+            if (wd != nullptr)
+            {
+                wd->savedSelections.clear ();
+                wd->spectralSel.clear ();
+                wd->spectralSel.addRect (0.3, 1.2, 420.0, 460.0, false);
+                const auto liveBefore = wd->spectralSel.count ();
+                win->handleContextMenuAction (CtxStoreHarmonicsGroup);
+                CHECK (wd->savedSelections.size () == 6 && wd->savedSelections[1].name == "H2 440 Hz"
+                           && wd->spectralSel.count () == liveBefore,
+                       "#219: the spectrogram's Store Harmonics as Group...: the live selection stored with its "
+                       "harmonics, the live selection left as it was: " + juce::String ((int) wd->savedSelections.size ()));
+                win->handleContextMenuAction (CtxSelectHarmonics);
+                CHECK (wd->spectralSel.contains (0.75, 1320.0) && wd->spectralSel.contains (0.75, 440.0),
+                       "#219: the spectrogram's Select Harmonics...: the harmonics selected");
+            }
+        }
+        HarmonicsView::answerForTests = nullptr;
     }
     CHECK (scAssertCounter ().count == assertsBefore,
            "#219: no JUCE assertion: " + juce::String (scAssertCounter ().count - assertsBefore));
     store.deleteFile ();
     wav.deleteFile ();
+}
+
+// Max's answers on PR #221: the settings dialog (remembered choice, Reset,
+// live preview, Cancel), the options (which harmonics, band height, highest
+// harmonic up to Nyquist) and round ends.
+static void testHarmonicsDialog219()
+{
+    using namespace harm219;
+    // The remembered settings: JSON both ways, bad values clamped.
+    {
+        sc::harmonics::Options o;
+        o.maxOrder = 0;
+        o.which = sc::harmonics::Which::above;
+        o.band = sc::harmonics::Band::peakWidth;
+        o.minContrastDb = 9.5;
+        o.minCoverage = 0.5;
+        o.excludeOtherPatterns = false;
+        const auto back = sc::harmonics::fromVar (juce::JSON::parse (juce::JSON::toString (sc::harmonics::toVar (o))));
+        CHECK (back == o, "#219 dialog: the settings come back from their JSON");
+        auto* bad = new juce::DynamicObject();
+        bad->setProperty ("maxOrder", 9999);
+        bad->setProperty ("minContrastDb", 100.0);
+        bad->setProperty ("minCoverage", "x");
+        bad->setProperty ("band", "nonsense");
+        const auto c = sc::harmonics::fromVar (juce::var (bad));
+        CHECK (c.maxOrder == sc::harmonics::kMaxOrderLimit && c.minContrastDb == sc::harmonics::kMinContrastHigh
+                   && c.minCoverage == sc::harmonics::Options {}.minCoverage && c.band == sc::harmonics::Band::scaled
+                   && sc::harmonics::fromVar ({}) == sc::harmonics::Options {},
+               "#219 dialog: bad settings clamped or left at their defaults");
+        CHECK (sc::harmonics::Options {}.maxOrder == 0, "#219 dialog: by default the search goes up to Nyquist");
+    }
+
+    // Up to Nyquist: 50 harmonics of 400 Hz (up to 20 kHz), the third selected.
+    {
+        std::vector<Part> parts;
+        for (int k = 1; k <= 50; ++k)
+            parts.push_back ({ [k] (double) { return 400.0 * k; }, 0.01 });
+        const auto s = render (1.5, parts, 0.0005);
+        SpectralSelection sel;
+        sel.addRect (0.3, 1.2, 1180.0, 1220.0, false);
+        const auto all = sc::harmonics::find (sel, kRate, (int64_t) s.size(), reader (s));
+        sc::harmonics::Options o40;
+        o40.maxOrder = 40;
+        const auto upTo40 = sc::harmonics::find (sel, kRate, (int64_t) s.size(), reader (s), o40);
+        int highest = 0, highest40 = 0;
+        for (const auto& h : all.harmonics) highest = std::max (highest, h.order);
+        for (const auto& h : upTo40.harmonics) highest40 = std::max (highest40, h.order);
+        CHECK (all.ok() && all.selectedOrder == 3 && highest >= 48 && all.foundCount() >= 45 && highest40 == 40,
+               "#219 dialog: up to Nyquist finds H48+ (H40 at most with a limit of 40): " + orders (all));
+
+        // Which: above / below the selected one.
+        sc::harmonics::Options above, below;
+        above.which = sc::harmonics::Which::above;
+        below.which = sc::harmonics::Which::below;
+        const auto ra = sc::harmonics::find (sel, kRate, (int64_t) s.size(), reader (s), above);
+        const auto rb = sc::harmonics::find (sel, kRate, (int64_t) s.size(), reader (s), below);
+        bool okA = ra.ok() && orderOf (ra, 4) != nullptr, okB = rb.ok() && rb.foundCount() == 2;
+        for (const auto& h : ra.harmonics) okA = okA && (h.order >= 3);
+        for (const auto& h : rb.harmonics) okB = okB && (h.order <= 3);
+        CHECK (okA && okB, "#219 dialog: only the harmonics above / below the selected one: " + orders (ra) + " / "
+                               + orders (rb));
+        SpectralSelection fund;
+        fund.addRect (0.3, 1.2, 380.0, 420.0, false);
+        const auto none = sc::harmonics::find (fund, kRate, (int64_t) s.size(), reader (s), below);
+        CHECK (! none.ok() && none.error.contains ("fundamental"),
+               "#219 dialog: below the fundamental: nothing, and why: " + none.error);
+
+        // Band height: scaled by order, the same height, the peak's width.
+        auto halfAt = [] (const sc::harmonics::Harmonic* h)
+        {
+            if (h == nullptr || h->shapes.shapes().empty() || h->shapes.shapes().front().bars.size() < 2) return -1.0;
+            const auto& b = h->shapes.shapes().front().bars[1];
+            return 0.5 * (b.hi - b.lo);
+        };
+        sc::harmonics::Options same, peak;
+        same.band = sc::harmonics::Band::sameHeight;
+        peak.band = sc::harmonics::Band::peakWidth;
+        const auto rs = sc::harmonics::find (sel, kRate, (int64_t) s.size(), reader (s), same);
+        const auto rp = sc::harmonics::find (sel, kRate, (int64_t) s.size(), reader (s), peak);
+        const double hScaled = halfAt (orderOf (all, 6)), hSame = halfAt (orderOf (rs, 6)),
+                     hPeak = halfAt (orderOf (rp, 6));
+        // A steady sine's peak, 6 dB down, is about 2 bins wide (Hann).
+        const double bin = kRate / std::max (1, rp.fftSize);
+        CHECK (std::abs (hScaled - 40.0) < 1.0 && std::abs (hSame - 20.0) < 1.0 && hPeak > 0.6 * bin && hPeak < 1.6 * bin,
+               "#219 dialog: H6's half band: scaled " + juce::String (hScaled, 1) + ", same "
+                   + juce::String (hSame, 1) + ", peak width " + juce::String (hPeak, 1) + " Hz (bin "
+                   + juce::String (bin, 1) + " Hz)");
+
+        // Round ends (Max on PR #221): the bars get the view's half-width and
+        // the ends move in, so a line keeps its time span but its corners go.
+        auto rounded = all;
+        sc::harmonics::roundEnds (rounded, [] (double, double) { return 0.005; });
+        const auto* h5 = orderOf (all, 5);
+        const auto* r5 = orderOf (rounded, 5);
+        bool widths = r5 != nullptr && ! r5->shapes.shapes().empty();
+        for (const auto& h : rounded.harmonics)
+            for (const auto& sh : h.shapes.shapes())
+                for (const auto& b : sh.bars)
+                    widths = widths && (h.selected ? b.w == 0.0 : b.w == 0.005);
+        CHECK (widths, "#219 round: every harmonic bar is 5 ms wide, none of the selected partial's");
+        if (h5 != nullptr && r5 != nullptr && ! h5->shapes.shapes().empty())
+        {
+            const auto e0 = h5->shapes.timeExtent(), e1 = r5->shapes.timeExtent();
+            const auto& b0 = h5->shapes.shapes().front().bars.front();
+            const double cornerT = b0.t + 0.0005, cornerF = b0.f + 0.9 * (b0.hi - b0.f);
+            CHECK (std::abs (e1.getStart() - e0.getStart()) < 1e-3 && std::abs (e1.getEnd() - e0.getEnd()) < 1e-3
+                       && h5->shapes.contains (cornerT, cornerF) && ! r5->shapes.contains (cornerT, cornerF)
+                       && r5->shapes.contains (b0.t + 0.005, b0.f),
+                   "#219 round: H5 keeps its span (" + juce::String (e0.getStart(), 4) + "-" + juce::String (e0.getEnd(), 4)
+                       + " / " + juce::String (e1.getStart(), 4) + "-" + juce::String (e1.getEnd(), 4)
+                       + ") but loses its square corner");
+        }
+        // SC_HARM219_SNAPSHOT=<folder>: H4-H6 before / after roundEnds (a
+        // bigger half-width, as a zoomed-out view gives).
+        const auto snap = juce::SystemStats::getEnvironmentVariable ("SC_HARM219_SNAPSHOT", {});
+        if (snap.isNotEmpty())
+        {
+            auto wide = all;
+            sc::harmonics::roundEnds (wide, [] (double lo, double hi) { return 0.0004 * (hi - lo); });
+            juce::Image img (juce::Image::ARGB, 600, 400, true);
+            juce::Graphics (img).fillAll (juce::Colours::black);
+            for (int x = 0; x < 600; ++x)
+                for (int y = 0; y < 400; ++y)
+                {
+                    const double t = 0.2 + 1.1 * x / 600.0;
+                    const double f = 1500.0 + 1000.0 * (399 - y % 200) / 200.0;
+                    const auto& r = y < 200 ? all : wide;
+                    for (const auto& h : r.harmonics)
+                        if (h.shapes.contains (t, f)) { img.setPixelAt (x, y, juce::Colours::white); break; }
+                }
+            juce::File (snap).createDirectory();
+            juce::FileOutputStream os (juce::File (snap).getChildFile ("round_ends.png"));
+            if (os.openedOk()) { os.setPosition (0); os.truncate(); juce::PNGImageFormat().writeImageToStream (img, os); }
+        }
+    }
+
+    // The dialog itself, on an open file.
+    const juce::File wav = makeTempFile ("harmonics_219_dialog.wav");
+    const auto s = render (1.5, series (220.0, { 1, 2, 3, 4, 5, 6 }));
+    writeWav (wav, 1, kRate, (int64_t) s.size(), [&s] (int, int64_t f, double) { return s[(size_t) f]; });
+    const juce::File store = makeTempFile ("harmonics219_dialog.recent");
+    store.deleteFile ();
+    const int assertsBefore = scAssertCounter ().count;
+    sc::harmonics::Options chosen;
+    chosen.which = sc::harmonics::Which::below;
+    chosen.band = sc::harmonics::Band::sameHeight;
+    chosen.minContrastDb = 8.0;
+    {
+        Application app (store);
+        CHECK (app.openFile (wav), "#219 dialog: open wav");
+        auto* d = app.doc ();
+        if (d == nullptr) return;
+        d->spectralSel.clear ();
+        d->spectralSel.addRect (0.3, 1.2, 640.0, 680.0, false);
+        const auto original = d->spectralSel;
+
+        HarmonicsView::Request rq;
+        rq.from = original;
+        {
+            HarmonicsView v (app, rq);
+            CHECK (v.options () == sc::harmonics::Options {} && v.isSearchPending (),
+                   "#219 dialog: opens on the settings in use, a search pending");
+            const auto snap = juce::SystemStats::getEnvironmentVariable ("SC_HARM219_SNAPSHOT", {});
+            if (snap.isNotEmpty())
+            {
+                v.searchNow ();
+                juce::File (snap).createDirectory();
+                juce::FileOutputStream os (juce::File (snap).getChildFile ("dialog.png"));
+                if (os.openedOk())
+                {
+                    os.setPosition (0);
+                    os.truncate();
+                    juce::PNGImageFormat().writeImageToStream (v.createComponentSnapshot (v.getLocalBounds()), os);
+                }
+                v.setOptions (sc::harmonics::Options {});
+            }
+            CHECK (scPumpUntil ([&v] { return ! v.isSearchPending (); }) && v.result ().ok ()
+                       && d->spectralSel.contains (0.75, 1320.0) && d->spectralSel.contains (0.75, 220.0),
+                   "#219 dialog: the live preview shows the harmonics found: " + v.statusText ());
+            v.setOptions (chosen);
+            CHECK (v.options () == chosen, "#219 dialog: the controls show the settings");
+            CHECK (scPumpUntil ([&v] { return ! v.isSearchPending (); }) && d->spectralSel.contains (0.75, 220.0)
+                       && ! d->spectralSel.contains (0.75, 1320.0),
+                   "#219 dialog: a change searches again: only the harmonics below: " + v.statusText ());
+            v.reset ();
+            CHECK (v.options () == sc::harmonics::Options {}, "#219 dialog: Reset brings the defaults back");
+            v.setOptions (chosen);
+            v.cancel ();
+            CHECK (v.isDone () && d->spectralSel.count () == original.count ()
+                       && ! d->spectralSel.contains (0.75, 220.0) && app.harmonicOptions == sc::harmonics::Options {},
+                   "#219 dialog: Cancel puts the selection back and remembers nothing");
+        }
+        {
+            HarmonicsView v (app, rq);
+            v.setOptions (chosen);
+            CHECK (v.accept () && v.isDone () && app.harmonicOptions == chosen && d->spectralSel.contains (0.75, 440.0)
+                       && ! d->spectralSel.contains (0.75, 880.0),
+                   "#219 dialog: OK keeps the selection and the settings");
+        }
+        {
+            HarmonicsView v (app, rq);
+            CHECK (v.options () == chosen, "#219 dialog: it opens again on the last choice");
+            v.cancel ();
+        }
+    }
+    {
+        Application app (store);
+        CHECK (app.harmonicOptions == chosen, "#219 dialog: the choice is remembered across sessions");
+    }
+    CHECK (scAssertCounter ().count == assertsBefore,
+           "#219 dialog: no JUCE assertion: " + juce::String (scAssertCounter ().count - assertsBefore));
+    store.deleteFile ();
+    wav.deleteFile ();
+}
+
+// SC_HARM219_BENCH=1 times the search (a 10 s selection of a 40-harmonic
+// sound in noise, harmonic 3 selected) for a few highest harmonics.
+static void testHarmonicsBench219()
+{
+    using namespace harm219;
+    if (juce::SystemStats::getEnvironmentVariable ("SC_HARM219_BENCH", {}).isEmpty()) return;
+    std::vector<Part> parts;
+    for (int k = 1; k <= 60; ++k)
+        parts.push_back ({ [k] (double t) { return 110.0 * k * (1.0 + 0.01 * std::sin (2.0 * t)); }, 0.3 / k });
+    const auto s = render (12.0, parts, 0.002);
+    for (const double secs : { 1.0, 3.0, 10.0 })
+        for (const int maxOrder : { 40, 100, 200, 0 })
+        {
+            SpectralSelection sel;
+            sel.addRect (1.0, 1.0 + secs, 310.0, 350.0, false);
+            sc::harmonics::Options o;
+            o.maxOrder = maxOrder;
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            const auto r = sc::harmonics::find (sel, kRate, (int64_t) s.size(), reader (s), o);
+            const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            std::cerr << "[#219 bench] " << secs << " s, up to "
+                      << (maxOrder > 0 ? "H" + juce::String (maxOrder) : juce::String ("Nyquist")) << ": " << juce::String (ms, 1)
+                      << " ms, " << r.foundCount() << " found, fft " << r.fftSize << ", " << r.frames << " frames\n";
+        }
 }

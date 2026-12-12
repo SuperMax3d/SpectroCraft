@@ -232,6 +232,8 @@ void Application::loadSettings ()
     settings.showTranscriptIndicators = recentStore->getIntValue ("show_transcript_indicators", 1) != 0;
     // Selection > Size in Percentage (PR #203): off for a new user.
     settings.brushSizeInPercent = recentStore->getIntValue ("brush_size_percent", 0) != 0;
+    // Select Harmonics' dialog (issue #219): the user's last choice.
+    harmonicOptions = sc::harmonics::fromVar (juce::JSON::parse (recentStore->getValue ("harmonic_options")));
     // Spectrogram harmonic markers (Spectral Controls panel).
     settings.specHarmVisible    = recentStore->getIntValue ("spec_harm_visible",
                                                             settings.specHarmVisible ? 1 : 0) != 0;
@@ -1861,7 +1863,8 @@ void Application::setSpectralSelectionFrom (const SpectralSelection& sel)
     refreshSpectralSelectionUI ();
 }
 
-sc::harmonics::Result Application::findHarmonics (const SpectralSelection& sel) const
+sc::harmonics::Result Application::findHarmonics (const SpectralSelection& sel,
+                                                   const sc::harmonics::Options& opts) const
 {
     const FileDoc* d = doc ();
     if (d == nullptr || ! d->engine.isFileLoaded ())
@@ -1895,15 +1898,18 @@ sc::harmonics::Result Application::findHarmonics (const SpectralSelection& sel) 
             dest[i] *= g;
         return true;
     };
-    sc::harmonics::Options opts = harmonicOptions;
-    // Up to the top of the spectrogram's view: what is in sight.
-    if (opts.maxFreqHz <= 0.0 && getSpectralFreqRange)
-    {
-        const auto range = getSpectralFreqRange ();
-        if (range.second > range.first && range.second > 0.0)
-            opts.maxFreqHz = range.second;
-    }
-    return sc::harmonics::find (sel, eng.sampleRate (), eng.numSamples (), read, opts);
+    // Up to Nyquist (Max on PR #221: the search is fast enough), not only
+    // what the view shows.
+    auto r = sc::harmonics::find (sel, eng.sampleRate (), eng.numSamples (), read, opts);
+    // Round ends, as a Line drawn in the spectrogram (Max on PR #221).
+    sc::harmonics::roundEnds (r, roundLineHalfWidth);
+    return r;
+}
+
+void Application::rememberHarmonicOptions ()
+{
+    if (recentStore != nullptr)
+        recentStore->setValue ("harmonic_options", juce::JSON::toString (sc::harmonics::toVar (harmonicOptions), true));
 }
 
 bool Application::selectHarmonics (const SpectralSelection& from, std::string* errOut,
@@ -1930,10 +1936,10 @@ bool Application::selectHarmonics (const SpectralSelection& from, std::string* e
 }
 
 int Application::storeHarmonicsAsGroup (const SpectralSelection& from, const juce::String& baseName,
-                                        std::string* errOut, juce::String* summaryOut)
+                                        std::string* errOut, juce::String* summaryOut,
+                                        const std::vector<int>& originals, int intoGroup)
 {
-    FileDoc* d = doc ();
-    if (d == nullptr)
+    if (doc () == nullptr)
     {
         if (errOut) *errOut = "No file is open.";
         return 0;
@@ -1945,22 +1951,66 @@ int Application::storeHarmonicsAsGroup (const SpectralSelection& from, const juc
         if (errOut) *errOut = r.error.toStdString ();
         return 0;
     }
-    int id = 0;
-    for (const auto& s : d->savedSelections) id = std::max (id, s.group);
-    ++id;   // a new group, never reusing a live id
-    for (const auto& h : r.harmonics)
+    return storeHarmonics (from, r, baseName, originals, intoGroup);
+}
+
+int Application::storeHarmonics (const SpectralSelection& from, const sc::harmonics::Result& r,
+                                 const juce::String& baseName, const std::vector<int>& originals,
+                                 int intoGroup)
+{
+    FileDoc* d = doc ();
+    if (d == nullptr || ! r.ok () || r.harmonics.empty ())
+        return 0;
+    auto& list = d->savedSelections;
+    std::vector<int> orig;
+    for (int i : originals)
+        if (i >= 0 && i < (int) list.size () && std::find (orig.begin (), orig.end (), i) == orig.end ())
+            orig.push_back (i);
+    std::sort (orig.begin (), orig.end ());
+
+    int id = intoGroup;
+    if (id <= 0)
+    {
+        for (const auto& s : list) id = std::max (id, s.group);
+        ++id;   // a new group, never reusing a live id
+    }
+    auto entryOf = [&] (const sc::harmonics::Harmonic& h)
     {
         SavedSpectralSelection s;
         s.name = sc::harmonics::nameOf (h);
         s.data = h.selected ? from : h.shapes;
         s.comment = sc::harmonics::commentOf (h, r);
         s.group = id;
-        d->addSavedSelection (std::move (s));
+        return s;
+    };
+    if (orig.empty ())
+    {
+        // The live selection: stored too, as the selected harmonic.
+        for (const auto& h : r.harmonics)
+            list.push_back (entryOf (h));
     }
-    const juce::String of = baseName.trim ().isNotEmpty ()
-                                ? baseName.trim ()
-                                : juce::String (r.fundamentalHz, 1) + " Hz";
-    d->selectionGroups.setName (id, "Harmonics of " + of);
+    else
+    {
+        // The stored selections the user picked are the initial selection:
+        // into the group as they are, the harmonics around them by order.
+        for (int i : orig)
+            list[(size_t) i].group = id;
+        std::vector<SavedSpectralSelection> below, above;
+        for (const auto& h : r.harmonics)
+            if (! h.selected)
+                (h.order < r.selectedOrder ? below : above).push_back (entryOf (h));
+        const auto last = list.begin () + orig.back () + 1;
+        list.insert (last, std::make_move_iterator (above.begin ()), std::make_move_iterator (above.end ()));
+        const auto first = list.begin () + orig.front ();
+        list.insert (first, std::make_move_iterator (below.begin ()), std::make_move_iterator (below.end ()));
+    }
+    if (intoGroup <= 0)
+    {
+        const juce::String of = baseName.trim ().isNotEmpty ()
+                                    ? baseName.trim ()
+                                    : juce::String (r.fundamentalHz, 1) + " Hz";
+        d->selectionGroups.setName (id, "Harmonics of " + of);
+    }
     d->metaDirty = true;
     if (onSavedSelectionsChanged) onSavedSelectionsChanged ();
     return id;
