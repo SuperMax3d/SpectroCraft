@@ -32067,6 +32067,7 @@ static void testWriteDataToNewChannels()
 #include "regression/directionality_185.inc" // Effects > Directionality Extractor: directions by the spectral stereo pan (#185)
 #include "regression/mcp_207.inc"          // AI control: selections, stored selections, markers, tables, analysis, export (#207)
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
+#include "regression/favorites_215.inc"     // File > Open Favorite > Add Open Files...: the open files in a group (#215)
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
 #include "regression/wheel_211.inc"         // Shift + wheel and trackpad pan / pinch zoom on the timelines (#211)
 
@@ -32366,6 +32367,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("favorites: File > Open Favorite and its menus (#196)", testOpenFavoriteMenu196);
     SC_RUN_TEST ("favorites: Open All asks above 10 files (#196)", testOpenAllAsks196);
     SC_RUN_TEST ("favorites: Add as Favorite in four menus (#196)", testAddAsFavorite196);
+    SC_RUN_TEST ("favorites: Add Open Files... puts the open files in a group (#215)", testAddOpenFilesToFavorites215);
     SC_RUN_TEST ("calculator: ranges, the list's model, one value per line (#206)", testCalculatorModel206);
     SC_RUN_TEST ("calculator: stored equations, Clear List, kept after a restart (#206)", testCalculatorWindow206);
     SC_RUN_TEST ("wheel: gestures' rules, Shift + wheel pans, trackpad swipes and pinches (#211)", testWheelGestureRules211);

@@ -501,6 +501,19 @@ public:
     void addFavoriteFolder (const juce::File& dir, const juce::String& group);
     /** Change Group...: asks for the group of a favorite file or folder. */
     void changeFavoriteGroup (const juce::File& path);
+    /** Add Open Files... (issue #215, at the end of Open Favorite): asks for a
+        group name, then makes every open document's file a favorite in that
+        group. A file that already is a favorite moves to it, so the group's
+        Open All opens them all again. Documents not saved to a file yet are
+        left out. */
+    void addOpenFilesToFavorites();
+    /** The open documents' files that exist on disk, in Loaded Files order. */
+    std::vector<juce::File> openDocumentFiles() const;
+    /** The group dialog of Change Group and Add Open Files: a name (existing
+        groups in a list), "a/b" for a sub-group, empty for the top of the
+        menu. nullopt = Cancel. Tests answer through favoriteGroupForTests. */
+    std::optional<juce::String> askFavoriteGroup (const juce::String& title, const juce::String& message,
+                                                  const juce::String& current);
     /** Open All: every file of a group (sub-groups and folders included) or a
         folder, after a question above kFavoriteOpenAllAsk files. */
     void openAllFavorites (const std::vector<juce::File>& files);
@@ -1110,10 +1123,11 @@ public:
         // File > Open Recent > Clear Recent Files. It was 9100, DocBase's
         // value: the Loaded Files branch took it, so the list never cleared (#188).
         ClearRecent = 9090,
-        // File > Open Favorite (issue #196): Add Folder... at its end, the
-        // "(No favorites)" placeholder, then one id per item (files, groups,
-        // folders) from FavMenuBase, mapped by favoriteRefForId.
-        FavMenuAddFolder = 9091, FavMenuNone = 9092,
+        // File > Open Favorite (issue #196): Add Folder... and Add Open
+        // Files... (issue #215) at its end, the "(No favorites)" placeholder,
+        // then one id per item (files, groups, folders) from FavMenuBase,
+        // mapped by favoriteRefForId.
+        FavMenuAddFolder = 9091, FavMenuNone = 9092, FavMenuAddOpenFiles = 9093,
         FavMenuBase = 2000000, FavMenuEnd = 2200000,
         // Recording Device submenu: RecDeviceBase + pluginIndex*1000 + deviceIndex.
         // Kept above every other ID but Open Favorite's: with the old base (4500) the second
