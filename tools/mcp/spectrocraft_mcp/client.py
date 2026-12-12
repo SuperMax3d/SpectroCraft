@@ -30,7 +30,7 @@ from .discovery import Instance
 from .protocol import (
     CLIENT_NAME,
     DEFAULT_TIMEOUT_MS,
-    MAX_LINE_BYTES,
+    MAX_REPLY_BYTES,
     PROTOCOL_VERSION,
     ControlError,
     encode_line,
@@ -96,6 +96,7 @@ class ControlClient:
         subscribe: Iterable[str] = DEFAULT_SUBSCRIBE,
         connect_timeout: float = 3.0,
         max_events: int = 1000,
+        max_reply_bytes: int = MAX_REPLY_BYTES,
     ) -> None:
         self._fixed = instance
         self._pid = pid
@@ -103,6 +104,7 @@ class ControlClient:
         self.client_name = client_name
         self.subscribe = list(subscribe)
         self.connect_timeout = connect_timeout
+        self.max_reply_bytes = max_reply_bytes  # longest line read from the app (replies, events)
 
         self._conn_lock = threading.RLock()  # serialises connect(); never taken by the reader thread
         self._state_lock = threading.Lock()  # guards _sock / hello swaps
@@ -243,13 +245,13 @@ class ControlClient:
         try:
             while True:
                 try:
-                    line = f.readline(MAX_LINE_BYTES + 1)
+                    line = f.readline(self.max_reply_bytes + 1)
                 except (OSError, ValueError):
                     break
                 if not line:
                     break
-                if len(line) > MAX_LINE_BYTES:
-                    log.warning("dropping connection: incoming line over %d bytes", MAX_LINE_BYTES)
+                if len(line) > self.max_reply_bytes:
+                    log.warning("dropping connection: incoming line over %d bytes", self.max_reply_bytes)
                     break
                 line = line.strip()
                 if not line:

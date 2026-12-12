@@ -7,7 +7,7 @@ import pytest
 
 from fake_server import FakeServer
 from spectrocraft_mcp.client import ControlClient
-from spectrocraft_mcp.protocol import MAX_LINE_BYTES, ControlError
+from spectrocraft_mcp.protocol import MAX_LINE_BYTES, MAX_REPLY_BYTES, ControlError
 
 
 @pytest.fixture
@@ -237,12 +237,24 @@ def test_outgoing_line_limit(client):
     assert ei.value.code == "invalid_params"
 
 
-def test_incoming_line_limit_drops_connection(client):
-    with pytest.raises(ControlError) as ei:
-        client.call("test.big", {"size": MAX_LINE_BYTES + 10})
-    assert ei.value.code == "connection_lost"
-    # and the client recovers on the next call
-    assert client.result("app.state")["activeDoc"] == 7
+def test_incoming_line_limit_drops_connection(fake):
+    small = ControlClient(client_name="pytest/1", max_reply_bytes=MAX_LINE_BYTES)
+    try:
+        with pytest.raises(ControlError) as ei:
+            small.call("test.big", {"size": MAX_LINE_BYTES + 10})
+        assert ei.value.code == "connection_lost"
+        # and the client recovers on the next call
+        assert small.result("app.state")["activeDoc"] == 7
+    finally:
+        small.close()
+
+
+def test_reply_bigger_than_a_request(client):
+    # Issue #223: a long measure.curve result is several MB inline; replies
+    # may be longer than the 1 MiB request limit.
+    assert MAX_REPLY_BYTES > 64 * MAX_LINE_BYTES
+    blob = client.result("test.big", {"size": 3 * MAX_LINE_BYTES})["blob"]
+    assert len(blob) == 3 * MAX_LINE_BYTES
 
 
 def test_large_but_legal_reply(client):
