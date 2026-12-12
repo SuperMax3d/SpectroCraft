@@ -159,9 +159,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `favorites`); the menu and the right-click menus are `MainWindow::favoritesMenu` / `favoriteItemMenu` /
   `runFavoriteItemMenuItem` (ids `FavMenuBase`.. mapped by `favoriteRefForId`; a group's or folder's title has an id, so
   a click on it shows its menu; a file's right-click goes through #188's `menuPresses_`). "Add as Favorite" is in the
-  Open Recent / Loaded Files items' menus, an Editor tab's menu and the Media panel's (`onAddFavorites`). Tests answer the
-  dialogs through `favoriteGroupForTests` / `favoriteFolderForTests` / `favoriteOpenAllForTests`; tests
-  `tests/regression/favorites_196.inc`.
+  Open Recent / Loaded Files items' menus, an Editor tab's menu and the Media panel's (`onAddFavorites`). Add Open
+  Files... (issue #215, `FavMenuAddOpenFiles`, after Add Folder...) is `MainWindow::addOpenFilesToFavorites`: the open
+  documents' files (`openDocumentFiles`) in a group asked through `askFavoriteGroup` (Change Group's dialog). Tests answer
+  the dialogs through `favoriteGroupForTests` / `favoriteFolderForTests` / `favoriteOpenAllForTests`; tests
+  `tests/regression/favorites_196.inc`, `favorites_215.inc`.
 - Unsaved changes (issue #105): Close and Quit ask "Save changes?" per file through
   `MainWindow::resolveUnsavedThen` (Yes saves with `runSaveAsync`'s completion callback, then goes on); tests
   answer through `MainWindow::saveChoiceForTests`. Showing a file or folder in the system's file browser or a
@@ -222,9 +224,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `tests/regression/harmonics_219.inc` (`SC_HARM219_VERBOSE=1` prints each result, `SC_HARM219_BENCH=1` times the search).
 - Wheel and trackpad on the timelines (issue #211): the rules are `include/WheelGestures.h` (`sc::wheel::forTrackView`,
   `forPinch`; no component): over the plot the wheel zooms in time, Shift + wheel and a sideways trackpad swipe pan,
-  a pinch zooms; over the vertical axis strip the wheel zooms it, Shift + wheel and a trackpad swipe pan it. Applied by
+  a pinch zooms; over the vertical axis strip the wheel zooms it, Shift + wheel and a trackpad swipe pan it. Issue #216:
+  Ctrl + wheel pans and Alt + wheel zooms the vertical axis from anywhere (`sc::wheel::Keys`; the views pass the plot's
+  width and the row's height; `VideoTracksPanel`, with no vertical axis, uses the Shift-only overload). Applied by
   `WaveformView`, `SpectralView`, `TablesTrackView` (`applyWheelAction`, `mouseMagnify`) and `VideoTracksPanel`
-  (`panBy`). Tests `tests/regression/wheel_211.inc` and the tracks panel part of `video.inc`.
+  (`panBy`). A frequency drag (`SpectralView::panFrequencyByCursorY`, the analysis graph's log axis) stops at 1 Hz /
+  Nyquist keeping the zoom. Tests `tests/regression/wheel_211.inc`, `wheel_216.inc` and the tracks panel part of
+  `video.inc`.
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

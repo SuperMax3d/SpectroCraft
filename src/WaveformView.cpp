@@ -850,10 +850,10 @@ void WaveformView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseW
     // Issue #211 (include/WheelGestures.h): the wheel zooms in time, Shift +
     // wheel or a sideways trackpad swipe pans in time; over the amplitude axis
     // (left or right) the wheel zooms vertically and Shift + wheel or a
-    // trackpad swipe pans the amplitude window.
-    const bool onAxis = onAxisX (e.x);
-    applyWheelAction (sc::wheel::forTrackView (wheel, e.mods.isShiftDown(), onAxis,
-                                               onAxis ? wheelRowHeight() : plotRect().getWidth()), e);
+    // trackpad swipe pans the amplitude window. Issue #216: Ctrl + wheel pans
+    // and Alt + wheel zooms the amplitude from anywhere.
+    applyWheelAction (sc::wheel::forTrackView (wheel, sc::wheel::Keys::of (e.mods), onAxisX (e.x),
+                                               plotRect().getWidth(), wheelRowHeight()), e);
 }
 
 void WaveformView::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)

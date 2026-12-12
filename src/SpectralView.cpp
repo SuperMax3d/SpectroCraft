@@ -1661,10 +1661,10 @@ void SpectralView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseW
     // Issue #211 (include/WheelGestures.h): the wheel zooms in time, Shift +
     // wheel or a sideways trackpad swipe pans in time; over the frequency axis
     // (left or right) the wheel zooms the frequency range around the cursor
-    // and Shift + wheel or a trackpad swipe pans it.
-    const bool onAxis = onAxisX (e.x);
-    applyWheelAction (sc::wheel::forTrackView (wheel, e.mods.isShiftDown(), onAxis,
-                                               onAxis ? wheelRowHeight (e.y) : plotRect().getWidth()), e);
+    // and Shift + wheel or a trackpad swipe pans it. Issue #216: Ctrl + wheel
+    // pans and Alt + wheel zooms the frequencies from anywhere.
+    applyWheelAction (sc::wheel::forTrackView (wheel, sc::wheel::Keys::of (e.mods), onAxisX (e.x),
+                                               plotRect().getWidth(), wheelRowHeight (e.y)), e);
 }
 
 void SpectralView::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
@@ -2042,19 +2042,24 @@ void SpectralView::panFrequencyByCursorY (int y)
         const double Rfull = yToFreq ((float) (yPrev - row.getY()), row.getHeight())
                            / yToFreq ((float) (yNow  - row.getY()), row.getHeight());
         const double R = std::sqrt (std::max (1e-30, Rfull));
-        double lo2 = freqMin * R, hi2 = freqMax * R;
-        if (lo2 < 1.0) lo2 = 1.0;          // pin the bottom edge
-        else if (hi2 > nyq) hi2 = nyq;     // pin the top edge
-        setFrequencyRange (lo2, hi2);
+        // At 1 Hz or Nyquist the range stops and keeps its ratio: pinning
+        // one edge alone squeezed it, a zoom (issue #216).
+        const double lo = std::max (1.0, freqMin), hi = std::min (nyq, freqMax);
+        if (!(hi > lo)) return;
+        const double r = std::clamp (R, std::min (1.0, 1.0 / lo), std::max (1.0, nyq / hi));
+        if (r != 1.0)
+            setFrequencyRange (lo * r, hi * r);
     }
     else
     {
-        // yToFreq is linear in pixels: half the per-pixel step.
-        const double dFull = (freqMax - freqMin) * (double) dy / row.getHeight();
-        double lo2 = freqMin + kPanSpeedFactor * dFull, hi2 = freqMax + kPanSpeedFactor * dFull;
-        if (lo2 < 1.0) lo2 = 1.0;          // pin the bottom edge
-        else if (hi2 > nyq) hi2 = nyq;     // pin the top edge
-        setFrequencyRange (lo2, hi2);
+        // yToFreq is linear in pixels: half the per-pixel step. Stops at
+        // 1 Hz or Nyquist keeping the span (issue #216).
+        const double lo = std::max (1.0, freqMin), hi = std::min (nyq, freqMax);
+        if (!(hi > lo)) return;
+        const double dFull = (hi - lo) * (double) dy / row.getHeight();
+        const double d = std::clamp (kPanSpeedFactor * dFull, std::min (0.0, 1.0 - lo), std::max (0.0, nyq - hi));
+        if (d != 0.0)
+            setFrequencyRange (lo + d, hi + d);
     }
 }
 
@@ -2077,8 +2082,11 @@ void SpectralView::panFrequencyBy (double fraction)
 
 void SpectralView::zoomFreqAtY (float y, double factor)
 {
-    // Map the absolute screen position into the plot area first.
-    const auto pr = plotRect();
+    // Map the absolute screen position into the channel row under it (each
+    // row has its own frequency axis; issue #216), else the plot area.
+    auto pr = rowAt ((int) std::floor (y));
+    if (pr.isEmpty())
+        pr = plotRect();
     const float yc = std::clamp (y, (float) pr.getY(), (float) pr.getBottom());
 
     const double rate = app.audioEngine().sampleRate();

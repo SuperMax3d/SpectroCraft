@@ -582,11 +582,11 @@ void TablesTrackView::mouseWheelMove (const juce::MouseEvent& e, const juce::Mou
     // Issue #211 (include/WheelGestures.h), like the other tracks: the wheel
     // zooms in time around the cursor (wheel up zooms in), Shift + wheel or a
     // sideways trackpad swipe pans in time; over the value axis the wheel zooms
-    // the values and Shift + wheel or a trackpad swipe pans them.
-    const bool onAxis = onAxisX (e.x);
+    // the values and Shift + wheel or a trackpad swipe pans them. Issue #216:
+    // Ctrl + wheel pans and Alt + wheel zooms the values from anywhere.
     const auto pr = plotRect();
-    applyWheelAction (sc::wheel::forTrackView (wheel, e.mods.isShiftDown(), onAxis,
-                                               onAxis ? pr.getHeight() : pr.getWidth()), e);
+    applyWheelAction (sc::wheel::forTrackView (wheel, sc::wheel::Keys::of (e.mods), onAxisX (e.x),
+                                               pr.getWidth(), pr.getHeight()), e);
 }
 
 void TablesTrackView::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
