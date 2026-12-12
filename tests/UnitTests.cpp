@@ -32069,6 +32069,7 @@ static void testWriteDataToNewChannels()
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
 #include "regression/wheel_211.inc"         // Shift + wheel and trackpad pan / pinch zoom on the timelines (#211)
+#include "regression/harmonics_219.inc"     // Select Harmonics / Store Harmonics as Group: a partial's other harmonics (#219)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32370,6 +32371,11 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("calculator: stored equations, Clear List, kept after a restart (#206)", testCalculatorWindow206);
     SC_RUN_TEST ("wheel: gestures' rules, Shift + wheel pans, trackpad swipes and pinches (#211)", testWheelGestureRules211);
     SC_RUN_TEST ("wheel: pan and zoom in the waveform, spectrogram and tables track (#211)", testWheelPanViews211);
+    SC_RUN_TEST ("harmonics: a steady tone's harmonic 3 selected, the others found (#219)", testHarmonicsSteady219);
+    SC_RUN_TEST ("harmonics: a gliding tone's harmonic 2 selected with a Line (#219)", testHarmonicsGlide219);
+    SC_RUN_TEST ("harmonics: odd harmonics only, the third selected (#219)", testHarmonicsOdd219);
+    SC_RUN_TEST ("harmonics: another sound's line crossing a harmonic is left out (#219)", testHarmonicsOtherPattern219);
+    SC_RUN_TEST ("harmonics: the spectrogram's and the Selection panel's menus (#219)", testHarmonicsMenus219);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);

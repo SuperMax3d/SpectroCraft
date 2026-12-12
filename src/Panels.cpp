@@ -9111,6 +9111,10 @@ juce::PopupMenu SelectionPanel::buildContextMenu ()
         m.addItem (44, "Expand All Groups", anyGroup);
     }
     m.addSeparator();
+    // Issue #219: the other harmonics of the selected stored selections,
+    // found in the spectrum.
+    m.addItem (22, "Select Harmonics", nSel > 0);
+    m.addItem (23, "Store Harmonics as Group", nSel > 0);
     m.addItem (20, "Clone Harmonics by Numbers...", hasLive);
     m.addItem (21, app.isClonePicking () ? "Stop Picking" : "Clone Harmonics by Mouse", hasLive);
     m.addSeparator();
@@ -9137,6 +9141,8 @@ void SelectionPanel::runContextMenuItem (int id)
         app.setSelectionGroupCollapsed (0, id == 43);
         refresh ();
     }
+    else if (id == 22 || id == 23)
+        harmonicsOfSelected (id == 23);
     else if (id == 20)
         showCloneNumbersDialog();
     else if (id == 21)
@@ -9449,6 +9455,51 @@ void SelectionPanel::showCloneNumbersDialog()
     const auto mults = Application::parseMultiplierList (ed->getText (), &err);
     if (!app.cloneAndMultiplySelection (mults, &err))
         showSelectionMessage ("Clone Harmonics by Numbers", juce::String (err));
+}
+
+bool SelectionPanel::harmonicsOfSelected (bool store)
+{
+    auto* d = app.doc ();
+    if (d == nullptr) return false;
+    const auto rows = selectedRowIndices ();
+    const auto items = itemsOfRows (rows);
+    SpectralSelection from;
+    for (int i : items)
+        if (i >= 0 && i < (int) d->savedSelections.size ())
+            from.appendShapesFrom (d->savedSelections[(size_t) i].data);
+    const juce::String title = store ? "Store Harmonics as Group" : "Select Harmonics";
+    if (from.empty ())
+    {
+        sc::alert::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title,
+                                        "Select a stored selection first.", "", this);
+        return false;
+    }
+    // The new group is named after the stored selection (or its group).
+    juce::String base;
+    if (rows.size () == 1 && groupOfRow (rows.front ()) != 0)
+        base = d->selectionGroups.nameOf (groupOfRow (rows.front ()));
+    else if (items.size () == 1)
+        base = d->savedSelections[(size_t) items.front ()].name;
+
+    std::string err;
+    juce::MouseCursor::showWaitCursor ();
+    const bool done = store ? app.storeHarmonicsAsGroup (from, base, &err) != 0
+                            : app.selectHarmonics (from, &err);
+    juce::MouseCursor::hideWaitCursor ();
+    if (! done)
+    {
+        sc::alert::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title,
+                                        juce::String (err), "", this);
+        return false;
+    }
+    if (store)
+        refresh ();   // the new group's rows
+    else
+    {
+        const auto ext = d->spectralSel.timeExtent ();
+        app.ensureTimeRangeVisible (ext.getStart (), ext.getEnd ());
+    }
+    return true;
 }
 
 void SelectionPanel::toggleClonePick ()

@@ -1861,6 +1861,111 @@ void Application::setSpectralSelectionFrom (const SpectralSelection& sel)
     refreshSpectralSelectionUI ();
 }
 
+sc::harmonics::Result Application::findHarmonics (const SpectralSelection& sel) const
+{
+    const FileDoc* d = doc ();
+    if (d == nullptr || ! d->engine.isFileLoaded ())
+    {
+        sc::harmonics::Result r;
+        r.error = "No file is open.";
+        return r;
+    }
+    const AudioEngine& eng = d->engine;
+    std::vector<int> chans;
+    for (int ch : visibleChannels)
+        if (ch >= 0 && ch < eng.numChannels ())
+            chans.push_back (ch);
+    if (chans.empty () && eng.numChannels () > 0)
+        chans.push_back (0);
+    // The visible channels mixed: a harmonic in any of them counts.
+    std::vector<float> tmp;
+    const sc::harmonics::ReadFn read = [&eng, chans, &tmp] (int64_t start, int count, float* dest)
+    {
+        tmp.resize ((size_t) count);
+        std::fill (dest, dest + count, 0.0f);
+        for (int ch : chans)
+        {
+            if (! eng.readSamples (ch, start, count, tmp.data ()))
+                return false;
+            for (int i = 0; i < count; ++i)
+                dest[i] += tmp[(size_t) i];
+        }
+        const float g = 1.0f / (float) chans.size ();
+        for (int i = 0; i < count; ++i)
+            dest[i] *= g;
+        return true;
+    };
+    sc::harmonics::Options opts = harmonicOptions;
+    // Up to the top of the spectrogram's view: what is in sight.
+    if (opts.maxFreqHz <= 0.0 && getSpectralFreqRange)
+    {
+        const auto range = getSpectralFreqRange ();
+        if (range.second > range.first && range.second > 0.0)
+            opts.maxFreqHz = range.second;
+    }
+    return sc::harmonics::find (sel, eng.sampleRate (), eng.numSamples (), read, opts);
+}
+
+bool Application::selectHarmonics (const SpectralSelection& from, std::string* errOut,
+                                   juce::String* summaryOut)
+{
+    if (doc () == nullptr)
+    {
+        if (errOut) *errOut = "No file is open.";
+        return false;
+    }
+    const auto r = findHarmonics (from);
+    if (summaryOut) *summaryOut = sc::harmonics::summaryOf (r);
+    if (! r.ok ())
+    {
+        if (errOut) *errOut = r.error.toStdString ();
+        return false;
+    }
+    SpectralSelection merged = from;
+    for (const auto& h : r.harmonics)
+        if (! h.selected)
+            merged.appendShapesFrom (h.shapes);
+    setSpectralSelectionFrom (merged);
+    return true;
+}
+
+int Application::storeHarmonicsAsGroup (const SpectralSelection& from, const juce::String& baseName,
+                                        std::string* errOut, juce::String* summaryOut)
+{
+    FileDoc* d = doc ();
+    if (d == nullptr)
+    {
+        if (errOut) *errOut = "No file is open.";
+        return 0;
+    }
+    const auto r = findHarmonics (from);
+    if (summaryOut) *summaryOut = sc::harmonics::summaryOf (r);
+    if (! r.ok ())
+    {
+        if (errOut) *errOut = r.error.toStdString ();
+        return 0;
+    }
+    int id = 0;
+    for (const auto& s : d->savedSelections) id = std::max (id, s.group);
+    ++id;   // a new group, never reusing a live id
+    for (const auto& h : r.harmonics)
+    {
+        SavedSpectralSelection s;
+        s.name = sc::harmonics::nameOf (h);
+        s.data = h.selected ? from : h.shapes;
+        s.comment = sc::harmonics::commentOf (h, r);
+        s.group = id;
+        d->addSavedSelection (std::move (s));
+    }
+    const juce::String of = baseName.trim ().isNotEmpty ()
+                                ? baseName.trim ()
+                                : juce::String (r.fundamentalHz, 1) + " Hz";
+    d->selectionGroups.setName (id, "Harmonics of " + of);
+    d->metaDirty = true;
+    if (onSavedSelectionsChanged) onSavedSelectionsChanged ();
+    return id;
+}
+
 void Application::ensureTimeRangeVisible (double t0, double t1)
 {
     if (!onSetTimeWindow) return;

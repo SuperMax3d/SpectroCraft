@@ -14,6 +14,7 @@
 #include "Actions.h"
 #include "TrackIndicators.h"   // sc::ind::StoredRange (storedCurveRanges)
 #include "Favorites.h"         // File > Open Favorite (issue #196)
+#include "HarmonicSelect.h"    // Select Harmonics (issue #219)
 #include <vector>
 #include <memory>
 #include <functional>
@@ -696,6 +697,27 @@ public:
     /** Replaces the active doc's spectral selection with a copy of `sel`
         (Selection panel "Recall"). */
     void setSpectralSelectionFrom (const SpectralSelection& sel);
+
+    // ---- Harmonics of a selected partial (issue #219) ----
+    /** The other harmonics of the partial `sel` selects in the active
+        document (its visible channels mixed): sc::harmonics::find, searched
+        up to the top of the spectrogram's view. */
+    sc::harmonics::Result findHarmonics (const SpectralSelection& sel) const;
+    /** The spectrogram's and the Selection panel's "Select Harmonics": the
+        live spectral selection becomes `from` plus every harmonic found.
+        False (errOut says why) when none is found; summaryOut gets
+        sc::harmonics::summaryOf. */
+    bool selectHarmonics (const SpectralSelection& from, std::string* errOut = nullptr,
+                          juce::String* summaryOut = nullptr);
+    /** "Store Harmonics as Group": one stored selection per harmonic ("H3
+        660 Hz"; the selected partial is `from` itself) in a new group named
+        "Harmonics of <baseName>" (or of the fundamental when baseName is
+        empty). Returns the group's id, 0 (errOut says why) when no other
+        harmonic is found. */
+    int storeHarmonicsAsGroup (const SpectralSelection& from, const juce::String& baseName,
+                               std::string* errOut = nullptr, juce::String* summaryOut = nullptr);
+    /** The search's settings (tests change them). */
+    sc::harmonics::Options harmonicOptions;
 
     // ---- Move/Scale selection gesture (spectral view right-click menu) ----
     /** Starts a Move or Scale gesture on the active doc's spectral selection.

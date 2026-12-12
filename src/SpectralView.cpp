@@ -206,19 +206,16 @@ void SpectralView::resized() { dirty = true; imageDirty = true; }
 
 // ---------------------------------------------------------------- interaction
 
-// Build and show the right-click context menu (zoom + edit actions).
-// Called from a mouse handler, so withMousePosition() lands exactly where clicked.
-// When onFreqAxis is true (right-click on the frequency axis strip) the menu
+// Builds the right-click context menu (zoom + edit actions); showViewContextMenu
+// below shows it from a mouse handler, so withMousePosition() lands exactly where
+// clicked. When onFreqAxis is true (right-click on the frequency axis strip) the menu
 // gains an FFT Size submenu plus the Linear/Logarithmic toggle - the same
 // actions and shortcuts as the Spectral Controls panel.
-static void showViewContextMenu (Application& app, double clickT, double clickF,
-                                 bool onFreqAxis, int autoFftSize,
-                                 const std::array<int, 3>& multiResSizes,
-                                 int sessionClip, int sessionLane,
-                                 const std::function<void(int)>& onAction)
+juce::PopupMenu SpectralView::contextMenuFor (Application& app, double clickT, double clickF,
+                                              bool onFreqAxis, int autoFftSize,
+                                              const std::array<int, 3>& multiResSizes,
+                                              int sessionClip, int sessionLane)
 {
-    if (!onAction) return;
-
     juce::PopupMenu m;
     using enum ContextMenuIDs;
     app.addSessionContextItems (m, sessionClip, sessionLane);   // Add Track, Remove File / Track
@@ -245,6 +242,10 @@ static void showViewContextMenu (Application& app, double clickT, double clickF,
     {
         if (! onSpectralSel) m.addSeparator();
         m.addItem (CtxTableFromSpectralSel, "Table from Spectral Selection");
+        // Issue #219: the selected partial's other harmonics, found in the
+        // spectrum (sc::harmonics), added to the selection or stored.
+        m.addItem (CtxSelectHarmonics, "Select Harmonics");
+        m.addItem (CtxStoreHarmonicsGroup, "Store Harmonics as Group");
     }
 
     m.addSeparator();
@@ -291,7 +292,19 @@ static void showViewContextMenu (Application& app, double clickT, double clickF,
         m.addSeparator();
         m.addSubMenu ("FFT Size", fftMenu);
     }
+    return m;
+}
 
+// Shows contextMenuFor() at the mouse and passes the chosen item on.
+static void showViewContextMenu (Application& app, double clickT, double clickF,
+                                 bool onFreqAxis, int autoFftSize,
+                                 const std::array<int, 3>& multiResSizes,
+                                 int sessionClip, int sessionLane,
+                                 const std::function<void(int)>& onAction)
+{
+    if (!onAction) return;
+    auto m = SpectralView::contextMenuFor (app, clickT, clickF, onFreqAxis, autoFftSize,
+                                           multiResSizes, sessionClip, sessionLane);
     if (const int sel = m.showMenu (juce::PopupMenu::Options().withMousePosition());
         sel != 0)
         onAction (sel);

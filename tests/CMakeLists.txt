@@ -11,6 +11,7 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/SpectralEngine.cpp
         ${CMAKE_SOURCE_DIR}/src/Measures.cpp      # headless measurements (FFT panel + measure.* commands)
         ${CMAKE_SOURCE_DIR}/src/SpectralSelection.cpp
+        ${CMAKE_SOURCE_DIR}/src/HarmonicSelect.cpp   # Select Harmonics: the other harmonics of a selected partial (issue #219)
         ${CMAKE_SOURCE_DIR}/src/SavedSelections.cpp
         ${CMAKE_SOURCE_DIR}/src/SpectralMaskProcessor.cpp
         ${CMAKE_SOURCE_DIR}/src/SignalGenerator.cpp

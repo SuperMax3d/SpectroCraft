@@ -7081,6 +7081,31 @@ void MainWindow::handleContextMenuAction (int id)
                         "Table from Spectral Selection", juce::String (err), "", this);
             }
             break;
+        case CtxSelectHarmonics:
+        case CtxStoreHarmonicsGroup:
+        {
+            // Issue #219: the selected partial's other harmonics. The search
+            // reads the audio on this thread (a second at most for a few
+            // seconds of selection).
+            const FileDoc* d = app.doc ();
+            if (d == nullptr || d->spectralSel.empty ()) break;
+            const SpectralSelection from = d->spectralSel;
+            std::string err;
+            juce::MouseCursor::showWaitCursor ();
+            bool done = false;
+            if (id == CtxSelectHarmonics)
+                done = app.selectHarmonics (from, &err);
+            else
+                done = app.storeHarmonicsAsGroup (from, {}, &err) != 0;
+            juce::MouseCursor::hideWaitCursor ();
+            if (! done)
+                sc::alert::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                    id == CtxSelectHarmonics ? "Select Harmonics" : "Store Harmonics as Group",
+                    juce::String (err), "", this);
+            else if (id == CtxStoreHarmonicsGroup)
+                setPanelVisible ("selection", true);   // the new group in sight
+            break;
+        }
         case CtxSelectAll:       app.selectAll(); break; // notifies via setSelection()
         case CtxCut:             runDestructiveEdit ([&] (std::string* e) { return app.cut (e); }); break;
         case CtxCopy:            app.copy();  break;   // read-only
