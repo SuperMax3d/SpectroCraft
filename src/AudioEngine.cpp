@@ -256,6 +256,82 @@ bool AudioEngine::readSamples (int channel, int64_t start, int64_t count, float*
     return true;
 }
 
+bool AudioEngine::readChannels (const int* channels, int numChannels, int64_t start, int64_t count,
+                                float* const* dest) const
+{
+    // Shared with other readers; excludes buffer/reader swaps (BufferSwapScope).
+    const std::shared_lock<std::shared_mutex> bufLock (bufferMutex);
+    if (!hasFile || channels == nullptr || dest == nullptr || numChannels <= 0)
+        return false;
+    int highest = 0;
+    for (int i = 0; i < numChannels; ++i)
+    {
+        if (channels[i] < 0 || channels[i] >= nchans || dest[i] == nullptr)
+            return false;
+        highest = std::max (highest, channels[i]);
+    }
+
+    start = std::clamp<int64_t> (start, (int64_t) 0, totalSamples);
+    count = std::clamp<int64_t> (count, (int64_t) 0, totalSamples - start);
+    if (count == 0)
+        return true;
+
+    if (buffer)
+    {
+        for (int i = 0; i < numChannels; ++i)
+        {
+            const float* src = buffer->getReadPointer (channels[i], (int) start);
+            std::copy (src, src + count, dest[i]);
+        }
+        return true;
+    }
+
+    const std::lock_guard<std::mutex> lock (readerMutex);
+    if (reader == nullptr)
+        return false;
+
+    // One planar read for every channel asked (issue #223): the reader goes
+    // through the interleaved frames once, instead of once per channel. A
+    // channel listed twice is read once and copied.
+    float* stackPtrs[64] = {};
+    std::vector<float*> heapPtrs;
+    float** ptrs = stackPtrs;
+    if (highest >= 64)
+    {
+        heapPtrs.assign ((size_t) highest + 1, nullptr);
+        ptrs = heapPtrs.data ();
+    }
+    // The dest index that reads each channel (no allocation up to 64).
+    int stackFirst[64];
+    std::vector<int> heapFirst;
+    int* firstOf = stackFirst;
+    if (highest >= 64)
+    {
+        heapFirst.resize ((size_t) highest + 1);
+        firstOf = heapFirst.data ();
+    }
+    std::fill (firstOf, firstOf + highest + 1, -1);
+    for (int i = 0; i < numChannels; ++i)
+        if (firstOf[channels[i]] < 0)
+            firstOf[channels[i]] = i;
+    for (int64_t done = 0; done < count;)
+    {
+        const int n = (int) std::min<int64_t> (count - done, (int64_t) 1 << 30);
+        for (int c = 0; c <= highest; ++c)
+            ptrs[c] = firstOf[c] >= 0 ? dest[firstOf[c]] + done : nullptr;
+        if (!reader->read (ptrs, highest + 1, start + done, n))
+            return false;
+        done += n;
+    }
+    for (int i = 0; i < numChannels; ++i)
+    {
+        const int first = firstOf[channels[i]];
+        if (first != i)
+            std::copy (dest[first], dest[first] + count, dest[i]);
+    }
+    return true;
+}
+
 std::unique_ptr<juce::AudioFormatReader> AudioEngine::createReaderFor (const juce::File& file) const
 {
     // The format manager is read-only after construction; createReaderFor just
@@ -1183,13 +1259,16 @@ bool AudioEngine::readRange (int64_t start, int64_t count,
         return false;
 
     out.resize ((size_t) nchans);
+    std::vector<int> chans ((size_t) nchans);
+    std::vector<float*> dest ((size_t) nchans);
     for (int ch = 0; ch < nchans; ++ch)
     {
         out[(size_t) ch].resize ((size_t) r.getLength());
-        if (!readSamples (ch, r.getStart(), r.getLength(), out[(size_t) ch].data()))
-            return false;
+        chans[(size_t) ch] = ch;
+        dest[(size_t) ch] = out[(size_t) ch].data();
     }
-    return true;
+    // One pass over a streamed file for every channel (issue #223).
+    return readChannels (chans.data(), nchans, r.getStart(), r.getLength(), dest.data());
 }
 
 static bool failErr (std::string* errOut, const juce::String& msg)

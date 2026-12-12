@@ -14,7 +14,14 @@ PROTOCOL_VERSION = 1
 """Protocol version this adapter speaks (``protocol`` field of session.hello)."""
 
 MAX_LINE_BYTES = 1024 * 1024
-"""NDJSON line limit (1 MiB), same on the socket and in ``--json`` mode."""
+"""NDJSON line limit (1 MiB) of a request, same on the socket and in ``--json`` mode."""
+
+MAX_REPLY_BYTES = 256 * 1024 * 1024
+"""Longest line the adapter accepts from the app (a reply or an event). A
+long result is legitimately bigger than a request: ``measure.curve`` at a
+10 ms hop over a 26-minute file is about 156,000 values, a few MB inline
+(issue #223); with the request limit the connection was dropped and the job's
+result asked again, until the call timed out."""
 
 DEFAULT_TIMEOUT_MS = 30_000
 """Default per-request timeout used by the app (``timeoutMs``)."""
