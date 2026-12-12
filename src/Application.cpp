@@ -194,6 +194,9 @@ void Application::loadSettings ()
     {   // Coherence sensitivity (issue #220).
         const double v = recentStore->getValue ("coherence_sens", juce::String (settings.cohSens)).getDoubleValue();
         settings.cohSens = std::isfinite (v) ? (float) std::clamp (v, 0.25, 4.0) : 1.0f;
+        // The coherence's own FFT size: 0 (the level's) or a power of two.
+        const int n = recentStore->getIntValue ("coherence_fft", 0);
+        settings.cohFftSize = n >= 128 && n <= 16384 && juce::isPowerOfTwo (n) ? n : 0;
     }
     settings.snapToZeroCrossings = recentStore->getIntValue ("snap_zero", settings.snapToZeroCrossings ? 1 : 0) != 0;
     settings.fftAxisMode   = std::clamp ((int) recentStore->getIntValue ("fft_axis_mode", settings.fftAxisMode), 0, 5);
@@ -365,6 +368,7 @@ void Application::saveSettings ()
     recentStore->setValue ("readability_time", (double) settings.timeBalance);
     recentStore->setValue ("pan_sens", (double) settings.panSens);
     recentStore->setValue ("coherence_sens", (double) settings.cohSens);
+    recentStore->setValue ("coherence_fft", settings.cohFftSize);
     recentStore->setValue ("snap_zero", settings.snapToZeroCrossings ? 1 : 0);
     recentStore->setValue ("fft_axis_mode", settings.fftAxisMode);
     recentStore->setValue ("fft_local_n", settings.fftLocalN);

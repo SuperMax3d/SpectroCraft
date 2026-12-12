@@ -32069,7 +32069,7 @@ static void testWriteDataToNewChannels()
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
 #include "regression/wheel_211.inc"         // Shift + wheel and trackpad pan / pinch zoom on the timelines (#211)
-#include "regression/coherence_220.inc"     // the Coherence colour map: coherent signals in colour over grey levels (#220)
+#include "regression/coherence_220.inc"     // the Coherence colour maps: coherence on the Stereo Pan colours (#220)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32374,7 +32374,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("coherence: the map's colours and sensitivity (#220)", testCoherenceColours220);
     SC_RUN_TEST ("coherence: whine and glide coherent, noise and clicks not (#220)", testCoherenceTiles220);
     SC_RUN_TEST ("coherence: the picture, sensitivity, multi-resolution, readout (#220)", testCoherenceRender220);
-    SC_RUN_TEST ("coherence: Spectral Controls item, Coh. Sens row, view, persisted (#220)", testCoherenceControls220);
+    SC_RUN_TEST ("coherence: Spectral Controls items, Coh. Sens and Coh. FFT rows, view, persisted (#220)", testCoherenceControls220);
+    SC_RUN_TEST ("coherence: its own FFT size follows a fast vibrato, the level keeps its own (#220)", testCoherenceFft220);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);

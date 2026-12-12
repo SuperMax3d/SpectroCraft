@@ -5440,17 +5440,21 @@ void EnvCurveEditor::paint (juce::Graphics& g)
 SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     : app (appIn), preview (appIn)
 {
+    // Issue #220: Magma and Inferno removed, Blue Green Red added; the two
+    // Coherence maps take the Stereo Pan maps' hues.
     const ColourMap maps[] = { ColourMap::Classic, ColourMap::Viridis, ColourMap::Plasma,
-                               ColourMap::Inferno, ColourMap::Magma, ColourMap::Hot,
-                               ColourMap::Cool, ColourMap::Grayscale,
-                               ColourMap::PanPalette, ColourMap::PanRGB, ColourMap::Coherence };
-    const char* names[] = { "Classic (Default)", "Viridis", "Plasma", "Inferno",
-                            "Magma", "Hot", "Cool", "Grayscale",
+                               ColourMap::Hot, ColourMap::Cool, ColourMap::Grayscale,
+                               ColourMap::BlueGreenRed,
+                               ColourMap::PanPalette, ColourMap::PanRGB,
+                               ColourMap::CoherencePalette, ColourMap::CoherenceRGB };
+    const char* names[] = { "Classic (Default)", "Viridis", "Plasma", "Hot", "Cool", "Grayscale",
+                            "Blue Green Red",
                             "Stereo Pan (Classic hues)", "Stereo Pan (Blue L, Green C, Red R)",
-                            "Coherence (Whine Enhancer)" };
-    for (int i = 0; i < 11; ++i)
+                            "Coherence (Classic hues)", "Coherence (Blue Green Red hues)" };
+    static_assert (std::size (maps) == std::size (names));
+    for (size_t i = 0; i < std::size (maps); ++i)
     {
-        if (i == 8 || i == 10)
+        if (maps[i] == ColourMap::PanPalette || maps[i] == ColourMap::CoherencePalette)
             colourMapCombo.addSeparator();   // issue #97: stereo files only; issue #220
         colourMapCombo.addItem (names[i], (int) maps[i] + 1);
     }
@@ -5650,10 +5654,10 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
                                 "file as one spectrogram: brightness = the level of both channels, "
                                 "color = where the sound sits between left and right (grey when quiet). "
                                 "They are offered for files of 2 channels only. "
-                                "'Coherence (Whine Enhancer)' draws the level in grey and colors the "
-                                "coherent signals - whines, hums, a voice's harmonics, any steady or "
-                                "smoothly gliding tone - from magenta (weakly coherent) to yellow; "
-                                "noise and clicks stay grey.");
+                                "The Coherence maps draw any file the same way with the coherence in "
+                                "place of the pan: noise in the Stereo Pan's L color, coherent signals - "
+                                "whines, hums, a voice's harmonics, any steady or smoothly gliding tone - "
+                                "in its R color (grey when quiet).");
     dBRangeSlider.setTooltip ("Spectral dynamic range in dB (1-160): how far below the top of "
                                "the palette the spectrogram displays. Higher values reveal quieter detail.");
     dbRangeEdit.setTooltip ("Type any dB range greater than 1. Values above 160 apply beyond the slider's reach.");
@@ -5686,7 +5690,7 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
 
     colourMapLab.setText ("Color Map:", juce::dontSendNotification);
     dbRangeLab.setText ("dB Range:", juce::dontSendNotification);
-    for (auto* lab : { &colourMapLab, &dbRangeLab, &panSensLab, &cohSensLab })
+    for (auto* lab : { &colourMapLab, &dbRangeLab, &panSensLab, &cohSensLab, &cohFftLab })
         lab->setFont (12.0f);
 
     // Stereo Pan sensitivity: how much of the picture's pan information the
@@ -5733,6 +5737,24 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     };
     cohSensSlider.onDragEnd = [this] { app.saveSettings(); };
 
+    // The coherence's own FFT size (issue #220): a smaller one follows a fast
+    // glide while the level keeps the detail of its own size.
+    cohFftLab.setText ("Coh. FFT:", juce::dontSendNotification);
+    cohFftLab.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+    cohFftCombo.addItem ("Same as the level", 1);
+    for (int n = 128; n <= 16384; n *= 2)
+        cohFftCombo.addItem (juce::String (n), n);
+    cohFftCombo.setTooltip ("FFT size of the coherence (the color), apart from the level's (the "
+                            "brightness). A smaller size follows a whine whose frequency moves quickly; "
+                            "the level keeps the detail of the FFT size above.");
+    cohFftCombo.onChange = [this]
+    {
+        const int id = cohFftCombo.getSelectedId();
+        app.settings.cohFftSize = id >= 128 ? id : 0;
+        app.saveSettings();
+        if (app.onStateChange) app.onStateChange();
+    };
+
     harmMaxLab.setText ("Number of harmonics to display:", juce::dontSendNotification);
     harmNLab.setText ("Harmonic number under the mouse:", juce::dontSendNotification);
     for (auto* lab : { &harmMaxLab, &harmNLab })
@@ -5756,6 +5778,8 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     addAndMakeVisible (&panSensSlider);
     addAndMakeVisible (&cohSensLab);
     addAndMakeVisible (&cohSensSlider);
+    addAndMakeVisible (&cohFftLab);
+    addAndMakeVisible (&cohFftCombo);
     addAndMakeVisible (&logToggle);
     addAndMakeVisible (&resetFreqBtn);
     addAndMakeVisible (&fftSizeCombo);
@@ -5814,6 +5838,10 @@ void SpectralControlsPanel::syncPanSensControls()
     const bool coherence = isCoherenceMap (app.colourMap);
     cohSensLab.setVisible (coherence);
     cohSensSlider.setVisible (coherence);
+    cohFftCombo.setSelectedId (app.settings.cohFftSize >= 128 ? app.settings.cohFftSize : 1,
+                               juce::dontSendNotification);
+    cohFftLab.setVisible (coherence);
+    cohFftCombo.setVisible (coherence);
 }
 
 void SpectralControlsPanel::rebuildFftSizeItems (int autoSize, std::array<int, 3> multiResSizes)
@@ -5915,6 +5943,9 @@ void SpectralControlsPanel::resized()
         auto row = b.removeFromTop (26);
         cohSensLab.setBounds (row.removeFromLeft (76));
         cohSensSlider.setBounds (row);
+        auto fftRow = b.removeFromTop (26);
+        cohFftLab.setBounds (fftRow.removeFromLeft (76));
+        cohFftCombo.setBounds (fftRow.reduced (0, 2));
     }
 
     {   // Refresh button at the bottom: full spectrogram recomputation
@@ -5978,7 +6009,7 @@ void SpectralControlsPanel::MapPreview::paintPanScales (juce::Graphics& g, juce:
 void SpectralControlsPanel::MapPreview::paintCoherenceScales (juce::Graphics& g, juce::Rectangle<int> area)
 {
     // As the pan legend: the level on top (black .. white), the coherence
-    // below (grey for noise .. the map's yellow, at full level).
+    // below (noise at the pan's L colour .. coherent at its R colour).
     const int gap = 2;
     const int topH = std::max (1, (area.getHeight() - gap) / 2);
     const auto levelBar = area.removeFromTop (topH);
@@ -5992,7 +6023,7 @@ void SpectralControlsPanel::MapPreview::paintCoherenceScales (juce::Graphics& g,
     }
     for (int x = 0; x < cohBar.getWidth(); ++x)
     {
-        g.setColour (SpectralEngine::coherenceColour (1.0f, (float) x / (float) w));
+        g.setColour (SpectralEngine::coherenceColour (app.colourMap, 1.0f, (float) x / (float) w, 1.0f));
         g.fillRect (cohBar.getX() + x, cohBar.getY(), 1, cohBar.getHeight());
     }
     if (cohBar.getHeight() >= 9)

@@ -1187,6 +1187,9 @@ public:
     // visible while the Coherence map is chosen. syncPanSensControls() syncs it.
     juce::Slider& cohSensSliderRef() { return cohSensSlider; }
     juce::Label& cohSensLabRef() { return cohSensLab; }
+    // The coherence's own FFT size (Settings::cohFftSize; id 1 = the same as
+    // the level, else the size), visible with the Coherence maps.
+    juce::ComboBox& cohFftComboRef() { return cohFftCombo; }
 
     // Harmonic marker toggle buttons (unit tests).
     juce::TextButton& showHarmonicsBtnRef() { return showHarmonicsBtn; }
@@ -1213,6 +1216,8 @@ private:
     juce::Label panSensLab;
     juce::Slider cohSensSlider;                          // Coherence sensitivity (issue #220)
     juce::Label cohSensLab;
+    juce::ComboBox cohFftCombo;                          // the coherence's FFT size (issue #220)
+    juce::Label cohFftLab;
 
     class MapPreview : public juce::Component
     {
@@ -1267,8 +1272,9 @@ private:
             level from black to white over the pan from left to right in
             the map's hues. */
         void paintPanScales (juce::Graphics& g, juce::Rectangle<int> area);
-        /** The Coherence map's legend (issue #220): the level from black to
-            white over the coherence, from grey (noise) to the map's yellow. */
+        /** The Coherence maps' legend (issue #220): the level from black to
+            white over the coherence, from noise (the pan's L colour) to
+            coherent (its R colour) in the map's hues. */
         void paintCoherenceScales (juce::Graphics& g, juce::Rectangle<int> area);
     private:
         Application& app;

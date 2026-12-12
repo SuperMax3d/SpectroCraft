@@ -124,13 +124,16 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
 - Spectrogram Readability (issue #69; Spectral Controls, display only): `SpectralEngine::balanceLevels`
   evens the dB picture's levels per frequency row / time column before `renderToPixels` colours it
   (`Settings::readability`, `freqBalance`, `timeBalance`); tests `tests/regression/readability.inc`.
-- Coherence colour map (issue #220, "Whine Enhancer"; `ColourMap::Coherence`, `Settings::cohSens` saved as
-  `coherence_sens`): `SpectralEngine::renderToPixels` hands it to `renderCoherenceToPixels` (levels in grey,
-  `coherenceColour`). The measure lives in Coherence tiles (`TileKind::Coherence`, part of `TileKey`;
+- Coherence colour maps (issue #220; `ColourMap::CoherencePalette` / `CoherenceRGB`, `isCoherenceMap`, their hues
+  `panHuesOf`; `Settings::cohSens` saved as `coherence_sens`, `Settings::cohFftSize` as `coherence_fft`):
+  `SpectralEngine::renderToPixels` hands them to `renderCoherenceToPixels`, drawn as Stereo Pan with the coherence on the
+  pan's axis (`coherenceColour` = `panColour` at 2 x coherence - 1; quiet pixels grey through `greyRamp`, shared with
+  `renderPanToPixels`); `coherenceSettings` applies Coh. FFT to the measure only. The measure lives in Coherence tiles (`TileKind::Coherence`, part of `TileKey`;
   `computeCoherenceFrames`: per bin, the reassigned frequency's stray over five looks and against the neighbouring
   bins, method in `include/SpectralEngine.h`), drawn through `renderCoherenceError` (same sampling and
   multi-resolution blend as `renderToDb`, via `renderField`); readout `probeCoherence`. Spectral Controls' Coh. Sens
-  row is synced by `syncPanSensControls`. Tests `tests/regression/coherence_220.inc` (`SC_COH220_SNAPSHOT=<folder>`
+  and Coh. FFT rows are synced by `syncPanSensControls`. The colour map is not saved, so `ColourMap` values may move
+  (Magma / Inferno removed, `BlueGreenRed` added in #220). Tests `tests/regression/coherence_220.inc` (`SC_COH220_SNAPSHOT=<folder>`
   writes pictures).
 - Files changed on disk (issue #70): `include/FileWatch.h` + `src/FileWatch.cpp` (`DiskStamp`, the pure
   `diskStateFor`, `ScopedWrite` around every write of an open file by the app - `AudioEngine::saveFile`

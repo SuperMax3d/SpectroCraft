@@ -108,6 +108,11 @@ struct Settings
     // more stray, so weaker tones and faster glides get colour, and so does
     // more of the noise. 0.25..4, persisted.
     float cohSens = 1.0f;
+    // Coherence maps only (issue #220): the FFT size of the coherence (the
+    // hue), apart from the level's (the grey): 0 = the same as the level;
+    // otherwise a power of two, 128..16384. A smaller size follows a fast
+    // glide; the level keeps its detail. Persisted ("coherence_fft").
+    int cohFftSize = 0;
     // Spectral Controls > Readability (issue #69), display only: the audio
     // is never changed. Frequency balance brings every frequency band of the
     // visible picture toward the same average level (like an HDR tone map
@@ -286,7 +291,7 @@ struct Settings
             && maxFrequency == o.maxFrequency
             && dbMinDb == o.dbMinDb && dbMaxDb == o.dbMaxDb
             && gain == o.gain && bias == o.bias && smoothing == o.smoothing
-            && panSens == o.panSens && cohSens == o.cohSens;
+            && panSens == o.panSens && cohSens == o.cohSens && cohFftSize == o.cohFftSize;
     }
 
     // Compares exactly the fields that are persisted between sessions. Used by
@@ -300,7 +305,7 @@ struct Settings
             && fftThirdOctOrder == o.fftThirdOctOrder
             && fftRefTime == o.fftRefTime && fftSmooth == o.fftSmooth
             && fftTrack == o.fftTrack && fftLevelMode == o.fftLevelMode
-            && panSens == o.panSens && cohSens == o.cohSens
+            && panSens == o.panSens && cohSens == o.cohSens && cohFftSize == o.cohFftSize
             && allowMultipleInstances == o.allowMultipleInstances
             && controlEnabled == o.controlEnabled
             && diagLogEnabled == o.diagLogEnabled
@@ -351,31 +356,43 @@ struct Settings
 
 enum class ColourMap : int
 {
-    Classic = 0, Viridis, Plasma, Inferno, Magma, Hot, Cool, Grayscale,
+    // Magma and Inferno were removed (issue #220: too close to the others);
+    // the colour map is not saved, so the values could move.
+    Classic = 0, Viridis, Plasma, Hot, Cool, Grayscale,
+    // Blue Green Red (issue #220): black, then blue -> green -> red as the
+    // level rises (the hues of PanRGB).
+    BlueGreenRed,
     // Stereo pan (issue #97): one spectrogram for both channels of a stereo
     // file, brightness = their average magnitude, hue = the pan. PanPalette
     // takes its hues from the Classic map (left = purple ... right = yellow),
     // PanRGB is blue = left, green = centre, red = right. Other files are
     // drawn with Classic.
     PanPalette, PanRGB,
-    // Coherence (issue #220, "Whine Enhancer"): brightness = the level in
-    // grey, and the pixels whose signal is coherent (a steady or smoothly
-    // gliding tone: a whine, a voice's harmonics) take a colour from the
-    // Classic map's hues, magenta for weakly coherent to yellow for fully
-    // coherent. Any file, one row per channel (SpectralEngine::
+    // Coherence (issue #220): drawn as the Stereo Pan maps, with the
+    // coherence in place of the pan: brightness = the level, hue = how
+    // coherent the signal is (a steady or smoothly gliding tone: a whine, a
+    // voice's harmonics), noise at the pan's left colour and coherent signals
+    // at its right colour; quiet pixels stay grey. CoherencePalette takes the
+    // Classic map's hues (purple ... yellow), CoherenceRGB blue ... green ...
+    // red. Any file, one row per channel (SpectralEngine::
     // renderCoherenceToPixels).
-    Coherence
+    CoherencePalette, CoherenceRGB
 };
 
 inline bool isStereoPanMap (ColourMap m) { return m == ColourMap::PanPalette || m == ColourMap::PanRGB; }
-inline bool isCoherenceMap (ColourMap m) { return m == ColourMap::Coherence; }
+inline bool isCoherenceMap (ColourMap m) { return m == ColourMap::CoherencePalette || m == ColourMap::CoherenceRGB; }
+/** The Stereo Pan map whose hues a pan or Coherence map uses. */
+inline ColourMap panHuesOf (ColourMap m)
+{
+    return m == ColourMap::PanRGB || m == ColourMap::CoherenceRGB ? ColourMap::PanRGB : ColourMap::PanPalette;
+}
 
 // Control points for the colour maps: { position, r, g, b }
 struct ColourStop { float pos; uint8_t r, g, b; };
 
-inline const std::array<std::array<ColourStop, 8>, 8>& colourMapStops()
+inline const std::array<std::array<ColourStop, 8>, 7>& colourMapStops()
 {
-    static const std::array<std::array<ColourStop, 8>, 8> maps = { {
+    static const std::array<std::array<ColourStop, 8>, 7> maps = { {
         // 0: Classic default spectral map (the traditional DAW spectrogram ramp):
         //    black -> dark indigo -> purple -> magenta/pink -> red-orange -> orange -> yellow
         { { { 0.00f,   0,   0,   0 }, { 0.15f,  26,   0,  78 }, { 0.30f,  92,   0, 140 }, { 0.45f, 190,  20, 150 },
@@ -386,21 +403,18 @@ inline const std::array<std::array<ColourStop, 8>, 8>& colourMapStops()
         // 2: Plasma
         { { { 0.00f,  13,   8,  62 }, { 0.14f,  75,   3,  95 }, { 0.28f, 126,  35, 104 }, { 0.42f, 163,  58,  98 },
             { 0.57f, 199,  84,  80 }, { 0.71f, 229, 116,  59 }, { 0.86f, 248, 166,  45 }, { 1.00f, 252, 231,  37 } } },
-        // 3: Inferno
-        { { { 0.00f,   0,   0,   4 }, { 0.14f,  20,  12,  60 }, { 0.28f,  70,  20, 100 }, { 0.42f, 125,  45,  92 },
-            { 0.57f, 180,  60,  70 }, { 0.71f, 230,  90,  40 }, { 0.86f, 250, 170,  40 }, { 1.00f, 252, 255, 140 } } },
-        // 4: Magma
-        { { { 0.00f,   0,   0,   4 }, { 0.14f,  22,  12,  60 }, { 0.28f,  65,  30, 100 }, { 0.42f, 120,  50, 110 },
-            { 0.57f, 175,  75, 105 }, { 0.71f, 220, 105,  95 }, { 0.86f, 250, 160,  90 }, { 1.00f, 252, 240, 190 } } },
-        // 5: Hot
+        // 3: Hot
         { { { 0.00f,   0,   0,   0 }, { 0.20f, 128,   0,   0 }, { 0.40f, 255,   0,   0 }, { 0.60f, 255, 160,   0 },
             { 0.80f, 255, 255,   0 }, { 1.00f, 255, 255, 255 }, { 1.00f, 255, 255, 255 }, { 1.00f, 255, 255, 255 } } },
-        // 6: Cool
+        // 4: Cool
         { { { 0.00f,   0,   0,   0 }, { 0.20f,   0,   0, 160 }, { 0.40f,   0, 128, 255 }, { 0.60f, 128, 255, 255 },
             { 0.80f, 255, 255, 128 }, { 1.00f, 255, 255, 255 }, { 1.00f, 255, 255, 255 }, { 1.00f, 255, 255, 255 } } },
-        // 7: Grayscale
+        // 5: Grayscale
         { { { 0.00f,   0,   0,   0 }, { 0.14f,  36,  36,  36 }, { 0.28f,  72,  72,  72 }, { 0.42f, 108, 108, 108 },
             { 0.57f, 144, 144, 144 }, { 0.71f, 180, 180, 180 }, { 0.86f, 216, 216, 216 }, { 1.00f, 255, 255, 255 } } },
+        // 6: Blue Green Red (issue #220): black, then the hues of PanRGB
+        { { { 0.00f,   0,   0,   0 }, { 0.14f,   0,   0, 120 }, { 0.28f,   0,  50, 255 }, { 0.42f,   0, 170, 230 },
+            { 0.57f,   0, 220,  60 }, { 0.71f, 200, 230,   0 }, { 0.86f, 255, 130,   0 }, { 1.00f, 255,  20,   0 } } },
     } };
     return maps;
 }
@@ -409,7 +423,7 @@ inline const std::array<std::array<ColourStop, 8>, 8>& colourMapStops()
 inline std::array<uint8_t, 256 * 4> buildColourLUT (ColourMap map)
 {
     // The pan maps colour single channels (mono files) like Classic; the
-    // Coherence map has no palette of its own either (Classic).
+    // Coherence maps have no palette of their own either (Classic).
     const int index = (int) map >= 0 && (int) map < (int) colourMapStops().size() ? (int) map : 0;
     const auto& stops = colourMapStops()[(size_t) index];
     std::array<uint8_t, 256 * 4> lut{};

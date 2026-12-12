@@ -730,7 +730,7 @@ float SpectralEngine::probeMagnitude (const AudioEngine& engine, int channel,
 float SpectralEngine::probeCoherence (const AudioEngine& engine, int channel,
                                       double tSec, double freqHz, const Settings& s, int level)
 {
-    const float err = probeCoherenceError (engine, channel, tSec, freqHz, s, level);
+    const float err = probeCoherenceError (engine, channel, tSec, freqHz, coherenceSettings (s), level);
     return err < 0.0f ? -1.0f : coherenceFromError (err, s.cohSens);
 }
 
@@ -919,6 +919,40 @@ juce::Colour SpectralEngine::panColour (ColourMap map, float level, float pan, f
     return juce::Colour::fromHSV (c.getHue(), c.getSaturation() * saturation, level, 1.0f);
 }
 
+std::pair<float, float> SpectralEngine::greyRamp (const std::vector<float>& levels, float sensIn)
+{
+    // Quiet pixels lose their colour so that noise, whose pan (or coherence)
+    // is random, does not flicker between hues: grey up to a little above the
+    // picture's median level (the noise floor of most pictures), full colour
+    // 0.2 of the dB window above that. Relative to the picture, so it holds
+    // for any dB window, FFT size or gain. The grey point anchors between the
+    // median and the 90th percentile: that leaves room above the noise floor
+    // for the sensitivity to move it down into the quiet parts (below).
+    std::vector<float> sorted;
+    sorted.reserve (levels.size());
+    for (const float v : levels)
+        if (v >= 0.0f) sorted.push_back (v);
+    float floorLevel = 0.0f;
+    if (! sorted.empty())
+    {
+        auto mid = sorted.begin() + (std::ptrdiff_t) (sorted.size() / 2);
+        std::nth_element (sorted.begin(), mid, sorted.end());
+        const float median = *mid;
+        auto p90 = sorted.begin()
+                 + (std::ptrdiff_t) (0.9 * (double) (sorted.size() - 1) + 0.5);
+        std::nth_element (sorted.begin(), p90, sorted.end());
+        floorLevel = median + 0.2f * (*p90 - median);
+    }
+    // The ramp follows the sensitivity: at 1.0 grey up to a little above the
+    // floor and full colour 0.25 of the dB window above that. A HIGH
+    // sensitivity moves the grey point DOWN (quieter pixels show their hue:
+    // more information) and narrows the gap; a LOW one moves it UP and widens
+    // it (only the stronger signals get coloured).
+    const float sens = juce::jlimit (0.05f, 4.0f, sensIn);
+    const float greyTo = floorLevel - 0.15f * (sens - 1.0f);
+    return { greyTo, greyTo + 0.25f / sens };
+}
+
 bool SpectralEngine::renderPanToPixels (const AudioEngine& engine, const Settings& s,
                                         int width, int height, double t0, double t1,
                                         int left, int right, std::vector<uint8_t>& rgba,
@@ -947,41 +981,13 @@ bool SpectralEngine::renderPanToPixels (const AudioEngine& engine, const Setting
     const auto map = isStereoPanMap (colourMap_) ? colourMap_ : ColourMap::PanPalette;
     const double range = std::max (1e-6, (double) s.dbMaxDb - (double) s.dbMinDb);
     std::vector<float> levels (n, -1.0f);
-    std::vector<float> sorted;
-    sorted.reserve (n);
     for (size_t i = 0; i < n; ++i)
         if (dbMean[i] > kNoData)
         {
             const double norm = (((double) dbMean[i] - (double) s.dbMinDb) / range) * (double) s.gain + (double) s.bias;
             levels[i] = (float) std::clamp (norm, 0.0, 1.0);
-            sorted.push_back (levels[i]);
         }
-    // Quiet pixels lose their colour so that noise, whose pan is random, does
-    // not flicker between hues: grey up to a little above the picture's
-    // median level (the noise floor of most pictures), full colour 0.2 of the
-    // dB window above that. Relative to the picture, so it holds for any dB
-    // window, FFT size or gain. The grey point anchors between the median and
-    // the 90th percentile: that leaves room above the noise floor for the
-    // sensitivity to move it down into the quiet parts (below).
-    float floorLevel = 0.0f;
-    if (! sorted.empty())
-    {
-        auto mid = sorted.begin() + (std::ptrdiff_t) (sorted.size() / 2);
-        std::nth_element (sorted.begin(), mid, sorted.end());
-        const float median = *mid;
-        auto p90 = sorted.begin()
-                 + (std::ptrdiff_t) (0.9 * (double) (sorted.size() - 1) + 0.5);
-        std::nth_element (sorted.begin(), p90, sorted.end());
-        floorLevel = median + 0.2f * (*p90 - median);
-    }
-    // The ramp follows the Pan Sens slider: at 1.0 grey up to a little above
-    // the floor and full colour 0.25 of the dB window above that. A HIGH
-    // sensitivity moves the grey point DOWN (quieter pixels show their pan:
-    // more information) and narrows the gap; a LOW one moves it UP and widens
-    // it (only the stronger signals get coloured).
-    const float sens = juce::jlimit (0.05f, 4.0f, s.panSens);
-    const float greyTo = floorLevel - 0.15f * (sens - 1.0f);
-    const float colourFrom = greyTo + 0.25f / sens;
+    const auto [greyTo, colourFrom] = greyRamp (levels, s.panSens);
     for (size_t i = 0; i < n; ++i)
     {
         const size_t o = i * 4;
@@ -1004,19 +1010,24 @@ float SpectralEngine::coherenceFromError (float err, float sens)
     return (float) std::exp (-e / (2.0 * sigma2));
 }
 
-juce::Colour SpectralEngine::coherenceColour (float level, float coherence)
+juce::Colour SpectralEngine::coherenceColour (ColourMap map, float level, float coherence, float saturation)
 {
-    level = juce::jlimit (0.0f, 1.0f, level);
-    coherence = juce::jlimit (0.0f, 1.0f, coherence);
-    const float saturation = juce::jlimit (0.0f, 1.0f, (coherence - 0.2f) / 0.5f);
-    if (saturation <= 0.0f)
-        return juce::Colour::fromHSV (0.0f, 0.0f, level, 1.0f);
-    // The Classic map's own colours, from its magenta (0.45) to its yellow end.
-    static const auto lut = buildColourLUT (ColourMap::Classic);
-    const float pos = 0.45f + 0.55f * juce::jlimit (0.0f, 1.0f, (coherence - 0.2f) / 0.8f);
-    const int i = juce::jlimit (0, 255, (int) std::lround (pos * 255.0f));
-    const auto c = juce::Colour::fromRGB (lut[(size_t) i * 4], lut[(size_t) i * 4 + 1], lut[(size_t) i * 4 + 2]);
-    return juce::Colour::fromHSV (c.getHue(), c.getSaturation() * saturation, level, 1.0f);
+    // The Stereo Pan colours, the coherence on the pan's axis: noise at the
+    // left end, coherent signals at the right end (Max on issue #220).
+    const float coh = std::isfinite (coherence) ? juce::jlimit (0.0f, 1.0f, coherence) : 0.0f;
+    return panColour (panHuesOf (map), level, 2.0f * coh - 1.0f, saturation);
+}
+
+Settings SpectralEngine::coherenceSettings (const Settings& s)
+{
+    Settings c = s;
+    if (s.cohFftSize >= 128 && s.cohFftSize <= 16384 && juce::isPowerOfTwo (s.cohFftSize))
+    {
+        c.fftSize = s.cohFftSize;
+        c.fftAuto = false;
+        c.fftMultiRes = false;
+    }
+    return c;
 }
 
 bool SpectralEngine::renderCoherenceToPixels (const AudioEngine& engine, const Settings& s,
@@ -1033,34 +1044,38 @@ bool SpectralEngine::renderCoherenceToPixels (const AudioEngine& engine, const S
         return false;
     balanceLevels (db, width, height, s);   // Readability (issue #69); display only
 
-    // coherenceColour() at full level, per 1/255 of coherence: the level only
-    // scales it (an HSV value), so a pixel is three multiplications.
-    static const auto fullLevel = []
-    {
-        std::array<std::array<float, 3>, 256> t {};
-        for (int i = 0; i < 256; ++i)
-        {
-            const auto c = coherenceColour (1.0f, (float) i / 255.0f);
-            t[(size_t) i] = { (float) c.getRed(), (float) c.getGreen(), (float) c.getBlue() };
-        }
-        return t;
-    }();
-
     const double range = std::max (1e-6, (double) s.dbMaxDb - (double) s.dbMinDb);
     const size_t n = std::min (db.size(), err.size());
+    std::vector<float> levels (n, -1.0f);
+    for (size_t i = 0; i < n; ++i)
+        if (db[i] > -299.0f)
+        {
+            const double norm = (((double) db[i] - (double) s.dbMinDb) / range) * (double) s.gain + (double) s.bias;
+            levels[i] = (float) std::clamp (norm, 0.0, 1.0);
+        }
+    // Quiet pixels stay grey, as in the Stereo Pan pictures (at Pan Sens 1:
+    // Coh. Sens sets how strict the coherence is, not this ramp).
+    const auto [greyTo, colourFrom] = greyRamp (levels, 1.0f);
+
+    // coherenceColour() at full level and saturation, per 1/255 of coherence.
+    const auto map = isCoherenceMap (colourMap_) ? colourMap_ : ColourMap::CoherencePalette;
+    std::array<juce::Colour, 256> hues;
+    for (int i = 0; i < 256; ++i)
+        hues[(size_t) i] = coherenceColour (map, 1.0f, (float) i / 255.0f, 1.0f);
+
     for (size_t i = 0; i < n; ++i)
     {
         const size_t o = i * 4;
         rgba[o + 3] = 255;
-        if (db[i] <= -299.0f)
+        if (levels[i] < 0.0f)
             continue;   // beyond the audio: black
-        const double norm = (((double) db[i] - (double) s.dbMinDb) / range) * (double) s.gain + (double) s.bias;
-        const float level = (float) std::clamp (norm, 0.0, 1.0);
-        const int k = (int) std::lround (coherenceFromError (err[i], s.cohSens) * 255.0f);
-        const auto& c = fullLevel[(size_t) std::clamp (k, 0, 255)];
-        rgba[o + 0] = (uint8_t) std::lround (c[0] * level);
-        rgba[o + 1] = (uint8_t) std::lround (c[1] * level);
-        rgba[o + 2] = (uint8_t) std::lround (c[2] * level);
+        const float sat = juce::jlimit (0.0f, 1.0f, (levels[i] - greyTo) / (colourFrom - greyTo));
+        const int k = juce::jlimit (0, 255, (int) std::lround (coherenceFromError (err[i], s.cohSens) * 255.0f));
+        const auto& h = hues[(size_t) k];
+        const auto c = juce::Colour::fromHSV (h.getHue(), h.getSaturation() * sat, levels[i], 1.0f);
+        rgba[o + 0] = c.getRed();
+        rgba[o + 1] = c.getGreen();
+        rgba[o + 2] = c.getBlue();
     }
     return true;
 }
@@ -1175,7 +1190,9 @@ bool SpectralEngine::renderCoherenceError (const AudioEngine& engine, const Sett
                                            const std::vector<int>& channels, std::vector<float>& err,
                                            const std::atomic<bool>* cancel)
 {
-    return renderField (engine, s, width, height, t0, t1, channels, err, cancel, TileKind::Coherence);
+    // Its own FFT size when Settings::cohFftSize asks (issue #220).
+    return renderField (engine, coherenceSettings (s), width, height, t0, t1, channels, err, cancel,
+                        TileKind::Coherence);
 }
 
 bool SpectralEngine::renderField (const AudioEngine& engine, const Settings& s,

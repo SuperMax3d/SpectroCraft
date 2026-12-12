@@ -250,7 +250,7 @@ public:
         `saturation` 0 (grey) .. 1. */
     static juce::Colour panColour (ColourMap map, float level, float pan, float saturation);
 
-    // ---- Coherence map (issue #220, "Whine Enhancer") ----
+    // ---- Coherence maps (issue #220) ----
     //
     // A coherent signal - a whine, a hum, a voice's harmonics, any steady or
     // smoothly gliding tone - keeps one frequency that every nearby
@@ -267,7 +267,10 @@ public:
     //     makes every bin point at itself, one bin apart; noise points
     //     anywhere).
     // The stray is capped at kMaxCoherenceError (also the value of a bin
-    // with no energy). Pixels are coloured by coherenceFromError().
+    // with no energy). Pixels are coloured by coherenceFromError() and
+    // coherenceColour(), as the Stereo Pan maps with the coherence in place
+    // of the pan. Settings::cohFftSize gives the coherence its own FFT size
+    // (coherenceSettings()).
 
     static constexpr float kMaxCoherenceError = 4.0f;
 
@@ -278,16 +281,31 @@ public:
         do. */
     static float coherenceFromError (float err, float sens);
 
-    /** The colour of one Coherence pixel (pure; tests, legend): grey of
-        brightness `level` (0..1, after the dB window) when `coherence` is
-        below 0.2, then more and more saturated up to 0.7, its hue running
-        along the Classic map from magenta (0.2) to yellow (1). */
-    static juce::Colour coherenceColour (float level, float coherence);
+    /** The colour of one Coherence pixel (pure; tests, legend): the Stereo
+        Pan colour (panColour) of the map's hues (panHuesOf) at the pan
+        2 x coherence - 1: noise (0) has the pan's left colour, a coherent
+        signal (1) its right colour. `level` is the brightness (0..1, after
+        the dB window), `saturation` 0 (grey) .. 1. */
+    static juce::Colour coherenceColour (ColourMap map, float level, float coherence, float saturation);
+
+    /** The settings the coherence is measured with: `s` itself, or with
+        Settings::cohFftSize as its single FFT size (no Auto, no
+        multi-resolution) when that is set. */
+    static Settings coherenceSettings (const Settings& s);
+
+    /** Stereo Pan and Coherence pictures (issues #97, #220): the level below
+        which a pixel stays grey and the one from which it has its full
+        colour, from the picture's levels (0..1 after the dB window; negative
+        = beyond the audio): grey up to a little above the median (the noise
+        floor of most pictures), full colour 0.25 of the dB window above
+        that. A higher `sens` (Pan Sens) lowers the grey point and narrows
+        the ramp. */
+    static std::pair<float, float> greyRamp (const std::vector<float>& levels, float sens);
 
     /** The frequency stray of every pixel (same layout and multi-resolution
         blend as renderToDb(); the channels' smallest stray wins), capped at
-        kMaxCoherenceError; pixels beyond the audio read the cap. Returns
-        false when cancelled. */
+        kMaxCoherenceError; pixels beyond the audio read the cap. Measured
+        with coherenceSettings (s). Returns false when cancelled. */
     bool renderCoherenceError (const AudioEngine& engine, const Settings& s,
                                int width, int height, double t0, double t1,
                                const std::vector<int>& channels, std::vector<float>& err,
@@ -295,14 +313,17 @@ public:
 
     /** The coherence (0..1, Settings::cohSens) at a time / frequency point,
         as the Coherence map draws it there (the readout); -1 when there is no
-        audio. Same tiles and level as probeMagnitude(). */
+        audio. Same tiles and level as probeMagnitude(), measured with
+        coherenceSettings (s). */
     float probeCoherence (const AudioEngine& engine, int channel, double tSec,
                           double freqHz, const Settings& s, int level);
 
-    /** The Coherence map's picture (issue #220): the level from renderToDb()
-        (Readability included) in grey, the colour from the coherence
-        (Settings::cohSens), coherenceColour(). Same layout and return value
-        as renderToPixels(), which calls it while the map is Coherence. */
+    /** A Coherence map's picture (issue #220): the level from renderToDb()
+        (Readability included) is the brightness, the coherence
+        (Settings::cohSens, cohFftSize) the hue, coherenceColour(); quiet
+        pixels stay grey (greyRamp, as Stereo Pan at Pan Sens 1). Same layout
+        and return value as renderToPixels(), which calls it while the map is
+        a Coherence map. */
     bool renderCoherenceToPixels (const AudioEngine& engine, const Settings& s,
                                   int width, int height, double t0, double t1,
                                   const std::vector<int>& channels, std::vector<uint8_t>& rgba,
