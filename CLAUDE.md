@@ -211,9 +211,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   Alt hint is `MainWindow::altModifierMeaning`. Tests in `round_201.inc` ("brush size in Hz").
 - Wheel and trackpad on the timelines (issue #211): the rules are `include/WheelGestures.h` (`sc::wheel::forTrackView`,
   `forPinch`; no component): over the plot the wheel zooms in time, Shift + wheel and a sideways trackpad swipe pan,
-  a pinch zooms; over the vertical axis strip the wheel zooms it, Shift + wheel and a trackpad swipe pan it. Applied by
+  a pinch zooms; over the vertical axis strip the wheel zooms it, Shift + wheel and a trackpad swipe pan it. Issue #216:
+  Ctrl + wheel pans and Alt + wheel zooms the vertical axis from anywhere (`sc::wheel::Keys`; the views pass the plot's
+  width and the row's height; `VideoTracksPanel`, with no vertical axis, uses the Shift-only overload). Applied by
   `WaveformView`, `SpectralView`, `TablesTrackView` (`applyWheelAction`, `mouseMagnify`) and `VideoTracksPanel`
-  (`panBy`). Tests `tests/regression/wheel_211.inc` and the tracks panel part of `video.inc`.
+  (`panBy`). A frequency drag (`SpectralView::panFrequencyByCursorY`, the analysis graph's log axis) stops at 1 Hz /
+  Nyquist keeping the zoom. Tests `tests/regression/wheel_211.inc`, `wheel_216.inc` and the tracks panel part of
+  `video.inc`.
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

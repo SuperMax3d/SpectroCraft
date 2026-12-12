@@ -32069,6 +32069,7 @@ static void testWriteDataToNewChannels()
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
 #include "regression/wheel_211.inc"         // Shift + wheel and trackpad pan / pinch zoom on the timelines (#211)
+#include "regression/wheel_216.inc"         // Ctrl + wheel pans, Alt + wheel zooms vertically; pans stop at 0 Hz / Nyquist (#216)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32370,6 +32371,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("calculator: stored equations, Clear List, kept after a restart (#206)", testCalculatorWindow206);
     SC_RUN_TEST ("wheel: gestures' rules, Shift + wheel pans, trackpad swipes and pinches (#211)", testWheelGestureRules211);
     SC_RUN_TEST ("wheel: pan and zoom in the waveform, spectrogram and tables track (#211)", testWheelPanViews211);
+    SC_RUN_TEST ("wheel: Ctrl + wheel pans, Alt + wheel zooms the vertical axis (#216)", testWheelModifierRules216);
+    SC_RUN_TEST ("wheel: Ctrl / Alt + wheel in the waveform, spectrogram and tables track (#216)", testWheelModifierViews216);
+    SC_RUN_TEST ("pan: a drag past 0 Hz or Nyquist keeps the zoom (#216)", testPanStopsAtFrequencyEdges216);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
