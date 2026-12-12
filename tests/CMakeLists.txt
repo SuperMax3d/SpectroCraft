@@ -64,6 +64,12 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/mobile/src/soundmap/SmInterp.cpp
         ${CMAKE_SOURCE_DIR}/src/ApplicationModel.cpp   # Model panel: actions on the active file (issue #40)
         ${CMAKE_SOURCE_DIR}/src/ModelPanel.cpp    # Model panel UI (issue #40)
+        ${CMAKE_SOURCE_DIR}/src/MusicSheet.cpp        # Music Sheet (issue #225)
+        ${CMAKE_SOURCE_DIR}/src/MusicNotation.cpp
+        ${CMAKE_SOURCE_DIR}/src/MusicSheetPanel.cpp
+        ${CMAKE_SOURCE_DIR}/src/MusicTrack.cpp
+        ${CMAKE_SOURCE_DIR}/src/ApplicationMusic.cpp
+        ${CMAKE_SOURCE_DIR}/src/PrintImages.cpp
         ${CMAKE_SOURCE_DIR}/src/RiffInfo.cpp   # WAV text metadata: LIST/INFO + DISP (issue #67)
         ${CMAKE_SOURCE_DIR}/src/Markdown.cpp   # basic Markdown of the File Info panel (issue #67)
         ${CMAKE_SOURCE_DIR}/src/FileInfoPanel.cpp   # File Info panel (issue #67)
@@ -164,6 +170,13 @@ target_link_libraries (SpectroCraftTests
 # macOS: keep the test windows off the developer's screen (tests/TestWindows_mac.mm).
 if (APPLE)
     target_sources (SpectroCraftTests PRIVATE ${CMAKE_SOURCE_DIR}/tests/TestWindows_mac.mm)
+endif ()
+
+# Printing (issue #225), as in the app.
+if (APPLE)
+    target_sources (SpectroCraftTests PRIVATE ${CMAKE_SOURCE_DIR}/src/PrintImages_mac.mm)
+elseif (WIN32)
+    target_sources (SpectroCraftTests PRIVATE ${CMAKE_SOURCE_DIR}/src/PrintImages_win.cpp)
 endif ()
 
 target_compile_definitions (SpectroCraftTests

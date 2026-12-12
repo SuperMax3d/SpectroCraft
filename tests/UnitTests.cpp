@@ -31,6 +31,7 @@
 #include "Panels.h"
 #include "ScrollBars.h"
 #include "MainWindow.h"
+#include "PrintImages.h"   // the Music Sheet's print pages (issue #225)
 #include "SoundMapPanel.h"    // the Sound Map panel (tests/regression/soundmap3d.inc)
 #include "SmInterp.h"         // the phone's map interpolation, also in space (soundmap3d.inc, issue #146)
 #include "SoundMapModels.h"   // its Models tab (soundmap_models.inc)
@@ -4301,11 +4302,11 @@ const int kNumPanels = 10;
         // panels, +1: "Video" listed with them (after Drawing, issue #10),
         // +1: "Model" (issue #40), +1: "File Info" (issue #67),
         // +1: "Markers - Folder" (#93, right under Markers), +1: "Sound Map" (last; issue #146),
-        // +1 "Keyboard Shortcuts..." (issue #189), +1 the "Allow multiple instances" toggle,
+        // +1 "Music Sheet" (issue #225), +1 "Keyboard Shortcuts..." (issue #189), +1 the "Allow multiple instances" toggle,
         // +1 "Allow AI control (localhost)" when the control server is built
         // in (separators are not counted by getNumItems). The Diagnostic Log
         // toggle moved to the Help menu (issue #11).
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");
 
         // The toggle is checked by default; clicking it flips the setting and
         // persists it to the store file immediately.
@@ -4441,7 +4442,7 @@ const int kNumPanels = 10;
 
         const int wIdx = windowMenuIndex (*win);
         juce::PopupMenu wm = win->getMenuForIndex (wIdx, "Window");
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");   // + Music Sheet (#225)
 
         // Reopening a closed panel from the Window menu works after restart too.
         win->menuItemSelected (MainWindow::MenuIDs::WindowPanelBase + 4, wIdx);   // tables
@@ -32073,6 +32074,7 @@ static void testWriteDataToNewChannels()
 #include "regression/wheel_211.inc"         // Shift + wheel and trackpad pan / pinch zoom on the timelines (#211)
 #include "regression/wheel_216.inc"         // Ctrl + wheel pans, Alt + wheel zooms vertically; pans stop at 0 Hz / Nyquist (#216)
 #include "regression/harmonics_219.inc"     // Select Harmonics / Store Harmonics as Group: a partial's other harmonics (#219)
+#include "regression/music_225.inc"         // the Music Sheet panel: notes, tempo map, staff, track (#225)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32385,6 +32387,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("harmonics: the spectrogram's and the Selection panel's menus (#219)", testHarmonicsMenus219);
     SC_RUN_TEST ("harmonics: the settings dialog, options, Nyquist and round ends (#219)", testHarmonicsDialog219);
     SC_RUN_TEST ("harmonics: timings with SC_HARM219_BENCH=1 (#219)", testHarmonicsBench219);
+    SC_RUN_TEST ("music sheet: names, tempo map, JSON, score (#225)", testMusicModel225);
+    SC_RUN_TEST ("music sheet: note detection (#225)", testMusicDetect225);
+    SC_RUN_TEST ("music sheet: panel, page, track, overlay, saved in the WAV (#225)", testMusicPanel225);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);

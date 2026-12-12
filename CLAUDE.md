@@ -337,6 +337,17 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `include/Directionality.h` + `src/Directionality.cpp` (`sc::dir::extract`), the window `include/DirectionalityWindow.h`
   (`PanRangesEditor`: the pan bar and the directions' handles); the result goes through
   `Application::applyStemSeparationResult` (modes 1 and 3). Tests `tests/regression/directionality_185.inc`.
+- Music Sheet panel (issue #225; Window > Music Sheet, closed by default, dock id `musicsheet`): notes found in the audio
+  and written on a staff. The model is headless in `include/MusicSheet.h` + `src/MusicSheet.cpp` (`sc::music`: `Sheet`
+  with its JSON, `BarMap` / `moveBarLine` for the tempo map, `estimateTempo`, `detect`, `buildScore`; the mobile app
+  compiles it with `FileDoc`), kept in `FileDoc::musicSheet` (metadata key `musicSheet`; warped with the timeline in
+  `FileDoc::remapFor*`, restored by undo through `Patch::oldMusic` / `newMusic`). Drawing (page, PNG, print pages,
+  track, the spectrogram's overlay `SpectralView::drawOverlays`) is `include/MusicNotation.h` (`sc::music::draw`),
+  the panel `include/MusicSheetPanel.h`, the dedicated track `include/MusicTrack.h` (stacked above the tables strip by
+  `MainWindow::layoutEditor`), the actions `src/ApplicationMusic.cpp` (`Application::selectMusicNote` / `selectMusicBar`,
+  `musicSheetChanged`, `onMusicSheetChanged`, `musicOverlayShown`); printing `include/PrintImages.h` (Cocoa
+  `src/PrintImages_mac.mm`, GDI `src/PrintImages_win.cpp`, `lp` on Linux). Behaviour: `docs/music-sheet.md`; tests
+  `tests/regression/music_225.inc` (`SC_MUSIC225_SNAPSHOT=<folder>` writes pictures).
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation
