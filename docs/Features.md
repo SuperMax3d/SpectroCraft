@@ -79,7 +79,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   - Own frequency axis (independent of the waveform view): log or linear scale,
     configurable min/max frequency, "Reset Freq" button, own vertical zoom via
     wheel over the frequency axis strip (left or right), Shift + wheel there
-    pans it (issue #211).
+    pans it (issue #211); Ctrl + wheel pans it and Alt + wheel zooms it from
+    anywhere in the plot (issue #216).
   - Per-channel rows: when several channels are displayed each gets its own row
     with **its own frequency axis**; a 5 px dark gap separates the rows (the
     same shared layout as the waveform view). Channel labels ("L"/"R" for
@@ -1069,7 +1070,12 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   sub-groups) and **Open All** (the files of the group, its sub-groups and
   folders; asks first above 10 files); a folder also has **Change Group...**.
   **Add Folder...** also ends the Open Favorite menu, for when it is empty.
-  Saved in the same store as Open Recent (key `favorites`, JSON: kind, path,
+  **Add Open Files...** (issue #215), after it, asks for a group name (the
+  same dialog as Change Group...) and makes every open document's file a
+  favorite in that group, so the group's Open All opens the same files again.
+  A file that already is a favorite moves to that group; documents with no
+  file yet (new, not saved) are left out, and the status bar says so. Greyed
+  while no file is open. Saved in the same store as Open Recent (key `favorites`, JSON: kind, path,
   group). The model is `include/Favorites.h` + `src/Favorites.cpp`
   (`sc::fav`, no UI); the menus are `MainWindow::favoritesMenu` /
   `favoriteItemMenu` / `runFavoriteItemMenuItem`.
@@ -2916,7 +2922,7 @@ Mouse (waveform *and* spectral views):
 | Left-drag | Select a time range. With several visible channels the selection rectangle is clipped to the **channel row it started on** — dragging over another channel does not paint over it (Select All, marker double-clicks and typed footer ranges span all rows) |
 | Left-drag on the amplitude/frequency axis strip (left or right) | **Vertical pan**: drag up/down to shift the amplitude window (waveform) or frequency window (spectral, log-aware). The content follows the cursor at half speed; panning against a range limit pins that edge and keeps the span. Does not move the playhead |
 | Left-drag on the time ruler (top or bottom) | Pan the shared time window at half cursor speed (same as middle-drag); does not create a selection |
-| Middle-drag | **Pan both axes at once**: the shared time window horizontally (both views stay in sync) and the amplitude window (waveform) or frequency window (spectral) vertically, from anywhere in the plot. The content follows the cursor at half speed on both axes; panning against a file edge or range limit pins that edge and keeps the span, and reversing direction responds immediately (no dead zone) |
+| Middle-drag | **Pan both axes at once**: the shared time window horizontally (both views stay in sync) and the amplitude window (waveform) or frequency window (spectral) vertically, from anywhere in the plot. The content follows the cursor at half speed on both axes; panning against a file edge or range limit pins that edge and keeps the span (at 1 Hz or Nyquist the frequency window stops without zooming, issue #216), and reversing direction responds immediately (no dead zone) |
 | Right-drag a region | **Box zoom**: dragging on the track zooms **both** axes at once — time from the box's horizontal span, amplitude (waveform) or frequency (spectral) from its vertical span. With several visible channels the box's vertical extent is clipped to the **channel row it started on**, and the vertical zoom factor is measured against that single row's data height (so a multi-channel file zooms exactly like a single channel would). Dragging that starts on an axis zooms only that axis: the amplitude/frequency axis strip (left or right) → vertical range, the time ruler strip (top or bottom of whichever view draws it) → time range. A rubber-band rectangle is shown while dragging |
 | Right-click | Context menu: Zoom to Selection, Zoom Out Full, Select All (Ctrl+A), Cut / Copy / Paste / Delete, plus **Scale…** which opens the Scale form for this file (every time/amplitude/frequency axis: units, offset, scale, order, visibility, Axis and Footer vs Footer Only). On the **amplitude/frequency axis strip** (on either side), "Zoom Out Full" resets that view's *vertical* range (amplitude/frequency) instead of the time window. In the spectral view, right-clicking **on the current spectral selection** additionally offers **Move Selection** and **Scale Selection** |
 | Mouse wheel over the plot / time ruler | Horizontal zoom around the cursor (both views; wheel up zooms in) |
@@ -2924,6 +2930,8 @@ Mouse (waveform *and* spectral views):
 | Trackpad over the plot / time ruler | **Two fingers left / right** pan in time, the picture following the fingers; **pinch** zooms in time around the fingers; two fingers up / down zoom in time, in proportion to the distance (issue #211) |
 | Mouse wheel over the amplitude/frequency axis strip (left or right) | Vertical amplitude zoom (waveform) / frequency-range zoom around the cursor (spectral) — independent per view |
 | **Shift + wheel**, or two fingers up / down on a trackpad, over the amplitude/frequency axis strip | **Vertical pan** of that view's amplitude / frequency window (log-aware; wheel down shows lower values); a **pinch** there zooms that axis (issue #211). Directions follow the system's scrolling direction |
+| **Ctrl + wheel** anywhere over the plot or the axis strip | **Vertical pan** of that view's amplitude / frequency window, like Shift + wheel over the axis strip (issue #216; wheel down shows lower values) |
+| **Alt + wheel** anywhere over the plot or the axis strip | **Vertical zoom** around the cursor, like the wheel over the axis strip (issue #216; wheel up zooms in). With several channels the spectrogram keeps the frequency under the cursor in that channel's row |
 | Drag the divider between the views | Resize waveform vs spectral area |
 | Double-click a marker or a transcription segment in the title band (the strip at the top of the plot where the titles are, the full height of a title line) | Set the selection to its range: over a region's range, on a point marker's line, or over a title. Where several ranges hold the mouse, the one whose title is the closest to it (issue #154). Only the indicators the View menu shows count, and only the view that shows the titles has the band (the spectrogram has none while the waveform is shown above it) |
 | Double-click elsewhere, including lower down inside a marker's range | **Select the whole file** and fit it in both views |
@@ -3437,7 +3445,8 @@ list: a table row followed by its parameter rows.
       the strip** zooms *horizontally* around the cursor (the shared time
       window — exactly like the other tracks, wheel up zooms in). Issue #211:
       **Shift + wheel** pans (in time over the data, the values over the axis),
-      as do two fingers on a trackpad, and a **pinch** zooms. Axis labels and hover values
+      as do two fingers on a trackpad, and a **pinch** zooms. Issue #216:
+      **Ctrl + wheel** pans and **Alt + wheel** zooms the values from anywhere. Axis labels and hover values
       drop their decimals as the magnitude grows (4 below 1, none at 1000+).
     - The panel's preview plot draws a grid like the Frequency Analysis graph
       and shows a delicate white vertical cursor line while hovering.
@@ -3966,6 +3975,10 @@ delays the window from appearing.
     or folder's right-click menu, a gone file refreshing its folder, Open All
     asking above 10 files, Add as Favorite in the four menus, and the
     favorites and folders back after a restart.
+    `tests/regression/favorites_215.inc` (issue #215): Add Open Files...
+    greyed with nothing open, Cancel, a nested group, favorites moved from
+    another group, a new document left out, an empty name, a favorite
+    folder's file, and the group back after a restart.
   - **History tab**: rows carry human-readable action names ("Changed gain by
     +6.00 dB", "Silenced selection", ...), undone actions are marked as future
     entries, and jumping to any row applies the right batch of undo/redo steps —

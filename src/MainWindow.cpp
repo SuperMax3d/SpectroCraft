@@ -5837,6 +5837,11 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         chooseFavoriteFolder ({}, {});
         return;
     }
+    if (menuItemID == FavMenuAddOpenFiles)
+    {
+        addOpenFilesToFavorites();
+        return;
+    }
     if (menuItemID >= FavMenuBase && menuItemID < FavMenuEnd)
     {
         if (const FavoriteRef* r = favoriteRefForId (menuItemID))
@@ -7431,6 +7436,8 @@ juce::PopupMenu MainWindow::favoritesMenu()
     m.addSeparator();
     // With no favorite yet there is nothing to right-click for Add Folder.
     m.addItem (FavMenuAddFolder, "Add Folder...", true, false);
+    // Issue #215: every open file in a group, asked for.
+    m.addItem (FavMenuAddOpenFiles, "Add Open Files...", ! openDocumentFiles().empty(), false);
     return m;
 }
 
@@ -7626,16 +7633,31 @@ void MainWindow::changeFavoriteGroup (const juce::File& path)
     if (e == nullptr)
         return;
     const juce::String current = e->group;
-    std::optional<juce::String> answer;
+    const auto answer = askFavoriteGroup ("Change Group",
+                                          "Group of " + path.getFileName() + " in File > Open Favorite.\n"
+                                          "Use / for a sub-group (Projects/Drafts); leave empty for the top of the menu.",
+                                          current);
+    if (! answer.has_value())
+        return;
+    const auto g = sc::fav::normaliseGroup (*answer);
+    if (g == current)
+        return;
+    app.favorites.setGroup (path, g);
+    app.saveFavorites();
+    showNotice (path.getFileName() + (g.isEmpty() ? juce::String (" moved to the top of Open Favorite.")
+                                                  : " moved to the group " + g + "."));
+}
+
+std::optional<juce::String> MainWindow::askFavoriteGroup (const juce::String& title, const juce::String& message,
+                                                          const juce::String& current)
+{
     if (favoriteGroupForTests)
-        answer = favoriteGroupForTests (current);
-    else if (! sc::alert::isHeadless())
+        return favoriteGroupForTests (current);
+    std::optional<juce::String> answer;
+    if (! sc::alert::isHeadless())
     {
        #if JUCE_MODAL_LOOPS_PERMITTED
-        juce::AlertWindow dlg ("Change Group",
-                               "Group of " + path.getFileName() + " in File > Open Favorite.\n"
-                               "Use / for a sub-group (Projects/Drafts); leave empty for the top of the menu.",
-                               juce::AlertWindow::NoIcon);
+        juce::AlertWindow dlg (title, message, juce::AlertWindow::NoIcon);
         const auto groups = app.favorites.groups();
         if (! groups.isEmpty())
         {
@@ -7665,15 +7687,72 @@ void MainWindow::changeFavoriteGroup (const juce::File& path)
             answer = ed->getText();
        #endif
     }
+    return answer;
+}
+
+std::vector<juce::File> MainWindow::openDocumentFiles() const
+{
+    std::vector<juce::File> files;
+    for (const auto& d : app.docs)
+        if (d != nullptr && d->file.getFullPathName().isNotEmpty() && d->file.existsAsFile()
+            && std::find (files.begin(), files.end(), d->file) == files.end())
+            files.push_back (d->file);
+    return files;
+}
+
+void MainWindow::addOpenFilesToFavorites()
+{
+    const auto files = openDocumentFiles();
+    if (files.empty())
+    {
+        showNotice ("No open file to add: save the new documents first.");
+        return;
+    }
+    const int n = (int) files.size();
+    const auto answer = askFavoriteGroup ("Add Open Files",
+                                          "Group for the " + juce::String (n) + (n == 1 ? " open file" : " open files")
+                                              + " in File > Open Favorite.\n"
+                                              "Use / for a sub-group (Projects/Drafts); leave empty for the top of the menu.\n"
+                                              "Files that already are favorites move to this group.",
+                                          {});
     if (! answer.has_value())
         return;
     const auto g = sc::fav::normaliseGroup (*answer);
-    if (g == current)
-        return;
-    app.favorites.setGroup (path, g);
-    app.saveFavorites();
-    showNotice (path.getFileName() + (g.isEmpty() ? juce::String (" moved to the top of Open Favorite.")
-                                                  : " moved to the group " + g + "."));
+    int added = 0, moved = 0;
+    for (const auto& f : files)
+    {
+        if (app.favorites.addFile (f, g))
+            ++added;
+        else if (const auto* e = app.favorites.find (f); e != nullptr && e->group != g)
+        {
+            app.favorites.setGroup (f, g);
+            ++moved;
+        }
+    }
+    if (added + moved > 0)
+        app.saveFavorites();
+    const juce::String where = g.isEmpty() ? juce::String ("the top of File > Open Favorite")
+                                           : "the group " + g + " in File > Open Favorite";
+    const juce::String what = n == 1 ? files.front().getFileName() : juce::String (n) + " open files";
+    juce::String text;
+    if (added + moved == 0)
+        text = (n == 1 ? what + " already is in " : "The " + what + " already are in ") + where + ".";
+    else
+    {
+        text = "Added " + what + " to " + where;
+        if (moved > 0)
+            text << " (" << moved << " moved from another group)";
+        text << ".";
+    }
+    // Documents never saved to a file have no path to keep.
+    int unsaved = 0;
+    for (const auto& d : app.docs)
+        if (d != nullptr && ! d->file.existsAsFile())
+            ++unsaved;
+    if (unsaved > 0)
+        text << " " << unsaved << (unsaved == 1 ? " document has no file yet and was left out."
+                                                : " documents have no file yet and were left out.");
+    showNotice (text);
 }
 
 void MainWindow::openAllFavorites (const std::vector<juce::File>& files)

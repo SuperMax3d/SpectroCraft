@@ -4273,9 +4273,11 @@ void FFTAnalysisView::panHorizontalByCursorX (int x)
                 fLo_ *= R;
                 fHi_ *= R;
             }
+            // Stops at 1 Hz or Nyquist keeping the ratio: adding the overshoot
+            // to the other edge squeezed a log range, a zoom (issue #216).
             const double nyq = app.audioEngine().sampleRate() * 0.5;
-            if (fLo_ < 1.0) { fHi_ += (1.0 - fLo_); fLo_ = 1.0; }
-            if (fHi_ > nyq) { fLo_ -= (fHi_ - nyq); fHi_ = nyq; }
+            if (fLo_ > 0.0 && fLo_ < 1.0) { fHi_ /= fLo_; fLo_ = 1.0; }
+            if (fHi_ > nyq) { fLo_ *= nyq / fHi_; fHi_ = nyq; }
             userChangedDisplayRange ();
         }
         else

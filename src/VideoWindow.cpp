@@ -1115,6 +1115,7 @@ void VideoTracksPanel::mouseWheelMove (const juce::MouseEvent& e, const juce::Mo
 {
     // Issue #211 (include/WheelGestures.h): the wheel zooms about the cursor
     // (one notch = kZoomStep), Shift + wheel or a sideways trackpad swipe pans.
+    // No vertical axis here: Ctrl and Alt (issue #216) keep the plain zoom.
     const auto a = sc::wheel::forTrackView (wheel, e.mods.isShiftDown(), false, contentWidth());
     if (a.gesture == sc::wheel::Gesture::PanTime)
         panBy (a.amount);
