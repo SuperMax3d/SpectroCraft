@@ -14,7 +14,7 @@ int BandLevels::bandFor (double nominalHz) const noexcept
 
 const std::vector<double>& nominalCentres()
 {
-    static const std::vector<double> c { 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800,
+    static const std::vector<double> c { 1, 1.25, 1.6, 2, 2.5, 3.15, 4, 5, 6.3, 8, 10, 12.5, 16, 20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800,
                                          1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000,
                                          12500, 16000, 20000 };
     return c;
@@ -50,6 +50,104 @@ double aWeightingDb (double f) noexcept
     return 20.0 * std::log10 (ra) + 2.0;
 }
 
+namespace
+{
+/** An accelerometer take's levels (issue #229; a take calibrated in g): see analyseTake. */
+BandLevels analyseMotionTake (const FileDoc& doc, double headSeconds, double tailSeconds, juce::String& error,
+                              const std::atomic<bool>* cancel)
+{
+    BandLevels out;
+    const auto& eng = doc.engine;
+    const auto& cal = doc.scale;
+    const double rate = eng.sampleRate();
+    const auto s0 = (int64_t) std::llround (headSeconds * rate);
+    const auto s1 = eng.numSamples() - (int64_t) std::llround (tailSeconds * rate);
+    const int64_t n = s1 - s0;
+    if (n < kMotionMinSamples)
+    {
+        error = "The take is too short: it needs " + juce::String ((double) kMotionMinSamples / rate + headSeconds + tailSeconds, 1)
+                + " s or more (after the trimmed ends).";
+        return out;
+    }
+    // Frames of at most ~10 s (bins of ~0.1 Hz or wider), never longer than the analysed part, 50 % overlap
+    int fftSize = 1 << 6;
+    while (fftSize < (1 << 16) && (int64_t) fftSize * 2 <= n && fftSize * 2 <= (int) std::max (64.0, 10.0 * rate))
+        fftSize *= 2;
+    int order = 0;
+    while ((1 << order) < fftSize) ++order;
+    const double binHz = rate / fftSize, nyquist = 0.5 * rate;
+
+    std::vector<float> window ((size_t) fftSize);
+    double windowPower = 0.0;
+    for (int i = 0; i < fftSize; ++i)
+    {
+        window[(size_t) i] = (float) (0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * i / fftSize));
+        windowPower += (double) window[(size_t) i] * window[(size_t) i];
+    }
+    // one-sided power per bin, in g^2, summed over the axes (the vector's total)
+    std::vector<double> power ((size_t) fftSize / 2 + 1, 0.0);
+    double total = 0.0;   // the axes' variances, g^2
+    juce::dsp::FFT fft (order);
+    std::vector<float> x ((size_t) n), buf ((size_t) fftSize * 2);
+    for (int ch = 0; ch < eng.numChannels(); ++ch)
+    {
+        if (cancel != nullptr && cancel->load()) { error = "Cancelled."; return {}; }
+        if (! eng.readSamples (ch, s0, n, x.data())) { error = "The take could not be read."; return {}; }
+        const double g = cal.fullScaleFor (ch);
+        double mean = 0.0;
+        for (const float v : x) mean += v;
+        mean /= (double) n;   // gravity (and the sensor's offset) out
+        double var = 0.0;
+        for (auto& v : x) { v = (float) (v - mean); var += (double) v * v; }
+        total += var / (double) n * g * g;
+        int frames = 0;
+        std::vector<double> chPower (power.size(), 0.0);
+        for (int64_t start = 0; start + fftSize <= n; start += fftSize / 2, ++frames)
+        {
+            std::fill (buf.begin(), buf.end(), 0.0f);
+            for (int i = 0; i < fftSize; ++i) buf[(size_t) i] = x[(size_t) (start + i)] * window[(size_t) i];
+            fft.performFrequencyOnlyForwardTransform (buf.data(), true);
+            for (size_t k = 1; k < power.size(); ++k)
+                chPower[k] += (double) buf[k] * buf[k] * (k == power.size() - 1 ? 1.0 : 2.0) / (fftSize * windowPower);
+        }
+        for (size_t k = 1; k < power.size(); ++k) power[k] += chPower[k] / std::max (1, frames) * g * g;
+    }
+    if (! (total > 0.0))
+    {
+        error = "The take is silent (no vibration at all).";
+        return {};
+    }
+
+    out.calibrated = true;
+    out.unit = cal.levelUnitLabel();
+    out.seconds = (double) n / rate;
+    out.sampleRate = rate;
+    out.pipeline = "accel-xyz-" + juce::String (fftSize) + "-hann";
+    out.lzeq = 10.0 * std::log10 (total);
+    // base-10 1/3 octaves from 1 Hz: a bin's power goes to the bands its width overlaps (coarse bins at the
+    // lowest bands); a band is kept when it is at least one bin wide, clear of the bins next to 0 Hz (the
+    // window's leakage of what is left of gravity) and below the Nyquist frequency
+    for (int m = 0; m <= 43; ++m)
+    {
+        const double fc = std::pow (10.0, m / 10.0), lo = fc * std::pow (10.0, -0.05), hi = fc * std::pow (10.0, 0.05);
+        if (hi > nyquist || hi - lo < binHz || lo < 1.5 * binHz) continue;
+        double sum = 0.0;
+        for (size_t k = 1; k < power.size(); ++k)
+        {
+            const double a = std::max (lo, ((double) k - 0.5) * binHz), b = std::min (hi, ((double) k + 0.5) * binHz);
+            if (b > a) sum += power[k] * (b - a) / binHz;
+        }
+        if (! (sum > 0.0)) continue;
+        const double level = 10.0 * std::log10 (sum);
+        if (level < -250.0) continue;
+        out.centresHz.push_back (fc);
+        out.db.push_back (level);
+    }
+    if (out.db.empty()) error = "The take is too short for its sample rate: no 1/3-octave band could be measured.";
+    return out;
+}
+} // namespace
+
 BandLevels analyseTake (const juce::File& wav, double headSeconds, double tailSeconds, juce::String& error,
                         const std::atomic<bool>* cancel)
 {
@@ -67,6 +165,8 @@ BandLevels analyseTake (const juce::File& wav, double headSeconds, double tailSe
         error = "The take is empty.";
         return out;
     }
+    if (doc.scale.unit == ScaleCalibration::Unit::Grams && doc.scale.isCalibratedFor (0))
+        return analyseMotionTake (doc, headSeconds, tailSeconds, error, cancel);   // the accelerometer (issue #229)
     const double dur = (double) eng.numSamples() / rate;
     const double t0 = headSeconds, t1 = dur - tailSeconds;
     if ((t1 - t0) * rate < 65536.0)

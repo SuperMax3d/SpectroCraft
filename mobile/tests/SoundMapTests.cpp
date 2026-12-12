@@ -751,6 +751,74 @@ public:
             expect (! analyseTake (silent, 0.5, 0.3, err).valid() && err.contains ("silent"), err);
         }
 
+        beginTest ("levels of an accelerometer take (issue #229): a vibration in dB re 1 g, gravity out, bands from 1 Hz");
+        {
+            // a 3-axis take at 200 Hz, full scale 1 g as the phone writes it: 0.1 g at 10 Hz on x, 0.05 g at 40 Hz
+            // on y, gravity plus 0.02 g at 63 Hz on z
+            const auto writeMotion = [] (const juce::File& f, double seconds, double rate, bool vibrating)
+            {
+                FileDoc d;
+                const auto n = (size_t) (seconds * rate);
+                std::vector<std::vector<float>> data (3, std::vector<float> (n, 0.0f));
+                for (size_t i = 0; i < n; ++i)
+                {
+                    const double t = (double) i / rate, v = vibrating ? 1.0 : 0.0;
+                    data[0][i] = (float) (v * 0.1 * std::sin (2.0 * kPi * 10.0 * t));
+                    data[1][i] = (float) (v * 0.05 * std::sin (2.0 * kPi * 40.0 * t));
+                    data[2][i] = (float) (1.0 + v * 0.02 * std::sin (2.0 * kPi * 63.0 * t));
+                }
+                d.engine.initNew (3, rate, &data);
+                d.scale.unit = ScaleCalibration::Unit::Grams;
+                d.scale.fullScaleValue = 1.0;
+                d.engine.saveFileAs (f);
+            };
+            const auto f = dir.getChildFile ("vibration.wav");
+            writeMotion (f, 10.0, 200.0, true);
+            juce::String err;
+            const auto l = analyseTake (f, 0.5, 0.3, err);
+            expect (l.valid() && l.calibrated, err);
+            expectEquals (l.unit, juce::String ("dB/g"));
+            expect (l.laeq < -250.0, "no LAeq for a vibration");
+            expectWithinAbsoluteError (l.seconds, 9.2, 1e-6);
+            expect (l.pipeline.startsWith ("accel-xyz-"), l.pipeline);
+            const auto db = [] (double peakG) { return 20.0 * std::log10 (peakG / std::sqrt (2.0)); };
+            // the axes' powers added, gravity not counted (it would read 0 dB)
+            expectWithinAbsoluteError (l.lzeq, 10.0 * std::log10 (0.005 + 0.00125 + 0.0002), 0.1);
+            for (const auto& [hz, peak] : { std::pair { 10.0, 0.1 }, std::pair { 40.0, 0.05 }, std::pair { 63.0, 0.02 } })
+            {
+                const int b = l.bandFor (hz);
+                expect (b >= 0, "band " + juce::String (hz));
+                if (b >= 0) expectWithinAbsoluteError (l.db[(size_t) b], db (peak), 0.3);
+            }
+            // the bands from 1 Hz to the last one below the Nyquist frequency (100 Hz)
+            expect (l.bandFor (1.0) == 0, "the first band is 1 Hz");
+            expect (l.bandFor (80.0) >= 0 && l.bandFor (100.0) < 0, "up to 80 Hz");
+            const int b20 = l.bandFor (20.0);
+            expect (b20 >= 0 && l.db[(size_t) b20] < db (0.1) - 40.0, "nothing in between");
+            expectEquals (nominalFor (1.0), 1.0);
+            expectEquals (nominalFor (std::pow (10.0, 0.1)), 1.25);
+            expectEquals (nominalFor (std::pow (10.0, 1.3)), 20.0);
+            expectEquals (nominalFor (0.5), 0.0);
+
+            // levels saved in the map and read back
+            SoundMapProject p;
+            MapPoint a;
+            a.number = 1; a.pending = false; a.levels = l;
+            p.points.push_back (a);
+            expectEquals (p.mapUnit(), juce::String ("dB/g"));
+            expectWithinAbsoluteError (SoundMapProject::levelOf (p.points.back(), 10.0), db (0.1), 0.3);
+            expect (SoundMapProject::levelOf (p.points.back(), -1.0) < -250.0, "LAeq: no value");
+
+            const auto still = dir.getChildFile ("still.wav");
+            writeMotion (still, 10.0, 200.0, false);   // gravity only
+            err = {};
+            expect (! analyseTake (still, 0.5, 0.3, err).valid() && err.contains ("silent"), err);
+            const auto brief = dir.getChildFile ("brief.wav");
+            writeMotion (brief, 1.0, 100.0, true);
+            err = {};
+            expect (! analyseTake (brief, 0.5, 0.3, err).valid() && err.contains ("too short"), err);
+        }
+
         beginTest ("map checks: a point without a position after its take is not trusted; units do not mix");
         {
             SoundMapProject p;

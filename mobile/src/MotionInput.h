@@ -44,9 +44,9 @@ namespace motion
     /** `wanted` when ratesFor() offers it, else the suggestion. */
     double rateFor (double wanted, double maxRateHz);
 
-    /** |1.0| in a take's WAV is this many g. The samples are 32-bit floats: stronger shocks are kept,
-        past full scale. */
-    constexpr double kFullScaleG = 2.0;
+    /** |1.0| in a take's WAV is this many g (1 g, Max's choice on PR #230: gravity alone reaches full
+        scale). The samples are 32-bit floats: stronger readings are kept, past full scale. */
+    constexpr double kFullScaleG = 1.0;
     /** The calibration an accelerometer take carries: unit g, full scale kFullScaleG. */
     ScaleCalibration takeCalibration();
 

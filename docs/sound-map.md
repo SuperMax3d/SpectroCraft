@@ -217,6 +217,20 @@ y up, z out of the screen) is applied with the way the phone was held. Measure
 it once with a ruler on the phone used. iOS normally records from the bottom
 microphone in measurement mode; the app does not pin the microphone.
 
+**Vibration maps (issue #229).** When the Input tab's input is *Accelerometer
+(3 axes)*, the map's Point, Background and Reference takes record the
+accelerometer instead of the microphone (the point keeps "Accelerometer" as
+its input); Reverberation takes keep the microphone (a sweep from the
+loudspeaker). Such a take's levels are a vibration's, in **dB re 1 g**
+(`dB/g`): each axis's mean (gravity) is taken out and the three axes' powers
+are added (the vector's total), in base-10 1/3-octave bands from 1 Hz up to
+half the take's sample rate (Hann frames of up to about 10 s, half
+overlapping, `scm::smap::analyseTake`). LZeq is the total's RMS; there is no
+LAeq (the slider and the desktop's Band list leave it out when no take has
+one). A map keeps the unit most of its points have, so sound and vibration
+takes are not mixed on one surface. The Microphone offset then stands for the
+accelerometer's place in the phone (near its centre on most phones).
+
 ### Map
 
 View: the top view (x, y) with the points coloured by level over an

@@ -43,10 +43,11 @@ void LevelMeter::paint (juce::Graphics& g)
     const auto toX = [&r] (float db) { return r.getX() + r.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 80.0f) / 80.0f); };
     if (rec && &ctx.recorder.source() == &ctx.motion)
     {
-        // Issue #229: the accelerometer's vibration (gravity out), 0 dB = 1 g; red past the take's full scale
+        // Issue #229: the accelerometer's vibration (gravity out), 0 dB = 1 g; red past the take's full scale,
+        // amber from 6 dB below it
         const float vrms = ctx.motion.vibrationRmsDb(), vpk = ctx.motion.vibrationPeakDb();
         const float fullScaleDb = 20.0f * (float) std::log10 (motion::kFullScaleG);
-        const auto colour = vpk > fullScaleDb ? style::record : vpk > 0.0f ? style::warning : style::ok;
+        const auto colour = vpk > fullScaleDb ? style::record : vpk > fullScaleDb - 6.0f ? style::warning : style::ok;
         g.setColour (colour.withAlpha (0.85f));
         g.fillRoundedRectangle (r.withRight (toX (vrms)), 3.0f);
         g.setColour (juce::Colours::white);
@@ -239,7 +240,7 @@ MainScreen::MainScreen (AppContext& c)
     inputPane = std::make_unique<InputPane> (ctx);
     editPane = std::make_unique<EditPane> (ctx);
     soundMapPane = std::make_unique<SoundMapPane> (ctx);
-    soundMapPane->startTake = [this] (const juce::File& f)
+    soundMapPane->startTake = [this] (const juce::File& f, bool soundOnly)
     {
         if (ctx.recorder.isRecording()) return false;
         // the map's takes run on their own: keep the edits of an open file
@@ -249,7 +250,7 @@ MainScreen::MainScreen (AppContext& c)
             juce::String err;
             ctx.document.save (err);
         }
-        return startRecording (f, false);
+        return startRecording (f, false, soundOnly);
     };
     soundMapPane->stopTake = [this] { return stopRecording(); };
     soundMapPane->useCamera = [this] (bool on, std::function<void (juce::String)> done) { setMapCamera (on, std::move (done)); };
@@ -522,15 +523,15 @@ void MainScreen::reopenMicrophoneThen (std::function<void()> then)
     });
 }
 
-bool MainScreen::startRecording (const juce::File& saveTo, bool withVideoIfOn)
+bool MainScreen::startRecording (const juce::File& saveTo, bool withVideoIfOn, bool soundOnly)
 {
     stopPlayback();
     // a map take is always one unlimited take of the map's length (not the REC mode box's loop)
     const int mode = saveTo != juce::File() ? 1 : modeBox.getSelectedId();
     ctx.recorder.setMode (mode == 1 ? Recorder::Mode::Unlimited : Recorder::Mode::Loop, (double) mode);
     juce::String err;
-    // Issue #229: the accelerometer when chosen (not for the sound map's takes: they measure sound)
-    const bool accel = saveTo == juce::File() && ctx.accelerometerChosen();
+    // Issue #229: the accelerometer when chosen, the sound map's takes too (not its reverberation takes)
+    const bool accel = ! soundOnly && ctx.accelerometerChosen();
     if (accel)
     {
         const double rate = motion::rateFor (ctx.props.getDoubleValue ("accelRate", 0.0), ctx.motion.info().maxRateHz);

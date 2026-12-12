@@ -296,8 +296,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `MotionInput_ios.mm` (Core Motion), `_android.cpp` (NDK sensor API, `HIGH_SAMPLING_RATE_SENSORS` in the manifest),
   `_none.cpp` (`SC_MOBILE_FAKE_ACCEL=1` on the desktop builds)). The `Recorder` reads a `CaptureSource`
   (`mobile/src/CaptureSource.h`: `LiveAudio` or `MotionInput`, `Recorder::setSource`); a take is 3 channels (X, Y, Z) in g
-  (`motion::takeCalibration`, full scale 2 g). Low-rate files' frequency ranges: `scm::analysis::wholeRangeLowHz` /
-  `narrowestSpanHz` (`mobile/src/AnalysisRange.h`). Tests `mobile/tests/MotionTests.cpp`.
+  (`motion::takeCalibration`, full scale 1 g). Low-rate files' frequency ranges: `scm::analysis::wholeRangeLowHz` /
+  `narrowestSpanHz` (`mobile/src/AnalysisRange.h`). The sound map's takes follow the chosen input
+  (`SoundMapPane::takeUsesAccelerometer`; reverberation takes keep the microphone, `MainScreen::startRecording`'s
+  `soundOnly`); a take calibrated in g is analysed as a vibration by `scm::smap::analyseTake` (3 axes summed, mean out,
+  1/3 octaves from 1 Hz, dB/g, no LAeq). Tests `mobile/tests/MotionTests.cpp`, `SoundMapTests.cpp` ("vibration").
   Share files through `sharesheet::shareFiles` (`mobile/src/ShareSheet.h`), never `juce::ContentSharer` directly: on iOS
   JUCE leaves an invisible component over the button after the sheet closes (the button stops working, the sheet comes
   back when the tab is shown again) until the ScopedMessageBox is let go.

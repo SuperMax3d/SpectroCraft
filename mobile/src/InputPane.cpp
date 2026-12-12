@@ -25,7 +25,8 @@ juce::String accelerometerNote()
                          "Y up the screen, Z out of the screen. Gravity is included: lying face up, Z reads +1 g. "
                          "A take is a WAV file with 3 channels (X, Y, Z) in g; it shows vibrations up to half the "
                          "sample rate. The suggested rate is the fastest the sensor delivers steadily. "
-                         "Sound map takes always use the microphone.");
+                         "Sound map takes use it too (their levels in dB re 1 g); reverberation takes keep the "
+                         "microphone.");
 }
 }
 

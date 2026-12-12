@@ -64,11 +64,12 @@ public:
             expectEquals (rateFor (0.0, 100.0), 100.0);
         }
 
-        beginTest ("a take's calibration is in g, full scale 2 g");
+        beginTest ("a take's calibration is in g, full scale 1 g");
         {
             const auto c = takeCalibration();
             expect (c.unit == ScaleCalibration::Unit::Grams && c.isCalibrated());
             expectEquals (c.fullScaleValue, kFullScaleG);
+            expectEquals (kFullScaleG, 1.0);   // Max's choice on PR #230
             expectEquals (c.unitSuffix(), juce::String (" g"));
         }
 
@@ -157,10 +158,10 @@ public:
             std::vector<float> buf ((size_t) 1000 * 3);
             const int n = m.readCaptured (buf.data(), 1000);
             expect (std::abs (n - 400) <= 2, "4 s at 100 Hz: " + juce::String (n));
-            bool zHalf = true;
+            bool zFull = true;
             for (int i = 0; i < n; ++i)
-                zHalf = zHalf && std::abs (buf[(size_t) i * 3 + 2] - 0.5f) < 1e-6f;   // 1 g / 2 g full scale
-            expect (zHalf, "z: 1 g is 0.5 of full scale");
+                zFull = zFull && std::abs (buf[(size_t) i * 3 + 2] - 1.0f) < 1e-6f;   // 1 g / 1 g full scale
+            expect (zFull, "z: 1 g is full scale");
             expectEquals (m.readCaptured (buf.data(), 1000), 0);
             expectEquals (m.droppedFrames(), (int64_t) 0);
             // 0.1 g peak along x: 0.0707 g RMS (-23 dB re 1 g); gravity is not counted
@@ -234,7 +235,7 @@ public:
             {
                 const double t = 10.0 + (double) k / 200.0;   // the grid starts at the first reading
                 worstX = std::max (worstX, std::abs ((double) x[(size_t) k] * kFullScaleG - 0.25 * std::sin (kTwoPi * 20.0 * t)));
-                worstYZ = std::max ({ worstYZ, std::abs ((double) y[(size_t) k]), std::abs ((double) z[(size_t) k] - 0.5) });
+                worstYZ = std::max ({ worstYZ, std::abs ((double) y[(size_t) k]), std::abs ((double) z[(size_t) k] - 1.0) });
             }
             expectLessThan (worstX, 0.02);
             expectLessThan (worstYZ, 1e-6);
@@ -272,7 +273,7 @@ public:
             std::vector<float> buf ((size_t) 1000 * 3);
             const int n = m.readCaptured (buf.data(), 1000);
             expect (n >= 20 && n <= 80, "about 50 frames in 0.5 s at 100 Hz: " + juce::String (n));
-            expect (n > 0 && std::abs (buf[2] - 0.5f) < 1e-6f, "lying face up");
+            expect (n > 0 && std::abs (buf[2] - 1.0f) < 1e-6f, "lying face up");
             m.stop();
             unsetenv ("SC_MOBILE_FAKE_ACCEL");
         }
