@@ -255,7 +255,9 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   return the patch now on the other stack (apply that one, never a copy); the histories share one byte
   budget across documents (`UndoManager::globalByteBudget`, oldest step first). Loaded AI models are
   held by `sc::ai::ModelCache` (`include/AI/ModelCache.h`): one per kind, freed after 5 idle minutes.
-  Long sample loops use `sc::par::forRange` (`include/Parallel.h`). Timings:
+  Long sample loops use `sc::par::forRange` (`include/Parallel.h`). Several channels of a streamed file are read
+  together with `AudioEngine::readChannels` (one pass over the interleaved frames instead of one per channel;
+  `readRange` and `sc::measures::levels` use it, issue #223, tests `tests/regression/levels_223.inc`). Timings:
   `SC_BENCH=1 SC_TEST_FILTER=bench` (optional `SC_BENCH_MINUTES`), meaningful in a Release build.
 - File dialogs: pass `sc::files::useNativeDialogs()` (`include/FileDialogs.h`) as every `juce::FileChooser`'s
   `useOSNativeDialogBox` (issue #71): the system's dialog, JUCE's where Windows cannot create it.
