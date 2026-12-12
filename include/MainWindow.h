@@ -7,6 +7,7 @@
 #include "WaveformView.h"
 #include "SpectralView.h"
 #include "ScrollBars.h"
+#include "TutorialMode.h"   // Help > Tutorial Mode: the "?" badges and the panel
 #include "TablesTrack.h"
 #include "Panels.h"
 #include "ScaleForm.h"   // ScaleFormWindow::PickAction in handleScalePick
@@ -284,6 +285,13 @@ public:
     juce::Component* tablesTrackComp() { return tablesTrack.get (); }      // unit tests
     TablesPanel* tablesPanelComp() { return tablesPanel.get (); }          // unit tests
     StatusBar* statusBarComp() { return statusBar.get (); }                // unit tests
+    // Tutorial Mode (Help > Tutorial Mode): the hover-badge overlay, the
+    // tutorial card and the subtitle demo (unit tests).
+    sc::tutorial::Overlay*    tutorialOverlayComp () { return tutorialOverlay_; }
+    sc::tutorial::Panel*      tutorialPanelComp ()  { return tutorialPanel_; }
+    sc::tutorial::Subtitles*  tutorialSubtitlesComp () { return tutorialSubtitles_; }
+    /** Starts a panel's narrated demo (subtitle steps); unit tests. */
+    void startTutorialScript (const std::string& panelId);
     /** The Editor tab (dock panel id) showing a document, empty when none
         (unit tests). */
     juce::String editorTabOfDoc (int docId) const
@@ -1106,6 +1114,7 @@ public:
         HelpCheckUpdates = 6013,      // Help > Check for Updates...
         HelpCheckUpdatesAtStartup = 6014, // ... submenu: also check at startup
         HelpShowTooltips = 6015,      // Help > Show Tooltips (issue #12)
+        HelpTutorialMode = 6016,      // Help > Tutorial Mode: "?" badges + tutorials
         MetaEmbedded = 7500, MetaExternal, MetaSaveOnly,   // File > Metadata submenu
         ChannelBase = 8000,    // per-channel visibility toggles: ChannelBase + index
         RecentBase = 9000,     // File > Open Recent items: RecentBase + index
@@ -1155,6 +1164,15 @@ private:
     void addFavoriteNodes (juce::PopupMenu& menu, const sc::fav::Node& n);
     void showFileItemMenu (const juce::PopupMenu& m, std::function<void (int)> run);
 
+    sc::tutorial::Overlay*    tutorialOverlay_    = nullptr;   // "?" badges, Tutorial Mode on
+    sc::tutorial::Panel*      tutorialPanel_      = nullptr;   // the tutorial card
+    sc::tutorial::Subtitles*  tutorialSubtitles_  = nullptr;   // the narrated demo
+    void updateTutorialBadges ();   // reposition the badges to the current layout
+    void openTutorial (const std::string& panelId);
+    uint32_t tutorialBadgesAt_ = 0;   // last timerCallback badge refresh
+    std::unique_ptr<sc::tutorial::Overlay>   tutorialOverlayOwn_;   // ownership
+    std::unique_ptr<sc::tutorial::Panel>     tutorialPanelOwn_;     // ownership
+    std::unique_ptr<sc::tutorial::Subtitles> tutorialSubtitlesOwn_; // ownership
     juce::MenuBarComponent menuBar;
     std::unique_ptr<WaveformView> waveformView;
     std::unique_ptr<SpectralView> spectralView;

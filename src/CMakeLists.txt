@@ -33,6 +33,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/SpectralView.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/WaveformView.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/MarkerManager.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/TutorialMode.cpp          # Tutorial Mode: panel badges, cards, subtitles
         ${CMAKE_CURRENT_SOURCE_DIR}/TrackIndicators.cpp   # markers / transcription over the data tracks (issue #154)
         ${CMAKE_CURRENT_SOURCE_DIR}/TrackIndicatorsApp.cpp # the indicators' Application half (what a view shows)
         ${CMAKE_CURRENT_SOURCE_DIR}/SelectionGain.cpp     # the small volume slider on a selection (issue #162)

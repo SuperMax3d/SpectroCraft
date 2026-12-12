@@ -1266,6 +1266,49 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     };
 
     startTimerHz (30); // playhead animation
+
+    // Tutorial Mode (Help menu): the "?" badge overlay covers the whole
+    // window and passes every click through except the badges themselves;
+    // clicking one opens the panel's card, and "Start demo" continues as
+    // subtitle-style text near the bottom of the window.
+    tutorialOverlayOwn_ = std::make_unique<sc::tutorial::Overlay> ();
+    tutorialOverlay_ = tutorialOverlayOwn_.get ();
+    tutorialOverlay_->setTutorialOn (app.settings.tutorialMode);
+    tutorialOverlay_->setOnPanel ([this] (const std::string& id) { openTutorial (id); });
+    addAndMakeVisible (*tutorialOverlay_);
+    // The badges come back when neither the card nor the subtitles are up.
+    auto unpauseTutorialBadges = [this]
+    {
+        if (tutorialOverlay_ == nullptr) return;
+        if (tutorialPanel_ != nullptr && tutorialPanel_->isOpen ()) return;
+        if (tutorialSubtitles_ != nullptr && tutorialSubtitles_->running ()) return;
+        tutorialOverlay_->setPaused (false);
+    };
+    tutorialPanelOwn_ = std::make_unique<sc::tutorial::Panel> ();
+    tutorialPanel_ = tutorialPanelOwn_.get ();
+    // "Start demo": close the card - the explanation continues as subtitles
+    // at the bottom of the window, over the app itself.
+    tutorialPanel_->setDemoRunner ([this] (const std::string& id) -> juce::String
+    {
+        // Copy first: hidePanel() clears the card's id, and the runner's
+        // parameter is a reference to it.
+        const std::string panelId = id;
+        tutorialPanel_->hidePanel ();
+        startTutorialScript (panelId);
+        return {};   // "" = success; the runner already closed the card
+    });
+    tutorialPanel_->setOnClosed (unpauseTutorialBadges);
+    // Not addAndMakeVisible: that would force the card visible on top of
+    // the app; showScript() makes it visible when a tutorial opens.
+    addChildComponent (*tutorialPanel_);
+    tutorialSubtitlesOwn_ = std::make_unique<sc::tutorial::Subtitles> ();
+    tutorialSubtitles_ = tutorialSubtitlesOwn_.get ();
+    tutorialSubtitles_->setOnStopped (unpauseTutorialBadges);
+    // Not addAndMakeVisible: that would show the (empty) subtitles over the
+    // whole window and swallow the views' hit testing; start() makes them
+    // visible when a demo runs.
+    addChildComponent (*tutorialSubtitles_);
+
     centreWithSize (1400, 900);
 
     // Keep the whole window inside a display's user area so the title bar is
@@ -1652,6 +1695,19 @@ void MainWindow::resized()
     // The Editor's layout also depends on app state (open files, view
     // toggles, the tables track): callers run resized() to refresh it.
     layoutEditor ();
+
+    // Tutorial Mode: the overlay and panel cover the window; the badges
+    // follow the features they teach about. (resized() can run before the
+    // constructor has built them, hence the guards.)
+    if (tutorialOverlay_ != nullptr) tutorialOverlay_->setBounds (getLocalBounds ());
+    if (tutorialPanel_ != nullptr)   tutorialPanel_->setBounds (getLocalBounds ());
+    if (tutorialSubtitles_ != nullptr) tutorialSubtitles_->setBounds (getLocalBounds ());
+    updateTutorialBadges ();
+    // Later layout steps (workspaces, dock panels) add siblings over the
+    // overlay: keep it (and the tutorial UI) on top without taking focus.
+    if (tutorialOverlay_ != nullptr) tutorialOverlay_->toFront (false);
+    if (tutorialSubtitles_ != nullptr && tutorialSubtitles_->isVisible ()) tutorialSubtitles_->toFront (false);
+    if (tutorialPanel_ != nullptr && tutorialPanel_->isVisible ()) tutorialPanel_->toFront (false);
 }
 
 void MainWindow::layoutEditor()
@@ -2517,6 +2573,14 @@ void MainWindow::timerCallback()
     // The toolbar follows Undo / Redo and an armed drawing a few times a second.
     if (juce::Time::getMillisecondCounter () - toolbarRefreshedAt_ > 200)
         refreshToolbar ();
+    // Tutorial Mode: panels open, close and change tabs without resizing the
+    // window, so the "?" badges follow the layout on this tick too.
+    if (tutorialOverlay_ != nullptr && tutorialOverlay_->tutorialOn ()
+        && juce::Time::getMillisecondCounter () - tutorialBadgesAt_ > 200)
+    {
+        tutorialBadgesAt_ = juce::Time::getMillisecondCounter ();
+        updateTutorialBadges ();
+    }
     // Docking: save the arrangement shortly after the last change (a gap
     // drag or a burst of tab clicks writes the settings once).
     if (dockLayoutDirty_ && juce::Time::getMillisecondCounter () - dockLayoutDirtyAt_ > 400)
@@ -6293,7 +6357,88 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
             app.saveSettings();
             applyTooltipsSetting();
             break;
+        case HelpTutorialMode:
+            // Help > Tutorial Mode: "?" badges near the panel titles while
+            // the mouse comes close; clicking one opens the panel's tutorial.
+            app.settings.tutorialMode = !app.settings.tutorialMode;
+            app.saveSettings();
+            tutorialOverlay_->setTutorialOn (app.settings.tutorialMode);
+            if (!app.settings.tutorialMode)
+            {
+                tutorialPanel_->hidePanel ();
+                tutorialSubtitles_->stopSubtitles ();
+            }
+            updateTutorialBadges ();
+            break;
     }
+}
+
+// ------------------------------------------------------------ Tutorial Mode
+
+void MainWindow::updateTutorialBadges()
+{
+    if (tutorialOverlay_ == nullptr || dock_ == nullptr) return;
+
+    // One badge per scripted panel that is open, sitting next to the panel's
+    // title (the tab strip above its content), at the content's top-right.
+    std::vector<sc::tutorial::Badge> badges;
+    const auto win = getLocalBounds ();
+    // The component's top-left in this window's coordinates, by walking up
+    // the parent chain (the panels sit inside the dock groups).
+    auto originIn = [this] (const juce::Component* c) -> juce::Point<int>
+    {
+        juce::Point<int> p;
+        const juce::Component* it = c;
+        while (it != nullptr && it != this)
+        {
+            p += it->getPosition ();
+            it = it->getParentComponent ();
+        }
+        return (it == this) ? p : juce::Point<int> ();
+    };
+
+    for (const auto& idObj : dock_->panelIds ())
+    {
+        const juce::String id = idObj;
+        const std::string pid = std::string (id.toUTF8 ());
+        if (! sc::tutorial::hasScript (pid)) continue;
+        if (! isPanelOpen (id)) continue;
+        auto* c = panelForId (id);
+        if (c == nullptr || ! c->isVisible ()) continue;   // hidden tab: no title to sit by
+        const auto org = originIn (c);
+        const auto r = c->getLocalBounds ().translated (org.x, org.y);
+        if (r.getWidth () < 60 || r.getHeight () < 40) continue;
+        badges.push_back (sc::tutorial::Badge { pid,
+                            { r.getRight () - 20, r.getY () + 18 },
+                            r.reduced (6) });
+    }
+
+    // Drop anything that fell outside the window.
+    badges.erase (std::remove_if (badges.begin (), badges.end (),
+                                  [&] (const sc::tutorial::Badge& b) { return !win.contains (b.pos); }),
+                  badges.end ());
+    tutorialOverlay_->setBadges (std::move (badges));
+}
+
+void MainWindow::openTutorial (const std::string& panelId)
+{
+    if (tutorialPanel_ == nullptr) return;
+    const auto script = sc::tutorial::buildScript (app, panelId);
+    if (script.steps.empty ()) return;
+    tutorialPanel_->showScript (panelId, script.title, script.overview);
+    if (tutorialPanel_->isOpen () && tutorialOverlay_ != nullptr)
+        tutorialOverlay_->setPaused (true);   // the badges stand down while it is open
+}
+
+void MainWindow::startTutorialScript (const std::string& panelId)
+{
+    if (tutorialSubtitles_ == nullptr) return;
+    const auto script = sc::tutorial::buildScript (app, panelId);
+    if (script.steps.empty ()) return;
+    if (tutorialOverlay_ != nullptr) tutorialOverlay_->setPaused (true);
+    tutorialSubtitles_->start (script.title, script.steps);
+
+    if (tutorialSubtitles_->isVisible ()) tutorialSubtitles_->toFront (false);
 }
 
 juce::String MainWindow::menuItemDescription (int menuItemID, int topLevelMenuIndex)
@@ -12217,6 +12362,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
     {
         menu.addItem (HelpAbout, "About SpectroCraft", true, false);
         menu.addItem (HelpShowTooltips, "Show Tooltips", true, app.settings.showTooltips);
+        menu.addItem (HelpTutorialMode, "Tutorial Mode", true, app.settings.tutorialMode);
         // Diagnostic log: local file of errors, freezes and slow operations
         // (docs/diagnostics.md), off by default, and what to give support.
         // Nothing is ever sent.

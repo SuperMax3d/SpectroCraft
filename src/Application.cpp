@@ -218,6 +218,7 @@ void Application::loadSettings ()
     // Help > Check for Updates: also look once a day at startup (off by default).
     settings.checkUpdatesAtStartup = recentStore->getIntValue ("check_updates_startup", 0) != 0;
     settings.showTooltips = recentStore->getIntValue ("show_tooltips", 1) != 0;
+    settings.tutorialMode = recentStore->getIntValue ("tutorial_mode", 0) != 0;
     settings.playbackDevice = recentStore->getValue ("playback_device", {});
     // Track axis placement + grid lines (View menu).
     settings.trackAxisOnRight   = recentStore->getIntValue ("track_axis_right", 0) != 0;
@@ -376,6 +377,7 @@ void Application::saveSettings ()
     recentStore->setValue ("diag_log_enabled", settings.diagLogEnabled ? 1 : 0);
     recentStore->setValue ("check_updates_startup", settings.checkUpdatesAtStartup ? 1 : 0);
     recentStore->setValue ("show_tooltips", settings.showTooltips ? 1 : 0);
+    recentStore->setValue ("tutorial_mode", settings.tutorialMode ? 1 : 0);
     recentStore->setValue ("playback_device", settings.playbackDevice);
     recentStore->setValue ("track_axis_right", settings.trackAxisOnRight ? 1 : 0);
     recentStore->setValue ("track_ruler_bottom", settings.trackRulerAtBottom ? 1 : 0);

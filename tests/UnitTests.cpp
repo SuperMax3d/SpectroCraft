@@ -32024,6 +32024,7 @@ static void testWriteDataToNewChannels()
 #include "regression/axes.inc"           // per-file axis entries behind the Scale form (docs/scale-form.md)
 #include "regression/sessions.inc"       // sessions: referenced files on the timeline (issue #21)
 #include "regression/updates.inc"       // automatic updates: Ed25519/SHA, manifest, staging (docs/updates.md)
+#include "regression/tutorial.inc"      // Tutorial Mode: panel badges, cards, subtitle demos
 #include "regression/model.inc"         // Model panel: sound model analysis / rendering (issue #40)
 #include "regression/tables_155_160.inc" // Tables: Set As Time, Align menu, Tied to data, Align Data (#155), folding (#160)
 #include "regression/readability.inc"   // Spectral Controls > Readability (issue #69)
@@ -32752,6 +32753,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("regression: docking", runRegression_docking);
     SC_RUN_TEST ("regression: diagnostics", runRegression_diagnostics);
     SC_RUN_TEST ("regression: updates", runRegression_updates);
+    SC_RUN_TEST ("regression: tutorial", runRegression_tutorial);
     SC_RUN_TEST ("regression: model", runRegression_model);
 
 
