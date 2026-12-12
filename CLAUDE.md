@@ -211,6 +211,14 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   goes through `SpectralShape::brushHalfHeight (pct, hz, f)` (`Application::brushRadiusHz` is 0 in percentage mode). A
   stroke keeps it in `strokeRadiusHz` (saved as `hz`, beside the equivalent `pct` older readers use). The footer's
   Alt hint is `MainWindow::altModifierMeaning`. Tests in `round_201.inc` ("brush size in Hz").
+  Smooth Line (issue #226; Selection > Smooth Line, `Settings::smoothLine`, key `smooth_line`, on by default):
+  `SpectralShape::smooth` makes a Line's path a centripetal Catmull-Rom curve through its points
+  (`lineBarOnPath`, `lineSegmentSamples`, `linePathBars`: `lineSmoothSteps` bars per segment, the user's among
+  them; `rebuildLineOutline` builds the pieces and `pts` from them). The view draws and picks the curve
+  (`drawLineBars`, `lineSegmentAt`, `linePathSteps`); `Application::setSmoothLine` also switches the selection's
+  lines (`SpectralSelection::setLinesSmooth`). Saved as `"smooth": 1`; AI control `selection.addLine {smooth}`.
+  A dashed Line border is dashed run by run (JUCE's dashes join separate sub-paths). Tests
+  `tests/regression/smooth_line_226.inc` (`SC_SMOOTH226_SNAPSHOT=<folder>` writes pictures).
 - Select Harmonics / Store Harmonics as Group (issue #219; the spectrogram's right-click menu with a spectral
   selection, `CtxSelectHarmonics` / `CtxStoreHarmonicsGroup`, and the Selection panel's, items 22 / 23): the search is the
   headless `include/HarmonicSelect.h` + `src/HarmonicSelect.cpp` (`sc::harmonics::find`: the selected partial's track,

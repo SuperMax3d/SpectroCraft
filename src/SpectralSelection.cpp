@@ -1,6 +1,7 @@
 // SpectroCraft - spectral selection model implementation.
 #include "SpectralSelection.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 bool SpectralShape::contains (double tSecs, double fHz) const
@@ -288,6 +289,153 @@ SpectralShape::LineBar SpectralShape::lineBarAlong (const LineBar& a, const Line
     return { mix (a.t, b.t), mix (a.f, b.f), mix (a.lo, b.lo), mix (a.hi, b.hi), mix (a.w, b.w) };
 }
 
+namespace
+{
+// Issue #226: a bar as a point of the spline: its time, frequency, upper and
+// lower half-heights and half-width.
+using LineVec = std::array<double, 5>;
+
+LineVec lineVec (const SpectralShape::LineBar& b) { return { b.t, b.f, b.hi - b.f, b.f - b.lo, b.w }; }
+
+LineVec lineVecReflect (const LineVec& p, const LineVec& q)   // p mirrored about q's other side: 2p - q
+{
+    LineVec r;
+    for (size_t k = 0; k < r.size(); ++k) r[k] = 2.0 * p[k] - q[k];
+    return r;
+}
+} // namespace
+
+int SpectralShape::lineSmoothSteps (int segments)
+{
+    // About 240 pieces at most: a short line bends smoothly (24 steps turn
+    // a sharp arch by under 10 degrees each), a long one stays quick to draw.
+    return segments <= 10 ? 24 : std::max (4, 240 / std::max (1, segments));
+}
+
+namespace
+{
+// Issue #226: 1 / the line's extent in time and frequency (a flat or short
+// line: its bars' height / its points' width), so distances along a smooth
+// line scale with either axis (Scale Selection, a time stretch).
+std::pair<double, double> lineSplineScales (const std::vector<SpectralShape::LineBar>& bars)
+{
+    double tLo = 1e300, tHi = -1e300, fLo = 1e300, fHi = -1e300, h = 0.0, w = 0.0;
+    for (const auto& x : bars)
+    {
+        tLo = std::min (tLo, x.t); tHi = std::max (tHi, x.t);
+        fLo = std::min (fLo, x.f); fHi = std::max (fHi, x.f);
+        h = std::max (h, x.hi - x.lo);
+        w = std::max (w, 2.0 * x.w);
+    }
+    return { 1.0 / std::max ({ tHi - tLo, w, 1e-9 }), 1.0 / std::max ({ fHi - fLo, h, 1e-9 }) };
+}
+
+// The point at fraction k (0 < k < 1) of segment seg of a smooth line of
+// three bars or more (see SpectralShape::lineBarOnPath).
+SpectralShape::LineBar lineSplineAt (const std::vector<SpectralShape::LineBar>& bars, int seg, double k,
+                                     double sT, double sF)
+{
+    const int n = (int) bars.size();
+    const auto& a = bars[(size_t) seg];
+    const auto& b = bars[(size_t) seg + 1];
+    // Centripetal parameterisation: the knots step by the square root of the
+    // distance (no cusp nor loop inside a segment).
+    auto gap = [&] (const LineVec& p, const LineVec& q)
+    {
+        return std::sqrt (std::hypot ((q[0] - p[0]) * sT, (q[1] - p[1]) * sF));
+    };
+
+    const LineVec p1 = lineVec (a), p2 = lineVec (b);
+    const double d12 = gap (p1, p2);
+    if (!(d12 > 1e-6)) return SpectralShape::lineBarAlong (a, b, k);   // two points in one place
+    // The ends (or a neighbour on the same spot) mirror the segment, so the
+    // curve leaves the first point and reaches the last one smoothly.
+    LineVec p0 = seg > 0 ? lineVec (bars[(size_t) seg - 1]) : lineVecReflect (p1, p2);
+    LineVec p3 = seg + 2 < n ? lineVec (bars[(size_t) seg + 2]) : lineVecReflect (p2, p1);
+    double d01 = gap (p0, p1), d23 = gap (p2, p3);
+    if (!(d01 > 1e-6)) { p0 = lineVecReflect (p1, p2); d01 = d12; }
+    if (!(d23 > 1e-6)) { p3 = lineVecReflect (p2, p1); d23 = d12; }
+
+    // Barry and Goldman's pyramid.
+    const double k0 = 0.0, k1 = d01, k2 = k1 + d12, k3 = k2 + d23;
+    const double s = k1 + (k2 - k1) * k;
+    LineVec c;
+    for (size_t i = 0; i < c.size(); ++i)
+    {
+        const double a1 = ((k1 - s) * p0[i] + (s - k0) * p1[i]) / (k1 - k0);
+        const double a2 = ((k2 - s) * p1[i] + (s - k1) * p2[i]) / (k2 - k1);
+        const double a3 = ((k3 - s) * p2[i] + (s - k2) * p3[i]) / (k3 - k2);
+        const double b1 = ((k2 - s) * a1 + (s - k0) * a2) / (k2 - k0);
+        const double b2 = ((k3 - s) * a2 + (s - k1) * a3) / (k3 - k1);
+        c[i] = ((k2 - s) * b1 + (s - k1) * b2) / (k2 - k1);
+    }
+    // The sizes stay between the segment's two bars' (no bulge).
+    auto between = [] (double v, double x, double y) { return std::clamp (v, std::min (x, y), std::max (x, y)); };
+    SpectralShape::LineBar r;
+    r.t = c[0];
+    r.f = std::max (0.0, c[1]);
+    const double up = between (c[2], p1[2], p2[2]), down = between (c[3], p1[3], p2[3]);
+    r.lo = std::max (0.0, r.f - std::max (0.0, down));
+    r.hi = r.f + std::max (0.0, up);
+    r.w = std::max (0.0, between (c[4], p1[4], p2[4]));
+    if (!std::isfinite (r.t) || !std::isfinite (r.f) || !std::isfinite (r.lo) || !std::isfinite (r.hi) || !std::isfinite (r.w))
+        return SpectralShape::lineBarAlong (a, b, k);
+    return r;
+}
+} // namespace
+
+SpectralShape::LineBar SpectralShape::lineBarOnPath (const std::vector<LineBar>& bars, int seg, double u, bool smooth)
+{
+    const int n = (int) bars.size();
+    if (seg < 0 || seg + 1 >= n) return {};
+    const auto& a = bars[(size_t) seg];
+    const auto& b = bars[(size_t) seg + 1];
+    const double k = std::isfinite (u) ? std::clamp (u, 0.0, 1.0) : 0.0;
+    if (!smooth || n < 3) return lineBarAlong (a, b, k);
+    if (k <= 0.0) return a;
+    if (k >= 1.0) return b;
+    const auto [sT, sF] = lineSplineScales (bars);
+    return lineSplineAt (bars, seg, k, sT, sF);
+}
+
+std::vector<SpectralShape::LineBar> SpectralShape::lineSegmentSamples (const std::vector<LineBar>& bars, int seg,
+                                                                      int steps, bool smooth)
+{
+    std::vector<LineBar> out;
+    if (seg < 0 || seg + 1 >= (int) bars.size()) return out;
+    steps = std::max (1, steps);
+    out.reserve ((size_t) steps + 1);
+    const bool curved = smooth && bars.size() >= 3;
+    const auto [sT, sF] = curved ? lineSplineScales (bars) : std::pair<double, double> { 1.0, 1.0 };
+    out.push_back (bars[(size_t) seg]);
+    for (int k = 1; k < steps; ++k)
+    {
+        const double u = (double) k / steps;
+        out.push_back (curved ? lineSplineAt (bars, seg, u, sT, sF)
+                              : lineBarAlong (bars[(size_t) seg], bars[(size_t) seg + 1], u));
+    }
+    out.push_back (bars[(size_t) seg + 1]);
+    return out;
+}
+
+std::vector<SpectralShape::LineBar> SpectralShape::linePathBars (const std::vector<LineBar>& bars, bool smooth)
+{
+    if (!smooth || bars.size() < 3) return bars;
+    const int segs = (int) bars.size() - 1;
+    const int steps = lineSmoothSteps (segs);
+    const auto [sT, sF] = lineSplineScales (bars);
+    std::vector<LineBar> out;
+    out.reserve ((size_t) segs * (size_t) steps + 1);
+    for (int i = 0; i < segs; ++i)
+    {
+        out.push_back (bars[(size_t) i]);
+        for (int k = 1; k < steps; ++k)
+            out.push_back (lineSplineAt (bars, i, (double) k / steps, sT, sF));
+    }
+    out.push_back (bars.back());
+    return out;
+}
+
 SpectralShape::LineBar SpectralShape::lineBarScaled (LineBar b, double k)
 {
     if (!std::isfinite (k) || k < 0.0) return b;
@@ -318,19 +466,26 @@ void SpectralShape::rebuildLineOutline()
     pts.clear();
     linePieces.clear();
     if (kind != Kind::Line || bars.size() < 2) return;
-    pts.reserve (bars.size() * 2);
-    for (const auto& b : bars)
+    // Issue #226: a smooth line's area follows the curve, through bars
+    // placed along it (the user's bars among them).
+    const auto path = linePathBars (bars, smooth);
+    const size_t steps = path.size() > bars.size() ? (size_t) lineSmoothSteps ((int) bars.size() - 1) : 1;
+    pts.reserve (path.size() * 2);
+    for (const auto& b : path)
         pts.emplace_back (b.t, b.hi);
-    for (auto it = bars.rbegin(); it != bars.rend(); ++it)
+    for (auto it = path.rbegin(); it != path.rend(); ++it)
         pts.emplace_back (it->t, it->lo);
 
     // Issue #201: one convex piece per pair of neighbouring bars, the hull
-    // of their ovals (bars with no width: the band between them, #179).
-    auto ovalNext = lineBarOval (bars[0]);
-    for (size_t i = 0; i + 1 < bars.size(); ++i)
+    // of their ovals (bars with no width: the band between them, #179). The
+    // bars a smooth line adds between the user's take coarser ovals: only
+    // their sides, across the curve, reach the border.
+    auto ovalOf = [&] (size_t i) { return lineBarOval (path[i], i % steps == 0 ? 32 : 16); };
+    auto ovalNext = ovalOf (0);
+    for (size_t i = 0; i + 1 < path.size(); ++i)
     {
         auto both = std::move (ovalNext);
-        ovalNext = lineBarOval (bars[i + 1]);
+        ovalNext = ovalOf (i + 1);
         both.insert (both.end(), ovalNext.begin(), ovalNext.end());
         LinePiece pc;
         pc.pts = convexHull (std::move (both));
@@ -347,7 +502,7 @@ void SpectralShape::rebuildLineOutline()
 }
 
 void SpectralSelection::addLine (std::vector<SpectralShape::LineBar> barsIn,
-                                 bool subtract, bool replace)
+                                 bool subtract, bool replace, bool smooth)
 {
     std::vector<SpectralShape::LineBar> bars;
     for (auto b : barsIn)
@@ -361,9 +516,23 @@ void SpectralSelection::addLine (std::vector<SpectralShape::LineBar> barsIn,
     SpectralShape s;
     s.kind = SpectralShape::Kind::Line;
     s.subtract = subtract;
+    s.smooth = smooth;
     s.bars = std::move (bars);
     s.rebuildLineOutline();
     shapeList.push_back (std::move (s));
+}
+
+int SpectralSelection::setLinesSmooth (bool smooth)
+{
+    int changed = 0;
+    for (auto& s : shapeList)
+        if (s.kind == SpectralShape::Kind::Line && s.smooth != smooth)
+        {
+            s.smooth = smooth;
+            s.rebuildLineOutline();
+            ++changed;
+        }
+    return changed;
 }
 
 bool SpectralSelection::setLineBar (int shape, int bar, SpectralShape::LineBar b)

@@ -4582,13 +4582,37 @@ void SpectralView::drawSpectralShapes (juce::Graphics& g,
                                   (float) (row.getY() + freqToY (a.second + (b.second - a.second) * u, rh)));
                     }
                 };
+                const bool dashed = preview || s.subtract;
                 if (s.kind == SpectralShape::Kind::Line)
                 {
                     // Issue #201: the outline of the round points' stroke (the
-                    // pieces' edges outside the other pieces), edge by edge.
+                    // pieces' edges outside the other pieces). Edges that
+                    // follow on from each other make one run. Issue #226: a
+                    // dashed border is dashed run by run - JUCE's dashes go
+                    // on from one sub-path to the next, which drew lines
+                    // across the band between unrelated edges (a smooth
+                    // line has many).
+                    bool joined = false;
+                    std::pair<double, double> last;
                     for (const auto& [a, b] : s.lineOutlineSegments())
-                        if (std::max (a.first, b.first) >= viewStart && std::min (a.first, b.first) <= viewEnd)
-                            addEdge (a, b, true);
+                    {
+                        if (std::max (a.first, b.first) < viewStart || std::min (a.first, b.first) > viewEnd)
+                        {
+                            joined = false;
+                            continue;
+                        }
+                        const bool start = !joined || a != last;
+                        if (start && dashed && !p.isEmpty())
+                        {
+                            juce::Path run;
+                            juce::PathStrokeType (1.0f).createDashedStroke (run, p, dash, 2);
+                            g.fillPath (run);
+                            p.clear();
+                        }
+                        addEdge (a, b, start);
+                        joined = true;
+                        last = b;
+                    }
                 }
                 else
                 {
@@ -4597,11 +4621,11 @@ void SpectralView::drawSpectralShapes (juce::Graphics& g,
                         addEdge (s.pts[i], s.pts[(i + 1) % n], i == 0);
                     p.closeSubPath ();
                 }
-                if (preview || s.subtract)
+                if (dashed)
                 {
-                    juce::Path dashed;
-                    juce::PathStrokeType (1.0f).createDashedStroke (dashed, p, dash, 2);
-                    g.fillPath (dashed);
+                    juce::Path run;
+                    juce::PathStrokeType (1.0f).createDashedStroke (run, p, dash, 2);
+                    g.fillPath (run);
                 }
                 else
                     g.strokePath (p, juce::PathStrokeType (1.0f));
@@ -4682,6 +4706,7 @@ SpectralShape SpectralView::lineDraftShape (bool withCursor) const
     if (s.bars.size() >= 2)
     {
         s.kind = SpectralShape::Kind::Line;
+        s.smooth = app.smoothLine ();   // issue #226
         s.rebuildLineOutline ();
     }
     return s;
@@ -4748,8 +4773,9 @@ void SpectralView::lineMouseDown (const juce::MouseEvent& e)
         if (e.mods.isShiftDown() && !e.mods.isCtrlDown())
             if (const auto seg = lineSegmentAt (e.getPosition()); seg.shape >= 0)
             {
-                const auto& bars = d->spectralSel.shapes()[(size_t) seg.shape].bars;
-                const auto nb = SpectralShape::lineBarAlong (bars[(size_t) seg.seg], bars[(size_t) seg.seg + 1], seg.u);
+                const auto& shape = d->spectralSel.shapes()[(size_t) seg.shape];
+                // On the line as drawn: straight, or on its curve (issue #226).
+                const auto nb = SpectralShape::lineBarOnPath (shape.bars, seg.seg, seg.u, shape.smooth);
                 if (d->spectralSel.insertLineBar (seg.shape, seg.seg + 1, nb))
                 {
                     selectionChanged();
@@ -4804,7 +4830,7 @@ bool SpectralView::finishLineDraft()
     if (auto* d = app.doc())
     {
         if (bars.size() >= 2)
-            d->spectralSel.addLine (std::move (bars), lineSubtract_, lineReplace_);
+            d->spectralSel.addLine (std::move (bars), lineSubtract_, lineReplace_, app.smoothLine ());
         else if (lineReplace_ && !lineSubtract_)
             d->spectralSel.clear();   // a lone point selects nothing, as a click with the other tools
         // As the other tools' release: mirror the extent, push the playback
@@ -4957,6 +4983,18 @@ SpectralView::LineHit SpectralView::lineHandleAt (juce::Point<int> p) const
     return best;
 }
 
+int SpectralView::linePathSteps (const SpectralShape::LineBar& a, const SpectralShape::LineBar& b,
+                                 int rowHeight, bool curved) const
+{
+    const double dx = std::abs (timeToX (b.t) - timeToX (a.t));
+    if (! curved)
+        return std::clamp ((int) (dx / 4.0), 1, 64);
+    // A curve (issue #226): a point every 3 pixels or so along its chord,
+    // enough to stay round where it bends.
+    const double dy = std::abs ((double) freqToY (b.f, rowHeight) - (double) freqToY (a.f, rowHeight));
+    return std::clamp ((int) ((dx + dy) / 3.0), 8, 160);
+}
+
 SpectralView::LineSegHit SpectralView::lineSegmentAt (juce::Point<int> p) const
 {
     LineSegHit best;
@@ -4977,20 +5015,24 @@ SpectralView::LineSegHit SpectralView::lineSegmentAt (juce::Point<int> p) const
         {
             const auto& a = s.bars[(size_t) i];
             const auto& b = s.bars[(size_t) i + 1];
-            if (std::max (a.t, b.t) < viewStart || std::min (a.t, b.t) > viewEnd) continue;
-            // As drawLineBars() draws it: straight in linear frequency,
-            // through points every few pixels.
-            auto at = [&] (double u)
+            // A curve (issue #226) may bulge past its points' times: a
+            // margin of the segment's own length.
+            const double margin = s.smooth ? std::abs (b.t - a.t) : 0.0;
+            if (std::max (a.t, b.t) + margin < viewStart || std::min (a.t, b.t) - margin > viewEnd) continue;
+            // As drawLineBars() draws it: straight in linear frequency, or
+            // its curve (issue #226), through points every few pixels.
+            const int steps = linePathSteps (a, b, rh, s.smooth && s.bars.size() >= 3);
+            const auto samples = SpectralShape::lineSegmentSamples (s.bars, i, steps, s.smooth);
+            auto at = [&] (int k)
             {
-                return juce::Point<double> (timeToX (a.t + (b.t - a.t) * u),
-                                            row.getY() + (double) freqToY (a.f + (b.f - a.f) * u, rh));
+                const auto& c = samples[(size_t) k];
+                return juce::Point<double> (timeToX (c.t), row.getY() + (double) freqToY (c.f, rh));
             };
-            const int steps = std::clamp ((int) (std::abs (timeToX (b.t) - timeToX (a.t)) / 4.0), 1, 64);
-            auto p0 = at (0.0);
+            auto p0 = at (0);
             for (int k = 1; k <= steps; ++k)
             {
                 const double u0 = (double) (k - 1) / steps, u1 = (double) k / steps;
-                const auto p1 = at (u1);
+                const auto p1 = at (k);
                 const auto seg = p1 - p0;
                 const double len2 = seg.x * seg.x + seg.y * seg.y;
                 const double frac = len2 > 0.0 ? std::clamp (((q - p0).x * seg.x + (q - p0).y * seg.y) / len2, 0.0, 1.0)
@@ -5095,23 +5137,23 @@ void SpectralView::drawLineBars (juce::Graphics& g)
         auto yOf = [&] (double f) { return (float) (row.getY() + freqToY (f, rh)); };
 
         // The line through the points, then each bar with its three handles.
-        auto drawBars = [&] (const std::vector<SpectralShape::LineBar>& bars, int shapeIndex, float alpha)
+        auto drawBars = [&] (const std::vector<SpectralShape::LineBar>& bars, int shapeIndex, float alpha,
+                             bool smooth = false)
         {
             if (bars.size() >= 2)
             {
+                // Straight in linear frequency, or the curve of a smooth
+                // line (issue #226), through points every few pixels.
                 juce::Path p;
-                for (size_t i = 0; i + 1 < bars.size(); ++i)
+                for (int i = 0; i + 1 < (int) bars.size(); ++i)
                 {
-                    const auto& a = bars[i];
-                    const auto& b = bars[i + 1];
-                    const double xa = timeToX (a.t), xb = timeToX (b.t);
-                    const int steps = std::clamp ((int) (std::abs (xb - xa) / 4.0), 1, 64);
-                    if (i == 0) p.startNewSubPath ((float) xa, yOf (a.f));
-                    for (int k = 1; k <= steps; ++k)
-                    {
-                        const double u = (double) k / steps;
-                        p.lineTo ((float) timeToX (a.t + (b.t - a.t) * u), yOf (a.f + (b.f - a.f) * u));
-                    }
+                    const auto& a = bars[(size_t) i];
+                    const auto& b = bars[(size_t) i + 1];
+                    const int steps = linePathSteps (a, b, rh, smooth && bars.size() >= 3);
+                    const auto samples = SpectralShape::lineSegmentSamples (bars, i, steps, smooth);
+                    if (i == 0) p.startNewSubPath ((float) timeToX (a.t), yOf (a.f));
+                    for (size_t k = 1; k < samples.size(); ++k)
+                        p.lineTo ((float) timeToX (samples[k].t), yOf (samples[k].f));
                 }
                 g.setColour (juce::Colours::black.withAlpha (0.5f * alpha));
                 g.strokePath (p, juce::PathStrokeType (3.0f));
@@ -5173,7 +5215,8 @@ void SpectralView::drawLineBars (juce::Graphics& g)
         if (lineDraft_.empty() || !selectionGestureReplaces())
             for (int si = 0; si < (int) shapes.size(); ++si)
                 if (shapes[(size_t) si].kind == SpectralShape::Kind::Line)
-                    drawBars (shapes[(size_t) si].bars, si, lineDraft_.empty() ? 1.0f : 0.5f);
+                    drawBars (shapes[(size_t) si].bars, si, lineDraft_.empty() ? 1.0f : 0.5f,
+                              shapes[(size_t) si].smooth);
 
         const auto& ins = lineInsertHover_;
         const bool insertHere = lineDraft_.empty() && ins.shape >= 0 && ins.shape < (int) shapes.size()
@@ -5184,14 +5227,13 @@ void SpectralView::drawLineBars (juce::Graphics& g)
         {
             auto bars = lineDraft_;
             if (haveCursor) bars.push_back (cursor);
-            drawBars (bars, -2, 1.0f);
+            drawBars (bars, -2, 1.0f, app.smoothLine ());
         }
         else if (insertHere)
         {
             // Shift near a line (issue #199): the point a click adds there.
-            const auto& bars = shapes[(size_t) ins.shape].bars;
-            drawBars ({ SpectralShape::lineBarAlong (bars[(size_t) ins.seg], bars[(size_t) ins.seg + 1], ins.u) },
-                      -3, 0.7f);
+            const auto& shape = shapes[(size_t) ins.shape];
+            drawBars ({ SpectralShape::lineBarOnPath (shape.bars, ins.seg, ins.u, shape.smooth) }, -3, 0.7f);
         }
         else if (haveCursor && ri == rowIndexAtY (lineMouseY_))
             drawBars ({ cursor }, -2, 0.6f);   // where the next click starts a line

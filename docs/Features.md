@@ -2664,7 +2664,9 @@ What the commands reach beyond the steps (issue #207; the full list: [docs/comma
   points, each **Line point with its size** - `t`, `f`, `lowHz` / `highHz`, `halfHeightHz`, `halfWidthSec` - and
   a brush stroke's path and size); `selection.addRect` (or an ellipse), `selection.addPolygon` and
   `selection.addLine` (points `[t, f]`, `[t, f, halfHeightHz]` or objects; a point without a size takes the
-  brush's) add to it, replace it or subtract from it (`mode`); `selection.clone` is Clone & Multiply.
+  brush's; `smooth` true / false, default Selection > Smooth Line, issue #226; a Line shape read back carries
+  its `smooth`) add to it, replace it or subtract from it (`mode`); `selection.clone` is Clone & Multiply.
+  The `smooth_line` setting is Selection > Smooth Line.
 - **Stored selections** (Selection panel): `selections.list`, `selections.get` (with the shapes),
   `selections.store` (the current selection, or one made of given `lines` / `rects`), `selections.edit`
   (rename, comment; alias `selections.rename`), `selections.delete`, `selections.group` /
@@ -3131,7 +3133,25 @@ widths by the time factor). Lines are saved with the named selections; older
 versions read them as plain polygons without the points' widths, and lines saved
 before #201 keep points with no width (the band between the bars). A deletion or
 insertion that cuts through a line leaves plain polygons (no handles), one per
-pair of neighbouring points.
+pair of neighbouring points (a smooth line: one per step along its curve).
+
+**Smooth Line** (issue #226; **Selection > Smooth Line**, just under Size in
+Percentage; **on for a new user**, the choice remembered between launches):
+the Line tool joins its points with a **smooth curve** through every point
+instead of straight segments. The curve (a centripetal Catmull-Rom spline: it
+passes through each point, with no corner there and no loop between two points)
+is drawn as the white line while the points are placed and after; the
+selection is the stroke of the points along it, the bars' heights (and the
+round points' widths) changing smoothly from one point to the next, never
+beyond either point's. A line of two points is straight either way. Ticking or
+unticking the option also changes the lines of the current spectral selection
+at once (stored selections keep their own form). Everything else works as with
+a straight line: the handles, Shift+click (the new point goes on the curve, which
+then bends slightly to pass through it), Ctrl+click, Shift while dragging an
+end, Scale Selection and Clone & Multiply (the curve scales with the points).
+Smooth lines are saved with `"smooth": 1` next to their bars; their outline -
+what older versions read - follows the curve, and lines saved before #226
+stay straight.
 
 Releasing the drag commits the shape, mirrors its time extent into the normal
 time selection (so time-based effects apply to exactly that stretch) and moves

@@ -232,6 +232,8 @@ void Application::loadSettings ()
     settings.showTranscriptIndicators = recentStore->getIntValue ("show_transcript_indicators", 1) != 0;
     // Selection > Size in Percentage (PR #203): off for a new user.
     settings.brushSizeInPercent = recentStore->getIntValue ("brush_size_percent", 0) != 0;
+    // Selection > Smooth Line (issue #226): on for a new user.
+    settings.smoothLine = recentStore->getIntValue ("smooth_line", 1) != 0;
     // Select Harmonics' dialog (issue #219): the user's last choice.
     harmonicOptions = sc::harmonics::fromVar (juce::JSON::parse (recentStore->getValue ("harmonic_options")));
     // Spectrogram harmonic markers (Spectral Controls panel).
@@ -388,6 +390,7 @@ void Application::saveSettings ()
     recentStore->setValue ("show_marker_indicators", settings.showMarkerIndicators ? 1 : 0);
     recentStore->setValue ("show_transcript_indicators", settings.showTranscriptIndicators ? 1 : 0);
     recentStore->setValue ("brush_size_percent", settings.brushSizeInPercent ? 1 : 0);
+    recentStore->setValue ("smooth_line", settings.smoothLine ? 1 : 0);
     recentStore->setValue ("spec_harm_visible", settings.specHarmVisible ? 1 : 0);
     recentStore->setValue ("spec_harm_max", settings.specHarmMaxK);
     recentStore->setValue ("spec_harm_n", settings.specHarmN);
@@ -2765,6 +2768,17 @@ juce::String Application::brushSizeText () const
 {
     return brushSizeInPercent () ? juce::String (brushPctValue ()) + "%"
                                  : juce::String (brushHzValue ()) + " Hz";
+}
+
+void Application::setSmoothLine (bool on)
+{
+    settings.smoothLine = on;
+    // The lines already in the spectral selection follow, so the option's
+    // effect shows at once (stored selections keep their own form).
+    if (auto* d = doc (); d != nullptr && d->spectralSel.setLinesSmooth (on) > 0)
+        refreshSpectralSelectionUI ();
+    else if (onStateChange)
+        onStateChange ();
 }
 
 void Application::setBrushPct (double pct)
