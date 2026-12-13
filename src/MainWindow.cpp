@@ -4184,6 +4184,7 @@ void MainWindow::activateDocUI()
     // Music Sheet (issue #225): another file, another sheet; nothing picked.
     app.musicSelectedNote = 0;
     app.musicSelectedBar = INT_MIN;
+    app.musicExtraNotes.clear();
     if (! app.autotuneShown()) app.stopAutotune();   // the Autotune lines belong to their file
     if (musicPanel) musicPanel->refresh();
     if (musicTrack)
@@ -12709,6 +12710,16 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     {
         app.deleteSelectedDrawings (app.selectedDrawings);
         syncSharedState ();
+        return true;
+    }
+    // Max's comment on PR #227: Del with Music Sheet notes picked (a click on
+    // the spectrogram, the track or the page) removes them, not the audio,
+    // while nothing else is selected (a time or spectral selection keeps Del).
+    if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) && app.doc () != nullptr
+        && ! app.musicPickedNotes ().empty () && app.selection.getLength () <= 1e-9 && app.doc ()->spectralSel.empty ()
+        && ((app.musicOverlayShown && app.musicOverlayShown ()) || musicTrackWanted () || isPanelOpen ("musicsheet")))
+    {
+        app.deleteMusicNotes ();
         return true;
     }
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)

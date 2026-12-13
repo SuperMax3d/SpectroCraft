@@ -940,6 +940,17 @@ public:
         (0 / INT_MIN: none); the spectrogram shows them highlighted. */
     int musicSelectedNote = 0;
     int musicSelectedBar = INT_MIN;
+    /** More notes picked with Shift+click (the page, the track, the
+        spectrogram; Max's comment on PR #227), besides musicSelectedNote. */
+    std::vector<int> musicExtraNotes;
+    /** Every picked note (musicSelectedNote first) that is still in the sheet. */
+    std::vector<int> musicPickedNotes() const;
+    /** Shift+click: adds the note to the pick (it becomes the one the panel's
+        fields show), or takes it out when it was in. */
+    void toggleMusicNote (int id);
+    /** Deletes every picked note (Del in the panel, the track or on the
+        spectrogram); returns how many went. */
+    int deleteMusicNotes();
     /** Picks a note: the playhead goes to its start and the views show it
         (time, and the frequency when the spectrogram's axis does not). */
     void selectMusicNote (int id);
@@ -1017,6 +1028,7 @@ public:
         bool active = false;
         int docId = -1;
         bool keepVibrato = false;       // the green line keeps the measured wobble
+        sc::pitchfix::Shaping shaping;  // Strength, Speed, Tolerance (Max's comment on PR #227)
         std::vector<AutotuneLine> lines;
     };
     Autotune autotune;
@@ -1032,6 +1044,12 @@ public:
     void refreshAutotune();
     /** The green lines that were not redrawn: flat, or keeping the vibrato. */
     void setAutotuneKeepVibrato (bool keep);
+    /** Strength, Speed and Tolerance (remembered with Keep Vibrato, settings
+        key "music_autotune"); the lines' result follows. */
+    void setAutotuneShaping (const sc::pitchfix::Shaping& shaping);
+    /** The pitch Apply gives for a line: its green line through the shaping
+        (drawn dashed when that differs from the green line). */
+    sc::pitchfix::Curve autotuneResult (const AutotuneLine& line) const;
     /** Every green line back to its note's pitch. */
     void resetAutotuneTargets();
     /** Shifts the audio under the lines (one undo step) and hides them. */

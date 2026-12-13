@@ -110,6 +110,27 @@ Curve flatTarget (const Curve& measured, double targetHz, bool keepVibrato)
     return t;
 }
 
+Curve shapeTarget (const Curve& measured, const Curve& target, const Shaping& sh)
+{
+    Curve out = measured;
+    const double strength = std::clamp (sh.strength, 0.0, 1.0);
+    const double tol = std::max (0.0, sh.toleranceCents);
+    // one-pole glide towards the wanted correction (cents): alpha per grid step
+    const double tau = std::max (0.0, sh.speedMs) * 0.001;
+    const double alpha = tau > 0.0 ? 1.0 - std::exp (-measured.step / tau) : 1.0;
+    double state = 0.0;
+    for (size_t i = 0; i < out.hz.size(); ++i)
+    {
+        const double m = measured.hz[i], t = target.at (measured.timeOf (i));
+        if (m <= 0.0 || t <= 0.0) { out.hz[i] = 0.0f; continue; }   // the glide holds through a gap
+        double d = 1200.0 * std::log2 (t / m);
+        d = std::copysign (std::max (0.0, std::abs (d) - tol), d) * strength;
+        state += (d - state) * alpha;
+        out.hz[i] = (float) (m * std::pow (2.0, state / 1200.0));
+    }
+    return out;
+}
+
 void correct (std::vector<std::vector<float>>& channels, double sr, double regionStart, const Curve& measured,
               const Curve& target, double fade)
 {

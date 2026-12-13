@@ -14,7 +14,8 @@
  *  - Detect analyses the time selection (else the whole file).
  *  - Autotune: each note's measured pitch (yellow) and its correction
  *    (green) on the spectrogram; the green lines are redrawn with the Move
- *    tool, then Apply shifts the audio.
+ *    tool, then Apply shifts the audio, as far as Strength, Speed and
+ *    Tolerance let it (the result dashed when it differs from the green).
  *  - View: Dedicated Track, Spectrogram (the notes over it), the panel's and
  *    the track's colour themes (dark by default), Reset Settings.
  *  - Export: Print..., Save as PNG... (both white), Save as MIDI....
@@ -22,7 +23,8 @@
  *    go to it), a click in a bar picks the bar; a picked note is dragged up
  *    or down, moved with the arrows (Shift: an octave / its length), removed
  *    with Del; a double-click on the staff adds a note there. Its pitch,
- *    start and length can also be typed below the buttons.
+ *    start, length and lyric (written over the staff) can also be typed
+ *    below the buttons. Shift+click picks more notes (Del removes them all).
  *
  * The notes live in the file (FileDoc::musicSheet); the model is
  * include/MusicSheet.h, the drawing include/MusicNotation.h, the actions
@@ -153,6 +155,13 @@ public:
     juce::TextEditor& noteEditor() { return noteEd; }
     juce::TextEditor& startEditor() { return startEd; }
     juce::TextEditor& lengthEditor() { return lengthEd; }
+    juce::TextEditor& lyricEditor() { return lyricEd; }
+    juce::TextEditor& strengthEditor() { return strengthEd; }
+    juce::TextEditor& speedEditor() { return speedEd; }
+    juce::TextEditor& toleranceEditor() { return toleranceEd; }
+    /** Enter in the Lyric field: the lyric is kept and the next note of the
+        same track is picked, the field ready for its lyric. */
+    void lyricEntered();
     juce::TextButton& detectButton() { return detectBtn; }
 
 private:
@@ -186,10 +195,10 @@ private:
     juce::Label rangeLab, fftLab, notesLab, thresholdLab, minLenLab, roundLab, tempoLab, timeLab, firstBarLab,
                 transposeLab, clefLab, spellingLab, noteLab, startLab, lengthLab, noteInfo, status, hzLab, dbLab,
                 msLab, bpmLab, secLab, slashLab, titleLab, artistLab, textLab, partLab, partNameLab, instrumentLab,
-                tuneLab;
+                tuneLab, lyricLab, strengthLab, pctLab, speedLab, tuneMsLab, toleranceLab, centsLab;
     juce::ToggleButton autoRangeTgl { "Auto" }, multiTrackTgl { "Multi Track" }, vibratoTgl { "Keep Vibrato" };
     juce::TextEditor fMinEd, fMaxEd, thresholdEd, minLenEd, bpmEd, beatsEd, firstBarEd, noteEd, startEd, lengthEd,
-                     titleEd, artistEd, partNameEd;
+                     titleEd, artistEd, partNameEd, lyricEd, strengthEd, speedEd, toleranceEd;
     sc::ui::LineBreakEditor textEd;
     juce::ComboBox fftCmb, notesCmb, roundCmb, unitCmb, transposeCmb, clefCmb, spellingCmb, partCmb, instrumentCmb;
 

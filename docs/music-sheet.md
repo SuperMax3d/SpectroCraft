@@ -110,10 +110,11 @@ the title, the artist, the text, the time signature and the tempo (a tempo
 change at every bar whose length changes, so a bar map keeps the notes in
 time), then one track per track of the sheet (its name, its instrument, its
 own MIDI channel; channel 10, the drums', is skipped). The notes start and
-last as written on the sheet (rounded to **Round to**), at their sounding
-pitch (the **Transpose** is not applied), the velocity following the measured
-level (90 for a note added by hand). The music starts at bar 1, or at the bar
-of a note before it.
+last as written on the sheet (rounded to **Round to**), at their written
+pitch (the **Transpose** applied, Max's answer on PR #227), each note's lyric
+as a lyric event at its start, the velocity following the measured level (90
+for a note added by hand). The music starts at bar 1, or at the bar of a note
+before it.
 
 ## The sheet
 
@@ -139,6 +140,16 @@ instrument's part).
   **Esc** forgets the pick. **Note** (its written pitch: C4, F#3, Bb2 or a
   MIDI number), **Start** and **Length** can be typed. Its frequency and level
   are shown beside them.
+- **Shift**+click on more notes (on the page, in the dedicated track or on the
+  spectrogram) picks them too (Shift+click on a picked one takes it out);
+  **Del** removes every picked note.
+- **Lyric**: the picked note's text, written over the staff at the note, in
+  italics, like lyrics (Max's answer on PR #227: custom text under the title
+  and over the line). **Enter** keeps it and picks the next note of the same
+  track, so a line of lyrics is typed syllable after syllable. The page keeps
+  a line for them above each staff that has some (the dedicated track writes
+  them at its top); a chord's lyrics are joined, a tied note's continuation
+  has none. Saved with the note; Save as MIDI writes them as lyric events.
 - **+ Note** adds a note at the playhead, the pitch in the **Note** field,
   one beat long; a double-click on the staff adds one there (the line or space
   clicked, the position rounded).
@@ -182,6 +193,14 @@ review):
 
 A drawing under the mouse wins (Move edits drawings first).
 
+With a selection tool (Time Range, Rectangle or Lasso), a click without a drag
+on a note picks it (the click still does what it does elsewhere: the
+selection is cleared, the playhead moves), and **Shift**+click picks more.
+**Del** then removes the picked notes, as long as no time or spectral
+selection is left (with one, Del deletes the audio as before). In the
+dedicated track, a click on a note gives it the keyboard: **Del** removes the
+picked notes, **Esc** forgets them. Note edits are not undo steps.
+
 ## Autotune
 
 **Autotune** measures the pitch under each note of the time selection (else
@@ -200,8 +219,24 @@ end). **Alt** + drag on the note still changes its pitch, and a redrawn line
 moves with it; a note moved in time is measured again (its green line back to
 flat). **Reset Lines** puts every green line back on its note's pitch.
 **Apply** shifts the audio so each yellow line follows its green one (one undo
-step; the notes then keep their written pitch as their frequency); **Cancel**
-hides the lines without changing anything. Detecting again or opening another
+step; the notes then keep their written pitch as their frequency, or, with
+the settings below, the pitch they now have); **Cancel** hides the lines
+without changing anything.
+
+The settings under the Autotune row (Max's answer on PR #227; remembered for
+every file with **Keep Vibrato**, settings key `music_autotune`; **View >
+Reset Settings** puts them back):
+
+- **Strength** (%): how far the pitch moves towards the green line, measured
+  in cents: 100 % onto it, 50 % halfway.
+- **Speed** (ms): the time the correction takes to reach the green line (a
+  one-pole glide from no correction at the note's start; 0 = at once). A
+  slower one keeps more of the slide into a note and of the vibrato.
+- **Tolerance** (cents): a deviation up to this is left alone; only what is
+  beyond it is corrected, so nothing jumps at its edge.
+
+When they change the result, a dashed light green line shows the pitch
+Apply will give (`sc::pitchfix::shapeTarget`). Detecting again or opening another
 file also hides them.
 
 How it works (`include/PitchCorrect.h`, `sc::pitchfix`): the pitch is
@@ -249,4 +284,6 @@ at a time: overlapping notes (chords) are shifted one after the other.
   writes pictures of the page, a printed page, the track and the spectrogram)
   and `tests/regression/music_227.inc` (the #227 review;
   `SC_MUSIC227_SNAPSHOT=<folder>` writes pictures of two tracks, the themes
-  and the Autotune lines).
+  and the Autotune lines), `tests/regression/music_227b.inc` (Max's second
+  round: lyrics, MIDI transposed, the Autotune's settings, Shift+click and
+  Del; `SC_MUSIC227B_SNAPSHOT=<folder>` writes pictures).

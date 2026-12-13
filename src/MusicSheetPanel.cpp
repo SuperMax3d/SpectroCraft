@@ -105,6 +105,7 @@ void MusicSheetPanel::SheetView::paint (juce::Graphics& g)
     auto st = md::Style::theme (app.musicView.panelDark);
     g.fillAll (st.background);
     st.selectedNote = app.musicSelectedNote;
+    st.alsoSelected = app.musicExtraNotes;
     st.selectedBar = app.musicSelectedBar;
     md::drawPage (g, parts_, (float) getWidth(), sp_, owner.pageHeader(), st, &hits_);
     const auto* d = app.doc();
@@ -160,6 +161,11 @@ void MusicSheetPanel::SheetView::mouseDown (const juce::MouseEvent& e)
     }
     if (const int id = hits_.noteAt (e.position); id != 0)
     {
+        if (e.mods.isShiftDown())   // more notes picked (Max's comment on PR #227)
+        {
+            app.toggleMusicNote (id);
+            return;
+        }
         app.selectMusicNote (id);
         for (const auto& part : parts_)   // every track's staff (Multi Track)
             for (const auto& b : part.bars)
@@ -375,6 +381,13 @@ MusicSheetPanel::MusicSheetPanel (Application& appIn) : app (appIn)
     styleLabel (noteLab, "Note", "The picked note's written pitch: type C4, F#3, Bb2...");
     styleLabel (startLab, "Start", "The picked note's start, in seconds.");
     styleLabel (lengthLab, "Length", "The picked note's length, in seconds.");
+    styleLabel (lyricLab, "Lyric", "The picked note's lyric, written over the staff at the note.");
+    styleLabel (strengthLab, "Strength", "How far Apply moves the pitch towards the green line.");
+    styleLabel (pctLab, "%");
+    styleLabel (speedLab, "Speed", "The time the correction takes to reach the green line (0 = at once).");
+    styleLabel (tuneMsLab, "ms");
+    styleLabel (toleranceLab, "Tolerance", "Deviations this small are left alone.");
+    styleLabel (centsLab, "cents");
     noteInfo.setColour (juce::Label::textColourId, kDim);
     noteInfo.setFont (juce::Font (juce::FontOptions (12.0f)));
     status.setColour (juce::Label::textColourId, kDim);
@@ -382,7 +395,8 @@ MusicSheetPanel::MusicSheetPanel (Application& appIn) : app (appIn)
     for (auto* l : { &rangeLab, &hzLab, &fftLab, &notesLab, &thresholdLab, &dbLab, &minLenLab, &msLab, &roundLab,
                      &tempoLab, &bpmLab, &timeLab, &slashLab, &firstBarLab, &secLab, &transposeLab, &clefLab,
                      &spellingLab, &titleLab, &artistLab, &textLab, &partLab, &partNameLab, &instrumentLab, &tuneLab,
-                     &noteLab, &startLab, &lengthLab, &noteInfo, &status })
+                     &noteLab, &startLab, &lengthLab, &noteInfo, &status, &lyricLab, &strengthLab, &pctLab, &speedLab,
+                     &tuneMsLab, &toleranceLab, &centsLab })
         addAndMakeVisible (l);
 
     struct E { juce::TextEditor* e; const char* id; const char* tip; };
@@ -401,6 +415,10 @@ MusicSheetPanel::MusicSheetPanel (Application& appIn) : app (appIn)
         { &noteEd, "music-note", "The picked note's written pitch (C4, F#3, Bb2, or a MIDI number); also the pitch + Note adds." },
         { &startEd, "music-start", "The picked note's start (s)." },
         { &lengthEd, "music-length", "The picked note's length (s)." },
+        { &lyricEd, "music-lyric", "The picked note's lyric, written over the staff at the note. Enter keeps it and picks the next note of its track." },
+        { &strengthEd, "music-autotune-strength", "How far Apply moves the pitch towards the green line: 100 % = onto it, 50 % = halfway." },
+        { &speedEd, "music-autotune-speed", "The time the correction takes to reach the green line (0 = at once). Slower keeps more of the slides into the notes and of the vibrato." },
+        { &toleranceEd, "music-autotune-tolerance", "Deviations up to this many cents are left alone; only what is beyond is corrected (no jump at the edge)." },
     };
     for (const auto& e : editors)
     {
@@ -413,6 +431,9 @@ MusicSheetPanel::MusicSheetPanel (Application& appIn) : app (appIn)
         addAndMakeVisible (e.e);
     }
     textEd.setSelectAllWhenFocused (false);
+    lyricEd.onReturnKey = [this] { lyricEntered(); };
+    for (auto* e : { &strengthEd, &speedEd, &toleranceEd })
+        e->setInputRestrictions (6, "0123456789.");
     textEd.setScrollbarsShown (true);
 
     auto setupCombo = [this] (juce::ComboBox& c, const char* id, const char* tip)
@@ -516,12 +537,17 @@ void MusicSheetPanel::layoutControls (juce::Rectangle<int>& r)
     place (exportBtn, 62);
     row();
     const bool tuning = app.autotuneShown();
-    for (auto* c : std::initializer_list<juce::Component*> { &tuneLab, &applyTuneBtn, &resetTuneBtn, &vibratoTgl, &cancelTuneBtn })
+    for (auto* c : std::initializer_list<juce::Component*> { &tuneLab, &applyTuneBtn, &resetTuneBtn, &vibratoTgl, &cancelTuneBtn,
+                                                             &strengthLab, &strengthEd, &pctLab, &speedLab, &speedEd, &tuneMsLab,
+                                                             &toleranceLab, &toleranceEd, &centsLab })
         c->setVisible (tuning);
     if (tuning)
     {
         label (tuneLab); place (applyTuneBtn, 56); place (resetTuneBtn, 84); place (vibratoTgl, 104);
         place (cancelTuneBtn, 62);
+        row();
+        label (strengthLab); place (strengthEd, 40); label (pctLab); label (speedLab); place (speedEd, 44);
+        label (tuneMsLab); label (toleranceLab); place (toleranceEd, 36); label (centsLab);
         row();
     }
     std::vector<juce::Component*> settings { &rangeLab, &autoRangeTgl, &fMinEd, &fMaxEd, &hzLab, &fftLab, &fftCmb,
@@ -559,6 +585,7 @@ void MusicSheetPanel::layoutControls (juce::Rectangle<int>& r)
         row();
     }
     label (noteLab); place (noteEd, 46); label (startLab); place (startEd, 64); label (lengthLab); place (lengthEd, 56);
+    label (lyricLab); place (lyricEd, 90);
     place (noteInfo, std::max (120, r.getRight() - x));
     row();
     r.setTop (y);
@@ -606,6 +633,16 @@ void MusicSheetPanel::refresh()
     const bool tuning = app.autotuneShown();
     autotuneBtn.setToggleState (tuning, juce::dontSendNotification);
     vibratoTgl.setToggleState (app.autotune.keepVibrato, juce::dontSendNotification);
+    {
+        auto setText = [] (juce::TextEditor& e, const juce::String& t)
+        {
+            if (! e.hasKeyboardFocus (true) && e.getText() != t) e.setText (t, false);
+        };
+        const auto& sh = app.autotune.shaping;
+        setText (strengthEd, juce::String (juce::roundToInt (sh.strength * 100.0)));
+        setText (speedEd, juce::String (juce::roundToInt (sh.speedMs)));
+        setText (toleranceEd, juce::String (juce::roundToInt (sh.toleranceCents)));
+    }
     if (tuning != applyTuneBtn.isVisible() && getWidth() > 0)
         resized();
     else if (sheet_ != nullptr && viewport.getWidth() > 0)
@@ -705,11 +742,12 @@ void MusicSheetPanel::loadNoteFields()
     {
         if (! e.hasKeyboardFocus (true) && e.getText() != t) e.setText (t, false);
     };
-    for (auto* e : { &startEd, &lengthEd }) e->setEnabled (n != nullptr);
+    for (auto* e : { &startEd, &lengthEd, &lyricEd }) e->setEnabled (n != nullptr);
     if (n == nullptr || s == nullptr)
     {
         setText (startEd, {});
         setText (lengthEd, {});
+        setText (lyricEd, {});
         noteInfo.setText (s != nullptr && ! s->notes.empty() ? juce::String ((int) s->notes.size()) + " notes" : juce::String(),
                           juce::dontSendNotification);
         return;
@@ -718,6 +756,7 @@ void MusicSheetPanel::loadNoteFields()
     setText (noteEd, mu::noteName (written, s->display.spelling));
     setText (startEd, juce::String (n->start, 3));
     setText (lengthEd, juce::String (n->length(), 3));
+    setText (lyricEd, n->text);
     juce::String info = juce::String (n->frequency(), 1) + " Hz";
     if (n->hz > 0.0) info << ", " << juce::String (n->levelDb, 0) << " dB";
     if (s->display.transpose != 0) info << ", sounds " << mu::noteName (n->midi, s->display.spelling);
@@ -770,6 +809,14 @@ void MusicSheetPanel::commitEdits()
     if (parseDouble (thresholdEd.getText(), v) && v != a.thresholdDb) { a.thresholdDb = std::clamp (v, -140.0, 0.0); any = true; }
     if (parseDouble (minLenEd.getText(), v) && v >= 0.0 && v != a.minNoteMs) { a.minNoteMs = std::min (v, 10000.0); any = true; }
     if (any) app.rememberMusicSettings();
+    // The Autotune's Strength, Speed and Tolerance (remembered for every file).
+    {
+        auto sh = app.autotune.shaping;
+        if (parseDouble (strengthEd.getText(), v)) sh.strength = std::clamp (v, 0.0, 100.0) / 100.0;
+        if (parseDouble (speedEd.getText(), v)) sh.speedMs = std::clamp (v, 0.0, 2000.0);
+        if (parseDouble (toleranceEd.getText(), v)) sh.toleranceCents = std::clamp (v, 0.0, 100.0);
+        if (! (sh == app.autotune.shaping)) app.setAutotuneShaping (sh);
+    }
     // The sheet's texts and the shown track's name.
     auto& info = s->info;
     if (titleEd.getText().trim() != info.title) { info.title = titleEd.getText().trim(); any = true; }
@@ -806,6 +853,11 @@ void MusicSheetPanel::commitEdits()
         if (parseDouble (lengthEd.getText(), v) && v > 1e-3 && std::abs (v - n->length()) > 5e-4)
         {
             n->end = n->start + v;
+            any = true;
+        }
+        if (const auto lyric = lyricEd.getText().trim().substring (0, 200); lyric != n->text)
+        {
+            n->text = lyric;
             any = true;
         }
         if (any) s->sort();
@@ -1016,11 +1068,32 @@ void MusicSheetPanel::addNoteAtPlayhead()
 
 void MusicSheetPanel::deleteSelectedNote()
 {
-    auto* s = sheetModel();
-    if (s == nullptr || ! s->remove (app.musicSelectedNote)) return;
-    app.musicSelectedNote = 0;
-    changed();
-    showStatus ("Note deleted.");
+    // every picked note (Shift+click picks more; Max's comment on PR #227)
+    const int n = app.deleteMusicNotes();
+    if (n == 0) return;
+    if (! app.onMusicSheetChanged) refresh();
+    showStatus (n == 1 ? juce::String ("Note deleted.") : juce::String (n) + " notes deleted.");
+}
+
+void MusicSheetPanel::lyricEntered()
+{
+    commitEdits();
+    const auto* s = sheetModel();
+    const auto* n = selectedNote();
+    if (s == nullptr || n == nullptr) return;
+    // the next note of the same track (the notes are sorted by start, then pitch)
+    const mu::Note* next = nullptr;
+    for (const auto& m : s->notes)
+        if (m.id != n->id && m.part == n->part && (m.start > n->start + 1e-9 || (std::abs (m.start - n->start) <= 1e-9 && m.midi > n->midi)))
+        {
+            next = &m;
+            break;
+        }
+    if (next == nullptr) { showStatus ("That was the last note."); return; }
+    app.selectMusicNote (next->id);
+    lyricEd.setText (next->text, false);
+    lyricEd.grabKeyboardFocus();
+    lyricEd.selectAll();
 }
 
 void MusicSheetPanel::changeSelectedPitch (int semitones)

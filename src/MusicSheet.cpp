@@ -178,7 +178,8 @@ juce::var Sheet::toVar() const
     for (const auto& n : notes)
     {
         juce::Array<juce::var> a { n.id, n.start, n.end, n.midi, n.hz, (double) n.levelDb };
-        if (n.part != 0) a.add (n.part);   // older readers take the first six
+        if (n.part != 0 || n.text.isNotEmpty()) a.add (n.part);   // older readers take the first six
+        if (n.text.isNotEmpty()) a.add (n.text);
         ns.add (a);
     }
     root->setProperty ("notes", ns);
@@ -309,6 +310,7 @@ bool Sheet::fromVar (const juce::var& v, Sheet& out)
             if (a->size() > 4) n.hz = std::max (0.0, (double) (*a)[4]);
             if (a->size() > 5) n.levelDb = (float) (double) (*a)[5];
             if (a->size() > 6) n.part = std::clamp ((int) (*a)[6], 0, 63);
+            if (a->size() > 7) n.text = (*a)[7].toString().substring (0, 200);
             if (! std::isfinite (n.start) || ! std::isfinite (n.end) || n.end <= n.start) continue;
             s.notes.push_back (n);
         }
@@ -988,7 +990,7 @@ Score buildScoreFor (const Sheet& sheet, int minBars, int part)
     const double qpb = s.quartersPerBar;
     const double g = std::min (gridQuarters (sheet.analysis.roundTo), qpb);
 
-    struct Q { int id; int midi; double a, b; };
+    struct Q { int id; int midi; double a, b; juce::String text; };
     std::vector<Q> qs, all;
     std::vector<int> written;
     for (const auto& n : sheet.notes)
@@ -1000,6 +1002,7 @@ Score buildScoreFor (const Sheet& sheet, int minBars, int part)
         x.b = std::round (map.quarterAt (n.end) / g) * g;
         if (! std::isfinite (x.a) || ! std::isfinite (x.b)) continue;
         if (x.b < x.a + g - 1e-9) x.b = x.a + g;
+        x.text = n.text.trim();
         all.push_back (x);
         if (part >= 0 && std::max (0, n.part) != part) continue;
         qs.push_back (x);
@@ -1087,6 +1090,9 @@ Score buildScoreFor (const Sheet& sheet, int minBars, int part)
                     e.len = 4.0 / value * (dotted ? 1.5 : 1.0);
                     e.rest = it.chord.empty();
                     e.staff = staff;
+                    if (pieces.empty())   // the lyrics go on the chord's first piece only
+                        for (const auto& c : it.chord)
+                            if (c.text.isNotEmpty()) e.text << (e.text.isEmpty() ? "" : " ") << c.text;
                     for (const auto& c : it.chord)
                     {
                         ScoreNote sn;
@@ -1163,6 +1169,14 @@ Score buildScoreFor (const Sheet& sheet, int minBars, int part)
     return s;
 }
 } // namespace
+
+bool Score::hasLyrics() const
+{
+    for (const auto& b : bars)
+        for (const auto& e : b.events)
+            if (e.text.isNotEmpty()) return true;
+    return false;
+}
 
 Score buildScore (const Sheet& sheet, int minBars)
 {
@@ -1256,8 +1270,11 @@ juce::MidiFile toMidi (const Sheet& sheet)
             if (! std::isfinite (a) || ! std::isfinite (b)) continue;
             const int velocity = n.hz > 0.0 ? std::clamp ((int) std::lround (127.0 + 1.6 * n.levelDb), 20, 127) : 90;
             const double ta = tick (a), tb = std::max (ta + 1.0, tick (b) - 1.0);
-            seq.addEvent (juce::MidiMessage::noteOn (ch, std::clamp (n.midi, 0, 127), (juce::uint8) velocity), ta);
-            seq.addEvent (juce::MidiMessage::noteOff (ch, std::clamp (n.midi, 0, 127)), tb);
+            // the written pitch: the Transpose applied (Max's comment on PR #227)
+            const int key = std::clamp (n.midi + sheet.display.transpose, 0, 127);
+            if (n.text.trim().isNotEmpty()) seq.addEvent (juce::MidiMessage::textMetaEvent (5, n.text.trim()), ta);   // lyric
+            seq.addEvent (juce::MidiMessage::noteOn (ch, key, (juce::uint8) velocity), ta);
+            seq.addEvent (juce::MidiMessage::noteOff (ch, key), tb);
             end = std::max (end, tb);
         }
         seq.addEvent (juce::MidiMessage::endOfTrack(), std::max (end, tick ((double) (lastBar + 1) * qpb)));

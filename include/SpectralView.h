@@ -527,6 +527,9 @@ public:
     MusicEdit musicEditAt (juce::Point<int> p, juce::ModifierKeys mods, int* noteId = nullptr) const;
     /** Where a note's band is drawn in a row (tests): empty when not drawn there. */
     juce::Rectangle<float> musicNoteBox (int noteId, int rowIndex) const;
+    /** The Music Sheet note drawn under p (while the overlay is shown), 0 when none:
+        a selection tool's click picks it (Max's comment on PR #227). */
+    int musicNoteAt (juce::Point<int> p) const;
     /** The y of the Autotune's green line of a note at time t in a row (tests), -1 when none. */
     float autotuneTargetY (int noteId, double t, int rowIndex) const;
 

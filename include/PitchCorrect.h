@@ -50,6 +50,31 @@ double median (const Curve& c);
     without a pitch stay 0. */
 Curve flatTarget (const Curve& measured, double targetHz, bool keepVibrato);
 
+/** How far Apply follows the green line (the Autotune's settings, Max's
+    comment on PR #227): `strength` 0..1 of the way from the measured pitch to
+    the target; `toleranceCents`: deviations up to this are left alone (only
+    what is beyond it is corrected, so nothing jumps at its edge); `speedMs`:
+    the time the correction takes to get there (a one-pole glide from no
+    correction at the curve's start; 0 = at once; slower keeps more of the
+    slides and the vibrato). */
+struct Shaping
+{
+    double strength = 1.0;
+    double speedMs = 0.0;
+    double toleranceCents = 0.0;
+    /** Apply gives the green line itself. */
+    bool identity() const { return strength >= 1.0 && speedMs <= 0.0 && toleranceCents <= 0.0; }
+    bool operator== (const Shaping& o) const
+    {
+        return strength == o.strength && speedMs == o.speedMs && toleranceCents == o.toleranceCents;
+    }
+};
+
+/** The pitch Apply will give, on the measured curve's grid: the target as
+    `shaping` lets it through (the target itself when shaping.identity()).
+    Points without a measured or a target pitch stay 0. */
+Curve shapeTarget (const Curve& measured, const Curve& target, const Shaping& shaping);
+
 /** Shifts `channels` (the same region of each channel, starting at
     regionStart seconds, at sampleRate) so the pitch follows `target` where
     `measured` has one; elsewhere the sound is left as it was, with fades of

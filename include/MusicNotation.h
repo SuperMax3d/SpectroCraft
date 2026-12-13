@@ -12,7 +12,9 @@
 
 #include <JuceHeader.h>
 #include "MusicSheet.h"
+#include <algorithm>
 #include <climits>
+#include <optional>
 
 namespace sc::music::draw
 {
@@ -25,6 +27,7 @@ struct Style
     juce::Colour selected { juce::Colour (0xffe8590c) };
     juce::Colour barHighlight { juce::Colour (0x302f80ed) };
     int selectedNote = 0;
+    std::vector<int> alsoSelected;         // more notes picked (Shift+click), outlined like selectedNote
     int selectedBar = INT_MIN;
     bool barNumbers = true;
 
@@ -33,6 +36,11 @@ struct Style
     /** The panel's and the track's colour theme (the #227 review): dark =
         track(), light = page(). */
     static Style theme (bool dark) { return dark ? track() : page(); }
+    bool isSelected (int noteId) const
+    {
+        return noteId != 0 && (noteId == selectedNote
+                               || std::find (alsoSelected.begin(), alsoSelected.end(), noteId) != alsoSelected.end());
+    }
 };
 
 /** The texts above the music (the #227 review): the title (centred), the
@@ -52,6 +60,11 @@ struct StaffGeom
     bool grand = false;
     Clef clef = Clef::treble;
     float sp = 8.0f;
+    /** The lyrics' line (Max's comment on PR #227): the room kept above the
+        block for them (the page), and the height of their centre (none: the
+        lyrics are not drawn). */
+    float lyricRoom = 0.0f;
+    std::optional<float> lyricY;
 
     int staves() const { return grand ? 2 : 1; }
     Clef clefOf (int staff) const { return grand ? (staff == 0 ? Clef::treble : Clef::bass) : clef; }
@@ -67,7 +80,7 @@ struct StaffGeom
     int staffAtY (float y) const;
     int stepAtY (int staff, float y) const;
     /** The staves' block, with room for a few ledger lines. */
-    float blockTop() const { return top0 - 5.0f * sp; }
+    float blockTop() const { return top0 - 5.0f * sp - lyricRoom; }
     float blockBottom() const { return bottomLineOf (staves() - 1) + 5.0f * sp; }
 };
 
@@ -184,7 +197,7 @@ void drawOverlay (juce::Graphics& g, const Sheet& sheet, juce::Rectangle<int> pl
                   const std::vector<juce::Rectangle<int>>& rows, const std::function<float (double)>& timeToX,
                   const std::function<float (double hz, const juce::Rectangle<int>& row)>& freqToY,
                   double t0, double t1, int selectedNote, int selectedBar,
-                  const std::vector<int>& rowChannels = {});
+                  const std::vector<int>& rowChannels = {}, const std::vector<int>& alsoSelected = {});
 /** The band a note takes in a row of the overlay (a quarter tone either
     side of its frequency, at least 4 px high). */
 juce::Rectangle<float> overlayNoteBox (const Note& n, const juce::Rectangle<int>& row,

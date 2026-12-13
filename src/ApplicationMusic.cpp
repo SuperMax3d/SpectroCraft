@@ -23,16 +23,22 @@ void Application::musicSheetChanged()
         d->metaDirty = true;
         if (musicSelectedNote != 0 && d->musicSheet.find (musicSelectedNote) == nullptr)
             musicSelectedNote = 0;
+        musicExtraNotes.erase (std::remove_if (musicExtraNotes.begin(), musicExtraNotes.end(),
+                                               [d, this] (int id) { return id == musicSelectedNote || d->musicSheet.find (id) == nullptr; }),
+                               musicExtraNotes.end());
     }
+    else
+        musicExtraNotes.clear();
     refreshAutotune();   // the Autotune lines follow their notes (the #227 review)
     if (onMusicSheetChanged) onMusicSheetChanged();
 }
 
 void Application::clearMusicSelection()
 {
-    if (musicSelectedNote == 0 && musicSelectedBar == INT_MIN) return;
+    if (musicSelectedNote == 0 && musicSelectedBar == INT_MIN && musicExtraNotes.empty()) return;
     musicSelectedNote = 0;
     musicSelectedBar = INT_MIN;
+    musicExtraNotes.clear();
     if (onMusicSheetChanged) onMusicSheetChanged();
 }
 
@@ -43,6 +49,7 @@ void Application::selectMusicNote (int id)
     if (n == nullptr) return;
     musicSelectedNote = id;
     musicSelectedBar = INT_MIN;
+    musicExtraNotes.clear();
     const double start = n->start, end = n->end, f = n->frequency();
     setPlayhead (start);
     ensureTimeRangeVisible (start, std::min (end, start + std::max (0.0, viewEnd - viewStart)));
@@ -194,6 +201,46 @@ void Application::applyDetectedTracks (FileDoc& d, const std::vector<sc::music::
         d.musicSheet.parts[(size_t) ts.part].channel = perChannel ? ts.part : -1;
 }
 
+std::vector<int> Application::musicPickedNotes() const
+{
+    std::vector<int> out;
+    const auto* d = doc();
+    if (d == nullptr) return out;
+    if (musicSelectedNote != 0 && d->musicSheet.find (musicSelectedNote) != nullptr) out.push_back (musicSelectedNote);
+    for (int id : musicExtraNotes)
+        if (d->musicSheet.find (id) != nullptr && std::find (out.begin(), out.end(), id) == out.end()) out.push_back (id);
+    return out;
+}
+
+void Application::toggleMusicNote (int id)
+{
+    const auto* d = doc();
+    if (d == nullptr || d->musicSheet.find (id) == nullptr) return;
+    auto picked = musicPickedNotes();
+    if (const auto it = std::find (picked.begin(), picked.end(), id); it != picked.end())
+        picked.erase (it);                     // out of the pick
+    else
+        picked.insert (picked.begin(), id);    // in, and the one the fields show
+    musicSelectedNote = picked.empty() ? 0 : picked.front();
+    musicExtraNotes.assign (picked.begin() + (picked.empty() ? 0 : 1), picked.end());
+    musicSelectedBar = INT_MIN;
+    if (onMusicSheetChanged) onMusicSheetChanged();
+}
+
+int Application::deleteMusicNotes()
+{
+    auto* d = doc();
+    if (d == nullptr) return 0;
+    int n = 0;
+    for (int id : musicPickedNotes())
+        if (d->musicSheet.remove (id)) ++n;
+    musicSelectedNote = 0;
+    musicExtraNotes.clear();
+    if (n > 0) musicSheetChanged();
+    else if (onMusicSheetChanged) onMusicSheetChanged();
+    return n;
+}
+
 // ------------------------------------------------ View, remembered settings ---
 
 void Application::loadMusicPrefs()
@@ -207,7 +254,34 @@ void Application::loadMusicPrefs()
         musicView.panelDark = (bool) v.getProperty ("panelDark", musicView.panelDark);
         musicView.trackDark = (bool) v.getProperty ("trackDark", musicView.trackDark);
     }
+    const auto at = juce::JSON::parse (recentStore->getValue ("music_autotune"));
+    if (at.isObject())
+    {
+        auto num = [&at] (const char* key, double def, double lo, double hi)
+        {
+            const double x = (double) at.getProperty (key, def);
+            return std::isfinite (x) ? std::clamp (x, lo, hi) : def;
+        };
+        autotune.keepVibrato = (bool) at.getProperty ("keepVibrato", autotune.keepVibrato);
+        autotune.shaping.strength = num ("strength", 1.0, 0.0, 1.0);
+        autotune.shaping.speedMs = num ("speedMs", 0.0, 0.0, 2000.0);
+        autotune.shaping.toleranceCents = num ("toleranceCents", 0.0, 0.0, 100.0);
+    }
 }
+
+namespace
+{
+void saveAutotunePrefs (juce::PropertiesFile* store, const Application::Autotune& a)
+{
+    if (store == nullptr) return;
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("keepVibrato", a.keepVibrato);
+    o->setProperty ("strength", a.shaping.strength);
+    o->setProperty ("speedMs", a.shaping.speedMs);
+    o->setProperty ("toleranceCents", a.shaping.toleranceCents);
+    store->setValue ("music_autotune", juce::JSON::toString (juce::var (o), true));
+}
+} // namespace
 
 void Application::setMusicView (const MusicView& v)
 {
@@ -244,7 +318,14 @@ void Application::seedMusicSheet (FileDoc& d)
 
 void Application::resetMusicSettings()
 {
-    if (recentStore != nullptr) recentStore->removeValue ("music_settings");
+    if (recentStore != nullptr)
+    {
+        recentStore->removeValue ("music_settings");
+        recentStore->removeValue ("music_autotune");
+    }
+    autotune.keepVibrato = false;
+    autotune.shaping = {};
+    refreshAutotune();
     if (auto* d = doc())
     {
         d->musicSheet.analysis = {};
@@ -373,9 +454,24 @@ void Application::refreshAutotune()
     }
 }
 
+void Application::setAutotuneShaping (const sc::pitchfix::Shaping& shaping)
+{
+    autotune.shaping.strength = std::clamp (shaping.strength, 0.0, 1.0);
+    autotune.shaping.speedMs = std::clamp (shaping.speedMs, 0.0, 2000.0);
+    autotune.shaping.toleranceCents = std::clamp (shaping.toleranceCents, 0.0, 100.0);
+    saveAutotunePrefs (recentStore.get(), autotune);
+    if (onMusicSheetChanged) onMusicSheetChanged();
+}
+
+sc::pitchfix::Curve Application::autotuneResult (const AutotuneLine& line) const
+{
+    return sc::pitchfix::shapeTarget (line.measured, line.target, autotune.shaping);
+}
+
 void Application::setAutotuneKeepVibrato (bool keep)
 {
     autotune.keepVibrato = keep;
+    saveAutotunePrefs (recentStore.get(), autotune);
     refreshAutotune();
     if (onMusicSheetChanged) onMusicSheetChanged();
 }
@@ -435,7 +531,7 @@ bool Application::applyAutotune (std::string* err)
         std::vector<std::vector<float>> region;
         for (int ch : chans)
             region.emplace_back (all[(size_t) ch].begin() + (a0 - s0), all[(size_t) ch].begin() + (a1 - s0));
-        sc::pitchfix::correct (region, sr, (double) a0 / sr, l.measured, l.target);
+        sc::pitchfix::correct (region, sr, (double) a0 / sr, l.measured, autotuneResult (l));
         for (size_t k = 0; k < chans.size(); ++k)
             std::copy (region[k].begin(), region[k].end(), all[(size_t) chans[k]].begin() + (a0 - s0));
         ++corrected;
@@ -450,16 +546,18 @@ bool Application::applyAutotune (std::string* err)
     // The notes now sound at their written pitch (the lines not redrawn);
     // the lines go. The views follow on the message thread (a streamed file
     // runs this edit on a worker).
-    std::vector<int> onPitch;
+    // With a Strength, Speed or Tolerance the notes keep the pitch they now have
+    // (the result's median), not exactly their written one.
+    std::vector<std::pair<int, double>> onPitch;
     for (const auto& l : autotune.lines)
-        if (! l.custom) onPitch.push_back (l.noteId);
+        if (! l.custom) onPitch.emplace_back (l.noteId, autotune.shaping.identity() ? 0.0 : sc::pitchfix::median (autotuneResult (l)));
     const int docId = d->id;
     auto finish = [this, onPitch, docId]
     {
         for (auto& p : docs)
             if (p->id == docId)
-                for (int id : onPitch)
-                    if (auto* n = p->musicSheet.find (id)) n->hz = 0.0;
+                for (const auto& [id, hz] : onPitch)
+                    if (auto* n = p->musicSheet.find (id)) n->hz = std::max (0.0, hz);
         stopAutotune();
         musicSheetChanged();
     };

@@ -14,6 +14,7 @@ namespace md = sc::music::draw;
 MusicTrackView::MusicTrackView (Application& appIn) : app (appIn)
 {
     setOpaque (true);
+    setWantsKeyboardFocus (true);   // Del removes the picked notes (Max's comment on PR #227)
     refresh();
 }
 
@@ -89,6 +90,7 @@ void MusicTrackView::drawInto (juce::Graphics& g)
     const auto pr = plotRect();
     auto st = md::Style::theme (app.musicView.trackDark);
     st.selectedNote = app.musicSelectedNote;
+    st.alsoSelected = app.musicExtraNotes;
     st.selectedBar = app.musicSelectedBar;
     const sc::music::BarMap map (d != nullptr ? d->musicSheet.tempo : sc::music::Tempo());
     md::drawTracks (g, parts_, map, pr.toFloat(), [this] (double t) { return xOfTime (t); }, t0, t1, st, &hits_);
@@ -177,7 +179,9 @@ void MusicTrackView::mouseDown (const juce::MouseEvent& e)
     const auto p = e.position;
     if (const int id = hits_.noteAt (p); id != 0)
     {
-        app.selectMusicNote (id);
+        grabKeyboardFocus();   // Del then removes it
+        if (e.mods.isShiftDown()) app.toggleMusicNote (id);   // more notes picked
+        else app.selectMusicNote (id);
         return;
     }
     if (const int b = barLineNear (p.x); b != INT_MIN)
@@ -187,6 +191,22 @@ void MusicTrackView::mouseDown (const juce::MouseEvent& e)
     }
     if (const auto* bh = hits_.barAt (p))
         app.selectMusicBar (bh->bar);
+}
+
+bool MusicTrackView::keyPressed (const juce::KeyPress& k)
+{
+    const int code = k.getKeyCode();
+    if ((code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) && ! app.musicPickedNotes().empty())
+    {
+        app.deleteMusicNotes();
+        return true;
+    }
+    if (code == juce::KeyPress::escapeKey && (app.musicSelectedNote != 0 || app.musicSelectedBar != INT_MIN))
+    {
+        app.clearMusicSelection();
+        return true;
+    }
+    return false;   // the main window's keys (Space, the arrows, Del with no note picked...)
 }
 
 void MusicTrackView::mouseDrag (const juce::MouseEvent& e)

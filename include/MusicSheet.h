@@ -50,13 +50,16 @@ struct Note
     double hz = 0.0;       // measured frequency; 0 = the pitch's own (a note added by hand)
     float levelDb = -20.0f;   // the fundamental's level (dBFS)
     int part = 0;          // its track (Sheet::parts); 0 unless Multi Track found it on another channel
+    /** Its lyric (Max's comment on PR #227: custom text over the line, like
+        lyrics): written above the staff at the note; empty = none. */
+    juce::String text;
 
     double length() const { return end - start; }
     double frequency() const { return hz > 0.0 ? hz : midiToHz (midi); }
     bool operator== (const Note& o) const
     {
         return id == o.id && start == o.start && end == o.end && midi == o.midi && hz == o.hz
-            && levelDb == o.levelDb && part == o.part;
+            && levelDb == o.levelDb && part == o.part && text == o.text;
     }
 };
 
@@ -205,8 +208,9 @@ juce::String instrumentName (int program);
     the title and the artist; then one track per track of the sheet, named,
     with its instrument, on its own MIDI channel (the drums' channel 10
     skipped). Notes start and last as written on the sheet (rounded to the
-    Round to value) at their sounding pitch (the Transpose is not applied);
-    the velocity follows the measured level. */
+    Round to value) at their written pitch (the Transpose applied, Max's
+    comment on PR #227), each lyric a lyric event at its note's start; the
+    velocity follows the measured level. */
 juce::MidiFile toMidi (const Sheet& sheet);
 bool writeMidi (const Sheet& sheet, const juce::File& target, juce::String* err = nullptr);
 
@@ -304,6 +308,7 @@ struct ScoreEvent
     bool rest = false;
     bool wholeBarRest = false;   // an empty bar: a whole rest in its middle
     int staff = 0;          // 0 = the top (or only) staff, 1 = the bass staff of a grand staff
+    juce::String text;      // the lyrics of the notes that start here (not on a tied continuation)
     std::vector<ScoreNote> notes;   // low to high; empty for a rest
 };
 
@@ -323,6 +328,8 @@ struct Score
     int beatsPerBar = 4, beatUnit = 4;
     double quartersPerBar = 4.0;
     std::vector<ScoreBar> bars;
+    /** Some event has a lyric (the page keeps a line for them above the staff). */
+    bool hasLyrics() const;
 };
 
 /** Lays the sheet out in bars: positions and durations rounded to the grid,

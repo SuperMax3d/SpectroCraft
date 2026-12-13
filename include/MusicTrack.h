@@ -7,7 +7,8 @@
  * user's choice for every file, Application::musicView), in the dark or the
  * light theme chosen there; with Multi Track, one staff per track.
  *
- * A click on a note picks it (the playhead goes to it), a click in a bar picks
+ * A click on a note picks it (the playhead goes to it; Shift+click picks more,
+ * Del removes them), a click in a bar picks
  * the bar; a bar line dragged sideways moves (remaps) that bar; the wheel and
  * a pinch zoom and pan the time like the other tracks.
  */
@@ -29,6 +30,8 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMagnify (const juce::MouseEvent&, float scaleFactor) override;
+    /** Del / Backspace removes the picked notes, Esc forgets the pick. */
+    bool keyPressed (const juce::KeyPress&) override;
 
     /** Rebuilds the score from the active file's sheet (call when it changed). */
     void refresh();

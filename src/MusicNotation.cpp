@@ -339,6 +339,8 @@ void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, c
 
     const float hw = headW (sp);
     std::map<int, TiePoint> pendingTies[2];
+    struct Lyric { float x; juce::String text; bool selected; };
+    std::vector<Lyric> lyrics;   // drawn last, over the staff (Max's comment on PR #227)
     for (size_t bi = 0; bi < bars.size(); ++bi)
     {
         const auto& bp = bars[bi];
@@ -362,6 +364,9 @@ void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, c
                 continue;
             }
             if (e.notes.empty()) continue;
+            if (geom.lyricY && e.text.isNotEmpty())
+                lyrics.push_back ({ ex + 0.5f * hw, e.text,
+                                    std::any_of (e.notes.begin(), e.notes.end(), [&st] (const ScoreNote& n) { return st.isSelected (n.noteId); }) });
             const int bottomStep = geom.bottomStepOf (staff);
             const int middle = bottomStep + 4;
             double avg = 0.0;
@@ -392,7 +397,7 @@ void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, c
                 const auto& n = e.notes[k];
                 const float y = geom.yOfStep (staff, n.step);
                 const float hx = ex + dx[k];
-                const bool sel = n.noteId == st.selectedNote;
+                const bool sel = st.isSelected (n.noteId);
                 g.setColour (sel ? st.selected : st.ink);
                 drawHead (g, hx, y, sp, e.value);
                 if (n.accidental != 0)
@@ -460,6 +465,35 @@ void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, c
                                                             geom.blockBottom() - geom.blockTop()),
                                     bar.bar, bar.t0, bar.t1, systemIndex, score.part, bp.posX });
     }
+    // The lyrics, centred on their notes; neighbours at the same place (the two
+    // staves of a grand staff) share one text, and each keeps to its share of the line.
+    if (! lyrics.empty() && geom.lyricY)
+    {
+        std::stable_sort (lyrics.begin(), lyrics.end(), [] (const Lyric& a, const Lyric& b) { return a.x < b.x; });
+        std::vector<Lyric> merged;
+        for (auto& l : lyrics)
+        {
+            if (! merged.empty() && std::abs (merged.back().x - l.x) < 1.0f)
+            {
+                merged.back().text << " " << l.text;
+                merged.back().selected = merged.back().selected || l.selected;
+            }
+            else
+                merged.push_back (l);
+        }
+        const float fh = std::max (8.0f, 1.35f * sp);
+        g.setFont (juce::Font (juce::FontOptions (fh, juce::Font::italic)));
+        for (size_t k = 0; k < merged.size(); ++k)
+        {
+            const float before = k > 0 ? merged[k].x - merged[k - 1].x : 12.0f * sp;
+            const float after = k + 1 < merged.size() ? merged[k + 1].x - merged[k].x : 12.0f * sp;
+            const float w = std::max (2.0f * sp, std::min ({ before, after, 12.0f * sp }) * 0.96f);
+            g.setColour (merged[k].selected ? st.selected : st.ink);
+            g.drawFittedText (merged[k].text, juce::Rectangle<float> (merged[k].x - 0.5f * w, *geom.lyricY - 0.6f * fh, w, 1.2f * fh).toNearestInt(),
+                              juce::Justification::centred, 1, 0.6f);
+        }
+    }
+
     // Ties that go on in the next line.
     g.setColour (st.ink);
     for (auto& pend : pendingTies)
@@ -484,7 +518,12 @@ StaffGeom geomAt (const Score& score, float blockTop, float sp)
     geo.sp = sp;
     geo.grand = score.grand;
     geo.clef = score.clef;
-    geo.top0 = blockTop + 5.0f * sp;
+    if (score.hasLyrics())   // a line for the lyrics above the block (Max's comment on PR #227)
+    {
+        geo.lyricRoom = 2.2f * sp;
+        geo.lyricY = blockTop + 1.1f * sp;
+    }
+    geo.top0 = blockTop + geo.lyricRoom + 5.0f * sp;
     geo.top1 = geo.top0 + 11.0f * sp;
     return geo;
 }
@@ -841,6 +880,8 @@ StaffGeom trackGeom (const Score& score, juce::Rectangle<float> area)
     const float block = score.grand ? 15.0f * geo.sp : 4.0f * geo.sp;
     geo.top0 = area.getCentreY() - block * 0.5f + (score.grand ? 0.0f : 0.5f * geo.sp);
     geo.top1 = geo.top0 + 11.0f * geo.sp;
+    if (score.hasLyrics())   // at the strip's top, over the staff
+        geo.lyricY = area.getY() + std::max (5.0f, 0.75f * std::max (8.0f, 1.35f * geo.sp));
     return geo;
 }
 
@@ -940,7 +981,8 @@ juce::Rectangle<float> overlayNoteBox (const Note& n, const juce::Rectangle<int>
 void drawOverlay (juce::Graphics& g, const Sheet& sheet, juce::Rectangle<int> plot,
                   const std::vector<juce::Rectangle<int>>& rows, const std::function<float (double)>& timeToX,
                   const std::function<float (double hz, const juce::Rectangle<int>& row)>& freqToY,
-                  double t0, double t1, int selectedNote, int selectedBar, const std::vector<int>& rowChannels)
+                  double t0, double t1, int selectedNote, int selectedBar, const std::vector<int>& rowChannels,
+                  const std::vector<int>& alsoSelected)
 {
     const BarMap map (sheet.tempo);
     const double b0 = std::floor (map.barAt (t0)), b1 = std::ceil (map.barAt (t1));
@@ -982,7 +1024,8 @@ void drawOverlay (juce::Graphics& g, const Sheet& sheet, juce::Rectangle<int> pl
             const double f = n.frequency();
             const juce::Rectangle<float> r = overlayNoteBox (n, rowIn, timeToX, freqToY);
             const float x0 = r.getX(), x1 = r.getRight(), yTop = r.getY();
-            const bool sel = n.id == selectedNote;
+            const bool sel = n.id == selectedNote
+                             || std::find (alsoSelected.begin(), alsoSelected.end(), n.id) != alsoSelected.end();
             g.setColour (sel ? juce::Colour (0x80ffb020) : juce::Colour (0x5530d0ff));
             g.fillRect (r);
             g.setColour (sel ? juce::Colour (0xffffb020) : juce::Colour (0xc030d0ff));

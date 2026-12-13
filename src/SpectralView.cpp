@@ -960,6 +960,26 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
     if ((dragMode == DragMode::Marquee || dragMode == DragMode::Lasso)
         && (std::abs (e.x - dragStartX) > kToolClickSlopPx || std::abs (e.y - dragStartY) > kToolClickSlopPx))
         toolMoved = true;   // released away from the press point: a drag, not a click (#186)
+    // A selection tool's click (no drag) on one of the Music Sheet's notes also
+    // picks it, Shift+click picks more; Del then removes them (Max's comment on PR #227).
+    const bool selectionClick = ! app.moveTool && ! e.mods.isPopupMenu()
+                                && (((dragMode == DragMode::Marquee || dragMode == DragMode::Lasso) && ! toolMoved)
+                                    || (dragMode == DragMode::Select && std::abs (e.x - dragStartX) <= kToolClickSlopPx
+                                        && std::abs (e.y - dragStartY) <= kToolClickSlopPx));
+    const int clickedNote = selectionClick ? musicNoteAt ({ dragStartX, dragStartY }) : 0;
+    const bool clickedShift = e.mods.isShiftDown();
+    struct PickOnExit
+    {
+        Application& app;
+        int note;
+        bool shift;
+        ~PickOnExit()
+        {
+            if (note == 0) return;
+            if (shift) app.toggleMusicNote (note);
+            else app.selectMusicNote (note);
+        }
+    } pickOnExit { app, clickedNote, clickedShift };
     if (gainDrag_.active)   // issue #162: released, the gain is applied
     {
         const double db = gainDrag_.db;
@@ -3270,7 +3290,7 @@ void SpectralView::drawOverlays (juce::Graphics& g)
                                           [this] (double f, const juce::Rectangle<int>& row)
                                           { return (float) row.getY() + freqToY (f, row.getHeight()); },
                                           getViewStart(), getViewEnd(), app.musicSelectedNote, app.musicSelectedBar,
-                                          channels);
+                                          channels, app.musicExtraNotes);
     drawAutotuneLines (g);   // the #227 review
     drawModelPickGuide (g);
     drawLineBars (g);
@@ -5324,6 +5344,21 @@ SpectralView::MusicEdit SpectralView::musicEditAt (juce::Point<int> p, juce::Mod
     return MusicEdit::none;
 }
 
+int SpectralView::musicNoteAt (juce::Point<int> p) const
+{
+    const FileDoc* d = app.doc();
+    if (d == nullptr || ! app.musicOverlayShown || ! app.musicOverlayShown() || ! plotRect().contains (p)) return 0;
+    const int ri = rowIndexAtY (p.y);
+    if (ri < 0) return 0;
+    const auto& notes = d->musicSheet.notes;
+    for (size_t i = notes.size(); i-- > 0;)   // the one drawn last (on top) first
+    {
+        const auto box = musicNoteBox (notes[i].id, ri);
+        if (! box.isEmpty() && box.expanded (2.0f, 2.0f).contains (p.toFloat())) return notes[i].id;
+    }
+    return 0;
+}
+
 namespace
 {
     /** Redraws the green line between two mouse points (frequencies in a log scale). */
@@ -5524,6 +5559,30 @@ void SpectralView::drawAutotuneLines (juce::Graphics& g)
             g.strokePath (yellow, juce::PathStrokeType (1.6f));
             g.setColour (juce::Colour (0xff30e060));   // green: the correction
             g.strokePath (green, juce::PathStrokeType (gw));
+            if (! app.autotune.shaping.identity())
+            {
+                // what Apply gives through Strength / Speed / Tolerance: dashed, lighter (each
+                // pitched run dashed on its own: JUCE's dashing would join the runs)
+                const auto rc = app.autotuneResult (l);
+                const float dash[] = { 5.0f, 4.0f };
+                for (size_t i = 0; i < rc.hz.size();)
+                {
+                    if (rc.hz[i] <= 0.0f) { ++i; continue; }
+                    juce::Path run, dashed;
+                    for (bool first = true; i < rc.hz.size() && rc.hz[i] > 0.0f; ++i, first = false)
+                    {
+                        const float x = (float) timeToX (rc.timeOf (i));
+                        const float y = (float) row.getY() + freqToY (rc.hz[i], row.getHeight());
+                        if (first) run.startNewSubPath (x, y);
+                        else run.lineTo (x, y);
+                    }
+                    juce::PathStrokeType (1.4f).createDashedStroke (dashed, run, dash, 2);
+                    g.setColour (juce::Colours::black.withAlpha (0.6f));
+                    g.strokePath (run, juce::PathStrokeType (3.0f));
+                    g.setColour (juce::Colour (0xffb8ffc8));
+                    g.fillPath (dashed);
+                }
+            }
         }
     }
 }

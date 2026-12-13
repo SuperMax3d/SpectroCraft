@@ -355,7 +355,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (title, artist, text) and `draw::Header`; Save as MIDI is `sc::music::toMidi`; the notes are dragged with Move on the
   spectrogram (`SpectralView::musicEditAt`); the Autotune's DSP is `include/PitchCorrect.h` (`sc::pitchfix`: YIN-like
   `measure`, PSOLA `correct`), its state `Application::autotune`. Tests `tests/regression/music_227.inc`
-  (`SC_MUSIC227_SNAPSHOT=<folder>`).
+  (`SC_MUSIC227_SNAPSHOT=<folder>`). Max's second round on PR #227: a note's lyric `Note::text` (JSON index 7,
+  `ScoreEvent::text` on a chord's first piece, the page's lyric line `StaffGeom::lyricRoom` / `lyricY`, MIDI lyric
+  events), MIDI at the written pitch (Transpose applied), the Autotune's `sc::pitchfix::Shaping` / `shapeTarget`
+  (Strength, Speed, Tolerance; `Application::setAutotuneShaping`, key `music_autotune`), several notes picked
+  (`Application::musicExtraNotes`, `toggleMusicNote`, `deleteMusicNotes`; Del in `MusicTrackView::keyPressed` and
+  `MainWindow::keyPressed`; a selection tool's click on a note: `SpectralView::musicNoteAt`). Tests
+  `tests/regression/music_227b.inc`.
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation
