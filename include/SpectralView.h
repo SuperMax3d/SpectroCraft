@@ -516,7 +516,40 @@ public:
     void collectTableHoverLabels (int mouseX, int mouseY);
     void drawTableHoverLabels (juce::Graphics& g);
 
+    // The Music Sheet's notes edited with the Move tool while they are drawn
+    // over the spectrogram (the #227 review): a drag in a note moves it in
+    // time, on an edge moves its start or end (both rounded to the panel's
+    // Round to unless Shift is held), Alt+drag changes its pitch (semitones;
+    // Shift: any frequency). While the Autotune lines are shown, a drag that
+    // starts on a green line redraws it.
+    enum class MusicEdit { none, move, start, end, pitch, tune };
+    /** What a Move press at p does with these modifiers, and on which note. */
+    MusicEdit musicEditAt (juce::Point<int> p, juce::ModifierKeys mods, int* noteId = nullptr) const;
+    /** Where a note's band is drawn in a row (tests): empty when not drawn there. */
+    juce::Rectangle<float> musicNoteBox (int noteId, int rowIndex) const;
+    /** The Music Sheet note drawn under p (while the overlay is shown), 0 when none:
+        a selection tool's click picks it (Max's comment on PR #227). */
+    int musicNoteAt (juce::Point<int> p) const;
+    /** The y of the Autotune's green line of a note at time t in a row (tests), -1 when none. */
+    float autotuneTargetY (int noteId, double t, int rowIndex) const;
+
 private:
+    struct MusicDrag
+    {
+        MusicEdit mode = MusicEdit::none;
+        int noteId = 0;
+        sc::music::Note orig;
+        double pressT = 0.0, pressF = 0.0, lastT = 0.0, lastF = 0.0;
+        int row = -1;   // the row pressed: the frequencies are read in it
+        bool moved = false;
+    } musicDrag_;
+    double musicFreqInRow (int y, int rowIndex) const;
+    bool musicMouseDown (const juce::MouseEvent& e);
+    void musicMouseDrag (const juce::MouseEvent& e);
+    void musicMouseUp (const juce::MouseEvent& e);
+    /** The Autotune's measured (yellow) and corrected (green) pitch lines. */
+    void drawAutotuneLines (juce::Graphics& g);
+
     // Video window: reports the time under the mouse through onHoverTime
     // (inside the plot while moving; clamped to it while dragging).
     void reportHoverTime (const juce::MouseEvent& e, bool dragging);
