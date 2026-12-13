@@ -32072,6 +32072,8 @@ static void testWriteDataToNewChannels()
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
 #include "regression/wheel_211.inc"         // Shift + wheel and trackpad pan / pinch zoom on the timelines (#211)
 #include "regression/wheel_216.inc"         // Ctrl + wheel pans, Alt + wheel zooms vertically; pans stop at 0 Hz / Nyquist (#216)
+#include "regression/levels_223.inc"        // levels of a multi-channel file in one pass (#223)
+#include "regression/coherence_220.inc"     // the Coherence colour maps: coherence on the Stereo Pan colours (#220)
 #include "regression/harmonics_219.inc"     // Select Harmonics / Store Harmonics as Group: a partial's other harmonics (#219)
 #include "regression/smooth_line_226.inc"   // Selection > Smooth Line: a curve through the Line's points (#226)
 
@@ -32379,6 +32381,13 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("wheel: Ctrl + wheel pans, Alt + wheel zooms the vertical axis (#216)", testWheelModifierRules216);
     SC_RUN_TEST ("wheel: Ctrl / Alt + wheel in the waveform, spectrogram and tables track (#216)", testWheelModifierViews216);
     SC_RUN_TEST ("pan: a drag past 0 Hz or Nyquist keeps the zoom (#216)", testPanStopsAtFrequencyEdges216);
+    SC_RUN_TEST ("levels: every channel in one pass, as one channel at a time (#223)", testLevelsOnePass223);
+    SC_RUN_TEST ("levels: bench, one channel at a time against one pass (#223)", testLevelsBench223);
+    SC_RUN_TEST ("coherence: the map's colours and sensitivity (#220)", testCoherenceColours220);
+    SC_RUN_TEST ("coherence: whine and glide coherent, noise and clicks not (#220)", testCoherenceTiles220);
+    SC_RUN_TEST ("coherence: the picture, sensitivity, multi-resolution, readout (#220)", testCoherenceRender220);
+    SC_RUN_TEST ("coherence: Spectral Controls items, Coh. Sens and Coh. FFT rows, view, persisted (#220)", testCoherenceControls220);
+    SC_RUN_TEST ("coherence: its own FFT size follows a fast vibrato, the level keeps its own (#220)", testCoherenceFft220);
     SC_RUN_TEST ("harmonics: a steady tone's harmonic 3 selected, the others found (#219)", testHarmonicsSteady219);
     SC_RUN_TEST ("harmonics: a gliding tone's harmonic 2 selected with a Line (#219)", testHarmonicsGlide219);
     SC_RUN_TEST ("harmonics: odd harmonics only, the third selected (#219)", testHarmonicsOdd219);

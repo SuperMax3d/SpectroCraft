@@ -124,6 +124,17 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
 - Spectrogram Readability (issue #69; Spectral Controls, display only): `SpectralEngine::balanceLevels`
   evens the dB picture's levels per frequency row / time column before `renderToPixels` colours it
   (`Settings::readability`, `freqBalance`, `timeBalance`); tests `tests/regression/readability.inc`.
+- Coherence colour maps (issue #220; `ColourMap::CoherencePalette` / `CoherenceRGB`, `isCoherenceMap`, their hues
+  `panHuesOf`; `Settings::cohSens` saved as `coherence_sens`, `Settings::cohFftSize` as `coherence_fft`):
+  `SpectralEngine::renderToPixels` hands them to `renderCoherenceToPixels`, drawn as Stereo Pan with the coherence on the
+  pan's axis (`coherenceColour` = `panColour` at 2 x coherence - 1; quiet pixels grey through `greyRamp`, shared with
+  `renderPanToPixels`); `coherenceSettings` applies Coh. FFT to the measure only. The measure lives in Coherence tiles (`TileKind::Coherence`, part of `TileKey`;
+  `computeCoherenceFrames`: per bin, the reassigned frequency's stray over five looks and against the neighbouring
+  bins, method in `include/SpectralEngine.h`), drawn through `renderCoherenceError` (same sampling and
+  multi-resolution blend as `renderToDb`, via `renderField`); readout `probeCoherence`. Spectral Controls' Coh. Sens
+  and Coh. FFT rows are synced by `syncPanSensControls`. The colour map is not saved, so `ColourMap` values may move
+  (Magma / Inferno removed, `BlueGreenRed` added in #220). Tests `tests/regression/coherence_220.inc` (`SC_COH220_SNAPSHOT=<folder>`
+  writes pictures).
 - Files changed on disk (issue #70): `include/FileWatch.h` + `src/FileWatch.cpp` (`DiskStamp`, the pure
   `diskStateFor`, `ScopedWrite` around every write of an open file by the app - `AudioEngine::saveFile`
   and `patchRiffChunks` have one: add one to any new writer - and the background `DiskWatcher`);
@@ -274,7 +285,9 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   return the patch now on the other stack (apply that one, never a copy); the histories share one byte
   budget across documents (`UndoManager::globalByteBudget`, oldest step first). Loaded AI models are
   held by `sc::ai::ModelCache` (`include/AI/ModelCache.h`): one per kind, freed after 5 idle minutes.
-  Long sample loops use `sc::par::forRange` (`include/Parallel.h`). Timings:
+  Long sample loops use `sc::par::forRange` (`include/Parallel.h`). Several channels of a streamed file are read
+  together with `AudioEngine::readChannels` (one pass over the interleaved frames instead of one per channel;
+  `readRange` and `sc::measures::levels` use it, issue #223, tests `tests/regression/levels_223.inc`). Timings:
   `SC_BENCH=1 SC_TEST_FILTER=bench` (optional `SC_BENCH_MINUTES`), meaningful in a Release build.
 - File dialogs: pass `sc::files::useNativeDialogs()` (`include/FileDialogs.h`) as every `juce::FileChooser`'s
   `useOSNativeDialogBox` (issue #71): the system's dialog, JUCE's where Windows cannot create it.

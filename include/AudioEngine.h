@@ -69,6 +69,14 @@ public:
     // Uses the in-memory buffer if present, otherwise streams from the file.
     bool readSamples (int channel, int64_t start, int64_t count, float* dest) const;
 
+    /** Thread-safe read of several channels at once (issue #223): dest[i]
+        gets `count` samples of channel channels[i] (a channel may be listed
+        twice). A streamed file's interleaved frames are read once for all of
+        them, not once per channel. The range is clamped to the file as in
+        readSamples. False when a channel is out of range or the read fails. */
+    bool readChannels (const int* channels, int numChannels, int64_t start, int64_t count,
+                       float* const* dest) const;
+
     /** Creates a reader for any format this engine can open (including video
         containers when their audio is decodable). Null if unsupported. The
         caller owns the result; safe to call from worker threads. */

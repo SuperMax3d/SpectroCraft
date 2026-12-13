@@ -91,8 +91,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     on both sides of the centre line.
   - Bilinear smoothing between tiles/frames/bins — no blockiness.
   - Colour maps: Classic default (black → dark purple/magenta → red/orange →
-    yellow, the traditional DAW spectrogram ramp) plus Viridis, Plasma, Inferno,
-    Magma, Hot, Cool and Grayscale.
+    yellow, the traditional DAW spectrogram ramp) plus Viridis, Plasma, Hot,
+    Cool, Grayscale and Blue Green Red (black, then blue, green and red as the
+    level rises; issue #220, which also removed Magma and Inferno, too close to
+    the others).
   - **Stereo Pan** colour maps (for a stereo file with both channels shown):
     one spectrogram row, labelled `LR`, instead of one per channel. The
     brightness is the average magnitude of the two channels (through the dB
@@ -109,6 +111,38 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     Stereo Pan map the legend under **Color Map:** in Spectral Controls is two
     thinner bars: the level from black to white (the dB window) over the pan
     from left (L) to right (R) in the map's hues.
+  - **Coherence (Classic hues)** and **Coherence (Blue Green Red hues)** colour
+    maps (issue #220; any file, one row per channel): drawn as the Stereo Pan
+    maps with the coherence in place of the pan. The brightness is the level
+    (through the dB window and Readability); the colour says how coherent the
+    signal is, on the Stereo Pan's axis: noise and clicks take its L colour
+    (Classic hues: purple; Blue Green Red: blue) and coherent signals - a
+    whine, a hum, a voice's harmonics, any steady or smoothly gliding tone -
+    its R colour (yellow; red). As in Stereo Pan, quiet pixels (near the
+    picture's noise floor) stay grey. **Coh. Sens:** (shown under the harmonic
+    rows while a Coherence map is chosen, 0.25 - 4 x, kept between sessions)
+    sets how strict the test is: higher values take weaker whines and faster
+    glides as coherent, and more of the noise. **Coh. FFT:** gives the
+    coherence its own FFT size (128 - 16384, or the level's, the default; kept
+    between sessions): a glide of c Hz/s spreads over c x T^2 bins of a window
+    T seconds long, and the measure needs it under about one bin, so a whine
+    whose frequency moves quickly needs a shorter window than the level's
+    detail does. The legend is a level bar over a coherence bar (Noise ..
+    Coherent), and the spectrogram's readout adds `coherence=` (0 - 1) under
+    the mouse.
+    How it is measured: each analysis frame looks at its window five times, an
+    eighth of the window apart, with a Hann window and its derivative; the
+    ratio of the two spectra gives the frequency each bin's energy really comes
+    from (the reassigned frequency). A coherent signal keeps that frequency on
+    a straight line over the five looks (a glide is a straight line) and the
+    neighbouring bins agree on it; in noise it wanders, and a click makes every
+    bin point at itself. The stray from both, in squared bins, gives the
+    coherence exp (-stray / (2 x 0.04 x sensitivity)). At the default
+    sensitivity a steady tone 10 dB above the noise in its bin reads about 0.5,
+    while about 1 % of plain noise does. The measure always uses a Hann window
+    (the picture's level uses the chosen window), costs about ten FFTs per
+    frame (the tiles are cached like the level's), and works with every FFT
+    size, Auto and Multi-resolution (Coh. FFT, when set, is one size).
 - **Markers**: point & region markers with editable **Title and Comments**
   (multi-line box starting on the label row), editable Begin/End times plus an
   editable **Length** field that stays in sync with End (editing Length moves
