@@ -8,10 +8,22 @@
  *    normalised difference of the signal with itself one period later (as in
  *    YIN), searched only a few semitones around the reference (no octave
  *    errors); 0 where nothing is periodic enough.
- *  - correct(): time-domain pitch-synchronous overlap-add (PSOLA): grains two
- *    periods long, cut one measured period apart, are laid down one target
- *    period apart, nearest in time, so the length and the timing stay; the
- *    same marks serve every channel. Made for one voice at a time.
+ *  - correct(): shifts the audio where the target differs from the measured
+ *    pitch, and only there (Max's comment on PR #227: the rest of the sound
+ *    is left exactly as it was, each corrected stretch crossfaded in where
+ *    it matches the original best). Two engines:
+ *      - SoundTouch (the default): the time-stretching engine of Audacity's
+ *        Change Pitch (vendored in extern/soundtouch). The stretch is first
+ *        resampled by the ratio, sample by sample (windowed sinc, so a varying
+ *        ratio lands exactly where it is asked), then SoundTouch's WSOLA
+ *        (TDStretch) brings it back to its length.
+ *      - PSOLA: time-domain pitch-synchronous overlap-add: grains two periods
+ *        long, cut one measured period apart, are laid down one target period
+ *        apart, nearest in time, so the length and the timing stay; the voice's
+ *        formants stay too. Where the ratio is 1 the grains sit where they
+ *        were cut (the original comes out unchanged).
+ *    The same processing serves every channel of a region. Made for one voice
+ *    at a time.
  *
  * No UI and no Application here (the actions are src/ApplicationMusic.cpp).
  */
@@ -45,10 +57,11 @@ Curve measure (const sc::music::Source& src, double t0, double t1, double refHz,
 /** The median of the curve's pitched points (0 when it has none). */
 double median (const Curve& c);
 
-/** A correction for a measured curve: the flat line at targetHz, or (keep
-    vibrato) the measured curve moved so its median sits on targetHz. Points
-    without a pitch stay 0. */
-Curve flatTarget (const Curve& measured, double targetHz, bool keepVibrato);
+/** A correction for a measured curve: the flat line at targetHz (vibrato 0),
+    the measured curve moved so its median sits on targetHz (vibrato 1), or in
+    between (Max's comment on PR #227: the vibrato's strength, 0..1, scales the
+    measured wobble around targetHz). Points without a pitch stay 0. */
+Curve flatTarget (const Curve& measured, double targetHz, double vibrato);
 
 /** How far Apply follows the green line (the Autotune's settings, Max's
     comment on PR #227): `strength` 0..1 of the way from the measured pitch to
@@ -75,10 +88,21 @@ struct Shaping
     Points without a measured or a target pitch stay 0. */
 Curve shapeTarget (const Curve& measured, const Curve& target, const Shaping& shaping);
 
+/** The engine correct() shifts the pitch with (see above). */
+enum class Method { soundTouch = 0, psola = 1 };
+
 /** Shifts `channels` (the same region of each channel, starting at
     regionStart seconds, at sampleRate) so the pitch follows `target` where
-    `measured` has one; elsewhere the sound is left as it was, with fades of
-    `fade` seconds into and out of the corrected stretch. */
+    `measured` has one; elsewhere the sound is left exactly as it was. The
+    ratio eases to 1 over `fade` seconds at a corrected stretch's ends, and the
+    stretch is crossfaded (over `fade`) into the original where the two match
+    best, within the 0.1 s around it. */
 void correct (std::vector<std::vector<float>>& channels, double sampleRate, double regionStart,
-              const Curve& measured, const Curve& target, double fade = 0.015);
+              const Curve& measured, const Curve& target, double fade = 0.015, Method method = Method::soundTouch);
+
+/** The stretches correct() changes, as sample ranges of the region (the
+    tests: everything outside them is left as it was). */
+std::vector<std::pair<int64_t, int64_t>> correctedStretches (int64_t regionSamples, double sampleRate, double regionStart,
+                                                             const Curve& measured, const Curve& target,
+                                                             double fade = 0.015);
 } // namespace sc::pitchfix

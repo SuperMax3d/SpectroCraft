@@ -249,6 +249,16 @@ juce::PopupMenu SpectralView::contextMenuFor (Application& app, double clickT, d
         m.addItem (CtxSelectHarmonics, "Select Harmonics...");
         m.addItem (CtxStoreHarmonicsGroup, "Store Harmonics as Group...");
     }
+    // The Music Sheet's notes over the spectrogram (Max's third round on PR
+    // #227): Add Note (the spectral selection's note, else one where clicked)
+    // and Delete Note (the picked notes).
+    if (d != nullptr && app.musicOverlayShown && app.musicOverlayShown())
+    {
+        m.addSeparator();
+        m.addItem (CtxMusicAddNote, d->spectralSel.empty() ? "Add Note Here" : "Add Note from Selection");
+        const auto picked = app.musicPickedNotes();
+        m.addItem (CtxMusicDeleteNotes, picked.size() > 1 ? "Delete Notes" : "Delete Note", ! picked.empty(), false);
+    }
 
     m.addSeparator();
     m.addItem (CtxCut,   "Cut\tCtrl+X",   hasSel, false);
@@ -1105,16 +1115,32 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
                 sClip = sc::session::clipAtPoint (d->session, geo, { dragStartX, dragStartY });
                 sLane = sc::session::laneAtY (d->session, geo, dragStartY);
             }
+            // A right-click on a note of the Music Sheet picks it first, so the
+            // menu's Delete Note acts on it (Max's third round on PR #227).
+            if (const int noteId = musicNoteAt ({ dragStartX, dragStartY }); noteId != 0)
+            {
+                const auto picked = app.musicPickedNotes();
+                if (std::find (picked.begin(), picked.end(), noteId) == picked.end())
+                {
+                    app.musicSelectedNote = noteId;
+                    app.musicExtraNotes.clear();
+                    app.musicSelectedBar = INT_MIN;
+                    if (app.onMusicSheetChanged) app.onMusicSheetChanged();
+                }
+            }
+            const double clickT = xToTime ((double) dragStartX), clickF = freqAtY (dragStartY);
             if (onAxis || onContextAction)
                 showViewContextMenu (app,
-                                     xToTime ((double) dragStartX), freqAtY (dragStartY),
+                                     clickT, clickF,
                                      onAxis, autoFftSizeForCurrentZoom (),
                                      multiResSizesForCurrentZoom (),
                                      sClip, sLane,
-                                     [this, onAxis, sClip, sLane] (int id)
+                                     [this, onAxis, sClip, sLane, clickT, clickF] (int id)
                 {
                     using enum ContextMenuIDs;
                     if (id == CtxZoomOutFull && onAxis) { resetFrequencyRange(); return; }
+                    if (id == CtxMusicAddNote) { app.addMusicNoteAt (clickT, clickF); return; }
+                    if (id == CtxMusicDeleteNotes) { app.deleteMusicNotes(); return; }
                     if (app.runSessionContextItem (id, sClip, sLane)) return;
                     // Move/Scale start a local gesture in this view.
                     if (id == CtxMoveSelection || id == CtxScaleSelection)
@@ -5437,8 +5463,9 @@ void SpectralView::musicMouseDrag (const juce::MouseEvent& e)
     }
     auto* n = d->musicSheet.find (md.noteId);
     if (n == nullptr) return;
-    // Rounded to the panel's Round to value, unless Shift is held.
-    const bool free = e.mods.isShiftDown();
+    // Free by default; with Shift held, rounded to the panel's Round to value
+    // (and the pitch to semitones). Max's third round on PR #227 reversed it.
+    const bool free = ! e.mods.isShiftDown();
     const sc::music::BarMap map (d->musicSheet.tempo);
     const double g = sc::music::gridQuarters (d->musicSheet.analysis.roundTo);
     auto snap = [&] (double secs) { return map.timeOfQuarter (std::round (map.quarterAt (secs) / g) * g); };

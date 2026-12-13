@@ -160,6 +160,8 @@ void MusicTrackView::paint (juce::Graphics& g)
         g.setFont (12.0f);
         g.drawText ("No notes yet: Music Sheet panel > Detect", pr.reduced (8, 2), juce::Justification::topLeft, true);
     }
+    else
+        md::drawPlayButton (g, playButtonBox(), app.musicPlaybackActive(), false, st);
 
     // The playhead, as in the other tracks.
     const float px = xOfTime (playheadT);
@@ -170,10 +172,27 @@ void MusicTrackView::paint (juce::Graphics& g)
     }
 }
 
+juce::Rectangle<float> MusicTrackView::playButtonBox() const
+{
+    const int axisW = app.axisStripWidth();
+    const float x = app.settings.trackAxisOnRight ? (float) (getWidth() - axisW) : 0.0f;
+    const float size = std::clamp ((float) getHeight() * 0.22f, 12.0f, 18.0f);
+    return { x + 3.0f, 3.0f, size, size };
+}
+
 void MusicTrackView::mouseDown (const juce::MouseEvent& e)
 {
     dragBar_ = INT_MIN;
     barMoved_ = false;
+    // The play button (Max's third round on PR #227): the notes played, or stopped.
+    if (e.mods.isLeftButtonDown() && app.doc() != nullptr && ! app.doc()->musicSheet.notes.empty()
+        && playButtonBox().expanded (2.0f).contains (e.position))
+    {
+        if (app.musicPlaybackActive()) app.stopMusicPlayback();
+        else app.startMusicPlayback();
+        repaint();
+        return;
+    }
     if (app.doc() == nullptr || ! plotRect().contains (e.getPosition())) return;
     if (! e.mods.isLeftButtonDown()) return;
     const auto p = e.position;
@@ -230,6 +249,13 @@ void MusicTrackView::mouseUp (const juce::MouseEvent&)
 
 void MusicTrackView::mouseMove (const juce::MouseEvent& e)
 {
+    const bool onPlay = playButtonBox().expanded (2.0f).contains (e.position);
+    setTooltip (onPlay ? juce::String ("Play the notes of the sheet (again to stop)") : juce::String());
+    if (onPlay)
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        return;
+    }
     const bool onLine = plotRect().contains (e.getPosition()) && hits_.noteAt (e.position) == 0
                         && barLineNear (e.position.x) != INT_MIN;
     setMouseCursor (onLine ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);

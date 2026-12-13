@@ -32077,6 +32077,8 @@ static void testWriteDataToNewChannels()
 #include "regression/music_225.inc"         // the Music Sheet panel: notes, tempo map, staff, track (#225)
 #include "regression/music_227.inc"         // the #227 review: Multi Track, MIDI, View / Export, themes, Move, Autotune
 #include "regression/music_227b.inc"        // Max's second round on #227: lyrics, MIDI transposed, Autotune settings, Del
+#include "NoteSynth.h"                          // Play Notes (#227c)
+#include "regression/music_227c.inc"        // Max's third round on #227: Configure Sheet, texts in place, engines, Play Notes
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32397,6 +32399,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("music sheet: panel review, View / Export, Multi Track, Move, Autotune (#227)", testMusicPanel227);
     SC_RUN_TEST ("music sheet: lyrics, MIDI transposed, Autotune settings (#227b)", testMusicLyricsMidiAutotune227b);
     SC_RUN_TEST ("music sheet: Lyric field, Del in the track and on the spectrogram, Autotune settings (#227b)", testMusicPanel227b);
+    SC_RUN_TEST ("music sheet: Autotune engines and vibrato, synthesizer, page hits (#227c)", testMusicEnginesSynth227c);
+    SC_RUN_TEST ("music sheet: Configure Sheet, texts in place, playhead, Add Note, Play Notes (#227c)", testMusicPanel227c);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);

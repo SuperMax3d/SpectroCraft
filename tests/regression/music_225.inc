@@ -500,7 +500,7 @@ static void testMusicPanel225()
         panel->addNoteAtPlayhead();
         CHECK (sheet->notes.size() == 5 && sheet->find (app.musicSelectedNote) != nullptr
                    && sheet->find (app.musicSelectedNote)->midi == 69,
-               "#225: + Note adds the typed pitch at the playhead");
+               "#225: Add Note adds the typed pitch at the playhead");
         view.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
         CHECK (sheet->notes.size() == 4 && app.musicSelectedNote == 0, "#225: Del removes the picked note");
         {
@@ -520,8 +520,16 @@ static void testMusicPanel225()
             panel->deleteSelectedNote();
         }
 
-        // Settings: transpose and the clef change the page only.
-        panel->transposeCombo().setSelectedId (2 + 25, juce::sendNotificationSync);
+        // Settings: transpose and the clef change the page only (in the
+        // Configure Sheet window since Max's third round on PR #227).
+        auto configure = [&] (const std::function<void (MusicSheetConfigView&)>& set)
+        {
+            MusicSheetConfigView v (app);
+            set (v);
+            v.accept();
+            panel->refresh();
+        };
+        configure ([] (MusicSheetConfigView& v) { v.transposeCombo().setSelectedId (2 + 25, juce::dontSendNotification); });
         CHECK (sheet->display.transpose == 2 && sheet->notes[0].midi == 60
                    && view.score().bars[0].events.size() > 0,
                "#225: Transpose: display only");
@@ -530,9 +538,9 @@ static void testMusicPanel225()
             for (const auto& e : b.events)
                 if (! e.rest && writtenFirst < 0) writtenFirst = e.notes[0].midi;
         CHECK (writtenFirst == 62, "#225: the first note is written D4");
-        panel->clefCombo().setSelectedId (3, juce::sendNotificationSync);
+        configure ([] (MusicSheetConfigView& v) { v.clefCombo().setSelectedId (3, juce::dontSendNotification); });
         CHECK (sheet->display.clef == sc::music::Clef::bass && view.score().clef == sc::music::Clef::bass, "#225: Clef: Bass");
-        panel->clefCombo().setSelectedId (1, juce::sendNotificationSync);
+        configure ([] (MusicSheetConfigView& v) { v.clefCombo().setSelectedId (1, juce::dontSendNotification); });
         panel->roundCombo().setSelectedId (4, juce::sendNotificationSync);   // 1/8
         CHECK (sheet->analysis.roundTo == 8, "#225: Round to 1/8");
         panel->bpmEditor().setText ("90", false);

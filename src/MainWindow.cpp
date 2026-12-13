@@ -1168,6 +1168,14 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     {
         runDestructiveEdit ([this] (std::string* e) { return app.applyAutotune (e); });
     };
+    // The notes played (Max's third round on PR #227): the play buttons follow;
+    // when it ends, a video track's solo comes back.
+    app.onMusicPlaybackChanged = [this]
+    {
+        if (! app.musicPlaybackActive()) refreshVideoSolo();
+        if (musicPanel) musicPanel->refresh();
+        if (musicTrack) musicTrack->repaint();
+    };
     app.onModelPickChanged = [this]
     {
         if (modelPanel) modelPanel->refresh();
@@ -1234,6 +1242,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         if (spectralView) spectralView->setPlayhead (t);
         if (tablesTrack) tablesTrack->setPlayhead (t);
         if (musicTrack) musicTrack->setPlayhead (t);
+        if (musicPanel) musicPanel->setPlayhead (t);   // the page's red line (PR #227)
         if (tablesPanel) tablesPanel->plotView().setPlayhead (t);
         if (videoWindow) videoWindow->getTracksPanel().setPlayhead (t);
         // A single click in either view re-analyses the spectrum: centred on
@@ -2666,6 +2675,8 @@ void MainWindow::timerCallback()
 
     // The Frequency Analysis panel follows the playhead while playing.
     if (fftPanel) { fftPanel->setFollowPlayhead (app.audioEngine().isPlaying()); fftPanel->repaint(); }
+    // The Music Sheet's notes played: over when the transport stopped or passed them.
+    app.updateMusicPlayback();
 
     if (!app.audioEngine().isPlaying() || !waveformView || !spectralView)
         return;
@@ -2676,6 +2687,7 @@ void MainWindow::timerCallback()
     spectralView->setPlayhead (pos);
     if (tablesTrack) tablesTrack->setPlayhead (pos);   // keep the dedicated track in step
     if (musicTrack) musicTrack->setPlayhead (pos);
+    if (musicPanel && isPanelOpen ("musicsheet")) musicPanel->setPlayhead (pos);   // the page's red line
     if (tablesPanel) tablesPanel->plotView().setPlayhead (pos);   // ... and the Tables preview plot
     if (videoWindow) videoWindow->getTracksPanel().setPlayhead (pos);
     if (statusBar) statusBar->setPlayhead (pos);

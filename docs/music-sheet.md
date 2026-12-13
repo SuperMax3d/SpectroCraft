@@ -13,8 +13,9 @@ The analysis and display settings are also remembered for the next files (the
 (settings key `music_settings`). The **View** choices (below) are the user's
 for every file (`music_view`).
 
-The top row: **Detect**, **+ Note**, **Delete**, **Autotune**, **View** and
-**Export**.
+The top row: **Detect**, **Add Note**, **Autotune**, **View** and **Export**
+(Max's third round on PR #227 took out **Delete**: **Del** removes the picked
+notes, and so does the sheet's right-click menu).
 
 - **View**: **Dedicated Track** and **Spectrogram** (checked items: the
   track above the data tracks, the notes over the spectrogram), **Panel
@@ -91,17 +92,34 @@ sheet's right-click menu on a bar has **Start Bar N at the Playhead** and
 evenly; after the last one they keep the last stretch's length (before the
 first, the first stretch's). **Clear Bar Map** forgets them.
 
-## The sheet's texts and tracks
+## The sheet's texts and tracks: Configure Sheet...
 
-**Title** (empty: the file's name), **Artist** and **Text** (free text,
-Shift+Enter starts a new line) are written above the music, on the panel's
-page, the PNG and the printed pages: the title centred, the tempo line on the
-left with the artist on the right, then the text. **Track** picks one of the
-sheet's tracks (one per channel with Multi Track); its **Name** (an
-instrument's name, a description) is written before its staff on the first
-line, and its **Instrument** (General MIDI) goes into the MIDI file. With
-several tracks, each line of the page holds every track's staff, joined by a
-bracket, their notes lined up; an unnamed track is called "Track N".
+The sheet's right-click menu starts with **Configure Sheet...** (Max's third
+round on PR #227: the texts left the panel). Its window holds:
+
+- **Title** (empty: the file's name), **Artist** and **Text** (free text,
+  Shift+Enter starts a new line), written above the music on the panel's
+  page, the PNG and the printed pages: the title centred, the tempo line on
+  the left with the artist on the right, then the text. A field left empty is
+  not written;
+- **Transpose**, **Clef** and **Accidentals** (see "The sheet" below;
+  remembered for the next files);
+- **Track** (one per channel with Multi Track), its **Name** (an instrument's
+  name, a description), written before its staff on the first line, and its
+  **Instrument** (General MIDI), used by Save as MIDI and by Play Notes.
+
+**OK** (or Enter in a one-line field) writes them all; **Cancel** (Esc, the
+close button) leaves the sheet as it was. With several tracks, each line of
+the page holds every track's staff, joined by a bracket, their notes lined up;
+an unnamed track is called "Track N".
+
+A text shown on the page (the title, the artist, the text, a track's name, a
+lyric) is edited right there, as a file is renamed in a file browser: a click
+picks it (outlined), a second click on it, slowly (not a double-click), opens
+a field over it after the double-click delay (at least 0.5 s). **Enter** keeps
+the new text (Shift+Enter starts a line in the free text), **Esc** cancels, a
+click elsewhere keeps it. The right-click menu on a text also has **Edit
+Text**.
 
 ## Save as MIDI
 
@@ -150,9 +168,17 @@ instrument's part).
   a line for them above each staff that has some (the dedicated track writes
   them at its top); a chord's lyrics are joined, a tied note's continuation
   has none. Saved with the note; Save as MIDI writes them as lyric events.
-- **+ Note** adds a note at the playhead, the pitch in the **Note** field,
-  one beat long; a double-click on the staff adds one there (the line or space
-  clicked, the position rounded).
+- **Add Note** adds the note a spectral selection stands for (Max's third
+  round on PR #227): its time extent, and the pitch of the strongest partial
+  inside it (the median of the tracked frequency over its loud frames, as the
+  Frequency Analysis panel's Freq vs Time with Track = Max), the nearest
+  semitone. Without a spectral selection, a note at the playhead, the pitch
+  in the **Note** field, one beat long. A double-click on the staff adds one
+  there (the line or space clicked, the position rounded).
+- The red line is the playhead, as in the tracks; while the transport runs the
+  page scrolls to keep it in sight.
+- The round button at the page's top left (and at the top of the dedicated
+  track's axis strip) plays the notes: see "Play Notes" below.
 - **Export > Print...** opens the system's print dialog (macOS, Windows; on
   Linux the pages go to the default printer through CUPS's `lp`) with the
   sheet on A4 pages, the texts on top. **Export > Save as PNG...** writes the
@@ -184,12 +210,18 @@ review):
 
 - a drag in the middle of a note moves it in time; a drag on its left or right
   edge moves its start or its end;
-- **Alt** + drag up or down changes its pitch by semitones;
-- the times are rounded to **Round to** (the start, and the length kept a
-  whole number of steps); with **Shift** held they go anywhere, and with
-  **Alt + Shift** the pitch takes any frequency (the note's name is the
-  nearest semitone);
+- **Alt** + drag up or down changes its pitch;
+- the times and the pitch go anywhere (the note's name is the nearest
+  semitone); with **Shift** held, the times are rounded to **Round to** (the
+  start, and the length kept a whole number of steps) and the pitch moves by
+  semitones (Max's third round on PR #227 reversed Shift);
 - a click without moving picks the note, as on the page.
+
+While the notes are shown over the spectrogram, its right-click menu has
+**Add Note from Selection** (the spectral selection's note, as the panel's
+Add Note) or, without one, **Add Note Here** (one beat at the clicked time,
+rounded to Round to, at the nearest semitone of the clicked frequency), and
+**Delete Note** (the picked notes; a right-click on a note picks it first).
 
 A drawing under the mouse wins (Move edits drawings first).
 
@@ -210,8 +242,10 @@ Spectrogram** on if needed):
 - **yellow**: the pitch the note is really played or sung at, frame by frame
   (every 5 ms);
 - **green**: the correction, by default the note's own pitch (a flat line at
-  its equal-tempered frequency, A4 = 440 Hz). **Keep Vibrato** makes the green
-  lines follow the yellow ones' wobble, centred on the note's pitch.
+  its equal-tempered frequency, A4 = 440 Hz). **Vibrato** (%, Max's third
+  round on PR #227, before an on / off Keep Vibrato) keeps that much of the
+  yellow line's wobble around the note's pitch: 0 % a flat line, 100 % all of
+  it, 50 % half as wide.
 
 Before applying, a green line can be redrawn: with the **Move** tool, a drag
 that starts on it draws it where the mouse goes (between the note's start and
@@ -223,9 +257,11 @@ step; the notes then keep their written pitch as their frequency, or, with
 the settings below, the pitch they now have); **Cancel** hides the lines
 without changing anything.
 
-The settings under the Autotune row (Max's answer on PR #227; remembered for
-every file with **Keep Vibrato**, settings key `music_autotune`; **View >
-Reset Settings** puts them back):
+**Engine** picks how Apply shifts the pitch: **SoundTouch** (the default; the
+time-stretching engine of Audacity's Change Pitch, Max's suggestion) or
+**PSOLA**. The settings under the Autotune row (Max's answer on PR #227;
+remembered for every file with the Vibrato and the engine, settings key
+`music_autotune`; **View > Reset Settings** puts them back):
 
 - **Strength** (%): how far the pitch moves towards the green line, measured
   in cents: 100 % onto it, 50 % halfway.
@@ -244,16 +280,59 @@ measured near the note's frequency (3 semitones either way, so no octave
 errors) by the normalised difference of the signal with itself one period
 later (as in YIN), over a window of two periods (at least 20 ms), with a
 parabola through the best lag; a frame whose best difference is above 0.3, or
-below -90 dBFS, has no pitch. The shift is pitch-synchronous overlap-add
-(PSOLA): Hann grains two periods long, cut one measured period apart, are laid
-one corrected period apart, each taken from the nearest place in time, so the
-length and the timing stay; their overlaps are normalised. The ratio eases to
-1 over 15 ms at the ends of the pitched stretch, and the corrected stretch
-fades into the original sound over 15 ms at each end (30 ms margins around
-the note); short unpitched gaps inside a note keep the ratio around them. With
-Multi Track a note is measured and shifted on its own channel; otherwise on
-the visible channels together (the same grains for each). Made for one voice
-at a time: overlapping notes (chords) are shifted one after the other.
+below -90 dBFS, has no pitch.
+
+Only the stretches whose pitch moves are changed (Max's third round on PR
+#227 heard glitches; the earlier version passed the whole note region through
+the grains): the ratio (green / yellow) eases to 1 over 15 ms at the ends of
+each pitched stretch, short unpitched gaps inside a note keep the ratio around
+them, and each stretch is crossfaded (15 ms) into the original sound at the
+place, within the 0.1 s around it, where the two match best; every other
+sample stays exactly as it was. Each note is processed in a region 0.15 s
+wider than it, one after the other.
+
+- **SoundTouch** (`extern/soundtouch`, the WSOLA engine Audacity uses): the
+  stretch is first resampled by the ratio, sample by sample (a windowed sinc,
+  so a varying ratio is applied exactly where it is asked), then SoundTouch's
+  TDStretch (Audacity's automatic sequence and seek window) stretches it back
+  to its length, its tempo following the ratio. A burst of noise fed first
+  measures the stretcher's delay, so the result lines up with the original.
+  The voice's formants move with the pitch (inaudible for the small shifts of
+  a correction).
+- **PSOLA** (pitch-synchronous overlap-add): Hann grains two periods long, cut
+  one measured period apart, are laid one corrected period apart, each taken
+  from the nearest place in time, so the length and the timing stay; their
+  overlaps are normalised. Where the ratio is 1 the grains sit where they were
+  cut (the original comes out as it was). The formants stay.
+
+The tests check, on synthetic notes, that both engines land within 1.5 Hz of
+the target, keep the level, leave the samples outside the stretches untouched,
+flatten a vibrato, and add no click (the roughest 2 ms of the result, by its
+second difference, stay within 1.6 times a clean tone's), also where two
+legato notes corrected one after the other meet. With Multi Track a note is
+measured and shifted on its own channel; otherwise on the visible channels
+together (SoundTouch takes them two by two). Made for one voice at a time:
+overlapping notes (chords) are shifted one after the other.
+
+## Play Notes
+
+The round button at the top left of the panel's page, or at the top of the
+dedicated track's axis strip (and **Play Notes** in the sheet's right-click
+menu), plays the sheet's notes (Max's third round on PR #227): from the
+playhead when it is among the notes, else from the first note. The transport
+runs as usual (the playhead moves, Space stops); the button shows a square
+while they play, and the file's own sound comes back when they end.
+
+The notes are played as written: their written pitch (Transpose applied, as
+Save as MIDI does), their starts and lengths rounded to Round to. No sound
+bank ships with the app, so each track's General MIDI instrument picks a small
+synthesizer voice of its family (`include/NoteSynth.h`): piano, mallets,
+organ, guitar, bass, strings (and ensembles), brass, reed, flute (pipes),
+lead, pad. A voice is a band-limited wavetable of a few harmonics, a brighter
+table fading into a darker one, and its family's envelope (struck and plucked
+voices die sooner on high notes). The sound (32 kHz, both outputs) goes
+through the engine's solo audio (`AudioEngine::setSoloAudio`, as a video
+track's Solo does); loud chords are scaled down so nothing clips.
 
 ## Code
 
@@ -268,16 +347,25 @@ at a time: overlapping notes (chords) are shifted one after the other.
   `drawPage`, `renderImage`, `renderPages`, `drawTrack` / `drawTracks`,
   `drawOverlay` / `overlayNoteBox` / `noteInRow`, and the `Hits` the clicks use.
 - `include/PitchCorrect.h` + `src/PitchCorrect.cpp` (`sc::pitchfix`, no UI):
-  the Autotune's `measure`, `flatTarget`, `correct`.
+  the Autotune's `measure`, `flatTarget` (the vibrato's strength), `correct`
+  (`Method::soundTouch` / `psola`), `correctedStretches`.
+- `include/NoteSynth.h` + `src/NoteSynth.cpp` (`sc::music::synth`, no UI):
+  Play Notes' `voiceFor`, `playedNotes`, `render`.
 - The spectrogram's side: `SpectralView::musicEditAt`, `musicMouseDown` /
   `Drag` / `Up`, `drawAutotuneLines`.
 - `include/MusicSheetPanel.h` + `src/MusicSheetPanel.cpp`: the panel and its
-  page (`SheetView`). `include/MusicTrack.h` + `src/MusicTrack.cpp`: the track
+  page (`SheetView`: the texts edited in place, `beginTextEdit`, the playhead's
+  `playheadLines`, the right-click `menuAt`) and the Configure Sheet window
+  (`MusicSheetConfigView`; the tests answer it through `answerForTests`).
+  `include/MusicTrack.h` + `src/MusicTrack.cpp`: the track
   (laid out by `MainWindow::layoutEditor`). `src/ApplicationMusic.cpp`: picking
   a note or a bar, the detection's band, span and audio (`musicSources`), the
   View choices and remembered settings (`setMusicView`,
   `rememberMusicSettings`, `seedMusicSheet`, `resetMusicSettings`), the
-  Autotune (`startAutotune`, `refreshAutotune`, `applyAutotune`). `include/PrintImages.h`
+  Autotune (`startAutotune`, `refreshAutotune`, `applyAutotune`), a note from
+  the spectral selection (`musicNoteFromSelection`, `addMusicNote`,
+  `addMusicNoteAt`), the notes played (`startMusicPlayback`,
+  `stopMusicPlayback`, `updateMusicPlayback`). `include/PrintImages.h`
   + `src/PrintImages.cpp`, `src/PrintImages_mac.mm`, `src/PrintImages_win.cpp`:
   printing pictures.
 - Tests: `tests/regression/music_225.inc` (`SC_MUSIC225_SNAPSHOT=<folder>`
@@ -286,4 +374,8 @@ at a time: overlapping notes (chords) are shifted one after the other.
   `SC_MUSIC227_SNAPSHOT=<folder>` writes pictures of two tracks, the themes
   and the Autotune lines), `tests/regression/music_227b.inc` (Max's second
   round: lyrics, MIDI transposed, the Autotune's settings, Shift+click and
-  Del; `SC_MUSIC227B_SNAPSHOT=<folder>` writes pictures).
+  Del; `SC_MUSIC227B_SNAPSHOT=<folder>` writes pictures) and
+  `tests/regression/music_227c.inc` (Max's third round: Configure Sheet, the
+  texts edited in place, the playhead, Add Note from a selection, the
+  engines, the Vibrato, Play Notes; `SC_MUSIC227C_SNAPSHOT=<folder>` writes
+  pictures, `SC_MUSIC227C_VERBOSE=1` prints the engines' measures).

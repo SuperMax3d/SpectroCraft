@@ -5,6 +5,12 @@
 #include "PitchCorrect.h"
 #include "Parallel.h"
 
+// SoundTouch's WSOLA stretcher (extern/soundtouch: its source folder is a public include).
+#include <TDStretch.h>
+
+#include <functional>
+#include <memory>
+
 #include <algorithm>
 #include <cmath>
 
@@ -101,12 +107,13 @@ double median (const Curve& c)
     return v[v.size() / 2];
 }
 
-Curve flatTarget (const Curve& measured, double targetHz, bool keepVibrato)
+Curve flatTarget (const Curve& measured, double targetHz, double vibrato)
 {
     Curve t = measured;
     const double m = median (measured);
+    const double v = std::clamp (vibrato, 0.0, 1.0);
     for (auto& f : t.hz)
-        if (f > 0.0f) f = (float) (keepVibrato && m > 0.0 ? f * targetHz / m : targetHz);
+        if (f > 0.0f) f = (float) (v > 0.0 && m > 0.0 ? targetHz * std::pow ((double) f / m, v) : targetHz);
     return t;
 }
 
@@ -131,19 +138,27 @@ Curve shapeTarget (const Curve& measured, const Curve& target, const Shaping& sh
     return out;
 }
 
-void correct (std::vector<std::vector<float>>& channels, double sr, double regionStart, const Curve& measured,
-              const Curve& target, double fade)
+namespace
 {
-    if (channels.empty() || measured.empty() || ! (sr > 0.0)) return;
-    const int64_t n = (int64_t) channels.front().size();
-    if (n < 64) return;
+/** Per grid point of the measured curve: the measured period (samples) and the
+    ratio (target / measured), with the gaps and the stretches' ends dealt with. */
+struct Plan
+{
+    std::vector<double> period, ratio;
+    bool any = false;
+};
 
-    // Per grid point: the measured period and the ratio (target / measured).
+Plan makePlan (double sr, const Curve& measured, const Curve& target, double fade)
+{
     // Points without a pitch take their neighbours' period and a ratio of 1;
     // the ratio eases to 1 over `fade` at the pitched stretch's ends.
+    Plan p;
     const size_t m = measured.hz.size();
-    std::vector<double> period (m, 0.0), ratio (m, 1.0);
+    p.period.assign (m, 0.0);
+    p.ratio.assign (m, 1.0);
     std::vector<bool> voiced (m, false);
+    auto& period = p.period;
+    auto& ratio = p.ratio;
     for (size_t i = 0; i < m; ++i)
     {
         const double f = measured.hz[i];
@@ -160,7 +175,7 @@ void correct (std::vector<std::vector<float>>& channels, double sr, double regio
     for (size_t i = 0; i < m; ++i) { if (voiced[i]) lastP = period[i]; else if (lastP > 0.0) period[i] = lastP; }
     lastP = 0.0;
     for (size_t i = m; i-- > 0;) { if (voiced[i]) lastP = period[i]; else if (period[i] <= 0.0 && lastP > 0.0) period[i] = lastP; }
-    for (auto& p : period) if (p <= 0.0) p = 0.01 * sr;
+    for (auto& v : period) if (v <= 0.0) v = 0.01 * sr;
     // Short gaps inside the note keep the ratio around them (no wobble).
     {
         size_t i = 0;
@@ -193,71 +208,357 @@ void correct (std::vector<std::vector<float>>& channels, double sr, double regio
         }
         ratio.swap (eased);
     }
-    bool any = false;
-    for (double r : ratio) any = any || std::abs (r - 1.0) > 1e-4;
-    if (! any) return;
+    for (double r : ratio) p.any = p.any || std::abs (r - 1.0) > 1e-4;
+    return p;
+}
 
-    auto gridAt = [&] (int64_t sample)
-    {
-        const double t = regionStart + (double) sample / sr;
-        return (size_t) std::clamp ((long long) std::lround ((t - measured.t0) / measured.step), 0LL, (long long) m - 1);
-    };
-    auto periodAt = [&] (int64_t sample)
-    {
-        const double t = regionStart + (double) sample / sr;
-        if (t < measured.t0 || t > measured.endTime()) return 0.01 * sr;
-        return period[gridAt (sample)];
-    };
-    auto ratioAt = [&] (int64_t sample)
-    {
-        const double t = regionStart + (double) sample / sr;
-        if (t < measured.t0 || t > measured.endTime()) return 1.0;
-        return ratio[gridAt (sample)];
-    };
+/** The plan read at a region's sample positions. */
+struct PlanReader
+{
+    const Plan& plan;
+    const Curve& measured;
+    double sr, regionStart;
 
+    double gridX (double sample) const { return (regionStart + sample / sr - measured.t0) / measured.step; }
+    bool inside (double sample) const
+    {
+        const double x = gridX (sample);
+        return x >= -0.5 && x <= (double) plan.ratio.size() - 0.5;
+    }
+    /** The nearest grid point's period (PSOLA's marks). */
+    double periodAt (double sample) const
+    {
+        if (! inside (sample)) return 0.01 * sr;
+        const auto i = (size_t) std::clamp ((long long) std::lround (gridX (sample)), 0LL, (long long) plan.ratio.size() - 1);
+        return plan.period[i];
+    }
+    /** The ratio, linear between grid points (1 outside the curve). */
+    double ratioAt (double sample) const
+    {
+        if (! inside (sample)) return 1.0;
+        const double x = std::clamp (gridX (sample), 0.0, (double) plan.ratio.size() - 1.0);
+        const size_t i = (size_t) std::floor (x);
+        const size_t j = std::min (i + 1, plan.ratio.size() - 1);
+        return plan.ratio[i] + (plan.ratio[j] - plan.ratio[i]) * (x - (double) i);
+    }
+};
+
+/** The runs of samples where the ratio is not 1, as [a, b) of the region. */
+std::vector<std::pair<int64_t, int64_t>> stretchesOf (const Plan& plan, const Curve& measured, double sr,
+                                                      double regionStart, int64_t n)
+{
+    std::vector<std::pair<int64_t, int64_t>> out;
+    const size_t m = plan.ratio.size();
+    size_t i = 0;
+    while (i < m)
+    {
+        if (std::abs (plan.ratio[i] - 1.0) <= 1e-4) { ++i; continue; }
+        size_t j = i;
+        while (j < m && std::abs (plan.ratio[j] - 1.0) > 1e-4) ++j;
+        // a grid point stands for the step around it; one more each side for the linear ratio
+        const double t0 = measured.timeOf (i) - 1.5 * measured.step, t1 = measured.timeOf (j - 1) + 1.5 * measured.step;
+        const int64_t a = std::clamp<int64_t> ((int64_t) std::floor ((t0 - regionStart) * sr), 0, n);
+        const int64_t b = std::clamp<int64_t> ((int64_t) std::ceil ((t1 - regionStart) * sr), 0, n);
+        if (b > a)
+        {
+            if (! out.empty() && a <= out.back().second) out.back().second = std::max (out.back().second, b);
+            else out.emplace_back (a, b);
+        }
+        i = j;
+    }
+    return out;
+}
+
+/** Windowed-sinc read of x at fractional position u (zeros outside), the
+    kernel's cutoff lowered to `cutoff` (0..1 of Nyquist) when shrinking. */
+float sincAt (const std::vector<float>& x, double u, double cutoff)
+{
+    constexpr int kHalf = 8;
+    const int64_t i0 = (int64_t) std::floor (u);
+    const double frac = u - (double) i0;
+    double acc = 0.0, wsum = 0.0;
+    for (int k = -kHalf + 1; k <= kHalf; ++k)
+    {
+        const double d = (double) k - frac;
+        const double pd = juce::MathConstants<double>::pi * d;
+        const double sinc = std::abs (d) < 1e-9 ? 1.0 : std::sin (pd * cutoff) / (pd * cutoff);
+        const double win = std::abs (d) >= (double) kHalf ? 0.0 : 0.5 + 0.5 * std::cos (pd / (double) kHalf);
+        const double h = sinc * win;
+        const int64_t idx = i0 + k;
+        if (idx >= 0 && idx < (int64_t) x.size()) acc += h * (double) x[(size_t) idx];
+        wsum += h;
+    }
+    return wsum > 1e-9 ? (float) (acc / wsum) : 0.0f;
+}
+
+/** The SoundTouch engine on [A, B) of the region: the samples resampled by the
+    ratio (positions u, u + r(u), ...), then SoundTouch's WSOLA (TDStretch)
+    stretches them back to their length. A burst of noise played first (ratio 1)
+    measures the engine's delay, so the result lines up with the original. */
+std::vector<std::vector<float>> soundTouchSegment (const std::vector<std::vector<float>>& channels, int64_t A, int64_t B,
+                                                   double sr, const PlanReader& rd)
+{
+    const int64_t len = B - A;
+    const size_t nch = channels.size();
+    // 1. resampled by the ratio, the same positions for every channel
+    std::vector<double> pos;   // region positions of the resampled samples
+    pos.reserve ((size_t) len + 16);
+    for (double u = (double) A; u < (double) B;)
+    {
+        pos.push_back (u);
+        u += std::clamp (rd.ratioAt (u), 0.25, 4.0);
+    }
+    std::vector<std::vector<float>> res (nch);
+    for (size_t c = 0; c < nch; ++c)
+    {
+        res[c].resize (pos.size());
+        sc::par::forRange ((int64_t) pos.size(), [&] (int64_t b, int64_t e)
+        {
+            for (int64_t k = b; k < e; ++k)
+            {
+                const double r = rd.ratioAt (pos[(size_t) k]);
+                res[c][(size_t) k] = sincAt (channels[c], pos[(size_t) k], std::min (1.0, 1.0 / r) * 0.97);
+            }
+        });
+    }
+    // 2. back to the original length: WSOLA with tempo 1 / ratio, the channels
+    // by pairs (SoundTouch takes 1 or 2), a burst of noise in front to find its delay.
+    const int noiseN = std::max (512, (int) std::lround (0.2 * sr));
+    const int tailN = std::max (1024, (int) std::lround (0.6 * sr));
+    std::vector<std::vector<float>> out (nch, std::vector<float> ((size_t) len, 0.0f));
+    for (size_t c0 = 0; c0 < nch; c0 += 2)
+    {
+        const int cc = (int) std::min<size_t> (2, nch - c0);
+        std::unique_ptr<soundtouch::TDStretch> td (soundtouch::TDStretch::newInstance());
+        td->setChannels (cc);
+        td->setParameters ((int) std::lround (sr));   // Audacity's defaults: automatic sequence and seek window
+        td->setTempo (1.0f);
+        // the noise: a fixed sequence at about the segment's level
+        double rms = 0.0;
+        for (size_t c = c0; c < c0 + (size_t) cc; ++c)
+            for (float v : res[c]) rms += (double) v * v;
+        rms = std::sqrt (rms / std::max<double> (1.0, (double) (res[c0].size() * (size_t) cc)));
+        const float amp = (float) std::clamp (rms * 1.4, 1e-3, 0.5);
+        std::vector<float> noise ((size_t) noiseN);
+        uint32_t seed = 0x9e3779b9u;
+        for (auto& v : noise)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            v = amp * ((float) (seed >> 8) / 8388608.0f - 1.0f);
+        }
+        std::vector<float> got;   // interleaved output
+        got.reserve ((size_t) (noiseN + len + tailN) * (size_t) cc + 4096);
+        std::vector<float> chunk;
+        auto drain = [&]
+        {
+            const unsigned int ready = td->numSamples();
+            if (ready == 0) return;
+            const size_t at = got.size();
+            got.resize (at + (size_t) ready * (size_t) cc);
+            td->receiveSamples (got.data() + at, ready);
+        };
+        auto feed = [&] (const std::function<float (int64_t, int)>& sample, int64_t count, const std::function<double (int64_t)>& tempoAt)
+        {
+            constexpr int64_t kChunk = 256;
+            for (int64_t s = 0; s < count; s += kChunk)
+            {
+                const int64_t m = std::min (kChunk, count - s);
+                // the tempo for what the stretcher works on now (its input's front)
+                const int64_t front = std::max<int64_t> (0, s - (int64_t) td->getInput()->numSamples());
+                td->setTempo ((float) tempoAt (front));
+                chunk.resize ((size_t) (m * cc));
+                for (int64_t i = 0; i < m; ++i)
+                    for (int c = 0; c < cc; ++c)
+                        chunk[(size_t) (i * cc + c)] = sample (s + i, c);
+                td->putSamples (chunk.data(), (unsigned int) m);
+                drain();
+            }
+        };
+        feed ([&] (int64_t i, int) { return noise[(size_t) i]; }, noiseN, [] (int64_t) { return 1.0; });
+        feed ([&] (int64_t i, int c) { return res[c0 + (size_t) c][(size_t) i]; }, (int64_t) pos.size(),
+              [&] (int64_t k)
+              {
+                  const int64_t kk = std::clamp<int64_t> (k, 0, (int64_t) pos.size() - 1);
+                  return 1.0 / std::clamp (rd.ratioAt (pos[(size_t) kk]), 0.25, 4.0);
+              });
+        feed ([] (int64_t, int) { return 0.0f; }, tailN, [] (int64_t) { return 1.0; });
+        // the delay: where the noise comes out (first channel of the pair); a
+        // coarse search, then sample by sample around the best
+        const int64_t frames = (int64_t) got.size() / cc;
+        const int win = noiseN / 2, from = noiseN / 4;   // the middle of the burst
+        auto score = [&] (int L)
+        {
+            double xy = 0.0, yy = 0.0;
+            for (int i = from; i < from + win; ++i)
+            {
+                const int64_t j = (int64_t) i + L;
+                if (j < 0 || j >= frames) continue;
+                const double y = got[(size_t) (j * cc)];
+                xy += (double) noise[(size_t) i] * y;
+                yy += y * y;
+            }
+            return yy > 0.0 ? xy / std::sqrt (yy) : -1.0;
+        };
+        const int minLag = -std::min (from, (int) std::lround (0.03 * sr));
+        const int maxLag = (int) std::max<int64_t> (minLag, std::min<int64_t> (frames - noiseN, (int64_t) std::lround (0.3 * sr)));
+        int lag = 0;
+        double best = -2.0;
+        for (int L = minLag; L <= maxLag; L += 4)
+            if (const double v = score (L); v > best) { best = v; lag = L; }
+        const int around = lag;
+        for (int L = std::max (minLag, around - 4); L <= std::min (maxLag, around + 4); ++L)
+            if (const double v = score (L); v > best) { best = v; lag = L; }
+        for (int c = 0; c < cc; ++c)
+            for (int64_t i = 0; i < len; ++i)
+            {
+                const int64_t j = (int64_t) noiseN + lag + i;
+                out[c0 + (size_t) c][(size_t) i] = j >= 0 && j < frames ? got[(size_t) (j * cc + c)]
+                                                                         : channels[c0 + (size_t) c][(size_t) (A + i)];
+            }
+    }
+    return out;
+}
+
+/** The PSOLA engine on [A, B) of the region (see the header). */
+std::vector<std::vector<float>> psolaSegment (const std::vector<std::vector<float>>& channels, int64_t A, int64_t B,
+                                              const PlanReader& rd)
+{
+    const int64_t len = B - A;
     // Analysis marks one measured period apart, synthesis marks one target period apart.
     std::vector<int64_t> marks;
-    for (double a = 0.0; a < (double) n; a += std::max (16.0, periodAt ((int64_t) a)))
+    for (double a = 0.0; a < (double) len; a += std::max (16.0, rd.periodAt ((double) A + a)))
         marks.push_back ((int64_t) a);
     struct Grain { int64_t at, from; int half; };
     std::vector<Grain> grains;
-    for (double s = 0.0; s < (double) n;)
+    for (double s = 0.0; s < (double) len;)
     {
         const int64_t si = (int64_t) s;
         const auto it = std::lower_bound (marks.begin(), marks.end(), si);
         int64_t a = it == marks.end() ? marks.back() : *it;
         if (it != marks.begin() && (it == marks.end() || si - *(it - 1) < *it - si)) a = *(it - 1);
-        const double pa = std::max (16.0, periodAt (a));
-        const double r = ratioAt (si);
+        const double pa = std::max (16.0, rd.periodAt ((double) (A + a)));
+        const double r = rd.ratioAt ((double) (A + si));
+        if (std::abs (r - 1.0) < 1e-6)
+        {
+            // ratio 1: the grain where it was cut (the original comes out as it was)
+            grains.push_back ({ a, a, (int) std::lround (pa) });
+            const auto next = std::upper_bound (marks.begin(), marks.end(), a);
+            s = next == marks.end() ? (double) len : (double) *next;
+            continue;
+        }
         const double ps = std::max (8.0, pa / r);
         grains.push_back ({ si, a, (int) std::lround (std::max (pa, ps)) });
         s += ps;
     }
-
-    // Overlap-add with Hann windows, normalised by their sum; fades at the region's ends.
-    const int64_t fadeN = std::max<int64_t> (1, (int64_t) std::lround (fade * sr));
-    for (auto& ch : channels)
+    std::vector<std::vector<float>> out;
+    for (const auto& ch : channels)
     {
-        if ((int64_t) ch.size() != n) continue;
-        std::vector<float> y ((size_t) n, 0.0f), wsum ((size_t) n, 0.0f);
+        std::vector<float> y ((size_t) len, 0.0f), wsum ((size_t) len, 0.0f);
         for (const auto& g : grains)
         {
             const int L = std::max (8, g.half);
             for (int i = -L + 1; i < L; ++i)
             {
-                const int64_t o = g.at + i, src = g.from + i;
-                if (o < 0 || o >= n || src < 0 || src >= n) continue;
+                const int64_t o = g.at + i, src = A + g.from + i;
+                if (o < 0 || o >= len || src < 0 || src >= (int64_t) ch.size()) continue;
                 const float w = (float) (0.5 + 0.5 * std::cos (juce::MathConstants<double>::pi * (double) i / (double) L));
                 y[(size_t) o] += w * ch[(size_t) src];
                 wsum[(size_t) o] += w;
             }
         }
-        for (int64_t i = 0; i < n; ++i)
+        for (int64_t i = 0; i < len; ++i)
+            y[(size_t) i] = wsum[(size_t) i] > 0.05f ? y[(size_t) i] / wsum[(size_t) i] : ch[(size_t) (A + i)];
+        out.push_back (std::move (y));
+    }
+    return out;
+}
+
+/** Where in [lo, hi] a fade of F samples ending (lead) or starting (trail)
+    there joins the processed and the original sound best: the highest
+    normalised correlation of the two over the fade. */
+int64_t bestFadePlace (const std::vector<std::vector<float>>& orig, const std::vector<std::vector<float>>& proc,
+                       int64_t A, int64_t lo, int64_t hi, int64_t F, bool lead)
+{
+    if (hi <= lo) return lo;
+    int64_t bestAt = lead ? hi : lo;
+    double best = -2.0;
+    const int64_t stepN = std::max<int64_t> (1, F / 8);
+    for (int64_t at = lo; at <= hi; at += stepN)
+    {
+        const int64_t f0 = lead ? at - F : at, f1 = lead ? at : at + F;
+        double xy = 0.0, xx = 0.0, yy = 0.0;
+        for (size_t c = 0; c < orig.size(); ++c)
+            for (int64_t i = f0; i < f1; ++i)
+            {
+                const double x = orig[c][(size_t) i], y = proc[c][(size_t) (i - A)];
+                xy += x * y;
+                xx += x * x;
+                yy += y * y;
+            }
+        // silence matches anything: a quiet place is a good place too
+        const double score = xx + yy < 1e-12 ? 1.0 : xy / std::sqrt (std::max (1e-24, xx * yy));
+        if (score > best + 1e-9) { best = score; bestAt = at; }
+    }
+    return bestAt;
+}
+} // namespace
+
+std::vector<std::pair<int64_t, int64_t>> correctedStretches (int64_t n, double sr, double regionStart,
+                                                             const Curve& measured, const Curve& target, double fade)
+{
+    if (measured.empty() || ! (sr > 0.0) || n < 64) return {};
+    const auto plan = makePlan (sr, measured, target, fade);
+    if (! plan.any) return {};
+    return stretchesOf (plan, measured, sr, regionStart, n);
+}
+
+void correct (std::vector<std::vector<float>>& channels, double sr, double regionStart, const Curve& measured,
+              const Curve& target, double fade, Method method)
+{
+    if (channels.empty() || measured.empty() || ! (sr > 0.0)) return;
+    const int64_t n = (int64_t) channels.front().size();
+    if (n < 64) return;
+    for (const auto& ch : channels)
+        if ((int64_t) ch.size() != n) return;
+    const auto plan = makePlan (sr, measured, target, fade);
+    if (! plan.any) return;
+    const PlanReader rd { plan, measured, sr, regionStart };
+    const auto stretches = stretchesOf (plan, measured, sr, regionStart, n);
+    const int64_t F = std::max<int64_t> (32, (int64_t) std::lround (fade * sr));
+    const int64_t pad = std::max<int64_t> (F, (int64_t) std::lround (0.1 * sr));
+
+    // Stretches whose surroundings overlap are processed as one segment.
+    std::vector<std::pair<int64_t, int64_t>> segs;
+    for (const auto& [a, b] : stretches)
+    {
+        if (! segs.empty() && a - pad <= segs.back().second + pad) segs.back().second = b;
+        else segs.emplace_back (a, b);
+    }
+    const auto orig = channels;
+    for (const auto& [a, b] : segs)
+    {
+        const int64_t A = std::max<int64_t> (0, a - pad), B = std::min<int64_t> (n, b + pad);
+        const auto proc = method == Method::psola ? psolaSegment (orig, A, B, rd) : soundTouchSegment (orig, A, B, sr, rd);
+        // The fade into the processed sound ends at or before a (where the
+        // ratio leaves 1), the fade out starts at or after b; each where the
+        // two sounds match best.
+        const int64_t leadEnd = a - A >= F ? bestFadePlace (orig, proc, A, A + F, a, F, true) : a;
+        const int64_t leadF = std::min (F, leadEnd - A);
+        const int64_t trailStart = B - b >= F ? bestFadePlace (orig, proc, A, b, B - F, F, false) : b;
+        const int64_t trailF = std::min (F, B - trailStart);
+        for (size_t c = 0; c < channels.size(); ++c)
         {
-            const float x = ch[(size_t) i];
-            const float v = wsum[(size_t) i] > 0.05f ? y[(size_t) i] / wsum[(size_t) i] : x;
-            const double edge = std::min ({ 1.0, (double) i / (double) fadeN, (double) (n - 1 - i) / (double) fadeN });
-            ch[(size_t) i] = x + (float) edge * (v - x);
+            auto& ch = channels[c];
+            for (int64_t i = leadEnd - leadF; i < trailStart + trailF; ++i)
+            {
+                float w = 1.0f;
+                if (i < leadEnd && leadF > 0)
+                    w = (float) (0.5 - 0.5 * std::cos (juce::MathConstants<double>::pi * (double) (i - (leadEnd - leadF) + 1) / (double) (leadF + 1)));
+                else if (i >= trailStart && trailF > 0)
+                    w = (float) (0.5 + 0.5 * std::cos (juce::MathConstants<double>::pi * (double) (i - trailStart + 1) / (double) (trailF + 1)));
+                const float x = orig[c][(size_t) i];
+                ch[(size_t) i] = x + w * (proc[c][(size_t) (i - A)] - x);
+            }
         }
     }
 }

@@ -338,8 +338,11 @@ static void testMusicPanel227()
         {
             bool fits = true;
             juce::String which;
-            for (auto* c : { &panel->roundCombo(), &panel->spellingCombo(), &panel->fftCombo(), &panel->notesCombo(),
-                             &panel->clefCombo(), &panel->transposeCombo(), &panel->unitCombo() })
+            // Accidentals, Clef and Transpose are in the Configure Sheet window
+            // since Max's third round on PR #227.
+            MusicSheetConfigView cfg (app);
+            for (auto* c : { &panel->roundCombo(), &cfg.spellingCombo(), &panel->fftCombo(), &panel->notesCombo(),
+                             &cfg.clefCombo(), &cfg.transposeCombo(), &panel->unitCombo() })
             {
                 const auto f = c->getLookAndFeel().getComboBoxFont (*c);
                 for (int i = 0; i < c->getNumItems(); ++i)
@@ -364,14 +367,18 @@ static void testMusicPanel227()
                    + music225::describe (sheet->notes));
         CHECK (panel->sheetView().parts().size() == 2 && panel->sheetView().parts()[1].clef == sc::music::Clef::bass,
                "#227: two staves on the page, the bass one in the bass clef");
-        // Names, instruments, texts.
-        panel->partCombo().setSelectedId (2, juce::sendNotificationSync);
-        panel->instrumentCombo().setSelectedId (33 + 1, juce::sendNotificationSync);
-        panel->partNameEditor().setText ("Bass", false);
-        panel->titleEditor().setText ("My Song", false);
-        panel->artistEditor().setText ("Someone", false);
-        panel->textEditor().setText ("First line\nSecond line", false);
-        panel->commitEdits();
+        // Names, instruments, texts (the Configure Sheet window since Max's third round on PR #227).
+        {
+            MusicSheetConfigView cfg (app);
+            cfg.partCombo().setSelectedId (2, juce::sendNotificationSync);
+            cfg.instrumentCombo().setSelectedId (33 + 1, juce::sendNotificationSync);
+            cfg.partNameEditor().setText ("Bass", false);
+            cfg.titleEditor().setText ("My Song", false);
+            cfg.artistEditor().setText ("Someone", false);
+            cfg.textEditor().setText ("First line\nSecond line", false);
+            CHECK (cfg.accept(), "#227: Configure Sheet: OK");
+            panel->refresh();
+        }
         CHECK (sheet->parts[1].name == "Bass" && sheet->parts[1].program == 33 && sheet->info.title == "My Song"
                    && sheet->info.artist == "Someone" && sheet->info.text == "First line\nSecond line",
                "#227: the track's name and instrument, the title, the artist, the text");
@@ -436,7 +443,11 @@ static void testMusicPanel227()
 
         // Item 1: the settings are remembered for the next files, and the View choices for every file.
         panel->roundCombo().setSelectedId (4, juce::sendNotificationSync);   // 1/8
-        panel->spellingCombo().setSelectedId (2, juce::sendNotificationSync);
+        {
+            MusicSheetConfigView cfg (app);
+            cfg.spellingCombo().setSelectedId (2, juce::dontSendNotification);
+            cfg.accept();
+        }
         CHECK (app.openFile (mono), "#227: another file");
         CHECK (app.musicSheet() != nullptr && app.musicSheet()->analysis.roundTo == 8 && app.musicSheet()->analysis.multiTrack
                    && app.musicSheet()->display.spelling == sc::music::Spelling::flats && app.musicView.track,
@@ -472,12 +483,13 @@ static void testMusicPanel227()
             sv->mouseDown (at (*sv, c, c, false));
             sv->mouseUp (at (*sv, c, c, false));
             CHECK (app.musicSelectedNote == id && std::abs (app.playhead - 0.3) < 1e-9, "#227: a click on the note picks it");
-            // Dragged sideways: rounded to the 1/8 grid; with Shift, free.
+            // Dragged sideways with Shift: rounded to the 1/8 grid; without, free
+            // (Max's third round on PR #227 reversed Shift).
             const sc::music::BarMap map (sheet->tempo);
             auto snapped = [&map] (double t) { return map.timeOfQuarter (std::round (map.quarterAt (t) / 0.5) * 0.5); };
             const juce::Point<int> to (c.x + 37, c.y);
             const double dt = sv->xToTime (to.x) - sv->xToTime (c.x);
-            drag (*sv, c, to);
+            drag (*sv, c, to, juce::ModifierKeys::shiftModifier);
             auto* n = sheet->find (id);
             CHECK (n != nullptr && std::abs (n->start - snapped (0.3 + dt)) < 1e-9 && std::abs (n->length() - 1.0) < 1e-9,
                    "#227: moved on the grid: " + juce::String (n != nullptr ? n->start : -1.0, 4) + " s");
@@ -485,36 +497,36 @@ static void testMusicPanel227()
             box = sv->musicNoteBox (id, 0);
             const juce::Point<int> c2 ((int) box.getCentreX(), c.y);
             const double dt2 = sv->xToTime (c2.x + 23) - sv->xToTime (c2.x);
-            drag (*sv, c2, { c2.x + 23, c2.y }, juce::ModifierKeys::shiftModifier);
+            drag (*sv, c2, { c2.x + 23, c2.y });
             n = sheet->find (id);
-            CHECK (std::abs (n->start - (s1 + dt2)) < 1e-9, "#227: with Shift, anywhere");
+            CHECK (std::abs (n->start - (s1 + dt2)) < 1e-9, "#227: without Shift, anywhere");
             // The end edge, on the grid.
             box = sv->musicNoteBox (id, 0);
             const juce::Point<int> e0 ((int) box.getRight() - 1, c.y);
             const int ex = (int) std::lround (sv->timeToX (n->end + 0.2));
             const double tEnd = sv->xToTime (ex);
             const double startBefore = n->start;
-            drag (*sv, e0, { ex, c.y });
+            drag (*sv, e0, { ex, c.y }, juce::ModifierKeys::shiftModifier);
             n = sheet->find (id);
-            CHECK (std::abs (n->end - snapped (tEnd)) < 1e-9 && n->start == startBefore, "#227: the end on the grid");
-            // Alt: the pitch, by semitones.
+            CHECK (std::abs (n->end - snapped (tEnd)) < 1e-9 && n->start == startBefore, "#227: the end on the grid (Shift)");
+            // Alt + Shift: the pitch, by semitones.
             box = sv->musicNoteBox (id, 0);
             const juce::Point<int> pc ((int) box.getCentreX(), (int) std::lround (box.getCentreY()));
             const double fPress = sv->yToFreq ((float) (pc.y - row.getY()), row.getHeight());
             const int yUp = row.getY() + (int) std::lround (sv->freqToY (fPress * std::pow (2.0, 2.0 / 12.0), row.getHeight()));
-            drag (*sv, pc, { pc.x, yUp }, juce::ModifierKeys::altModifier);
+            drag (*sv, pc, { pc.x, yUp }, juce::ModifierKeys (juce::ModifierKeys::altModifier | juce::ModifierKeys::shiftModifier));
             n = sheet->find (id);
-            CHECK (n->midi == 71 && n->hz == 0.0, "#227: Alt+drag up two semitones: " + juce::String (n->midi));
-            // Back down with Alt+Shift: any frequency.
+            CHECK (n->midi == 71 && n->hz == 0.0, "#227: Alt+Shift+drag up two semitones: " + juce::String (n->midi));
+            // Back down with Alt alone: any frequency.
             box = sv->musicNoteBox (id, 0);
             const juce::Point<int> pd ((int) box.getCentreX(), (int) std::lround (box.getCentreY()));
             const double fPress2 = sv->yToFreq ((float) (pd.y - row.getY()), row.getHeight());
             const int yDown = row.getY() + (int) std::lround (sv->freqToY (fPress2 * std::pow (2.0, -1.5 / 12.0), row.getHeight()));
-            drag (*sv, pd, { pd.x, yDown }, juce::ModifierKeys (juce::ModifierKeys::altModifier | juce::ModifierKeys::shiftModifier));
+            drag (*sv, pd, { pd.x, yDown }, juce::ModifierKeys::altModifier);
             n = sheet->find (id);
             const double want = sc::music::midiToHz (71) * std::pow (2.0, -1.5 / 12.0);
             CHECK (n->hz > 0.0 && std::abs (n->hz - want) < want * 0.01 && n->midi == (int) std::lround (sc::music::hzToMidi (n->hz)),
-                   "#227: Alt+Shift: a free pitch " + juce::String (n->hz, 1) + " Hz");
+                   "#227: Alt: a free pitch " + juce::String (n->hz, 1) + " Hz");
 
             // Item 9: the Autotune. The note back where the sound is.
             n->start = 0.3;

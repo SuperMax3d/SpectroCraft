@@ -362,6 +362,16 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`Application::musicExtraNotes`, `toggleMusicNote`, `deleteMusicNotes`; Del in `MusicTrackView::keyPressed` and
   `MainWindow::keyPressed`; a selection tool's click on a note: `SpectralView::musicNoteAt`). Tests
   `tests/regression/music_227b.inc`.
+  Max's third round: the texts, Transpose, Clef, Accidentals and instruments moved to the sheet's right-click
+  Configure Sheet... window (`MusicSheetConfigView`, `answerForTests`); a text on the page is edited in place by a slow
+  second click (`draw::Hits::texts` / `TextHit`, `SheetView::beginTextEdit`); the page's red playhead
+  (`Hits::timeLines`, `MusicSheetPanel::setPlayhead`); Add Note from the spectral selection
+  (`Application::musicNoteFromSelection`, `addMusicNoteAt`; the spectrogram's menu `CtxMusicAddNote` /
+  `CtxMusicDeleteNotes`); Shift now snaps the Move tool's note drags (free without); the Autotune's Vibrato strength
+  (`flatTarget (..., vibrato)`) and engines (`sc::pitchfix::Method`: SoundTouch's TDStretch after a sinc resampling, or
+  PSOLA; only the stretches whose pitch moves change, `correctedStretches`); Play Notes (`include/NoteSynth.h`,
+  `Application::startMusicPlayback` through `AudioEngine::setSoloAudio`, ended by `updateMusicPlayback` from MainWindow's
+  timer). Tests `tests/regression/music_227c.inc`.
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation

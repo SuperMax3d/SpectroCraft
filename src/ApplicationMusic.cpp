@@ -6,6 +6,8 @@
  */
 #include "Application.h"
 #include "PitchCorrect.h"
+#include "NoteSynth.h"
+#include "Measures.h"   // sc::measures::timeCurve: a spectral selection's partial
 
 #include <algorithm>
 #include <cmath>
@@ -262,7 +264,11 @@ void Application::loadMusicPrefs()
             const double x = (double) at.getProperty (key, def);
             return std::isfinite (x) ? std::clamp (x, lo, hi) : def;
         };
-        autotune.keepVibrato = (bool) at.getProperty ("keepVibrato", autotune.keepVibrato);
+        // the vibrato's strength (0..1); older settings kept an on / off Keep Vibrato
+        const bool keep = (bool) at.getProperty ("keepVibrato", false);
+        autotune.vibrato = num ("vibrato", keep ? 1.0 : 0.0, 0.0, 1.0);
+        autotune.method = (int) at.getProperty ("method", 0) == 1 ? sc::pitchfix::Method::psola
+                                                                  : sc::pitchfix::Method::soundTouch;
         autotune.shaping.strength = num ("strength", 1.0, 0.0, 1.0);
         autotune.shaping.speedMs = num ("speedMs", 0.0, 0.0, 2000.0);
         autotune.shaping.toleranceCents = num ("toleranceCents", 0.0, 0.0, 100.0);
@@ -275,7 +281,9 @@ void saveAutotunePrefs (juce::PropertiesFile* store, const Application::Autotune
 {
     if (store == nullptr) return;
     auto* o = new juce::DynamicObject();
-    o->setProperty ("keepVibrato", a.keepVibrato);
+    o->setProperty ("vibrato", a.vibrato);
+    o->setProperty ("keepVibrato", a.vibrato >= 0.5);   // what older builds read
+    o->setProperty ("method", (int) a.method);
     o->setProperty ("strength", a.shaping.strength);
     o->setProperty ("speedMs", a.shaping.speedMs);
     o->setProperty ("toleranceCents", a.shaping.toleranceCents);
@@ -323,8 +331,9 @@ void Application::resetMusicSettings()
         recentStore->removeValue ("music_settings");
         recentStore->removeValue ("music_autotune");
     }
-    autotune.keepVibrato = false;
+    autotune.vibrato = 0.0;
     autotune.shaping = {};
+    autotune.method = sc::pitchfix::Method::soundTouch;
     refreshAutotune();
     if (auto* d = doc())
     {
@@ -397,7 +406,7 @@ bool Application::startAutotune (juce::String* err)
         line.midi = n.midi;
         measureLine (*this, *d, n, line);
         if (sc::pitchfix::median (line.measured) <= 0.0) continue;   // nothing pitched there
-        line.target = sc::pitchfix::flatTarget (line.measured, sc::music::midiToHz (n.midi), autotune.keepVibrato);
+        line.target = sc::pitchfix::flatTarget (line.measured, sc::music::midiToHz (n.midi), autotune.vibrato);
         autotune.lines.push_back (std::move (line));
     }
     if (autotune.lines.empty())
@@ -449,7 +458,7 @@ void Application::refreshAutotune()
         }
         l.midi = n->midi;
         if (! l.custom)
-            l.target = sc::pitchfix::flatTarget (l.measured, sc::music::midiToHz (n->midi), autotune.keepVibrato);
+            l.target = sc::pitchfix::flatTarget (l.measured, sc::music::midiToHz (n->midi), autotune.vibrato);
         ++i;
     }
 }
@@ -468,11 +477,18 @@ sc::pitchfix::Curve Application::autotuneResult (const AutotuneLine& line) const
     return sc::pitchfix::shapeTarget (line.measured, line.target, autotune.shaping);
 }
 
-void Application::setAutotuneKeepVibrato (bool keep)
+void Application::setAutotuneVibrato (double amount)
 {
-    autotune.keepVibrato = keep;
+    autotune.vibrato = std::clamp (amount, 0.0, 1.0);
     saveAutotunePrefs (recentStore.get(), autotune);
     refreshAutotune();
+    if (onMusicSheetChanged) onMusicSheetChanged();
+}
+
+void Application::setAutotuneMethod (sc::pitchfix::Method method)
+{
+    autotune.method = method;
+    saveAutotunePrefs (recentStore.get(), autotune);
     if (onMusicSheetChanged) onMusicSheetChanged();
 }
 
@@ -495,7 +511,10 @@ bool Application::applyAutotune (std::string* err)
     auto& eng = d->engine;
     const double sr = eng.sampleRate();
     const int nch = eng.numChannels();
-    constexpr double kMargin = 0.03;
+    // Room around each note: correct() changes only the stretches whose pitch
+    // moves and crossfades them in where they match the original best, within
+    // the 0.1 s around them.
+    constexpr double kMargin = 0.15;
     double a = 1e300, b = -1e300;
     for (const auto& l : autotune.lines)
     {
@@ -531,7 +550,7 @@ bool Application::applyAutotune (std::string* err)
         std::vector<std::vector<float>> region;
         for (int ch : chans)
             region.emplace_back (all[(size_t) ch].begin() + (a0 - s0), all[(size_t) ch].begin() + (a1 - s0));
-        sc::pitchfix::correct (region, sr, (double) a0 / sr, l.measured, autotuneResult (l));
+        sc::pitchfix::correct (region, sr, (double) a0 / sr, l.measured, autotuneResult (l), 0.015, autotune.method);
         for (size_t k = 0; k < chans.size(); ++k)
             std::copy (region[k].begin(), region[k].end(), all[(size_t) chans[k]].begin() + (a0 - s0));
         ++corrected;
@@ -564,4 +583,193 @@ bool Application::applyAutotune (std::string* err)
     if (juce::MessageManager::getInstance()->isThisTheMessageThread()) finish();
     else juce::MessageManager::callAsync (finish);
     return true;
+}
+
+// ------------------------------------- a note from a selection, playback ---
+
+bool Application::musicNoteFromSelection (sc::music::Note& out, juce::String* err) const
+{
+    const auto* d = doc();
+    if (d == nullptr || ! d->engine.isFileLoaded())
+    {
+        if (err != nullptr) *err = "Open a file first.";
+        return false;
+    }
+    if (d->spectralSel.empty())
+    {
+        if (err != nullptr) *err = "No spectral selection.";
+        return false;
+    }
+    const auto& eng = d->engine;
+    const auto ext = d->spectralSel.timeExtent();
+    const double t0 = std::clamp (ext.getStart(), 0.0, eng.duration());
+    const double t1 = std::clamp (ext.getEnd(), t0, eng.duration());
+    if (t1 - t0 < 1e-3)
+    {
+        if (err != nullptr) *err = "The spectral selection is too short.";
+        return false;
+    }
+    std::vector<int> chans;
+    for (int ch : visibleChannels)
+        if (ch >= 0 && ch < eng.numChannels()) chans.push_back (ch);
+    if (chans.empty())
+        for (int ch = 0; ch < eng.numChannels(); ++ch) chans.push_back (ch);
+    // The strongest partial inside the selection, frame by frame (the
+    // Frequency Analysis panel's Freq vs Time, Track = Max).
+    std::vector<sc::measures::CurveData> curves;
+    std::vector<double> hz;
+    if (sc::measures::timeCurve (eng, chans, t0, t1, sc::measures::TrackMax, &d->spectralSel, curves) && ! curves.empty())
+    {
+        const auto& c = curves.front();
+        float top = -1e9f;
+        for (float a : c.ampDb) top = std::max (top, a);
+        for (size_t i = 0; i < c.freqHz.size() && i < c.ampDb.size(); ++i)
+            if (c.freqHz[i] > 1.0f && c.ampDb[i] > top - 20.0f) hz.push_back (c.freqHz[i]);   // the loud frames
+    }
+    double f = 0.0;
+    if (! hz.empty())
+    {
+        std::nth_element (hz.begin(), hz.begin() + (long) hz.size() / 2, hz.end());
+        f = hz[hz.size() / 2];
+    }
+    else
+    {
+        // nothing tracked (a short or silent selection): the band's middle
+        const auto bb = d->spectralSel.boundingBox();
+        if (bb.getHeight() > 0.0 && bb.getY() > 0.0) f = std::sqrt (bb.getY() * bb.getBottom());
+    }
+    if (! (f > 8.0))
+    {
+        if (err != nullptr) *err = "No pitch found in the spectral selection.";
+        return false;
+    }
+    out = sc::music::Note();
+    out.start = t0;
+    out.end = t1;
+    out.midi = std::clamp ((int) std::lround (sc::music::hzToMidi (f)), 0, 127);
+    out.hz = f;
+    return true;
+}
+
+int Application::addMusicNote (double start, double end, int midi, int part)
+{
+    auto* d = doc();
+    if (d == nullptr || ! (end > start)) return 0;
+    sc::music::Note n;
+    n.start = std::max (0.0, start);
+    n.end = std::max (n.start + 1e-3, end);
+    n.midi = std::clamp (midi, 0, 127);
+    n.hz = 0.0;
+    n.levelDb = 0.0f;
+    n.part = std::clamp (part, 0, 63);
+    d->musicSheet.ensureParts (n.part + 1);
+    const int id = d->musicSheet.add (n);
+    musicSelectedNote = id;
+    musicSelectedBar = INT_MIN;
+    musicExtraNotes.clear();
+    musicSheetChanged();
+    return id;
+}
+
+int Application::addMusicNoteAt (double t, double hz)
+{
+    auto* d = doc();
+    if (d == nullptr) return 0;
+    // on the picked note's track, else the first
+    int part = 0;
+    if (const auto* p = musicSelectedNote != 0 ? d->musicSheet.find (musicSelectedNote) : nullptr) part = p->part;
+    if (! d->spectralSel.empty())
+    {
+        sc::music::Note n;
+        if (! musicNoteFromSelection (n)) return 0;
+        return addMusicNote (n.start, n.end, n.midi, part);
+    }
+    if (! (hz > 8.0)) return 0;
+    const sc::music::BarMap map (d->musicSheet.tempo);
+    const double g = sc::music::gridQuarters (d->musicSheet.analysis.roundTo);
+    const double beat = 4.0 / std::max (1, d->musicSheet.tempo.beatUnit);
+    const double q = std::round (map.quarterAt (std::max (0.0, t)) / g) * g;
+    const double start = std::max (0.0, map.timeOfQuarter (q));
+    const double end = map.timeOfQuarter (q + std::max (g, beat));
+    return addMusicNote (start, end, (int) std::lround (sc::music::hzToMidi (hz)), part);
+}
+
+bool Application::startMusicPlayback (juce::String* err)
+{
+    auto* d = doc();
+    if (d == nullptr || ! d->engine.isFileLoaded())
+    {
+        if (err != nullptr) *err = "Open a file first.";
+        return false;
+    }
+    if (musicPlayback_.active) stopMusicPlayback();
+    const auto notes = sc::music::synth::playedNotes (d->musicSheet);
+    if (notes.empty())
+    {
+        if (err != nullptr) *err = "No notes to play: Detect first.";
+        return false;
+    }
+    double first = 1e300, last = 0.0;
+    for (const auto& n : notes)
+    {
+        first = std::min (first, n.start);
+        last = std::max (last, n.end + sc::music::synth::releaseOf (n.voice));
+    }
+    auto& eng = d->engine;
+    // From the playhead when it is among the notes, else from the first one.
+    double t0 = playhead;
+    if (t0 < first - 1e-6 || t0 >= last - 0.05) t0 = first;
+    t0 = std::clamp (t0, 0.0, eng.duration());
+    const double t1 = std::min (last, t0 + 20.0 * 60.0);   // 20 minutes at most
+    if (! (t1 > t0))
+    {
+        if (err != nullptr) *err = "No notes to play.";
+        return false;
+    }
+    // 32 kHz is plenty for these voices; the engine reads it at its own rate.
+    constexpr double kRate = 32000.0;
+    auto solo = std::make_shared<AudioEngine::SoloAudio>();
+    solo->rate = kRate;
+    solo->offsetSecs = t0;
+    std::vector<float> mono;
+    sc::music::synth::render (d->musicSheet, t0, t1, kRate, mono);
+    if (mono.empty())
+    {
+        if (err != nullptr) *err = "No notes to play.";
+        return false;
+    }
+    solo->data = { mono, std::move (mono) };   // both outputs
+    musicPlayback_.active = true;
+    musicPlayback_.docId = d->id;
+    musicPlayback_.end = t1;
+    musicPlayback_.wasLooping = eng.isLooping();
+    eng.setLooping (false);
+    eng.setSoloAudio (solo);
+    setPlayhead (t0);
+    play();
+    if (onMusicPlaybackChanged) onMusicPlaybackChanged();
+    return true;
+}
+
+void Application::stopMusicPlayback()
+{
+    if (! musicPlayback_.active) return;
+    musicPlayback_.active = false;
+    for (auto& p : docs)
+        if (p->id == musicPlayback_.docId)
+        {
+            if (p->engine.isPlaying()) p->engine.pause();
+            p->engine.setSoloAudio (nullptr);
+            if (musicPlayback_.wasLooping) p->engine.setLooping (true);
+        }
+    if (onMusicPlaybackChanged) onMusicPlaybackChanged();
+}
+
+void Application::updateMusicPlayback()
+{
+    if (! musicPlayback_.active) return;
+    const auto* d = doc();
+    if (d == nullptr || d->id != musicPlayback_.docId || ! d->engine.isPlaying()
+        || d->engine.position() >= musicPlayback_.end)
+        stopMusicPlayback();
 }

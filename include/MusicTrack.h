@@ -10,7 +10,8 @@
  * A click on a note picks it (the playhead goes to it; Shift+click picks more,
  * Del removes them), a click in a bar picks
  * the bar; a bar line dragged sideways moves (remaps) that bar; the wheel and
- * a pinch zoom and pan the time like the other tracks.
+ * a pinch zoom and pan the time like the other tracks. The little play button at
+ * the top of the axis strip plays the notes (Max's third round on PR #227).
  */
 #pragma once
 
@@ -18,7 +19,7 @@
 #include "Application.h"
 #include "MusicNotation.h"
 
-class MusicTrackView : public juce::Component
+class MusicTrackView : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit MusicTrackView (Application& appIn);
@@ -54,6 +55,8 @@ public:
     const sc::music::draw::Hits& hits() const { return hits_; }
     /** Computes the hits without drawing (headless tests). */
     void layoutHits();
+    /** The play button, at the top of the axis strip (the clef's place). */
+    juce::Rectangle<float> playButtonBox() const;
 
     std::function<void (double t0, double t1)> onTimeWindow;
 

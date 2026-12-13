@@ -73,6 +73,43 @@ double BarHit::posAt (float x) const
     return posX.back().first;
 }
 
+float BarHit::xAt (double pos) const
+{
+    if (posX.empty()) return box.getX();
+    if (pos <= posX.front().first) return posX.front().second;
+    for (size_t k = 1; k < posX.size(); ++k)
+        if (pos <= posX[k].first)
+        {
+            const auto& a = posX[k - 1];
+            const auto& b = posX[k];
+            const double f = b.first > a.first ? (pos - a.first) / (b.first - a.first) : 0.0;
+            return a.second + (float) f * (b.second - a.second);
+        }
+    return posX.back().second;
+}
+
+const TextHit* Hits::textAt (juce::Point<float> p) const
+{
+    for (const auto& t : texts)
+        if (t.box.expanded (2.0f).contains (p)) return &t;
+    return nullptr;
+}
+
+std::vector<juce::Line<float>> Hits::timeLines (double t, const BarMap& map) const
+{
+    std::vector<juce::Line<float>> out;
+    const double qpb = map.quartersPerBar();
+    for (const auto& b : bars)
+    {
+        if (! (t >= b.t0 && t < b.t1) || b.system < 0 || b.system >= (int) systems.size()) continue;
+        const double pos = std::clamp (map.quarterAt (t) - (double) b.bar * qpb, 0.0, qpb);
+        const float x = b.xAt (pos);
+        const auto& g = systems[(size_t) b.system];
+        out.emplace_back (x, g.top0 - 1.5f * g.sp, x, g.bottomLineOf (g.staves() - 1) + 1.5f * g.sp);
+    }
+    return out;
+}
+
 float BarPlace::xOf (double pos) const
 {
     if (posX.empty()) return x0;
@@ -339,7 +376,7 @@ void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, c
 
     const float hw = headW (sp);
     std::map<int, TiePoint> pendingTies[2];
-    struct Lyric { float x; juce::String text; bool selected; };
+    struct Lyric { float x; juce::String text; bool selected; int noteId; };
     std::vector<Lyric> lyrics;   // drawn last, over the staff (Max's comment on PR #227)
     for (size_t bi = 0; bi < bars.size(); ++bi)
     {
@@ -366,7 +403,8 @@ void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, c
             if (e.notes.empty()) continue;
             if (geom.lyricY && e.text.isNotEmpty())
                 lyrics.push_back ({ ex + 0.5f * hw, e.text,
-                                    std::any_of (e.notes.begin(), e.notes.end(), [&st] (const ScoreNote& n) { return st.isSelected (n.noteId); }) });
+                                    std::any_of (e.notes.begin(), e.notes.end(), [&st] (const ScoreNote& n) { return st.isSelected (n.noteId); }),
+                                    e.notes.front().noteId });
             const int bottomStep = geom.bottomStepOf (staff);
             const int middle = bottomStep + 4;
             double avg = 0.0;
@@ -489,8 +527,14 @@ void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, c
             const float after = k + 1 < merged.size() ? merged[k + 1].x - merged[k].x : 12.0f * sp;
             const float w = std::max (2.0f * sp, std::min ({ before, after, 12.0f * sp }) * 0.96f);
             g.setColour (merged[k].selected ? st.selected : st.ink);
-            g.drawFittedText (merged[k].text, juce::Rectangle<float> (merged[k].x - 0.5f * w, *geom.lyricY - 0.6f * fh, w, 1.2f * fh).toNearestInt(),
-                              juce::Justification::centred, 1, 0.6f);
+            const juce::Rectangle<float> box (merged[k].x - 0.5f * w, *geom.lyricY - 0.6f * fh, w, 1.2f * fh);
+            g.drawFittedText (merged[k].text, box.toNearestInt(), juce::Justification::centred, 1, 0.6f);
+            if (hits != nullptr)   // a slow second click edits it in place (Max's comment on PR #227)
+            {
+                const float tw = std::min (w, juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), merged[k].text) + 4.0f);
+                hits->texts.push_back ({ TextHit::Kind::lyric, merged[k].noteId,
+                                         box.withSizeKeepingCentre (std::max (tw, 1.0f * sp), box.getHeight()), fh });
+            }
         }
     }
 
@@ -570,7 +614,7 @@ float labelWidth (const std::vector<Score>& parts, float sp)
     for (const auto& p : parts)
         if (p.label.isNotEmpty())
             w = std::max (w, juce::GlyphArrangement::getStringWidth (f, p.label));
-    return w > 0.0f ? std::min (w + 1.2f * sp, 24.0f * sp) : 0.0f;
+    return w > 0.0f ? std::min (w + 2.2f * sp, 25.0f * sp) : 0.0f;   // the name, then 1.4 sp before the staff
 }
 
 PageLayout layoutPage (const Score& score, float width, float sp, float top, float margin)
@@ -675,14 +719,23 @@ float titleHeight (const juce::String& title, const juce::String& subtitle, floa
 
 namespace
 {
-void drawTitle (juce::Graphics& g, float width, float sp, const Header& h, const Style& st, float margin)
+void drawTitle (juce::Graphics& g, float width, float sp, const Header& h, const Style& st, float margin,
+                Hits* hits = nullptr)
 {
     float y = 1.0f * sp;
     g.setColour (st.ink);
+    // Where each text lands, for its slow second click (Max's comment on PR #227).
+    auto addHit = [hits] (TextHit::Kind kind, juce::Rectangle<float> box, float fh)
+    {
+        if (hits != nullptr) hits->texts.push_back ({ kind, 0, box, fh });
+    };
+    auto textW = [&g] (const juce::String& t) { return juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), t); };
     if (h.title.isNotEmpty())
     {
         g.setFont (juce::Font (juce::FontOptions (2.4f * sp, juce::Font::bold)));
         g.drawText (h.title, juce::Rectangle<float> (0.0f, y, width, 3.0f * sp), juce::Justification::centred, true);
+        const float w = std::min (width, textW (h.title) + 8.0f);
+        addHit (TextHit::Kind::title, juce::Rectangle<float> ((width - w) * 0.5f, y, w, 3.0f * sp), 2.4f * sp);
         y += 3.4f * sp;
     }
     if (h.subtitle.isNotEmpty() || h.artist.isNotEmpty())
@@ -695,8 +748,10 @@ void drawTitle (juce::Graphics& g, float width, float sp, const Header& h, const
         if (h.artist.isNotEmpty())
         {
             g.setFont (juce::Font (juce::FontOptions (1.5f * sp, juce::Font::italic)));
-            g.drawText (h.artist, line.withTrimmedLeft (h.subtitle.isNotEmpty() ? line.getWidth() * 0.55f : 0.0f),
-                        juce::Justification::centredRight, true);
+            const auto box = line.withTrimmedLeft (h.subtitle.isNotEmpty() ? line.getWidth() * 0.55f : 0.0f);
+            g.drawText (h.artist, box, juce::Justification::centredRight, true);
+            const float w = std::min (box.getWidth(), textW (h.artist) + 6.0f);
+            addHit (TextHit::Kind::artist, box.withLeft (box.getRight() - w), 1.5f * sp);
         }
         y += 2.2f * sp;
     }
@@ -704,12 +759,17 @@ void drawTitle (juce::Graphics& g, float width, float sp, const Header& h, const
     {
         y += 0.4f * sp;
         g.setFont (juce::Font (juce::FontOptions (1.35f * sp)));
+        const float top = y;
+        float widest = 0.0f;
         for (const auto& line : textLines (h.text))
         {
             g.drawText (line, juce::Rectangle<float> (margin, y, width - 2.0f * margin, 1.8f * sp),
                         juce::Justification::centredLeft, true);
+            widest = std::max (widest, textW (line));
             y += 1.9f * sp;
         }
+        addHit (TextHit::Kind::text, juce::Rectangle<float> (margin, top, std::min (width - 2.0f * margin, widest + 8.0f), y - top),
+                1.35f * sp);
     }
 }
 
@@ -737,8 +797,13 @@ void drawSystems (juce::Graphics& g, const std::vector<Score>& parts, const Page
             g.setColour (st.ink);
             g.setFont (juce::Font (juce::FontOptions (1.5f * sp)));
             const float cy = (geo.top0 + geo.bottomLineOf (geo.staves() - 1)) * 0.5f;
-            g.drawText (parts[p].label, juce::Rectangle<float> (margin, cy - sp, sys.left - margin - 1.4f * sp, 2.0f * sp),
-                        juce::Justification::centredRight, true);
+            const juce::Rectangle<float> box (margin, cy - sp, sys.left - margin - 1.4f * sp, 2.0f * sp);
+            g.drawText (parts[p].label, box, juce::Justification::centredRight, true);
+            if (hits != nullptr)
+            {
+                const float w = std::min (box.getWidth(), juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), parts[p].label) + 6.0f);
+                hits->texts.push_back ({ TextHit::Kind::trackName, parts[p].part, box.withLeft (box.getRight() - w), 1.5f * sp });
+            }
         }
     }
 }
@@ -755,9 +820,9 @@ PageLayout drawPage (juce::Graphics& g, const std::vector<Score>& parts, float w
 {
     const float th = titleHeight (header, sp);
     const float margin = 2.0f * sp;
-    drawTitle (g, width, sp, header, st, margin);
-    auto L = layoutPage (parts, width, sp, th, margin, labelWidth (parts, sp));
     if (hits != nullptr) hits->clear();
+    drawTitle (g, width, sp, header, st, margin, hits);
+    auto L = layoutPage (parts, width, sp, th, margin, labelWidth (parts, sp));
     const auto clip = g.getClipBounds().toFloat();
     for (size_t s = 0; s < L.systems.size(); ++s)
     {
@@ -950,6 +1015,25 @@ void drawTracks (juce::Graphics& g, const std::vector<Score>& parts, const BarMa
         }
         hits->notes.insert (hits->notes.end(), mine.notes.begin(), mine.notes.end());
         hits->systems.insert (hits->systems.end(), mine.systems.begin(), mine.systems.end());
+    }
+}
+
+void drawPlayButton (juce::Graphics& g, juce::Rectangle<float> box, bool playing, bool hover, const Style& st)
+{
+    const auto r = box.reduced (0.5f);
+    g.setColour (st.background.interpolatedWith (st.ink, hover ? 0.25f : 0.12f).withAlpha (0.92f));
+    g.fillEllipse (r);
+    g.setColour ((playing ? st.selected : st.ink).withAlpha (hover ? 1.0f : 0.8f));
+    g.drawEllipse (r, 1.0f);
+    const auto c = r.getCentre();
+    const float s = r.getWidth() * 0.22f;
+    if (playing)
+        g.fillRect (juce::Rectangle<float> (c.x - s, c.y - s, 2.0f * s, 2.0f * s));
+    else
+    {
+        juce::Path tri;
+        tri.addTriangle (c.x - 0.8f * s, c.y - 1.15f * s, c.x - 0.8f * s, c.y + 1.15f * s, c.x + 1.3f * s, c.y);
+        g.fillPath (tri);
     }
 }
 

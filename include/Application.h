@@ -1027,8 +1027,9 @@ public:
     {
         bool active = false;
         int docId = -1;
-        bool keepVibrato = false;       // the green line keeps the measured wobble
+        double vibrato = 0.0;           // 0..1 of the measured wobble the green line keeps (Max's comment on PR #227)
         sc::pitchfix::Shaping shaping;  // Strength, Speed, Tolerance (Max's comment on PR #227)
+        sc::pitchfix::Method method = sc::pitchfix::Method::soundTouch;   // the engine Apply shifts with
         std::vector<AutotuneLine> lines;
     };
     Autotune autotune;
@@ -1042,11 +1043,14 @@ public:
     /** The lines follow their notes: a moved note is measured again, a green
         line not redrawn follows its note's pitch. */
     void refreshAutotune();
-    /** The green lines that were not redrawn: flat, or keeping the vibrato. */
-    void setAutotuneKeepVibrato (bool keep);
-    /** Strength, Speed and Tolerance (remembered with Keep Vibrato, settings
-        key "music_autotune"); the lines' result follows. */
+    /** The green lines that were not redrawn keep this much (0..1) of the
+        measured vibrato around their note's pitch (0: flat). */
+    void setAutotuneVibrato (double amount);
+    /** Strength, Speed and Tolerance (remembered with the Vibrato and the
+        engine, settings key "music_autotune"); the lines' result follows. */
     void setAutotuneShaping (const sc::pitchfix::Shaping& shaping);
+    /** The engine Apply shifts the pitch with (SoundTouch or PSOLA; remembered). */
+    void setAutotuneMethod (sc::pitchfix::Method method);
     /** The pitch Apply gives for a line: its green line through the shaping
         (drawn dashed when that differs from the green line). */
     sc::pitchfix::Curve autotuneResult (const AutotuneLine& line) const;
@@ -1057,6 +1061,34 @@ public:
     /** Set by MainWindow: runs applyAutotune as an edit (streamed files are
         loaded first, the views refreshed). */
     std::function<void()> onApplyAutotune;
+
+    // Max's comment on PR #227 (third round): a note made from the spectral
+    // selection, and the sheet's notes played.
+    /** The note a spectral selection stands for: its time extent, and the
+        pitch of the strongest partial inside it (the median of the tracked
+        frequency), the nearest semitone; false when there is no spectral
+        selection or nothing to track in it. */
+    bool musicNoteFromSelection (sc::music::Note& out, juce::String* err = nullptr) const;
+    /** Adds a note (sounding pitch `midi`) on track `part`: picked, the views
+        follow. Returns its id. */
+    int addMusicNote (double start, double end, int midi, int part = 0);
+    /** The spectrogram's Add Note: the spectral selection's note when there
+        is one, else a note one beat long at (t, hz), its start rounded to
+        Round to and its pitch to the nearest semitone. Returns its id (0: none). */
+    int addMusicNoteAt (double t, double hz);
+    /** Plays the sheet's notes (include/NoteSynth.h) from the playhead, or
+        from the first note when the playhead is not among them, through the
+        engine's solo audio: the transport runs as usual (the playhead moves,
+        Space stops). False with a message when there is no note. */
+    bool startMusicPlayback (juce::String* err = nullptr);
+    void stopMusicPlayback();
+    bool musicPlaybackActive() const { return musicPlayback_.active; }
+    /** MainWindow's timer: the notes' playback ends when the transport
+        stopped or passed the last note's release. */
+    void updateMusicPlayback();
+    /** Set by MainWindow: the notes' playback started or ended (the play
+        buttons follow; the video's solo comes back). */
+    std::function<void()> onMusicPlaybackChanged;
 
     /** The active document's tables (empty vector when no file is open). */
     std::vector<sc::tables::TableData>& activeTables();
@@ -1490,6 +1522,15 @@ public:
     std::function<void()> onBeforeActiveDocChange;
 
 private:
+    // The notes' playback (Max's comment on PR #227).
+    struct MusicPlayback
+    {
+        bool active = false;
+        int docId = -1;
+        double end = 0.0;       // the last note's release end (s)
+        bool wasLooping = false;
+    } musicPlayback_;
+
     std::unique_ptr<sc::control::ControlState> control_;
     // Set first thing in the destructor: workers waiting for a message-thread
     // commit (AI ops, Python) give up instead of deadlocking while the

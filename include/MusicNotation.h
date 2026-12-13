@@ -95,16 +95,35 @@ struct BarHit
     std::vector<std::pair<double, float>> posX;   // the bar's (quarters, x) points (BarPlace)
     /** The position (quarters from the bar's start) under x. */
     double posAt (float x) const;
+    /** The x of a position (quarters from the bar's start). */
+    float xAt (double pos) const;
+};
+/** A text written on the page, for its slow second click (edited in place,
+    Max's comment on PR #227): the header's texts, a track's name, a lyric. */
+struct TextHit
+{
+    enum class Kind { title, artist, text, trackName, lyric };
+    Kind kind = Kind::title;
+    int id = 0;                     // the track (trackName) or the note (lyric)
+    juce::Rectangle<float> box;     // where it is drawn
+    float fontHeight = 12.0f;
+    bool operator== (const TextHit& o) const { return kind == o.kind && id == o.id; }
 };
 struct Hits
 {
     std::vector<NoteHit> notes;
     std::vector<BarHit> bars;
     std::vector<StaffGeom> systems;   // per system, for BarHit::system
-    void clear() { notes.clear(); bars.clear(); systems.clear(); }
+    std::vector<TextHit> texts;
+    void clear() { notes.clear(); bars.clear(); systems.clear(); texts.clear(); }
     /** The note whose head is under p (the nearest one within a few pixels), 0 when none. */
     int noteAt (juce::Point<float> p, float slack = 3.0f) const;
     const BarHit* barAt (juce::Point<float> p) const;
+    const TextHit* textAt (juce::Point<float> p) const;
+    /** Where the music is at time t: one vertical line per drawn track of the
+        line holding t (the red playhead on the page), empty when t is outside
+        the bars drawn. */
+    std::vector<juce::Line<float>> timeLines (double t, const BarMap& map) const;
 };
 
 /** Where one bar of the score is drawn: x0..x1, and where a position in it
@@ -188,6 +207,10 @@ void drawTrack (juce::Graphics& g, const Score& score, const BarMap& map, juce::
 std::vector<juce::Rectangle<float>> trackAreas (const std::vector<Score>& parts, juce::Rectangle<float> area);
 void drawTracks (juce::Graphics& g, const std::vector<Score>& parts, const BarMap& map, juce::Rectangle<float> area,
                  const std::function<float (double)>& timeToX, double t0, double t1, const Style& st, Hits* hits);
+
+/** The little play button of the page and the track (Max's third round on
+    PR #227): a round button with a triangle, or a square while the notes play. */
+void drawPlayButton (juce::Graphics& g, juce::Rectangle<float> box, bool playing, bool hover, const Style& st);
 
 // ---------------------------------------------------------- spectrogram ----
 /** The notes over the spectrogram: each one a band a quarter tone either
