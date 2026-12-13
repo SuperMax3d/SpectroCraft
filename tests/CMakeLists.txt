@@ -167,6 +167,7 @@ target_link_libraries (SpectroCraftTests
         juce::juce_core
         juce::juce_dsp
         juce::juce_gui_basics
+        juce::juce_gui_extra   # juce::BubbleMessageComponent (Music Sheet panel field hints, #225)
 )
 
 # macOS: keep the test windows off the developer's screen (tests/TestWindows_mac.mm).
