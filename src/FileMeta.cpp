@@ -268,6 +268,8 @@ static void appendSelectionObjects (const std::vector<SavedSpectralSelection>& l
                     for (const auto& b : sh.bars)
                         widths.add (b.w);
                     so->setProperty ("barw", widths);
+                    if (sh.smooth)   // issue #226: a curve through the points
+                        so->setProperty ("smooth", 1);
                     break;
                 }
                 default:   // Stroke - brush size as % of local frequency.
@@ -406,7 +408,9 @@ static bool readSelectionObjects (const juce::var& v, std::vector<SavedSpectralS
                     if (std::vector<double> w; readNumberArray (sp, "barw", w) && w.size() == bars.size())
                         for (size_t b = 0; b < bars.size(); ++b)
                             bars[b].w = w[b];
-                    sel.data.addLine (std::move (bars), subtract, false);
+                    // Issue #226: a smooth line (straight before it).
+                    const bool smooth = (int) sp.getWithDefault ("smooth", 0) != 0;
+                    sel.data.addLine (std::move (bars), subtract, false, smooth);
                 }
                 else
                     sel.data.addPolygon (std::move (pts), subtract, false);

@@ -32076,6 +32076,7 @@ static void testWriteDataToNewChannels()
 #include "regression/levels_223.inc"        // levels of a multi-channel file in one pass (#223)
 #include "regression/coherence_220.inc"     // the Coherence colour maps: coherence on the Stereo Pan colours (#220)
 #include "regression/harmonics_219.inc"     // Select Harmonics / Store Harmonics as Group: a partial's other harmonics (#219)
+#include "regression/smooth_line_226.inc"   // Selection > Smooth Line: a curve through the Line's points (#226)
 #include "regression/music_225.inc"         // the Music Sheet panel: notes, tempo map, staff, track (#225)
 #include "regression/music_227.inc"         // the #227 review: Multi Track, MIDI, View / Export, themes, Move, Autotune
 #include "regression/music_227b.inc"        // Max's second round on #227: lyrics, MIDI transposed, Autotune settings, Del
@@ -32401,6 +32402,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("harmonics: the spectrogram's and the Selection panel's menus (#219)", testHarmonicsMenus219);
     SC_RUN_TEST ("harmonics: the settings dialog, options, Nyquist and round ends (#219)", testHarmonicsDialog219);
     SC_RUN_TEST ("harmonics: timings with SC_HARM219_BENCH=1 (#219)", testHarmonicsBench219);
+    SC_RUN_TEST ("smooth line: the curve, its area, transforms, saved (#226)", testSmoothLineModel226);
+    SC_RUN_TEST ("smooth line: the menu item, the Line tool, Shift+click, AI control, remembered (#226)", testSmoothLineInApp226);
     SC_RUN_TEST ("music sheet: names, tempo map, JSON, score (#225)", testMusicModel225);
     SC_RUN_TEST ("music sheet: note detection (#225)", testMusicDetect225);
     SC_RUN_TEST ("music sheet: panel, page, track, overlay, saved in the WAV (#225)", testMusicPanel225);

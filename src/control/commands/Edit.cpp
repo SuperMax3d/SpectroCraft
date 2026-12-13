@@ -255,6 +255,7 @@ std::vector<SettingKey> settingKeys()
         b ("show_third_oct_grid", &Settings::showThirdOctaveGrid),
         b ("show_ded_track_grid", &Settings::showDedicatedTrackGrid),
         b ("brush_size_percent", &Settings::brushSizeInPercent),   // Selection > Size in Percentage (PR #203)
+        b ("smooth_line", &Settings::smoothLine),                  // Selection > Smooth Line (issue #226)
         b ("export_axes", &Settings::exportAxes),
         b ("export_markers", &Settings::exportMarkers),
         b ("export_selections", &Settings::exportSelections),
