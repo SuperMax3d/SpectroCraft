@@ -329,7 +329,11 @@ std::vector<std::vector<float>> soundTouchSegment (const std::vector<std::vector
     for (size_t c0 = 0; c0 < nch; c0 += 2)
     {
         const int cc = (int) std::min<size_t> (2, nch - c0);
-        std::unique_ptr<soundtouch::TDStretch> td (soundtouch::TDStretch::newInstance());
+        // The plain C++ stretcher on every machine: on x86 newInstance() picks an
+        // SSE one that, built with SOUNDTOUCH_ALLOW_NONEXACT_SIMD_OPTIMIZATION,
+        // only tries every fourth splice position, which clicked between legato
+        // notes (Linux CI). ::new, as newInstance() does, past the class's own new.
+        std::unique_ptr<soundtouch::TDStretch> td (::new soundtouch::TDStretch());
         td->setChannels (cc);
         td->setParameters ((int) std::lround (sr));   // Audacity's defaults: automatic sequence and seek window
         td->setTempo (1.0f);
