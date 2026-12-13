@@ -81,7 +81,16 @@ int MusicTrackView::barLineNear (float x) const
     if (d == nullptr) return INT_MIN;
     const sc::music::BarMap map (d->musicSheet.tempo);
     const int b = (int) std::lround (map.barAt (timeAtX (x)));
-    return std::abs (xOfTime (map.timeOfBar (b)) - x) <= 4.0f ? b : INT_MIN;
+    const float lineX = xOfTime (map.timeOfBar (b));
+    if (std::abs (lineX - x) > 4.0f) return INT_MIN;
+    // Zoomed far out some bars are left out (md::trackLayout): only a line drawn
+    // where it is in time is dragged (a drawn bar's start, a bar not widened's end).
+    if (hits_.bars.empty()) return b;
+    for (const auto& h : hits_.bars)
+        if ((h.bar == b && std::abs (h.box.getX() - lineX) < 1.0f)
+            || (h.bar == b - 1 && std::abs (h.box.getRight() - lineX) < 1.0f))
+            return b;
+    return INT_MIN;
 }
 
 void MusicTrackView::drawInto (juce::Graphics& g)

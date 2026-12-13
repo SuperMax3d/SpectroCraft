@@ -32079,6 +32079,7 @@ static void testWriteDataToNewChannels()
 #include "regression/music_227b.inc"        // Max's second round on #227: lyrics, MIDI transposed, Autotune settings, Del
 #include "NoteSynth.h"                          // Play Notes (#227c)
 #include "regression/music_227c.inc"        // Max's third round on #227: Configure Sheet, texts in place, engines, Play Notes
+#include "regression/music_227d.inc"        // Max's fourth round on #227: the track zoomed out, greyed fields' hints
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32401,6 +32402,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("music sheet: Lyric field, Del in the track and on the spectrogram, Autotune settings (#227b)", testMusicPanel227b);
     SC_RUN_TEST ("music sheet: Autotune engines and vibrato, synthesizer, page hits (#227c)", testMusicEnginesSynth227c);
     SC_RUN_TEST ("music sheet: Configure Sheet, texts in place, playhead, Add Note, Play Notes (#227c)", testMusicPanel227c);
+    SC_RUN_TEST ("music sheet: the dedicated track zoomed out, bars left out behind a gap (#227d)", testMusicTrackLayout227d);
+    SC_RUN_TEST ("music sheet: greyed fields' hints, the shortened track in the window (#227d)", testMusicTrackPanel227d);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);

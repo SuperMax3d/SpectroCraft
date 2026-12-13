@@ -5463,8 +5463,9 @@ void SpectralView::musicMouseDrag (const juce::MouseEvent& e)
     }
     auto* n = d->musicSheet.find (md.noteId);
     if (n == nullptr) return;
-    // Free by default; with Shift held, rounded to the panel's Round to value
-    // (and the pitch to semitones). Max's third round on PR #227 reversed it.
+    // The times are free by default; with Shift held, rounded to the panel's
+    // Round to value (Max's third round on PR #227 reversed it). The pitch
+    // always moves by semitones (his fourth round).
     const bool free = ! e.mods.isShiftDown();
     const sc::music::BarMap map (d->musicSheet.tempo);
     const double g = sc::music::gridQuarters (d->musicSheet.analysis.roundTo);
@@ -5507,19 +5508,12 @@ void SpectralView::musicMouseDrag (const juce::MouseEvent& e)
         }
         case MusicEdit::pitch:
         {
+            // Locked to semitones, Shift or not; a note left on its own pitch
+            // keeps the frequency it was measured at.
             const double semis = 12.0 * std::log2 (std::max (1.0, f) / std::max (1.0, md.pressF));
-            if (free)
-            {
-                const double hz = o.frequency() * std::pow (2.0, semis / 12.0);
-                n->hz = hz;
-                n->midi = std::clamp ((int) std::lround (sc::music::hzToMidi (hz)), 0, 127);
-            }
-            else
-            {
-                const int k = (int) std::lround (semis);
-                n->midi = std::clamp (o.midi + k, 0, 127);
-                n->hz = k == 0 ? o.hz : 0.0;
-            }
+            const int k = (int) std::lround (semis);
+            n->midi = std::clamp (o.midi + k, 0, 127);
+            n->hz = n->midi == o.midi ? o.hz : 0.0;
             break;
         }
         case MusicEdit::tune:

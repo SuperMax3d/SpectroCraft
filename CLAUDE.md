@@ -372,6 +372,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   PSOLA; only the stretches whose pitch moves change, `correctedStretches`); Play Notes (`include/NoteSynth.h`,
   `Application::startMusicPlayback` through `AudioEngine::setSoloAudio`, ended by `updateMusicPlayback` from MainWindow's
   timer). Tests `tests/regression/music_227c.inc`.
+  Max's fourth round: the Move tool's Alt drag always moves the pitch by semitones; zoomed out, the dedicated track
+  spaces crowded bars as on the page and leaves out the bars under a widened one behind a "..." (`md::trackLayout`,
+  `TrackLayout`, the gaps passed to `drawSystem`; worked out from the first bar so panning keeps the same bars;
+  `MusicTrackView::barLineNear` only drags lines drawn at their time); a click on a greyed field of the panel shows
+  why in a bubble (`MusicSheetPanel::fieldHint` / `showFieldHint` / `shownHint`). Tests `tests/regression/music_227d.inc`.
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation

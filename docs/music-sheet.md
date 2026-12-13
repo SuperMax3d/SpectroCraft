@@ -37,7 +37,9 @@ cancellable progress dialog.
 The settings (the chevron left of **Detect** folds them):
 
 - **Range**: the frequencies searched. **Auto** uses the spectral selection's
-  band when there is one, else 50 - 2000 Hz; off, the two fields set it.
+  band when there is one, else 50 - 2000 Hz; off, the two fields set it (while
+  Auto is on they are greyed, and a click on them says "Uncheck Auto to change
+  the frequency range by hand").
 - **FFT**: the analysis window. **Auto** takes one bin per semitone at the
   lowest frequency (a power of two from 2048 to 32768). A smaller window
   follows fast notes better; a larger one separates low notes better.
@@ -168,6 +170,9 @@ instrument's part).
   a line for them above each staff that has some (the dedicated track writes
   them at its top); a chord's lyrics are joined, a tied note's continuation
   has none. Saved with the note; Save as MIDI writes them as lyric events.
+- Without a picked note, **Start**, **Length** and **Lyric** are greyed: a
+  click on one shows "First select a note" in a bubble (Max's fourth round on
+  PR #227), and their tooltips start with it.
 - **Add Note** adds the note a spectral selection stands for (Max's third
   round on PR #227): its time extent, and the pitch of the strongest partial
   inside it (the median of the tracked frequency over its loud frames, as the
@@ -197,6 +202,17 @@ data tracks. The clef sits in the axis strip. A click on a note or in a bar
 picks it as on the page; a bar line dragged sideways moves it; the wheel and a
 pinch zoom and pan the time; the separator under it resizes it.
 
+Zoomed out, the notes would run into each other (Max's fourth round on PR
+#227). A bar whose notes no longer have room at their times is spaced as on
+the page instead (a little tighter): over its own time while that is wide
+enough (its notes then sit near, not at, their times), else wider than its
+time, from where it starts. The bars that start under such a bar, or less than
+a small gap after it, are left out: the staff breaks, a "..." stands in the
+gap, and the next bar drawn starts at its own time (with its bar number, so
+the bars left out can be counted). Which bars are drawn is worked out from
+the first bar, so panning keeps the same ones; zooming in brings every bar
+back. Only the bar lines drawn at their times can be dragged.
+
 With Multi Track, the tracks are stacked, each with its clef and name in the
 axis strip. **View > Dedicated Track Theme** draws it dark or light.
 
@@ -210,11 +226,12 @@ review):
 
 - a drag in the middle of a note moves it in time; a drag on its left or right
   edge moves its start or its end;
-- **Alt** + drag up or down changes its pitch;
-- the times and the pitch go anywhere (the note's name is the nearest
-  semitone); with **Shift** held, the times are rounded to **Round to** (the
-  start, and the length kept a whole number of steps) and the pitch moves by
-  semitones (Max's third round on PR #227 reversed Shift);
+- **Alt** + drag up or down changes its pitch, always by whole semitones
+  (Max's fourth round on PR #227; a note left on its own pitch keeps the
+  frequency it was measured at);
+- the times go anywhere; with **Shift** held, they are rounded to **Round to**
+  (the start, and the length kept a whole number of steps; Max's third round
+  on PR #227 reversed Shift);
 - a click without moving picks the note, as on the page.
 
 While the notes are shown over the spectrogram, its right-click menu has

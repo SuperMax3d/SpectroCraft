@@ -3,6 +3,9 @@
  * the data tracks (like the Tables panel's dedicated track) that shows the
  * active file's notes as one continuous line of music, each bar between its
  * times, so the notes line up with what the waveform and the spectrogram show.
+ * Zoomed far out, a bar too crowded is drawn wider than its time and the bars
+ * under it are left out behind a "..." (Max's fourth round on PR #227,
+ * sc::music::draw::trackLayout).
  * Shown when the Music Sheet panel's View > Dedicated Track is on (the
  * user's choice for every file, Application::musicView), in the dark or the
  * light theme chosen there; with Multi Track, one staff per track.
@@ -46,7 +49,9 @@ public:
     juce::Rectangle<int> plotRect() const;
     double timeAtX (float x) const;
     float xOfTime (double t) const;
-    /** The bar line (0 = start of bar 1) within a few pixels of x, INT_MIN when none. */
+    /** The bar line (0 = start of bar 1) within a few pixels of x, INT_MIN when
+        none (or when that line is not drawn there: a bar left out, or the end
+        of a bar drawn wider than its time). */
     int barLineNear (float x) const;
     /** The first track's score (the only one without Multi Track). */
     const sc::music::Score& score() const { return parts_.front(); }

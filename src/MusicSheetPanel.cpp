@@ -623,6 +623,12 @@ MusicSheetPanel::MusicSheetPanel (Application& appIn) : app (appIn)
         addAndMakeVisible (e.e);
     }
     lyricEd.onReturnKey = [this] { lyricEntered(); };
+    // A press on a greyed field says why it is greyed (Max's fourth round on PR #227).
+    for (auto* e : { &startEd, &lengthEd, &lyricEd, &fMinEd, &fMaxEd })
+    {
+        e->getProperties().set ("scBaseTip", e->getTooltip());
+        e->addMouseListener (&fieldHintListener_, true);
+    }
     for (auto* e : { &strengthEd, &speedEd, &toleranceEd, &vibratoEd })
         e->setInputRestrictions (6, "0123456789.");
 
@@ -691,6 +697,70 @@ MusicSheetPanel::MusicSheetPanel (Application& appIn) : app (appIn)
 MusicSheetPanel::~MusicSheetPanel()
 {
     alive_->store (false);
+    for (auto* e : { &startEd, &lengthEd, &lyricEd, &fMinEd, &fMaxEd })
+        e->removeMouseListener (&fieldHintListener_);
+    hintBubble_.reset();
+}
+
+juce::String MusicSheetPanel::fieldHint (const juce::Component& field) const
+{
+    if (field.isEnabled()) return {};
+    if (&field == &startEd || &field == &lengthEd || &field == &lyricEd) return "First select a note";
+    if (&field == &fMinEd || &field == &fMaxEd) return "Uncheck Auto to change the frequency range by hand";
+    return {};
+}
+
+juce::String MusicSheetPanel::shownHint() const
+{
+    return hintBubble_ != nullptr && hintBubble_->isVisible() ? hintShown_ : juce::String();
+}
+
+void MusicSheetPanel::updateFieldTips()
+{
+    for (auto* e : { &startEd, &lengthEd, &lyricEd, &fMinEd, &fMaxEd })
+    {
+        const auto base = e->getProperties()["scBaseTip"].toString();
+        const auto hint = fieldHint (*e);
+        const auto tip = hint.isEmpty() ? base : hint + ". " + base;
+        if (e->getTooltip() != tip) e->setTooltip (tip);
+    }
+}
+
+void MusicSheetPanel::showFieldHint (juce::Component& field)
+{
+    const auto text = fieldHint (field);
+    if (text.isEmpty()) return;
+    // In the window rather than the panel: room for it even in a small panel.
+    juce::Component* parent = getTopLevelComponent();
+    if (parent == nullptr) parent = this;
+    if (hintBubble_ == nullptr)
+    {
+        hintBubble_ = std::make_unique<juce::BubbleMessageComponent> (150);
+        hintBubble_->setComponentID ("music-field-hint");
+        hintBubble_->setColour (juce::BubbleComponent::backgroundColourId, juce::Colour (0xff3a3a3a));
+        hintBubble_->setColour (juce::BubbleComponent::outlineColourId, juce::Colour (0xff8a8a8a));
+        hintBubble_->setAllowedPlacement (juce::BubbleComponent::below | juce::BubbleComponent::above);
+        hintBubble_->setInterceptsMouseClicks (false, false);
+    }
+    if (hintBubble_->getParentComponent() != parent) parent->addChildComponent (*hintBubble_);
+    juce::AttributedString message;
+    message.append (text, juce::Font (juce::FontOptions (13.0f)), juce::Colour (0xffe8e8e8));
+    message.setJustification (juce::Justification::centred);
+    hintBubble_->showAt (&field, message, 2500, true, false);
+    hintBubble_->toFront (false);
+    hintShown_ = text;
+}
+
+void MusicSheetPanel::FieldHintListener::mouseDown (const juce::MouseEvent& e)
+{
+    // The press may land on a part of the field (its text holder): find the field.
+    for (auto* c = e.originalComponent; c != nullptr && c != &panel; c = c->getParentComponent())
+        for (auto* f : { &panel.startEd, &panel.lengthEd, &panel.lyricEd, &panel.fMinEd, &panel.fMaxEd })
+            if (c == f)
+            {
+                panel.showFieldHint (*f);
+                return;
+            }
 }
 
 void MusicSheetPanel::paint (juce::Graphics& g)
@@ -856,6 +926,7 @@ void MusicSheetPanel::loadControls()
     setText (fMaxEd, juce::String (a.fMax, 1));
     fMinEd.setEnabled (! a.autoRange);
     fMaxEd.setEnabled (! a.autoRange);
+    updateFieldTips();
     if (a.autoRange && s != nullptr)
     {
         const auto band = app.musicDetectionBand();
@@ -900,6 +971,7 @@ void MusicSheetPanel::loadNoteFields()
         if (! e.hasKeyboardFocus (true) && e.getText() != t) e.setText (t, false);
     };
     for (auto* e : { &startEd, &lengthEd, &lyricEd }) e->setEnabled (n != nullptr);
+    updateFieldTips();
     // The Lyric field follows the picked note even while it has the keyboard; a
     // lyric typed for the note picked before (no Enter yet) stays on that note.
     const int lyricWas = lyricNoteId_;

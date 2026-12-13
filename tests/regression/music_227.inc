@@ -517,16 +517,27 @@ static void testMusicPanel227()
             drag (*sv, pc, { pc.x, yUp }, juce::ModifierKeys (juce::ModifierKeys::altModifier | juce::ModifierKeys::shiftModifier));
             n = sheet->find (id);
             CHECK (n->midi == 71 && n->hz == 0.0, "#227: Alt+Shift+drag up two semitones: " + juce::String (n->midi));
-            // Back down with Alt alone: any frequency.
+            // Back down with Alt alone: still by semitones (Max's fourth round on
+            // PR #227: the pitch is always locked to semitones).
             box = sv->musicNoteBox (id, 0);
             const juce::Point<int> pd ((int) box.getCentreX(), (int) std::lround (box.getCentreY()));
             const double fPress2 = sv->yToFreq ((float) (pd.y - row.getY()), row.getHeight());
-            const int yDown = row.getY() + (int) std::lround (sv->freqToY (fPress2 * std::pow (2.0, -1.5 / 12.0), row.getHeight()));
+            const int yDown = row.getY() + (int) std::lround (sv->freqToY (fPress2 * std::pow (2.0, -1.3 / 12.0), row.getHeight()));
             drag (*sv, pd, { pd.x, yDown }, juce::ModifierKeys::altModifier);
             n = sheet->find (id);
-            const double want = sc::music::midiToHz (71) * std::pow (2.0, -1.5 / 12.0);
-            CHECK (n->hz > 0.0 && std::abs (n->hz - want) < want * 0.01 && n->midi == (int) std::lround (sc::music::hzToMidi (n->hz)),
-                   "#227: Alt: a free pitch " + juce::String (n->hz, 1) + " Hz");
+            CHECK (n->midi == 70 && n->hz == 0.0, "#227: Alt alone: down 1.3 semitones gives one semitone: "
+                                                      + juce::String (n->midi) + ", " + juce::String (n->hz, 1) + " Hz");
+            // Less than half a semitone: the note keeps its pitch and frequency.
+            n->hz = 466.0;   // A#4 measured a little sharp
+            app.musicSheetChanged();
+            box = sv->musicNoteBox (id, 0);
+            const juce::Point<int> pe ((int) box.getCentreX(), (int) std::lround (box.getCentreY()));
+            const double fPress3 = sv->yToFreq ((float) (pe.y - row.getY()), row.getHeight());
+            const int ySmall = row.getY() + (int) std::lround (sv->freqToY (fPress3 * std::pow (2.0, 0.3 / 12.0), row.getHeight()));
+            drag (*sv, pe, { pe.x, ySmall }, juce::ModifierKeys::altModifier);
+            n = sheet->find (id);
+            CHECK (n->midi == 70 && n->hz == 466.0, "#227: Alt: a third of a semitone leaves the note as it was: "
+                                                        + juce::String (n->midi) + ", " + juce::String (n->hz, 1) + " Hz");
 
             // Item 9: the Autotune. The note back where the sound is.
             n->start = 0.3;

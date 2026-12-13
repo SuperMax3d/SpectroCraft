@@ -32,8 +32,8 @@
  *    note is dragged up or down, moved with the arrows (Shift: an octave /
  *    its length), removed with Del; a double-click on the staff adds a note
  *    there. Its pitch, start, length and lyric (written over the staff) can
- *    also be typed below the buttons. Shift+click picks more notes (Del
- *    removes them all).
+ *    also be typed below the buttons (a click on a greyed field says why it
+ *    is greyed). Shift+click picks more notes (Del removes them all).
  *
  * The notes live in the file (FileDoc::musicSheet); the model is
  * include/MusicSheet.h, the drawing include/MusicNotation.h, the actions
@@ -181,6 +181,16 @@ public:
         same track is picked, the field ready for its lyric. */
     void lyricEntered();
     juce::TextButton& detectButton() { return detectBtn; }
+    /** Why a greyed field cannot be typed in (Max's fourth round on PR #227):
+        "First select a note" for Start, Length and Lyric without a picked
+        note, how to free the frequency range while Auto is on; empty while the
+        field is usable. A click on the field shows it in a bubble; it also
+        opens the field's tooltip. */
+    juce::String fieldHint (const juce::Component& field) const;
+    /** The bubble's text while it is shown (empty when none), for the tests. */
+    juce::String shownHint() const;
+    /** What hears the presses on those fields (the tests press through it). */
+    juce::MouseListener& fieldHintListener() { return fieldHintListener_; }
 
 private:
     sc::music::Sheet* sheetModel() const;
@@ -189,6 +199,10 @@ private:
     void settingsChanged();         // a setting control moved
     void loadControls();
     void loadNoteFields();
+    /** The greyed fields' tooltips start with fieldHint(). */
+    void updateFieldTips();
+    /** A press on a greyed field: its hint in a bubble pointing at it. */
+    void showFieldHint (juce::Component& field);
     void showStatus (const juce::String& text, bool error = false);
     double gridSeconds (double at) const;
     void layoutControls (juce::Rectangle<int>& r);
@@ -223,6 +237,17 @@ private:
     juce::Viewport viewport;
     std::unique_ptr<SheetView> sheet_;
     std::unique_ptr<juce::FileChooser> chooser_;
+
+    /** Hears the presses on the fields that can be greyed (they reach a
+        disabled component too) and shows their hint. */
+    struct FieldHintListener : juce::MouseListener
+    {
+        explicit FieldHintListener (MusicSheetPanel& p) : panel (p) {}
+        void mouseDown (const juce::MouseEvent&) override;
+        MusicSheetPanel& panel;
+    } fieldHintListener_ { *this };
+    std::unique_ptr<juce::BubbleMessageComponent> hintBubble_;
+    juce::String hintShown_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MusicSheetPanel)
 };

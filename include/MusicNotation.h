@@ -3,7 +3,8 @@
  * time signature, bars, notes (heads, stems, flags, dots, ties, ledger lines,
  * accidentals) and rests, for three places:
  *   - the panel's page and its PNG / printed pages (bars flowed into lines);
- *   - the dedicated track (one continuous line, bars where they are in time);
+ *   - the dedicated track (one continuous line, bars where they are in time;
+ *     zoomed far out, some bars left out behind a "...", TrackLayout);
  *   - the spectrogram (each note a band at its frequency, the bar lines).
  * The drawing also returns where every note head and bar landed, for clicks.
  * The score itself is built by include/MusicSheet.h.
@@ -137,10 +138,12 @@ struct BarPlace
 };
 
 /** Draws the staves from `left` to `right`, the clef at `left` (and the time
-    signature after it when asked), then the bars. Fills `hits` (optional). */
+    signature after it when asked), then the bars. Fills `hits` (optional).
+    `gaps` (the dedicated track's left-out bars, TrackLayout) break the staff
+    lines and hold a "..."; a bar starting at a gap's end gets its bar line. */
 void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, const std::vector<BarPlace>& bars,
                  float left, float right, bool clef, bool timeSignature, const Style& st, Hits* hits,
-                 int systemIndex = 0, bool finalBarLine = false);
+                 int systemIndex = 0, bool finalBarLine = false, const std::vector<juce::Range<float>>& gaps = {});
 
 /** The width the clef and the time signature take at a system's start. */
 float clefWidth (float sp);
@@ -196,9 +199,27 @@ std::vector<juce::Image> renderPages (const Score& score, int pageW, int pageH, 
                                       const juce::String& subtitle);
 
 // ---------------------------------------------------------------- track ----
+/** Where the dedicated track draws its bars (Max's fourth round on PR #227:
+    zoomed out on a long file, the notes ran into each other). A bar whose
+    notes have room between its times is drawn there, the notes at their
+    times. A crowded one is spaced as on the page (tighter): over its own time
+    when that is wide enough, else wider than its time, from its start; the
+    bars that start under it or less than a gap after it are left out, and the
+    gap before the next bar drawn (which starts at its own time) holds a
+    "...". Worked out from the first bar, so panning keeps the same bars.
+    Shared by every track of a Multi Track sheet, so their bars line up. */
+struct TrackLayout
+{
+    std::vector<BarPlace> bars;              // the bars drawn, left to right (BarPlace::scoreBar: Score::bars)
+    std::vector<juce::Range<float>> gaps;    // where bars were left out (x), each holding a "..."
+    int skipped = 0;                         // bars left out within [t0, t1]
+};
+TrackLayout trackLayout (const std::vector<Score>& parts, const std::function<float (double)>& timeToX,
+                         double t0, double t1, float sp);
+
 /** The dedicated track: one staff (or a grand staff) fitted to `area`'s
-    height, each bar between its times through `timeToX`. The clef is not
-    drawn (the track keeps it in its axis strip). */
+    height, the bars placed by trackLayout(). The clef is not drawn (the
+    track keeps it in its axis strip). */
 StaffGeom trackGeom (const Score& score, juce::Rectangle<float> area);
 void drawTrack (juce::Graphics& g, const Score& score, const BarMap& map, juce::Rectangle<float> area,
                 const std::function<float (double)>& timeToX, double t0, double t1, const Style& st, Hits* hits);

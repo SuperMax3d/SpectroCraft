@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 
 namespace sc::music::draw
@@ -318,7 +319,7 @@ void drawClef (juce::Graphics& g, Clef clef, float x, const StaffGeom& geom, int
 
 void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, const std::vector<BarPlace>& bars,
                  float left, float right, bool clef, bool timeSignature, const Style& st, Hits* hits,
-                 int systemIndex, bool finalBarLine)
+                 int systemIndex, bool finalBarLine, const std::vector<juce::Range<float>>& gaps)
 {
     const float sp = geom.sp;
     const float lineT = std::max (1.0f, 0.1f * sp);
@@ -343,10 +344,30 @@ void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, c
         for (int l = 0; l < 5; ++l)
         {
             const float y = geom.topOf (s) + (float) l * sp;
-            g.drawLine (left, y, right, y, lineT);
+            float a = left;   // the lines break in the gaps (the track's left-out bars)
+            for (const auto& gp : gaps)
+            {
+                if (gp.getEnd() <= a) continue;
+                if (gp.getStart() >= right) break;
+                if (gp.getStart() > a) g.drawLine (a, y, gp.getStart(), y, lineT);
+                a = gp.getEnd();
+            }
+            if (a < right) g.drawLine (a, y, right, y, lineT);
         }
     const float blockTopLine = geom.top0, blockBottomLine = geom.bottomLineOf (geom.staves() - 1);
-    g.drawLine (left, blockTopLine, left, blockBottomLine, lineT);
+    // A gap's "...": three dots on each staff's middle line.
+    for (const auto& gp : gaps)
+    {
+        const auto shown = gp.getIntersectionWith ({ left, right });
+        if (shown.getLength() < 2.4f * sp) continue;
+        const float cx = shown.getStart() + 0.5f * shown.getLength();
+        const float r = std::max (1.2f, 0.22f * sp);
+        for (int s = 0; s < geom.staves(); ++s)
+            for (int k = -1; k <= 1; ++k)
+                g.fillEllipse (cx + (float) k * 0.8f * sp - r, geom.topOf (s) + 2.0f * sp - r, 2.0f * r, 2.0f * r);
+    }
+    if (std::none_of (gaps.begin(), gaps.end(), [left] (const juce::Range<float>& gp) { return gp.getStart() < left && left < gp.getEnd(); }))
+        g.drawLine (left, blockTopLine, left, blockBottomLine, lineT);
     if (geom.grand)
     {
         // The brace's place: a heavy line joining the two staves.
@@ -383,6 +404,12 @@ void drawSystem (juce::Graphics& g, const Score& score, const StaffGeom& geom, c
         const auto& bp = bars[bi];
         if (bp.scoreBar < 0 || bp.scoreBar >= (int) score.bars.size()) continue;
         const auto& bar = score.bars[(size_t) bp.scoreBar];
+        // After a gap: the bar's own opening line.
+        if (std::any_of (gaps.begin(), gaps.end(), [&bp] (const juce::Range<float>& gp) { return std::abs (gp.getEnd() - bp.x0) < 0.5f; }))
+        {
+            g.setColour (st.ink);
+            g.drawLine (bp.x0, blockTopLine, bp.x0, blockBottomLine, lineT);
+        }
         if (st.barNumbers)
         {
             g.setColour (st.faint);
@@ -950,35 +977,174 @@ StaffGeom trackGeom (const Score& score, juce::Rectangle<float> area)
     return geo;
 }
 
-void drawTrack (juce::Graphics& g, const Score& score, const BarMap& map, juce::Rectangle<float> area,
-                const std::function<float (double)>& timeToX, double t0, double t1, const Style& stIn, Hits* hits)
+namespace
+{
+/** One position of a bar in the dedicated track: the room its glyphs need at
+    the least (minAcc before the head: the accidentals; minRoom from the head
+    on: the head or a second's two, the dot, the flag, a margin), and the room
+    it gets when the bar is spaced as on the page (acc, room: three quarters of
+    the page's, never under the least). */
+struct TrackSlot { double pos = 0.0; float minAcc = 0.0f, minRoom = 0.0f, acc = 0.0f, room = 0.0f; };
+struct TrackSlots
+{
+    std::vector<TrackSlot> slots;
+    float width = 0.0f;     // spaced as on the page (tighter), bar line to bar line
+    bool onlyRest = true;   // a whole-bar rest (or nothing)
+};
+
+constexpr float kTrackLead = 0.6f, kTrackTail = 0.3f, kTrackPack = 0.75f;
+
+/** Bar `index` of every track together (their notes line up). */
+TrackSlots trackSlots (const std::vector<Score>& parts, size_t index, float sp)
+{
+    std::map<double, TrackSlot> m;
+    TrackSlots s;
+    for (const auto& part : parts)
+    {
+        if (index >= part.bars.size()) continue;
+        for (const auto& e : part.bars[index].events)
+        {
+            if (e.wholeBarRest) continue;
+            s.onlyRest = false;
+            int accs = 0;
+            for (const auto& n : e.notes) if (n.accidental != 0) ++accs;
+            bool second = false;
+            for (size_t k = 1; k < e.notes.size(); ++k)
+                if (e.notes[k].step - e.notes[k - 1].step == 1) second = true;
+            const bool flag = e.value >= 8 && ! e.rest;
+            const float minAcc = accs == 0 ? 0.0f : (accs == 1 ? 1.35f : 2.45f) * sp;
+            const float minRoom = (e.rest ? 1.2f * sp : headW (sp) * (second ? 2.0f : 1.0f))
+                                  + (e.dotted ? 0.75f * sp : 0.0f) + (flag ? 0.7f * sp : 0.0f) + 0.45f * sp;
+            const float pageAcc = accs == 0 ? 0.0f : (accs == 1 ? 1.4f : 2.5f) * sp;
+            const float pageRoom = valueWidth (e.value, sp) + (e.dotted ? 0.6f * sp : 0.0f)
+                                   + (second ? headW (sp) : 0.0f) + (flag ? 0.6f * sp : 0.0f);
+            auto& t = m[std::round (e.pos * 1e6) / 1e6];
+            t.minAcc = std::max (t.minAcc, minAcc);
+            t.minRoom = std::max (t.minRoom, minRoom);
+            t.acc = std::max (t.acc, std::max (minAcc, kTrackPack * pageAcc));
+            t.room = std::max (t.room, std::max (minRoom, kTrackPack * pageRoom));
+        }
+    }
+    s.width = kTrackLead * sp;
+    for (auto& [pos, t] : m)
+    {
+        t.pos = pos;
+        s.width += t.acc + t.room;
+        s.slots.push_back (t);
+    }
+    s.width += kTrackTail * sp;
+    if (s.onlyRest) s.width = 4.0f * sp;
+    return s;
+}
+
+/** Whether the bar's notes, each at its time in a bar `width` wide, keep
+    clear of each other (the first one's accidentals may lean over the bar
+    line, as they did before). */
+bool fitsInTime (const TrackSlots& s, float width, double quartersPerBar, float sp)
+{
+    if (s.onlyRest) return width >= 1.6f * sp;   // the whole rest alone
+    float end = -std::numeric_limits<float>::max();
+    for (const auto& t : s.slots)
+    {
+        const float x = (float) (t.pos / quartersPerBar) * width;
+        if (x - t.minAcc < end - 1e-3f) return false;
+        end = x + t.minRoom;
+    }
+    return end <= width + 0.2f * sp;
+}
+} // namespace
+
+TrackLayout trackLayout (const std::vector<Score>& parts, const std::function<float (double)>& timeToX,
+                         double t0, double t1, float sp)
+{
+    TrackLayout L;
+    if (parts.empty() || ! (sp > 0.0f)) return L;
+    const auto& lead = parts.front();
+    const double qpb = lead.quartersPerBar > 0.0 ? lead.quartersPerBar : 4.0;
+    const float xl = timeToX (t0), xr = timeToX (t1);
+    const float gapW = std::max (4.0f * sp, 24.0f);
+    float cursor = -std::numeric_limits<float>::max();   // no bar starts left of it
+    float prevEnd = 0.0f;
+    bool drawn = false, skipping = false;
+    auto addGap = [&] (float a, float b)
+    {
+        if (b > xl && a < xr) L.gaps.emplace_back (a, b);
+    };
+    // From the first bar, even far left of the view, so panning keeps the same bars.
+    for (size_t i = 0; i < lead.bars.size(); ++i)
+    {
+        const auto& b = lead.bars[i];
+        const float x0 = timeToX (b.t0), x1 = timeToX (b.t1);
+        if (drawn && x0 < cursor - 0.01f)   // under the crowded bar before it, or in its gap
+        {
+            skipping = true;
+            if (x1 >= xl && x0 <= xr) ++L.skipped;
+            continue;
+        }
+        if (skipping) addGap (prevEnd, x0);
+        skipping = false;
+        if (x0 > xr) break;
+        const auto slots = trackSlots (parts, i, sp);
+        const float natural = std::max (0.0f, x1 - x0);
+        BarPlace bp;
+        bp.scoreBar = (int) i;
+        bp.x0 = x0;
+        if (fitsInTime (slots, natural, qpb, sp))
+        {
+            // Inside a bar the time is even (anchors sit on bar lines).
+            bp.x1 = x1;
+            bp.posX = { { 0.0, x0 }, { qpb, x1 } };
+            cursor = x1;
+        }
+        else
+        {
+            // Spaced as on the page: stretched over its time, or wider than it.
+            const float w = std::max (natural, slots.width);
+            const float scale = w / std::max (1e-3f, slots.width);
+            bp.x1 = x0 + w;
+            float cx = x0 + kTrackLead * sp * scale;
+            for (const auto& t : slots.slots)
+            {
+                bp.posX.emplace_back (t.pos, cx + t.acc * scale);
+                cx += (t.acc + t.room) * scale;
+            }
+            bp.posX.emplace_back (qpb, bp.x1);
+            cursor = w > natural + 0.5f ? bp.x1 + gapW : x1;
+        }
+        prevEnd = bp.x1;
+        drawn = true;
+        if (bp.x1 >= xl) L.bars.push_back (std::move (bp));
+    }
+    if (skipping) addGap (prevEnd, prevEnd + gapW);   // the score ends under the last bar's gap
+    return L;
+}
+
+namespace
+{
+void drawTrackWith (juce::Graphics& g, const Score& score, const TrackLayout& layout, juce::Rectangle<float> area,
+                    const Style& stIn, Hits* hits)
 {
     if (hits != nullptr) hits->clear();
     const auto geo = trackGeom (score, area);
-    std::vector<BarPlace> places;
-    juce::ignoreUnused (map);
-    for (size_t i = 0; i < score.bars.size(); ++i)
-    {
-        const auto& b = score.bars[i];
-        if (b.t1 < t0 || b.t0 > t1) continue;
-        BarPlace bp;
-        bp.scoreBar = (int) i;
-        bp.x0 = timeToX (b.t0);
-        bp.x1 = timeToX (b.t1);
-        // Inside a bar the time is even (anchors sit on bar lines).
-        bp.posX = { { 0.0, bp.x0 }, { score.quartersPerBar, bp.x1 } };
-        places.push_back (std::move (bp));
-    }
     auto st = stIn;
     // Bar numbers only where there is room for them.
-    if (! places.empty())
+    if (! layout.bars.empty())
     {
-        const float w = (places.front().x1 - places.front().x0);
+        const float w = (layout.bars.front().x1 - layout.bars.front().x0);
         st.barNumbers = w > 3.0f * geo.sp;
     }
     juce::Graphics::ScopedSaveState save (g);
     g.reduceClipRegion (area.toNearestInt());
-    drawSystem (g, score, geo, places, area.getX(), area.getRight(), false, false, st, hits, 0, false);
+    drawSystem (g, score, geo, layout.bars, area.getX(), area.getRight(), false, false, st, hits, 0, false, layout.gaps);
+}
+} // namespace
+
+void drawTrack (juce::Graphics& g, const Score& score, const BarMap& map, juce::Rectangle<float> area,
+                const std::function<float (double)>& timeToX, double t0, double t1, const Style& st, Hits* hits)
+{
+    juce::ignoreUnused (map);
+    const std::vector<Score> one { score };
+    drawTrackWith (g, score, trackLayout (one, timeToX, t0, t1, trackGeom (score, area).sp), area, st, hits);
 }
 
 std::vector<juce::Rectangle<float>> trackAreas (const std::vector<Score>& parts, juce::Rectangle<float> area)
@@ -1001,11 +1167,17 @@ void drawTracks (juce::Graphics& g, const std::vector<Score>& parts, const BarMa
                  const std::function<float (double)>& timeToX, double t0, double t1, const Style& st, Hits* hits)
 {
     if (hits != nullptr) hits->clear();
+    juce::ignoreUnused (map);
     const auto areas = trackAreas (parts, area);
+    // One layout for every track, so their bars line up (the largest staff's room).
+    float sp = 0.0f;
+    for (size_t p = 0; p < parts.size() && p < areas.size(); ++p)
+        sp = std::max (sp, trackGeom (parts[p], areas[p]).sp);
+    const auto layout = trackLayout (parts, timeToX, t0, t1, sp);
     for (size_t p = 0; p < parts.size() && p < areas.size(); ++p)
     {
         Hits mine;
-        drawTrack (g, parts[p], map, areas[p], timeToX, t0, t1, st, hits != nullptr ? &mine : nullptr);
+        drawTrackWith (g, parts[p], layout, areas[p], st, hits != nullptr ? &mine : nullptr);
         if (hits == nullptr) continue;
         const int base = (int) hits->systems.size();
         for (auto b : mine.bars)
