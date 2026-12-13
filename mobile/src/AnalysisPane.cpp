@@ -255,7 +255,8 @@ AnalysisPane::AnalysisPane (MobileDocument& d, TimeViewport& v) : document (d), 
                                                (p.startMid.x - plot.getX()) / plot.getWidth(),
                                                (p.mid.x - plot.getX()) / plot.getWidth(),
                                                (double) p.dx / p.startDx, ! linear,
-                                               linear ? 0.0 : 5.0, nyquistHz(), linear ? 50.0 : 1.5);
+                                               linear ? 0.0 : std::min (5.0, analysis::wholeRangeLowHz (nyquistHz())), nyquistHz(),
+                                               linear ? analysis::narrowestSpanHz (nyquistHz(), 50.0) : 1.5);
             if (linear) { linLo = r.first; linHi = r.second; }
             else { fLo = r.first; fHi = r.second; }
         }
@@ -336,9 +337,18 @@ void AnalysisPane::resumeAnalysis()
 {
     worker->resume();
     current = {};
-    fHi = std::min (std::max (fHi, 1000.0), nyquistHz());
-    linHi = std::min (std::max (linHi, 1000.0), nyquistHz());
-    linLo = std::min (linLo, linHi - 50.0);
+    const double nyq = nyquistHz();
+    if ((nyq < analysis::kLowRateNyquistHz) != (zoomNyquist < analysis::kLowRateNyquistHz))
+    {
+        // a sound after an accelerometer take or the reverse (issue #229): the whole range
+        fLo = analysis::wholeRangeLowHz (nyq);
+        fHi = linHi = nyq;
+        linLo = 0.0;
+    }
+    zoomNyquist = nyq;
+    fHi = std::min (std::max (fHi, std::min (1000.0, nyq)), nyq);
+    linHi = std::min (std::max (linHi, std::min (1000.0, nyq)), nyq);
+    linLo = std::max (0.0, std::min (linLo, linHi - analysis::narrowestSpanHz (nyq, 50.0)));
     rebuildChips();
     request();
 }
@@ -452,12 +462,14 @@ void AnalysisPane::autoLevelRange()
 
 double AnalysisPane::nyquistHz() const
 {
-    return std::max (1000.0, document.sampleRate() * 0.5);
+    // the file's own (an accelerometer take's is low, issue #229); 1 kHz with no file
+    const double rate = document.sampleRate();
+    return rate > 0.0 ? rate * 0.5 : 1000.0;
 }
 
 void AnalysisPane::resetZoom()
 {
-    fLo = 20.0;
+    fLo = analysis::wholeRangeLowHz (nyquistHz());
     fHi = linHi = nyquistHz();
     linLo = 0.0;
     tLo = 0.0;

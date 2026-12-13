@@ -97,8 +97,10 @@ private:
         an error is shown instead. */
     void reopenMicrophoneThen (std::function<void()> then);
     bool reopeningMicrophone = false;
-    /** saveTo: the take's file (empty: a new recording); withVideo: film too when the Video button is on. */
-    bool startRecording (const juce::File& saveTo = {}, bool withVideo = true);
+    /** saveTo: the take's file (empty: a new recording); withVideo: film too when the Video button is on;
+        soundOnly: the microphone even when the accelerometer is the chosen input (a sound map's
+        reverberation take, issue #229). */
+    bool startRecording (const juce::File& saveTo = {}, bool withVideo = true, bool soundOnly = false);
     juce::File stopRecording();
     void togglePlay();
     void stopPlayback();

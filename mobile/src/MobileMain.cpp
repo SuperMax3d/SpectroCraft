@@ -6,6 +6,7 @@
 #include "MainScreen.h"
 #include "MobileDocument.h"
 #include "MobileStyle.h"
+#include "MotionInput.h"
 #include "Recorder.h"
 #include "Telemetry.h"
 #include "TimeViewport.h"
@@ -22,6 +23,11 @@ juce::String AppContext::inputKey() const
             if (in.id == id) return in.name;
     }
     return audio.inputName();
+}
+
+bool AppContext::accelerometerChosen() const
+{
+    return props.getValue ("inputSource") == "accelerometer" && motion.info().available;
 }
 
 cal::InputCalibration AppContext::currentInputCalibration() const
@@ -83,8 +89,9 @@ public:
         recorder = std::make_unique<Recorder> (*audio, *document);
         view = std::make_unique<TimeViewport>();
         video = std::make_unique<VideoCapture>();
-        context = std::make_unique<AppContext> (AppContext { *audio, *document, *recorder, *view, *video, *props,
-                                                             cal::Store (props.get()) });
+        motion = std::make_unique<MotionInput>();
+        context = std::make_unique<AppContext> (AppContext { *audio, *document, *recorder, *view, *video, *motion,
+                                                             *props, cal::Store (props.get()) });
         auto* screen = new MainScreen (*context);
         mainWindow = std::make_unique<MainWindow> (getApplicationName(), screen);
 
@@ -196,10 +203,12 @@ public:
             juce::String err;
             recorder->stop (err);
         }
+        if (motion != nullptr) motion->stop();
         mainWindow.reset();
         context.reset();
         video.reset();
         recorder.reset();
+        motion.reset();
         audio.reset();      // the callback stops before the document goes
         document.reset();
         view.reset();
@@ -239,6 +248,7 @@ private:
     std::unique_ptr<Recorder> recorder;
     std::unique_ptr<TimeViewport> view;
     std::unique_ptr<VideoCapture> video;
+    std::unique_ptr<MotionInput> motion;   // the accelerometer (issue #229)
     std::unique_ptr<AppContext> context;
     std::unique_ptr<MainWindow> mainWindow;
 };

@@ -2,14 +2,37 @@
 #include "AudioRoute.h"
 #include "LiveAudio.h"
 #include "MobileStyle.h"
+#include "MotionInput.h"
+#include "Recorder.h"
 #include "Telemetry.h"
 #include "TouchControls.h"
 
 namespace scm
 {
+namespace
+{
+const juce::String kAccelerometerId ("accelerometer");   // the accelerometer's entry among the inputs (issue #229)
+
+juce::String microphoneNote()
+{
+    return "The microphone runs in measurement mode: the system's automatic gain and noise "
+           "suppression are off. " + route::bluetoothNote();
+}
+
+juce::String accelerometerNote()
+{
+    return juce::String ("The accelerometer records the phone's acceleration along its own axes: X to the right, "
+                         "Y up the screen, Z out of the screen. Gravity is included: lying face up, Z reads +1 g. "
+                         "A take is a WAV file with 3 channels (X, Y, Z) in g; it shows vibrations up to half the "
+                         "sample rate. The suggested rate is the fastest the sensor delivers steadily. "
+                         "Sound map takes use it too (their levels in dB re 1 g); reverberation takes keep the "
+                         "microphone.");
+}
+}
+
 InputPane::InputPane (AppContext& c) : ctx (c)
 {
-    for (auto* l : { &title, &status, &note, &channelsLabel, &rateLabel, &outputLabel, &outputName })
+    for (auto* l : { &title, &status, &note, &channelsLabel, &rateLabel, &outputLabel, &outputName, &axesLabel })
     {
         l->setFont (style::font (15.0f));
         content.addAndMakeVisible (l);
@@ -17,8 +40,7 @@ InputPane::InputPane (AppContext& c) : ctx (c)
     title.setFont (style::font (16.0f, true));
     note.setColour (juce::Label::textColourId, style::textDim);
     note.setJustificationType (juce::Justification::topLeft);
-    note.setText ("The microphone runs in measurement mode: the system's automatic gain and noise "
-                  "suppression are off. " + route::bluetoothNote(), juce::dontSendNotification);
+    note.setText (microphoneNote(), juce::dontSendNotification);
 
     channelsBox.addItem ("Mono", 1);
     channelsBox.addItem ("Stereo", 2);
@@ -43,6 +65,16 @@ InputPane::InputPane (AppContext& c) : ctx (c)
         refresh();
     };
     content.addAndMakeVisible (rateBox);
+
+    accelRateBox.onChange = [this]
+    {
+        const int i = accelRateBox.getSelectedId() - 1;
+        if (juce::isPositiveAndBelow (i, (int) accelRates.size()))
+            ctx.props.setValue ("accelRate", accelRates[(size_t) i]);   // kept for the next takes and launches
+        refresh();
+    };
+    content.addChildComponent (accelRateBox);
+    content.addChildComponent (axesLabel);
 
     outputPicker = route::createOutputPicker();
     if (outputPicker != nullptr)
@@ -105,11 +137,17 @@ void InputPane::refresh()
             if (! route::platformHasRoutes()) return;   // listed already by choose()
         }
     }
+    const bool accel = ctx.accelerometerChosen();
+    if (ctx.motion.info().available)
+    {
+        names.add ("Accelerometer  (3 axes)");
+        ids.add (kAccelerometerId);
+    }
     for (int i = 0; i < names.size(); ++i)
     {
         auto* b = choices.add (new juce::TextButton (names[i]));
         b->setClickingTogglesState (false);
-        b->setToggleState (ids[i] == currentId, juce::dontSendNotification);
+        b->setToggleState (ids[i] == kAccelerometerId ? accel : ! accel && ids[i] == currentId, juce::dontSendNotification);
         b->onClick = [this, i] { choose (i); };
         content.addAndMakeVisible (b);
     }
@@ -151,12 +189,74 @@ void InputPane::refresh()
     }
     else
         status.setText ("The microphone is not open.", juce::dontSendNotification);
+
+    // the accelerometer chosen: its channels, rates and status instead of the microphone's
+    channelsBox.setVisible (! accel);
+    rateBox.setVisible (! accel);
+    axesLabel.setVisible (accel);
+    accelRateBox.setVisible (accel);
+    note.setText (accel ? accelerometerNote() : microphoneNote(), juce::dontSendNotification);
+    if (accel)
+    {
+        showAccelerometerRates();
+        const double rate = motion::rateFor (ctx.props.getDoubleValue ("accelRate", 0.0), ctx.motion.info().maxRateHz);
+        juce::String text = "Accelerometer: " + juce::String ((int) rate) + " Hz, 3 channels (X, Y, Z) in g";
+        if (ctx.motion.readingRate() > 0.0)
+            text << ". Last take: the sensor gave " << juce::String (juce::roundToInt (ctx.motion.readingRate())) << " readings a second";
+        status.setText (text + ".", juce::dontSendNotification);
+    }
     resized();
+}
+
+void InputPane::showAccelerometerRates()
+{
+    const double maxRate = ctx.motion.info().maxRateHz;
+    const auto rates = motion::ratesFor (maxRate);
+    const double suggested = motion::suggestedRate (maxRate);
+    const double current = motion::rateFor (ctx.props.getDoubleValue ("accelRate", 0.0), maxRate);
+    if (rates != accelRates)
+    {
+        accelRates = rates;
+        accelRateBox.clear (juce::dontSendNotification);
+        for (size_t i = 0; i < rates.size(); ++i)
+            accelRateBox.addItem (juce::String ((int) rates[i]) + (std::abs (rates[i] - suggested) < 0.5 ? " (suggested)" : ""), (int) i + 1);
+    }
+    for (size_t i = 0; i < rates.size(); ++i)
+        if (std::abs (rates[i] - current) < 0.5) accelRateBox.setSelectedId ((int) i + 1, juce::dontSendNotification);
+}
+
+void InputPane::chooseAccelerometer()
+{
+    if (ctx.recorder.isRecording())
+    {
+        showMessage ("Input", "Stop the recording first.");
+        return;
+    }
+    telemetry::capture ("input_changed", { { "kind", "accelerometer" }, { "auto", false } });
+    ctx.props.setValue ("inputSource", kAccelerometerId);
+    // choosing it suggests the rate (another one can be picked below and is kept for the next takes)
+    ctx.props.setValue ("accelRate", motion::suggestedRate (ctx.motion.info().maxRateHz));
+    refresh();
+    if (onInputChanged) onInputChanged();
 }
 
 void InputPane::choose (int index, bool byUser)
 {
     if (! juce::isPositiveAndBelow (index, ids.size())) return;
+    if (ids[index] == kAccelerometerId)
+    {
+        chooseAccelerometer();
+        return;
+    }
+    if (byUser)
+    {
+        if (ctx.recorder.isRecording() && ctx.accelerometerChosen())
+        {
+            showMessage ("Input", "Stop the recording first.");
+            return;
+        }
+        ctx.props.setValue ("inputSource", juce::String());   // a microphone again (the MVX2U chosen on its own leaves it)
+    }
     // Statistics get the kind of input only, never the device's name.
     const auto label = byUser ? choices[index]->getButtonText().toLowerCase() : juce::String ("usb");
     const juce::String kind = label.contains ("bluetooth") || label.contains ("sco") ? "bluetooth"
@@ -205,9 +305,11 @@ void InputPane::resized()
     auto row = r.removeFromTop (style::kTouch);
     channelsLabel.setBounds (row.removeFromLeft (110));
     channelsBox.setBounds (row.removeFromLeft (std::min (160, row.getWidth())).reduced (0, 4));
+    axesLabel.setBounds (channelsBox.getBounds());
     row = r.removeFromTop (style::kTouch);
     rateLabel.setBounds (row.removeFromLeft (110));
     rateBox.setBounds (row.removeFromLeft (std::min (160, row.getWidth())).reduced (0, 4));
+    accelRateBox.setBounds (rateBox.getBounds().withWidth (std::min (190, row.getWidth() + rateBox.getWidth())));
     row = r.removeFromTop (style::kTouch);
     outputLabel.setBounds (row.removeFromLeft (110));
     if (outputPicker != nullptr)
@@ -218,8 +320,8 @@ void InputPane::resized()
     }
     else
         outputBox.setBounds (row.removeFromLeft (std::min (260, row.getWidth())).reduced (0, 4));
-    status.setBounds (r.removeFromTop (24));
-    note.setBounds (r.removeFromTop (90));
+    status.setBounds (r.removeFromTop (axesLabel.isVisible() ? 44 : 24));
+    note.setBounds (r.removeFromTop (axesLabel.isVisible() ? 150 : 90));
     content.setSize (getWidth() - kScrollBarW, r.getY() - top + style::kGap * 2);
 }
 } // namespace scm

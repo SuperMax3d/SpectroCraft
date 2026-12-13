@@ -11,6 +11,7 @@
 #pragma once
 #include "AWeighting.h"   // the meter's dB-A (issue #85)
 #include <JuceHeader.h>
+#include "CaptureSource.h"
 #include "SignalSource.h"
 #include <atomic>
 #include <functional>
@@ -19,6 +20,7 @@
 namespace scm
 {
 class LiveAudio : public juce::AudioIODeviceCallback,
+                  public CaptureSource,
                   private juce::ChangeListener
 {
 public:
@@ -33,7 +35,7 @@ public:
     void open (int inputChannels, std::function<void (juce::String)> done);
     /** Reopens with another input (a JUCE device name; "" = default). */
     juce::String selectInputDevice (const juce::String& name, int inputChannels);
-    bool isOpen() const;
+    bool isOpen() const override;
     /** App going to the background without recording: close the device so the
         system releases the microphone (iOS / Android show it in use while an
         input stream is open). */
@@ -45,8 +47,9 @@ public:
         and feed audioDeviceIOCallbackWithContext() by hand. */
     void simulateDevice (double sampleRate, int inputChannels);
 
-    double sampleRate() const noexcept { return rate.load(); }
-    int numInputs() const noexcept { return inputs.load(); }
+    double sampleRate() const noexcept override { return rate.load(); }
+    int numInputs() const noexcept override { return inputs.load(); }
+    juce::String describe() const override { return "microphone"; }
     juce::String inputName() const;
 
     // ---- output
@@ -55,11 +58,11 @@ public:
     void setPlaybackSource (juce::AudioSource* s);
 
     // ---- recording FIFO
-    void setCapturing (bool on);
+    void setCapturing (bool on) override;
     bool isCapturing() const noexcept { return capturing.load(); }
     /** Message thread: moves up to maxFrames captured frames (interleaved,
         numInputs() channels) into dest. Returns the frame count. */
-    int readCaptured (float* dest, int maxFrames);
+    int readCaptured (float* dest, int maxFrames) override;
     /** Frames lost because the FIFO was full (the message thread stalled). */
     int64_t droppedFrames() const noexcept { return dropped.load(); }
 

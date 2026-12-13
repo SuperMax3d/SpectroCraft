@@ -143,7 +143,7 @@ struct MetaBundle
     bool haveMarkers = false, haveSelections = false, haveDrawings = false,
          haveScale = false, haveAltRef = false, haveFreqAnalysis = false,
          haveTranscription = false, haveTables = false, haveVideoTracks = false,
-         haveAxes = false, haveSession = false, haveSoundModel = false,
+         haveAxes = false, haveSession = false, haveSoundModel = false, haveMusicSheet = false,
          haveStoredPlots = false, haveSoundMapPoint = false, haveMicCompensation = false;
 
     /** Session (issue #21): the referenced files with their lanes and
@@ -154,6 +154,9 @@ struct MetaBundle
     /** Model panel (issue #40): the file's sound model, as written by
         sc::model::Model::toVar (kept as JSON here, like the session). */
     juce::var soundModel;
+    /** Music Sheet panel (issue #225): the file's notes, tempo map and
+        settings, as written by sc::music::Sheet::toVar (kept as JSON here). */
+    juce::var musicSheet;
     /** Frequency Analysis stored plots (issue #73): the curves the mobile app
         keeps with a recording, as written by its StoredPlots::toVar (an array,
         kept as JSON here). The desktop carries them through its saves. */
@@ -175,7 +178,7 @@ struct MetaBundle
             || scale.isCalibrated() || !altRef.isDefault()
             || !freqAnalysis.isDefault() || !tables.empty()
             || !videoTracks.empty() || !axes.empty() || session.isObject()
-            || soundModel.isObject()
+            || soundModel.isObject() || musicSheet.isObject()
             || (storedPlots.isArray() && storedPlots.size() > 0)
             || soundMapPoint.isObject() || micCompensation.isObject();
     }

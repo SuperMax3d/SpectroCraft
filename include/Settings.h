@@ -57,6 +57,8 @@ enum ContextMenuIDs : int
     CtxTableFromSpectralSel = 43, // spectrogram: Tables > Table from Spectral Selection (issue #51)
     CtxSelectHarmonics    = 44,   // spectrogram: the selected partial's other harmonics (issue #219)
     CtxStoreHarmonicsGroup = 45,  // spectrogram: each harmonic stored, in a new group (issue #219)
+    CtxMusicAddNote       = 46,   // spectrogram: a Music Sheet note from the spectral selection, else where clicked (PR #227)
+    CtxMusicDeleteNotes   = 47,   // spectrogram: the picked Music Sheet notes deleted (PR #227)
     CtxAltRefTimeBase     = 100,  // + index: edit an existing time reference
     CtxAltRefFreqBase     = 200   // + index: edit an existing frequency reference
 };

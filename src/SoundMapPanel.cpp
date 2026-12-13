@@ -237,13 +237,14 @@ juce::String quantityTip (Quantity q)
             break;
     }
     return "Level: the sound level each take measured, in the chosen band (LAeq, LZeq or a 1/3 octave); dB-SPL when "
-           "the phone was calibrated.";
+           "the phone was calibrated, dB re 1 g (dB/g) for accelerometer takes.";
 }
 
 juce::String bandTip (Quantity q, double band)
 {
     const auto edge = [] (double hz)
     {
+        if (hz < 100.0) return juce::String (hz, 1) + " Hz";   // the accelerometer's low bands (issue #229)
         if (hz < 1000.0) return juce::String (juce::roundToInt (hz)) + " Hz";
         auto k = juce::String (hz / 1000.0, hz < 10000.0 ? 2 : 1);
         if (k.containsChar ('.')) k = k.trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
@@ -1831,17 +1832,19 @@ void SoundMapViewer::fillBands()
     using sc::soundmap::Quantity;
     bands_.clear();
     std::set<double> found;
+    bool levels = false, aWeighted = false;   // accelerometer takes (issue #229) have no LAeq
     if (project_)
         for (const auto& p : project_->points)
         {
             if (p.pending) continue;
             if (quantity_ == Quantity::Level && p.kind != PointKind::Reverb)
                 for (double hz : p.levels.centresHz) found.insert (nominalFor (hz));
+            if (p.levels.valid()) { levels = true; aWeighted = aWeighted || p.levels.laeq > -250.0; }
             if (quantity_ != Quantity::Level && quantity_ != Quantity::Reflection)
                 for (const auto& r : p.reverb)
                     if (r.hz > 0.0) found.insert (r.hz);
         }
-    if (quantity_ == Quantity::Level) bands_ = { -1.0, 0.0 };
+    if (quantity_ == Quantity::Level) bands_ = aWeighted || ! levels ? std::vector<double> { -1.0, 0.0 } : std::vector<double> { 0.0 };
     else bands_ = { 0.0 };
     if (quantity_ != Quantity::Reflection) bands_.insert (bands_.end(), found.begin(), found.end());
 

@@ -90,6 +90,7 @@ private:
     bool live = false;
     bool dirty = true;
     double fLo = 20.0, fHi = 20000.0;      // FFT Log's frequency range (a pinch zooms it)
+    double zoomNyquist = 24000.0;          // the file the ranges were set for (issue #229: low rates reset them)
     double linLo = 0.0, linHi = 20000.0;   // FFT Linear's
     double tLo = 0.0, tHi = 1.0;           // Level vs Time's time axis (s from the range's start)
     bool zoomedT = false;                  // a pinch set the time range
