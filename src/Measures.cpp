@@ -7,6 +7,7 @@
 // byte-for-byte identical: tests/regression/measures.inc checks the panel's
 // caches against this module with exact equality.
 #include "Measures.h"
+#include "Parallel.h"   // levels: the channels side by side (issue #223)
 #include "FFTHelpers.h"
 #include "SpectralSelection.h"
 #include <algorithm>
@@ -928,54 +929,92 @@ LevelsResult levels (const AudioEngine& eng, const LevelsParams& p,
         for (int ch : p.channels)
             if (ch >= 0 && ch < eng.numChannels()) chans.push_back (ch);
 
+    // Issue #223: every channel is read in the same pass (a streamed file's
+    // frames are interleaved: reading one channel at a time went through the
+    // whole file once per channel), and the channels are measured side by
+    // side. Each channel still sums its samples in file order, so the results
+    // are exactly those of one channel at a time.
     constexpr int64_t kBlock = 65536;
-    std::vector<float> buf ((size_t) kBlock, 0.0f);
-    const double span = (double) std::max<int64_t> (1, r.s1 - r.s0);
-    for (size_t ci = 0; ci < chans.size(); ++ci)
+    const size_t nc = chans.size();
+    std::vector<std::vector<float>> bufs (nc, std::vector<float> ((size_t) kBlock, 0.0f));
+    std::vector<float*> ptrs (nc);
+    for (size_t i = 0; i < nc; ++i) ptrs[i] = bufs[i].data();
+    struct Acc
     {
+        double sum = 0.0, sumSq = 0.0, peak = 0.0;
+        int64_t peakPos = 0, count = 0, clipped = 0;
+        float mn = std::numeric_limits<float>::max(), mx = std::numeric_limits<float>::lowest();
+    };
+    std::vector<Acc> acc (nc);
+    for (auto& a : acc) a.peakPos = r.s0;
+    std::vector<char> got (nc, 0);
+    const double span = (double) std::max<int64_t> (1, r.s1 - r.s0);
+    const double clip = (double) p.clipThreshold;
+    for (int64_t pos = r.s0; nc > 0 && pos < r.s1; pos += kBlock)
+    {
+        if (wantsCancel (progress, (double) (pos - r.s0) / span))
+        {
+            r.cancelled = true;
+            r.channels.clear();
+            return r;
+        }
+        const int64_t cnt = std::min<int64_t> (kBlock, r.s1 - pos);
+        if (eng.readChannels (chans.data(), (int) nc, pos, cnt, ptrs.data()))
+            std::fill (got.begin(), got.end(), 1);
+        else
+            for (size_t i = 0; i < nc; ++i)   // one by one: an unreadable channel's block is skipped
+            {
+                std::fill (bufs[i].begin(), bufs[i].begin() + (size_t) cnt, 0.0f);
+                got[i] = eng.readSamples (chans[i], pos, cnt, ptrs[i]) ? 1 : 0;
+            }
+        sc::par::forRange ((int64_t) nc, [&] (int64_t b, int64_t e)
+        {
+            for (int64_t c = b; c < e; ++c)
+            {
+                if (! got[(size_t) c]) continue;
+                auto& a = acc[(size_t) c];
+                const float* buf = ptrs[(size_t) c];
+                double sum = a.sum, sumSq = a.sumSq, peak = a.peak;
+                int64_t peakPos = a.peakPos, clipped = a.clipped;
+                float mn = a.mn, mx = a.mx;
+                for (int64_t i = 0; i < cnt; ++i)
+                {
+                    const float x = buf[i];
+                    const double v = std::abs ((double) x);
+                    sum += x;
+                    sumSq += (double) x * x;
+                    if (v > peak) { peak = v; peakPos = pos + i; }
+                    if (x < mn) mn = x;
+                    if (x > mx) mx = x;
+                    if (v >= clip) ++clipped;
+                }
+                a.sum = sum; a.sumSq = sumSq; a.peak = peak;
+                a.peakPos = peakPos; a.clipped = clipped; a.mn = mn; a.mx = mx;
+                a.count += cnt;
+            }
+        }, 1);
+    }
+    for (size_t ci = 0; ci < nc; ++ci)
+    {
+        const auto& a = acc[ci];
         ChannelLevels L;
         L.ch = chans[ci];
-        double sum = 0.0, sumSq = 0.0, peak = 0.0;
-        int64_t peakPos = r.s0, count = 0, clipped = 0;
-        float mn = std::numeric_limits<float>::max(), mx = std::numeric_limits<float>::lowest();
-        for (int64_t pos = r.s0; pos < r.s1; pos += kBlock)
-        {
-            if (wantsCancel (progress, ((double) ci + (double) (pos - r.s0) / span) / (double) chans.size()))
-            {
-                r.cancelled = true;
-                r.channels.clear();
-                return r;
-            }
-            const int64_t cnt = std::min<int64_t> (kBlock, r.s1 - pos);
-            std::fill (buf.begin(), buf.begin() + (size_t) cnt, 0.0f);
-            if (!eng.readSamples (L.ch, pos, cnt, buf.data())) continue;
-            for (int64_t i = 0; i < cnt; ++i)
-            {
-                const float x = buf[(size_t) i];
-                const double a = std::abs ((double) x);
-                sum += x;
-                sumSq += (double) x * x;
-                if (a > peak) { peak = a; peakPos = pos + i; }
-                if (x < mn) mn = x;
-                if (x > mx) mx = x;
-                if (a >= (double) p.clipThreshold) ++clipped;
-            }
-            count += cnt;
-        }
+        const int64_t count = a.count;
+        const double peak = a.peak;
         L.samples = count;
         if (count > 0)
         {
-            L.rms = std::sqrt (sumSq / (double) count);
-            L.dcOffset = sum / (double) count;
-            L.minSample = mn;
-            L.maxSample = mx;
+            L.rms = std::sqrt (a.sumSq / (double) count);
+            L.dcOffset = a.sum / (double) count;
+            L.minSample = a.mn;
+            L.maxSample = a.mx;
         }
         L.peak = peak;
-        L.peakAtSec = (double) peakPos / r.sampleRate;
+        L.peakAtSec = (double) a.peakPos / r.sampleRate;
         L.rmsDb = linToDb (L.rms);
         L.peakDb = linToDb (L.peak);
         L.crestDb = (L.rms > 0.0 && L.peak > 0.0) ? L.peakDb - L.rmsDb : 0.0;
-        L.clipped = clipped;
+        L.clipped = a.clipped;
         L.cal = channelCalibration (cal, L.ch);
         if (L.cal.calibrated)
         {
