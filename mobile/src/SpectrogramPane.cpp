@@ -1,4 +1,5 @@
 #include "SpectrogramPane.h"
+#include "AnalysisRange.h"
 #include "MobileStyle.h"
 #include "SafeArea.h"
 #include "TouchControls.h"
@@ -163,7 +164,7 @@ SpectrogramPane::SpectrogramPane (MobileDocument& d, TimeViewport& v) : document
     gestures.onDoubleTap = [this] (juce::Point<float>)
     {
         view.showAll();
-        setFrequencyRange (20.0, nyquist());
+        setFrequencyRange (analysis::wholeRangeLowHz (nyquist()), nyquist());
     };
     gestures.onPinchStart = [this]
     {
@@ -262,8 +263,9 @@ void SpectrogramPane::setFrequencyRange (double lo, double hi)
 {
     if (hi < lo) std::swap (lo, hi);
     const double nyq = nyquist();
-    lo = juce::jlimit (1.0, nyq - 10.0, lo);
-    hi = juce::jlimit (lo + 10.0, nyq, hi);
+    const double span = analysis::narrowestSpanHz (nyq, 10.0);   // issue #229: low sample rates too
+    lo = juce::jlimit (1.0, std::max (1.0, nyq - span), lo);
+    hi = juce::jlimit (lo + span, std::max (lo + span, nyq), hi);
     if (logAxis && hi / lo < 1.2) hi = std::min (nyq, lo * 1.2);
     fLo = lo;
     fHi = hi;
@@ -736,7 +738,7 @@ void SpectrogramPane::mouseUp (const juce::MouseEvent& e)
         const int serial = ++axisTapSerial;
         if (e.getNumberOfClicks() >= 2)
         {
-            chooseFrequencyRange (20.0, nyquist());   // double tap: the whole range
+            chooseFrequencyRange (analysis::wholeRangeLowHz (nyquist()), nyquist());   // double tap: the whole range
             return;
         }
         // One tap: the menu, unless a second tap follows (double tap).
@@ -786,7 +788,7 @@ void SpectrogramPane::showAxisMenu()
         if (safe == nullptr) return;
         if (r == 1) safe->askFrequency (true);
         if (r == 2) safe->askFrequency (false);
-        if (r == 3) safe->chooseFrequencyRange (20.0, safe->nyquist());
+        if (r == 3) safe->chooseFrequencyRange (analysis::wholeRangeLowHz (safe->nyquist()), safe->nyquist());
     });
 }
 
@@ -796,9 +798,10 @@ void SpectrogramPane::askFrequency (bool minimum)
     r.title = minimum ? "Minimum frequency" : "Maximum frequency";
     r.suffix = " Hz";
     r.value = minimum ? fLo : fHi;
-    r.minimum = minimum ? 1.0 : fLo + 10.0;
-    r.maximum = minimum ? fHi - 10.0 : nyquist();
-    r.decimals = 0;
+    const double span = analysis::narrowestSpanHz (nyquist(), 10.0);
+    r.minimum = minimum ? 1.0 : fLo + span;
+    r.maximum = minimum ? fHi - span : nyquist();
+    r.decimals = nyquist() < analysis::kLowRateNyquistHz ? 1 : 0;
     juce::Component::SafePointer<SpectrogramPane> safe (this);
     r.onEnter = [safe, minimum] (double v)
     {

@@ -81,7 +81,8 @@ public:
     ~SoundMapPane() override;
 
     // set by MainScreen
-    std::function<bool (const juce::File&)> startTake;                             // no video
+    std::function<bool (const juce::File&, bool)> startTake;                       // no video; true: the microphone
+                                                                                   // even if the accelerometer is chosen
     std::function<juce::File()> stopTake;                                          // the saved WAV
     std::function<void (bool, std::function<void (juce::String)>)> useCamera;      // on / off, done (error)
     std::function<void (const juce::File&)> openTake;                              // in the main views
@@ -187,6 +188,13 @@ private:
     void measureMissingReflections();
     bool reflectionsPending = false;
     void measureFailed (const juce::String& why);
+    /** The next take records the accelerometer (issue #229): it is the chosen input and the take is not a
+        reverberation take (a sweep from the loudspeaker: the microphone). */
+    bool takeUsesAccelerometer() const;
+    /** The next take's input, as its point keeps it. */
+    juce::String takeInputName() const;
+    /** startTake for the next take. */
+    bool startNextTake (const juce::File& wav);
 
     /** Saves the picture (JPEG) and finds its tags on the worker thread; `done` runs on the message thread. */
     void detectInBackground (const juce::Image& image, const juce::File& jpeg,

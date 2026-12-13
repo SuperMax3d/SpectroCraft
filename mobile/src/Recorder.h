@@ -8,6 +8,9 @@
 // stays an unsaved document until Save (MobileDocument::isUnsavedTake), with a
 // recovery copy elsewhere. A take with a chosen file (the sound map's) is
 // saved there when it stops.
+//
+// The frames come from the microphone (LiveAudio) or, issue #229, another
+// CaptureSource chosen for the next take (the accelerometer: MotionInput).
 #pragma once
 #include <JuceHeader.h>
 #include "LoopBuffer.h"
@@ -15,6 +18,7 @@
 
 namespace scm
 {
+class CaptureSource;
 class LiveAudio;
 class MobileDocument;
 
@@ -28,6 +32,12 @@ public:
     void setMode (Mode m, double loopSeconds);
     Mode mode() const noexcept { return recMode; }
     double loopSeconds() const noexcept { return loopSecs; }
+
+    /** Where the next take's frames come from (nullptr: the microphone).
+        A take keeps the source it started with. */
+    void setSource (CaptureSource* s) { if (! recording) nextSource = s; }
+    /** The source of the take running or last taken. */
+    CaptureSource& source() const;
 
     /** Starts a new take in a new document, to be saved to `saveTo` (its
         folder is created) or, when empty, to a new file of the recordings
@@ -78,6 +88,8 @@ private:
     void pull();
 
     LiveAudio& audio;
+    CaptureSource* nextSource = nullptr;   // nullptr: the microphone
+    CaptureSource* takeSource = nullptr;
     MobileDocument& document;
     Mode recMode = Mode::Unlimited;
     double loopSecs = 30.0;

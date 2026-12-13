@@ -11,6 +11,13 @@
 // Played in a loop from a fixed loudspeaker, its band levels at a point do not
 // fluctuate from take to take as random noise does (4.34 / sqrt(B T) dB:
 // 0.4 dB at 50 Hz for 10 s), so 10 s takes and drift checks hold in every band.
+//
+// An accelerometer take (issue #229: calibrated in g, 3 axes X, Y, Z) is a
+// vibration, not a sound: each axis's mean (gravity) is taken out, the axes'
+// powers are summed (the vector's total), the bands are base-10 1/3 octaves
+// from 1 Hz up to the take's Nyquist frequency (Hann frames of up to ~10 s,
+// 50 % overlap), in dB re 1 g ("dB/g"). LZeq is the total's RMS; there is no
+// LAeq (the A weighting is for the ear).
 #pragma once
 #include <JuceHeader.h>
 #include <atomic>
@@ -34,10 +41,13 @@ struct BandLevels
     int bandFor (double nominalHz) const noexcept;
 };
 
+/** The fewest samples an accelerometer take's analysed part may hold. */
+constexpr int kMotionMinSamples = 64;
+
 /** Levels of a WAV, `headSeconds` and `tailSeconds` left out (the tap, the
     shutter sound). The rest must hold one period of the source (65536
-    samples); a shorter or silent take gives no levels and an error. Safe on a
-    background thread. */
+    samples; an accelerometer take: kMotionMinSamples); a shorter or silent
+    take gives no levels and an error. Safe on a background thread. */
 BandLevels analyseTake (const juce::File& wav, double headSeconds, double tailSeconds, juce::String& error,
                         const std::atomic<bool>* cancel = nullptr);
 
@@ -53,7 +63,7 @@ bool writeSweepWav (const juce::File& wav, double seconds, double silenceSeconds
 /** A-weighting (IEC 61672-1), dB, 0 at 1 kHz. */
 double aWeightingDb (double hz) noexcept;
 
-/** IEC nominal 1/3-octave centres, 25 Hz .. 20 kHz. */
+/** IEC nominal 1/3-octave centres, 1 Hz .. 20 kHz (below 25 Hz: accelerometer takes). */
 const std::vector<double>& nominalCentres();
 /** The nominal centre nearest to hz (within 6 %), or 0. */
 double nominalFor (double hz) noexcept;

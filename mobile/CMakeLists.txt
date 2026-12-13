@@ -183,6 +183,7 @@ set (SC_MOBILE_SOURCES
     src/MarkerTake.cpp
     src/MarkersPane.cpp
     src/LiveAudio.cpp
+    src/MotionInput.cpp
     src/Recorder.cpp
     src/SignalSource.cpp
     src/AnalysisPane.cpp
@@ -205,17 +206,20 @@ set (SC_MOBILE_SOURCES
     src/MainScreen.cpp
     ${SC_SOUNDMAP_SOURCES})
 
-# The sound map's AR method (issue #149): ARKit, ARCore, or none.
+# The sound map's AR method (issue #149): ARKit, ARCore, or none. The accelerometer (issue #229):
+# Core Motion, the NDK sensor API, or none.
 if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set_source_files_properties (src/AudioRoute_ios.mm src/Telemetry_ios.mm src/SafeArea_ios.mm src/ArTracker_ios.mm
+                                 src/MotionInput_ios.mm
                                  PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    list (APPEND SC_MOBILE_SOURCES src/AudioRoute_ios.mm src/Telemetry_ios.mm src/SafeArea_ios.mm src/ArTracker_ios.mm)
+    list (APPEND SC_MOBILE_SOURCES src/AudioRoute_ios.mm src/Telemetry_ios.mm src/SafeArea_ios.mm src/ArTracker_ios.mm
+                                   src/MotionInput_ios.mm)
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Android")
     list (APPEND SC_MOBILE_SOURCES src/AudioRoute_generic.cpp src/SafeArea_generic.cpp src/Telemetry_android.cpp
-                                   src/ArTracker_android.cpp)
+                                   src/ArTracker_android.cpp src/MotionInput_android.cpp)
 else()
     list (APPEND SC_MOBILE_SOURCES src/AudioRoute_generic.cpp src/SafeArea_generic.cpp src/Telemetry_none.cpp
-                                   src/ArTracker_none.cpp)
+                                   src/ArTracker_none.cpp src/MotionInput_none.cpp)
 endif()
 
 target_sources (SpectroCraftMobile PRIVATE ${SC_MOBILE_SOURCES} ${SC_ENGINE_SOURCES})
@@ -302,6 +306,10 @@ endif()
 if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     target_link_libraries (SpectroCraftMobile PRIVATE "-framework AVKit")   # the output picker
     target_link_libraries (SpectroCraftMobile PRIVATE "-framework ARKit")   # the sound map's AR method (issue #149)
+    target_link_libraries (SpectroCraftMobile PRIVATE "-framework CoreMotion")   # the accelerometer (issue #229)
+endif()
+if (CMAKE_SYSTEM_NAME STREQUAL "Android")
+    target_link_libraries (SpectroCraftMobile PRIVATE android)   # the accelerometer: android/sensor.h (issue #229)
 endif()
 
 endif()   # SC_MOBILE_APP
@@ -320,6 +328,9 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_SYSTEM_NAME STREQUAL "And
         src/MicCompensation.cpp
         tests/SoundMapTests.cpp
         tests/RoomAcousticsTests.cpp
+        tests/MotionTests.cpp
+        src/MotionInput.cpp
+        src/MotionInput_none.cpp
         ${SC_SOUNDMAP_SOURCES}
         src/SignalSource.cpp
         src/StoredPlots.cpp

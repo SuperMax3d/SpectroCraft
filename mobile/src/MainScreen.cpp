@@ -1,8 +1,10 @@
 #include "MainScreen.h"
+#include "AnalysisRange.h"
 #include "AudioRoute.h"
 #include "LiveAudio.h"
 #include "MobileDocument.h"
 #include "MobileStyle.h"
+#include "MotionInput.h"
 #include "Recorder.h"
 #include "SafeArea.h"
 #include "Telemetry.h"
@@ -38,6 +40,25 @@ void LevelMeter::paint (juce::Graphics& g)
     bool spl = false;
     // Issue #85: the RMS can be read through the A weighting (Menu > Level Meter).
     const bool aWeighted = ctx.props.getIntValue ("meterWeighting", 0) == 1;
+    const auto toX = [&r] (float db) { return r.getX() + r.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 80.0f) / 80.0f); };
+    if (rec && &ctx.recorder.source() == &ctx.motion)
+    {
+        // Issue #229: the accelerometer's vibration (gravity out), 0 dB = 1 g; red past the take's full scale,
+        // amber from 6 dB below it
+        const float vrms = ctx.motion.vibrationRmsDb(), vpk = ctx.motion.vibrationPeakDb();
+        const float fullScaleDb = 20.0f * (float) std::log10 (motion::kFullScaleG);
+        const auto colour = vpk > fullScaleDb ? style::record : vpk > fullScaleDb - 6.0f ? style::warning : style::ok;
+        g.setColour (colour.withAlpha (0.85f));
+        g.fillRoundedRectangle (r.withRight (toX (vrms)), 3.0f);
+        g.setColour (juce::Colours::white);
+        g.fillRect (toX (vpk) - 1.0f, r.getY(), 2.0f, r.getHeight());
+        const juce::String text = vrms > -150.0f ? ScaleCalibration::formatLevelValue (std::pow (10.0, vrms / 20.0)) + " g RMS"
+                                                 : juce::String ("-- g RMS");
+        g.setFont (style::font (12.0f, true));
+        g.setColour (style::text);
+        g.drawText (text, r.reduced (4.0f, 0.0f), juce::Justification::centredRight);
+        return;
+    }
     if (rec)
     {
         rms = aWeighted ? ctx.audio.inputRmsADb (0) : ctx.audio.inputRmsDb (0);
@@ -52,7 +73,6 @@ void LevelMeter::paint (juce::Graphics& g)
         const auto cal = ctx.document.calibration();
         if (cal.isCalibratedFor (0) && cal.unit == ScaleCalibration::Unit::Pascal) { spl = true; splOffset = cal.levelOffsetDb (0); }
     }
-    const auto toX = [&r] (float db) { return r.getX() + r.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 80.0f) / 80.0f); };
     const auto colour = pk > -1.0f ? style::record : pk > -12.0f ? style::warning : style::ok;
     g.setColour (colour.withAlpha (0.85f));
     g.fillRoundedRectangle (r.withRight (toX (rms)), 3.0f);
@@ -220,7 +240,7 @@ MainScreen::MainScreen (AppContext& c)
     inputPane = std::make_unique<InputPane> (ctx);
     editPane = std::make_unique<EditPane> (ctx);
     soundMapPane = std::make_unique<SoundMapPane> (ctx);
-    soundMapPane->startTake = [this] (const juce::File& f)
+    soundMapPane->startTake = [this] (const juce::File& f, bool soundOnly)
     {
         if (ctx.recorder.isRecording()) return false;
         // the map's takes run on their own: keep the edits of an open file
@@ -230,7 +250,7 @@ MainScreen::MainScreen (AppContext& c)
             juce::String err;
             ctx.document.save (err);
         }
-        return startRecording (f, false);
+        return startRecording (f, false, soundOnly);
     };
     soundMapPane->stopTake = [this] { return stopRecording(); };
     soundMapPane->useCamera = [this] (bool on, std::function<void (juce::String)> done) { setMapCamera (on, std::move (done)); };
@@ -256,6 +276,8 @@ MainScreen::MainScreen (AppContext& c)
     spectrogram.onFrequencyScaleChosen = [this] (double lo, double hi)
     {
         // kept for the next files and the next launches, until it is set again
+        // (not a low-rate file's, issue #229: the sound files keep theirs)
+        if (ctx.document.sampleRate() * 0.5 < analysis::kLowRateNyquistHz) return;
         ctx.props.setValue ("spectroMinHz", lo);
         ctx.props.setValue ("spectroMaxHz", hi >= ctx.document.sampleRate() * 0.5 - 0.5 ? 0.0 : hi);
     };
@@ -395,7 +417,10 @@ void MainScreen::documentReplaced()
     {
         // the scale last set on purpose (0 = up to the file's Nyquist frequency)
         const double nyquist = ctx.document.sampleRate() * 0.5, hi = ctx.props.getDoubleValue ("spectroMaxHz", 0.0);
-        spectrogram.setFrequencyRange (ctx.props.getDoubleValue ("spectroMinHz", 20.0), hi > 0.0 ? std::min (hi, nyquist) : nyquist);
+        if (nyquist < analysis::kLowRateNyquistHz)   // an accelerometer take (issue #229): its whole range
+            spectrogram.setFrequencyRange (analysis::wholeRangeLowHz (nyquist), nyquist);
+        else
+            spectrogram.setFrequencyRange (ctx.props.getDoubleValue ("spectroMinHz", 20.0), hi > 0.0 ? std::min (hi, nyquist) : nyquist);
     }
     waveform.setChannel (0);
     spectrogram.setChannel (0);
@@ -464,7 +489,8 @@ void MainScreen::toggleRecord()
     filesPane->confirmDiscard ([safe]
     {
         if (safe == nullptr || safe->ctx.recorder.isRecording()) return;
-        if (safe->ctx.audio.isOpen()) { safe->startRecording(); return; }
+        // the accelerometer (issue #229) needs no microphone
+        if (safe->ctx.audio.isOpen() || safe->ctx.accelerometerChosen()) { safe->startRecording(); return; }
         // The microphone did not open at launch (access refused then allowed,
         // the audio system busy, none on an emulated phone): every Record then
         // failed until the app restarted (Sentry: "recording: could not start").
@@ -497,26 +523,41 @@ void MainScreen::reopenMicrophoneThen (std::function<void()> then)
     });
 }
 
-bool MainScreen::startRecording (const juce::File& saveTo, bool withVideoIfOn)
+bool MainScreen::startRecording (const juce::File& saveTo, bool withVideoIfOn, bool soundOnly)
 {
     stopPlayback();
     // a map take is always one unlimited take of the map's length (not the REC mode box's loop)
     const int mode = saveTo != juce::File() ? 1 : modeBox.getSelectedId();
     ctx.recorder.setMode (mode == 1 ? Recorder::Mode::Unlimited : Recorder::Mode::Loop, (double) mode);
     juce::String err;
-    const auto cal = ctx.currentInputCalibration();
-    if (! ctx.recorder.start (cal.toScale(), err, saveTo))
+    // Issue #229: the accelerometer when chosen, the sound map's takes too (not its reverberation takes)
+    const bool accel = ! soundOnly && ctx.accelerometerChosen();
+    if (accel)
     {
+        const double rate = motion::rateFor (ctx.props.getDoubleValue ("accelRate", 0.0), ctx.motion.info().maxRateHz);
+        if (! ctx.motion.start (rate, err))
+        {
+            telemetry::reportError ("recording: the accelerometer did not start");
+            showMessage ("Recording", err);
+            return false;
+        }
+    }
+    ctx.recorder.setSource (accel ? &ctx.motion : nullptr);
+    const auto cal = accel ? cal::InputCalibration {} : ctx.currentInputCalibration();
+    if (! ctx.recorder.start (accel ? motion::takeCalibration() : cal.toScale(), err, saveTo))
+    {
+        if (accel) ctx.motion.stop();
         // which of Recorder::start's reasons, without its text
-        telemetry::reportError (ctx.audio.isOpen() ? "recording: could not start"
-                                                   : "recording: could not start, the microphone is not open");
+        telemetry::reportError (accel ? "recording: could not start, accelerometer"
+                                : ctx.audio.isOpen() ? "recording: could not start"
+                                                     : "recording: could not start, the microphone is not open");
         showMessage ("Recording", err);
         return false;
     }
     markersPane.takeStarted();   // the take's markers start empty (issue #174)
     refreshMarkers();
     // the input's compensation (issue #80) goes with its recordings, as its calibration does
-    if (const auto comp = miccomp::forInput (ctx.inputKey()); comp.valid())
+    if (const auto comp = miccomp::forInput (ctx.inputKey()); comp.valid() && ! accel)
         ctx.document.setMicCompensation (comp);
     const bool withVideo = withVideoIfOn && videoButton.getToggleState() && ctx.video.isOpen() && ! mapCamera;
     if (withVideo)
@@ -525,8 +566,9 @@ bool MainScreen::startRecording (const juce::File& saveTo, bool withVideoIfOn)
     refreshVideo();
     telemetry::capture ("recording_started", { { "mode", mode == 1 ? "unlimited" : "loop" },
                                                { "loop_s", mode == 1 ? 0 : mode },
-                                               { "channels", ctx.audio.numInputs() },
-                                               { "sample_rate", (int) ctx.audio.sampleRate() },
+                                               { "input", accel ? "accelerometer" : "microphone" },
+                                               { "channels", ctx.recorder.source().numInputs() },
+                                               { "sample_rate", (int) ctx.recorder.source().sampleRate() },
                                                { "calibrated", cal.valid() },
                                                { "video", withVideo } });
     ctx.view.setMinimumVisible (mode == 1 ? 10.0 : (double) mode);
@@ -556,6 +598,8 @@ juce::File MainScreen::stopRecording()
             ctx.document.linkVideo (movie, offset);
         }
     });
+    ctx.motion.stop();   // the accelerometer runs only during its takes (issue #229)
+    if (inputPane != nullptr) inputPane->refresh();   // the readings per second the sensor gave
     waveform.setWriteHead (0.0, false);
     spectrogram.setWriteHead (0.0, false);
     analysisPane->setLive (false);

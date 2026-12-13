@@ -303,6 +303,17 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   2.4 - 3.2 s hangs in setMode, availableInputs and currentRoute after launch); go through `mobile/src/AudioRoute.h`,
   whose serial queue reads the routes into a cached reading (`setChangeCallback`) and makes `selectInput` /
   `requestMeasurementMode` off the main thread.
+  The accelerometer as an input (issue #229; Input tab, `AppContext::accelerometerChosen`, settings `inputSource` /
+  `accelRate`): `mobile/src/MotionInput.{h,cpp}` (rates offered and suggested `scm::motion::ratesFor` / `suggestedRate`,
+  the readings put on a fixed grid by `motion::Resampler`, a FIFO, the vibration meter; the platform halves
+  `MotionInput_ios.mm` (Core Motion), `_android.cpp` (NDK sensor API, `HIGH_SAMPLING_RATE_SENSORS` in the manifest),
+  `_none.cpp` (`SC_MOBILE_FAKE_ACCEL=1` on the desktop builds)). The `Recorder` reads a `CaptureSource`
+  (`mobile/src/CaptureSource.h`: `LiveAudio` or `MotionInput`, `Recorder::setSource`); a take is 3 channels (X, Y, Z) in g
+  (`motion::takeCalibration`, full scale 1 g). Low-rate files' frequency ranges: `scm::analysis::wholeRangeLowHz` /
+  `narrowestSpanHz` (`mobile/src/AnalysisRange.h`). The sound map's takes follow the chosen input
+  (`SoundMapPane::takeUsesAccelerometer`; reverberation takes keep the microphone, `MainScreen::startRecording`'s
+  `soundOnly`); a take calibrated in g is analysed as a vibration by `scm::smap::analyseTake` (3 axes summed, mean out,
+  1/3 octaves from 1 Hz, dB/g, no LAeq). Tests `mobile/tests/MotionTests.cpp`, `SoundMapTests.cpp` ("vibration").
   Share files through `sharesheet::shareFiles` (`mobile/src/ShareSheet.h`), never `juce::ContentSharer` directly: on iOS
   JUCE leaves an invisible component over the button after the sheet closes (the button stops working, the sheet comes
   back when the tab is shown again) until the ScopedMessageBox is let go.

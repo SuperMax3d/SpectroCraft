@@ -1,5 +1,6 @@
 #include "Recorder.h"
 #include <cmath>
+#include "CaptureSource.h"
 #include "LiveAudio.h"
 #include "MobileDocument.h"
 
@@ -13,6 +14,13 @@ Recorder::Recorder (LiveAudio& a, MobileDocument& d) : audio (a), document (d)
 Recorder::~Recorder()
 {
     stopTimer();
+}
+
+CaptureSource& Recorder::source() const
+{
+    if (takeSource != nullptr) return *takeSource;
+    if (nextSource != nullptr) return *nextSource;
+    return audio;
 }
 
 void Recorder::setMode (Mode m, double seconds)
@@ -45,9 +53,11 @@ double Recorder::writeHeadSeconds() const
 bool Recorder::start (const ScaleCalibration& cal, juce::String& error, const juce::File& saveTo)
 {
     if (recording) return true;
-    if (! audio.isOpen()) { error = "The microphone is not available."; return false; }
-    channels = std::max (1, audio.numInputs());
-    rate = audio.sampleRate();
+    CaptureSource& in = nextSource != nullptr ? *nextSource : static_cast<CaptureSource&> (audio);
+    if (! in.isOpen()) { error = "The " + in.describe() + " is not available."; return false; }
+    takeSource = &in;
+    channels = std::max (1, in.numInputs());
+    rate = in.sampleRate();
     if (! document.startNew (channels, rate)) { error = "Could not start a recording."; return false; }
     if (cal.isCalibrated()) document.setCalibration (cal);
 
@@ -63,7 +73,7 @@ bool Recorder::start (const ScaleCalibration& cal, juce::String& error, const ju
     target = customTarget ? saveTo : MobileDocument::newRecordingFile();
     if (saveTo != juce::File()) saveTo.getParentDirectory().createDirectory();
     recording = true;
-    audio.setCapturing (true);
+    in.setCapturing (true);
     startTimerHz (30);
     return true;
 }
@@ -76,7 +86,7 @@ void Recorder::pull()
     const int maxFrames = (int) (chunk.size() / (size_t) channels);
     for (;;)
     {
-        int n = audio.readCaptured (chunk.data(), maxFrames);
+        int n = source().readCaptured (chunk.data(), maxFrames);
         if (n <= 0) break;
         if (firstFrameWall.toMilliseconds() == 0)   // the oldest frame in the FIFO arrived n frames ago
             firstFrameWall = juce::Time (juce::Time::currentTimeMillis() - (juce::int64) (1000.0 * n / rate));
@@ -122,11 +132,11 @@ juce::File Recorder::stop (juce::String& error, std::function<void()> beforeSave
     stopTimer();
     if (! recording && plan.written == 0)
     {
-        audio.setCapturing (false);
+        source().setCapturing (false);
         return {};
     }
     pull();
-    audio.setCapturing (false);
+    source().setCapturing (false);
     recording = false;
 
     auto* d = document.doc();

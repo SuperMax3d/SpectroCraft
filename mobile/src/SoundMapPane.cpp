@@ -76,10 +76,10 @@ juce::String bandText (double band)
     return bandLabel (band) + " Hz";
 }
 
-/** The octave bands' nominal centres (31.5 Hz ... 16 kHz): the slider labels these. */
+/** The octave bands' nominal centres (1 Hz ... 16 kHz; below 25 Hz: accelerometer takes): the slider labels these. */
 bool isOctaveBand (double nominalHz)
 {
-    for (double o : { 31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0 })
+    for (double o : { 1.0, 2.0, 4.0, 8.0, 16.0, 31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0 })
         if (std::abs (nominalHz - o) < 1e-6) return true;
     return false;
 }
@@ -467,6 +467,7 @@ void SoundMapPane::updateBands()
     // the slider's steps: the 1/3 octaves low to high, then LAeq and LZeq a little
     // apart (as a sound level meter's spectrum), every octave labelled
     std::set<double> have;
+    bool levels = false, aWeighted = false;   // accelerometer takes (issue #229) have no LAeq
     if (project)
         for (const auto& p : project->points)
         {
@@ -474,10 +475,11 @@ void SoundMapPane::updateBands()
                 if (const double n = nominalFor (c); n > 0.0) have.insert (n);
             for (const auto& r : p.reverb)   // a map of reverberation takes only still has its octaves to choose
                 if (r.hz > 0.0) have.insert (r.hz);
+            if (p.levels.valid()) { levels = true; aWeighted = aWeighted || p.levels.laeq > -250.0; }
         }
     bands.assign (have.begin(), have.end());
     const int groupFrom = (int) bands.size();
-    bands.push_back (-1.0);
+    if (aWeighted || ! levels) bands.push_back (-1.0);
     bands.push_back (0.0);
 
     juce::StringArray names, ticks;
@@ -1131,11 +1133,11 @@ void SoundMapPane::recordGridSpot()
     auto p = project->gridPoint (currentPoint, nextKind, gridIndex);
     const auto wav = project->pointFile (currentPoint, {}, "wav");
     p.wav = project->relative (wav);
-    p.input = ctx.audio.inputName();
+    p.input = takeInputName();
     project->points.push_back (p);
     view.refresh();
     saveProject();    // a lost take leaves a pending point, not an unknown file
-    if (! startTake || ! startTake (wav))
+    if (! startNextTake (wav))
     {
         project->points.pop_back();
         view.refresh();
@@ -1293,11 +1295,11 @@ void SoundMapPane::arTakeStart()
     auto p = project->arPoint (currentPoint, nextKind, *at);
     const auto wav = project->pointFile (currentPoint, {}, "wav");
     p.wav = project->relative (wav);
-    p.input = ctx.audio.inputName();
+    p.input = takeInputName();
     project->points.push_back (p);
     view.refresh();
     saveProject();    // a lost take leaves a pending point, not an unknown file
-    if (! startTake || ! startTake (wav))
+    if (! startNextTake (wav))
     {
         project->points.pop_back();
         view.refresh();
@@ -1310,6 +1312,21 @@ void SoundMapPane::arTakeStart()
                 + juce::RelativeTime::seconds (nextKind == PointKind::Reverb ? project->settings.reverbTakeSeconds()
                                                                              : project->settings.takeSeconds);
     timerCallback();
+}
+
+bool SoundMapPane::takeUsesAccelerometer() const
+{
+    return ctx.accelerometerChosen() && nextKind != PointKind::Reverb;
+}
+
+juce::String SoundMapPane::takeInputName() const
+{
+    return takeUsesAccelerometer() ? juce::String ("Accelerometer") : ctx.audio.inputName();
+}
+
+bool SoundMapPane::startNextTake (const juce::File& wav)
+{
+    return startTake && startTake (wav, ! takeUsesAccelerometer());
 }
 
 void SoundMapPane::measureFailed (const juce::String& why)
@@ -1379,13 +1396,13 @@ void SoundMapPane::beforeLocated (const juce::Image&, const std::vector<TagObser
     p.height = h;
     p.tagsBefore = tags;
     p.before = fix;
-    p.input = ctx.audio.inputName();
+    p.input = takeInputName();
     p.updatePosition();
     project->points.push_back (p);
     view.refresh();   // the view keeps no pointer into the points, but its numbers follow
     saveProject();    // a lost take leaves a pending point, not an unknown file
 
-    if (! startTake || ! startTake (wav))
+    if (! startNextTake (wav))
     {
         project->file (picture).deleteFile();
         project->points.pop_back();
@@ -1534,7 +1551,11 @@ void SoundMapPane::analyse()
                   << " m, +/- " << juce::String (juce::roundToInt (p->sigmaM * 1000.0)) << " mm, " << p->before.tags << " tags";
             if (p->moved()) s << "\nMOVED " << juce::String (p->movedM * 100.0, 1)
                                << (p->placement == Placement::Ar ? " cm during the take: measure again." : " cm between the pictures: measure again.");
-            if (levels.valid()) s << "\nLZeq " << juce::String (levels.lzeq, 1) << " " << levels.unit << ", LAeq " << juce::String (levels.laeq, 1);
+            if (levels.valid())
+            {
+                s << "\nLZeq " << juce::String (levels.lzeq, 1) << " " << levels.unit;
+                if (levels.laeq > -250.0) s << ", LAeq " << juce::String (levels.laeq, 1);   // none for an accelerometer take
+            }
             if (const auto* whole = SoundMapProject::reverbBandFor (*p, 0.0))
                 s << "\nT20 " << (whole->t20 > 0.0 ? juce::String (whole->t20, 2) + " s" : juce::String ("not measured"))
                   << (whole->t20Ok ? "" : " (not reliable)") << ", EDT " << juce::String (whole->edt, 2) << " s (all bands; tap the point in View)"

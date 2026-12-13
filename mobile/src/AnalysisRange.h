@@ -8,6 +8,25 @@
 
 namespace scm::analysis
 {
+/** The low end of a log frequency axis's whole range: 20 Hz for sound; a file at a low sample rate
+    (an accelerometer take, issue #229) starts lower, at a fiftieth of its Nyquist frequency (1 Hz at
+    a 100 Hz rate), never below 1 Hz. */
+inline double wholeRangeLowHz (double nyquistHz)
+{
+    return juce::jlimit (1.0, 20.0, nyquistHz / 50.0);
+}
+
+/** The narrowest frequency span a zoom keeps: `normal` for sound, at most a fifth of the Nyquist
+    frequency (a 100 Hz accelerometer take still zooms in). */
+inline double narrowestSpanHz (double nyquistHz, double normal)
+{
+    return std::min (normal, nyquistHz * 0.2);
+}
+
+/** Files under this Nyquist frequency are not sound (accelerometer takes, issue #229): they open on
+    their whole frequency range, and the views do not keep it for the next sound files. */
+constexpr double kLowRateNyquistHz = 1000.0;
+
 struct RangeInput
 {
     bool live = false;                  // recording: the last second
