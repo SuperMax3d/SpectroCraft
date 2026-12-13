@@ -193,6 +193,9 @@ public:
     std::unique_ptr<juce::AlertWindow> createSaveChangesDialog (const juce::String& title, const juce::String& name);
     /** Tests answer the question instead of the modal dialog (name -> choice). */
     std::function<SaveChoice (const juce::String&)> saveChoiceForTests;
+    /** Tests: Shift released (the Shift+arrows / Shift+Home / Shift+End anchor
+        forgotten, as the timer does when Shift is not held). */
+    void resetShiftAnchorForTests() { shiftAnchorTime = -1.0; }
     /** Saves `d` (activating it first). done (true) once it is on disk; done
         (false) when the save failed or Save As was cancelled. */
     void saveDocThen (FileDoc& d, std::function<void (bool)> done);
@@ -1166,7 +1169,7 @@ private:
     bool showWaveformView = true, showSpectralView = true;  // View menu visibility
     ColourMap lastSyncedColourMap;            // to detect colour-map changes
     Settings lastSyncedSettings;              // baseline for the settings-save trigger
-    double shiftAnchorTime = -1.0;           // Shift+arrow selection anchor (-1 = inactive)
+    double shiftAnchorTime = -1.0;           // Shift+arrow / Shift+Home / Shift+End selection anchor (-1 = inactive)
     int lastEffectId = 0;                    // last run classic effect (Ctrl+Shift+F repeat); 0 = none yet
     juce::String autoFftLabel_;              // cached "Auto (N)" combo label text
     bool iconApplied = false;                 // window icon set once HWND is available

@@ -2773,6 +2773,7 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Select while moving the playhead (anchor = position at first Shift press; released when Shift is let go) | Shift+← / Shift+→ |
 | Fine selection, one sample per step | Ctrl+Shift+← / Ctrl+Shift+→ |
 | Move playhead and pan both views to the start / end (keeps the current zoom span) | Home / End |
+| Select from the playhead to the start / end of the file; the playhead and the views go there (issue #231; the anchor is the Shift+arrows' one, so Shift+Home then Shift+End with Shift held selects from the same place to the other end) | Shift+Home / Shift+End |
 | Loop (selection, or whole file if nothing selected) on/off | Ctrl+L |
 | Find in the active list panel (Markers / Transcription tab; right-click > Find also works) | Ctrl+F |
 | Find next match (opens the dialog first when no query is set yet) | F3 |
