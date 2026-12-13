@@ -743,11 +743,25 @@ void MusicSheetPanel::loadNoteFields()
         if (! e.hasKeyboardFocus (true) && e.getText() != t) e.setText (t, false);
     };
     for (auto* e : { &startEd, &lengthEd, &lyricEd }) e->setEnabled (n != nullptr);
+    // The Lyric field follows the picked note even while it has the keyboard; a
+    // lyric typed for the note picked before (no Enter yet) stays on that note.
+    const int lyricWas = lyricNoteId_;
+    lyricNoteId_ = n != nullptr ? n->id : 0;
+    if (lyricWas != lyricNoteId_)
+    {
+        if (s != nullptr && lyricEd.hasKeyboardFocus (true))
+            if (auto* old = app.musicSheet() != nullptr ? app.musicSheet()->find (lyricWas) : nullptr)
+                if (const auto typed = lyricEd.getText().trim().substring (0, 200); typed != old->text)
+                {
+                    old->text = typed;
+                    if (auto* d = app.doc()) d->metaDirty = true;
+                }
+        lyricEd.setText (n != nullptr ? n->text : juce::String(), false);
+    }
     if (n == nullptr || s == nullptr)
     {
         setText (startEd, {});
         setText (lengthEd, {});
-        setText (lyricEd, {});
         noteInfo.setText (s != nullptr && ! s->notes.empty() ? juce::String ((int) s->notes.size()) + " notes" : juce::String(),
                           juce::dontSendNotification);
         return;

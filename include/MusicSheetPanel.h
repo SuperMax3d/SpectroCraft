@@ -191,6 +191,7 @@ private:
     std::unique_ptr<sc::ui::CollapseChevron> collapseBtn;
     bool settingsCollapsed_ = false;
     int shownPart_ = 0;
+    int lyricNoteId_ = 0;   // the note the Lyric field's text belongs to
 
     juce::Label rangeLab, fftLab, notesLab, thresholdLab, minLenLab, roundLab, tempoLab, timeLab, firstBarLab,
                 transposeLab, clefLab, spellingLab, noteLab, startLab, lengthLab, noteInfo, status, hzLab, dbLab,
