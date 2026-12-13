@@ -11,6 +11,7 @@
 #include "UndoManager.h"
 #include "Session.h"
 #include "SoundModel.h"
+#include "MusicSheet.h"
 #include "FileWatch.h"
 #include "RiffInfo.h"
 
@@ -162,6 +163,10 @@ public:
     // Model panel (issue #40): the sound model learned from this file,
     // persisted with its metadata bundle ("soundModel").
     sc::model::Model soundModel;
+    // Music Sheet panel (issue #225): the notes found in this file (or added
+    // by hand), its tempo map and the sheet's settings, persisted with its
+    // metadata bundle ("musicSheet").
+    sc::music::Sheet musicSheet;
     /** Stored analysis plots written by the mobile app (issue #73), kept as
         JSON and carried through saves (metadata key "storedPlots"). */
     juce::var storedPlots;

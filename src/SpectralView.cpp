@@ -7,6 +7,7 @@
  */
 
 #include "SpectralView.h"
+#include "MusicNotation.h"   // the Music Sheet's notes over the spectrogram (issue #225)
 #include "Diagnostics.h"
 #include "WaveformView.h"   // niceTimeStep / formatTimeTickLabel (shared ruler style)
 #include "AudioEngine.h"
@@ -247,6 +248,16 @@ juce::PopupMenu SpectralView::contextMenuFor (Application& app, double clickT, d
         // selection or stored.
         m.addItem (CtxSelectHarmonics, "Select Harmonics...");
         m.addItem (CtxStoreHarmonicsGroup, "Store Harmonics as Group...");
+    }
+    // The Music Sheet's notes over the spectrogram (Max's third round on PR
+    // #227): Add Note (the spectral selection's note, else one where clicked)
+    // and Delete Note (the picked notes).
+    if (d != nullptr && app.musicOverlayShown && app.musicOverlayShown())
+    {
+        m.addSeparator();
+        m.addItem (CtxMusicAddNote, d->spectralSel.empty() ? "Add Note Here" : "Add Note from Selection");
+        const auto picked = app.musicPickedNotes();
+        m.addItem (CtxMusicDeleteNotes, picked.size() > 1 ? "Delete Notes" : "Delete Note", ! picked.empty(), false);
     }
 
     m.addSeparator();
@@ -530,6 +541,12 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
         }
     }
 
+    // The Music Sheet's notes over the spectrogram, with Move (V): moved,
+    // resized, their pitch dragged with Alt; the Autotune's green lines
+    // redrawn (the #227 review). A drawing under the mouse wins, above.
+    if (app.moveTool && e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() && musicMouseDown (e))
+        return;
+
     // Sessions (issue #21): with Move (V) a left drag on a file moves it (a
     // drawing under the mouse wins, above); a drag from a file's name tag
     // moves it whatever the tool.
@@ -716,6 +733,11 @@ void SpectralView::mouseDrag (const juce::MouseEvent& e)
     {
         sc::selgain::update (gainDrag_, e.y);
         repaint();
+        return;
+    }
+    if (musicDrag_.mode != MusicEdit::none)   // a note or a green line (the #227 review)
+    {
+        musicMouseDrag (e);
         return;
     }
     reportHoverTime (e, true);
@@ -948,12 +970,37 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
     if ((dragMode == DragMode::Marquee || dragMode == DragMode::Lasso)
         && (std::abs (e.x - dragStartX) > kToolClickSlopPx || std::abs (e.y - dragStartY) > kToolClickSlopPx))
         toolMoved = true;   // released away from the press point: a drag, not a click (#186)
+    // A selection tool's click (no drag) on one of the Music Sheet's notes also
+    // picks it, Shift+click picks more; Del then removes them (Max's comment on PR #227).
+    const bool selectionClick = ! app.moveTool && ! e.mods.isPopupMenu()
+                                && (((dragMode == DragMode::Marquee || dragMode == DragMode::Lasso) && ! toolMoved)
+                                    || (dragMode == DragMode::Select && std::abs (e.x - dragStartX) <= kToolClickSlopPx
+                                        && std::abs (e.y - dragStartY) <= kToolClickSlopPx));
+    const int clickedNote = selectionClick ? musicNoteAt ({ dragStartX, dragStartY }) : 0;
+    const bool clickedShift = e.mods.isShiftDown();
+    struct PickOnExit
+    {
+        Application& app;
+        int note;
+        bool shift;
+        ~PickOnExit()
+        {
+            if (note == 0) return;
+            if (shift) app.toggleMusicNote (note);
+            else app.selectMusicNote (note);
+        }
+    } pickOnExit { app, clickedNote, clickedShift };
     if (gainDrag_.active)   // issue #162: released, the gain is applied
     {
         const double db = gainDrag_.db;
         gainDrag_ = {};
         repaint();
         if (db != 0.0 && onSelectionGain) onSelectionGain (db);
+        return;
+    }
+    if (musicDrag_.mode != MusicEdit::none)   // the #227 review
+    {
+        musicMouseUp (e);
         return;
     }
     if (sessionTrim_.active())
@@ -1068,16 +1115,32 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
                 sClip = sc::session::clipAtPoint (d->session, geo, { dragStartX, dragStartY });
                 sLane = sc::session::laneAtY (d->session, geo, dragStartY);
             }
+            // A right-click on a note of the Music Sheet picks it first, so the
+            // menu's Delete Note acts on it (Max's third round on PR #227).
+            if (const int noteId = musicNoteAt ({ dragStartX, dragStartY }); noteId != 0)
+            {
+                const auto picked = app.musicPickedNotes();
+                if (std::find (picked.begin(), picked.end(), noteId) == picked.end())
+                {
+                    app.musicSelectedNote = noteId;
+                    app.musicExtraNotes.clear();
+                    app.musicSelectedBar = INT_MIN;
+                    if (app.onMusicSheetChanged) app.onMusicSheetChanged();
+                }
+            }
+            const double clickT = xToTime ((double) dragStartX), clickF = freqAtY (dragStartY);
             if (onAxis || onContextAction)
                 showViewContextMenu (app,
-                                     xToTime ((double) dragStartX), freqAtY (dragStartY),
+                                     clickT, clickF,
                                      onAxis, autoFftSizeForCurrentZoom (),
                                      multiResSizesForCurrentZoom (),
                                      sClip, sLane,
-                                     [this, onAxis, sClip, sLane] (int id)
+                                     [this, onAxis, sClip, sLane, clickT, clickF] (int id)
                 {
                     using enum ContextMenuIDs;
                     if (id == CtxZoomOutFull && onAxis) { resetFrequencyRange(); return; }
+                    if (id == CtxMusicAddNote) { app.addMusicNoteAt (clickT, clickF); return; }
+                    if (id == CtxMusicDeleteNotes) { app.deleteMusicNotes(); return; }
                     if (app.runSessionContextItem (id, sClip, sLane)) return;
                     // Move/Scale start a local gesture in this view.
                     if (id == CtxMoveSelection || id == CtxScaleSelection)
@@ -1444,6 +1507,17 @@ void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mod
         if (!onDrawing && d != nullptr && d->session.active()
             && sc::session::TrimGesture::edgeAt (d->session, sessionGeometry(), p) >= 1)
             cursor = juce::MouseCursor::LeftRightResizeCursor;
+        // The Music Sheet's notes and the Autotune's green lines (the #227 review).
+        if (!onDrawing)
+            switch (musicEditAt (p, mods))
+            {
+                case MusicEdit::tune:  cursor = juce::MouseCursor::CrosshairCursor; break;
+                case MusicEdit::move:  cursor = juce::MouseCursor::DraggingHandCursor; break;
+                case MusicEdit::start:
+                case MusicEdit::end:   cursor = juce::MouseCursor::LeftRightResizeCursor; break;
+                case MusicEdit::pitch: cursor = juce::MouseCursor::UpDownResizeCursor; break;
+                case MusicEdit::none:  break;
+            }
     }
 
     // Line tool: a point can be dragged (Ctrl+click removes it: the "-"
@@ -3242,6 +3316,17 @@ void SpectralView::drawOverlays (juce::Graphics& g)
     drawTimeSelectionOverlay (g);
     drawSpectralShapesOverlay (g, true);
     drawMarkersOverlay (g, showMarkerTitles, false);
+    // Issue #225: the Music Sheet's notes and bar lines, while its panel or
+    // its track is shown.
+    if (app.musicOverlayShown && app.musicOverlayShown())
+        if (const FileDoc* d = app.doc())
+            sc::music::draw::drawOverlay (g, d->musicSheet, pr, rowRects(),
+                                          [this] (double t) { return (float) timeToX (t); },
+                                          [this] (double f, const juce::Rectangle<int>& row)
+                                          { return (float) row.getY() + freqToY (f, row.getHeight()); },
+                                          getViewStart(), getViewEnd(), app.musicSelectedNote, app.musicSelectedBar,
+                                          channels, app.musicExtraNotes);
+    drawAutotuneLines (g);   // the #227 review
     drawModelPickGuide (g);
     drawLineBars (g);
     drawLassoDrafts (g);
@@ -4591,13 +4676,37 @@ void SpectralView::drawSpectralShapes (juce::Graphics& g,
                                   (float) (row.getY() + freqToY (a.second + (b.second - a.second) * u, rh)));
                     }
                 };
+                const bool dashed = preview || s.subtract;
                 if (s.kind == SpectralShape::Kind::Line)
                 {
                     // Issue #201: the outline of the round points' stroke (the
-                    // pieces' edges outside the other pieces), edge by edge.
+                    // pieces' edges outside the other pieces). Edges that
+                    // follow on from each other make one run. Issue #226: a
+                    // dashed border is dashed run by run - JUCE's dashes go
+                    // on from one sub-path to the next, which drew lines
+                    // across the band between unrelated edges (a smooth
+                    // line has many).
+                    bool joined = false;
+                    std::pair<double, double> last;
                     for (const auto& [a, b] : s.lineOutlineSegments())
-                        if (std::max (a.first, b.first) >= viewStart && std::min (a.first, b.first) <= viewEnd)
-                            addEdge (a, b, true);
+                    {
+                        if (std::max (a.first, b.first) < viewStart || std::min (a.first, b.first) > viewEnd)
+                        {
+                            joined = false;
+                            continue;
+                        }
+                        const bool start = !joined || a != last;
+                        if (start && dashed && !p.isEmpty())
+                        {
+                            juce::Path run;
+                            juce::PathStrokeType (1.0f).createDashedStroke (run, p, dash, 2);
+                            g.fillPath (run);
+                            p.clear();
+                        }
+                        addEdge (a, b, start);
+                        joined = true;
+                        last = b;
+                    }
                 }
                 else
                 {
@@ -4606,11 +4715,11 @@ void SpectralView::drawSpectralShapes (juce::Graphics& g,
                         addEdge (s.pts[i], s.pts[(i + 1) % n], i == 0);
                     p.closeSubPath ();
                 }
-                if (preview || s.subtract)
+                if (dashed)
                 {
-                    juce::Path dashed;
-                    juce::PathStrokeType (1.0f).createDashedStroke (dashed, p, dash, 2);
-                    g.fillPath (dashed);
+                    juce::Path run;
+                    juce::PathStrokeType (1.0f).createDashedStroke (run, p, dash, 2);
+                    g.fillPath (run);
                 }
                 else
                     g.strokePath (p, juce::PathStrokeType (1.0f));
@@ -4691,6 +4800,7 @@ SpectralShape SpectralView::lineDraftShape (bool withCursor) const
     if (s.bars.size() >= 2)
     {
         s.kind = SpectralShape::Kind::Line;
+        s.smooth = app.smoothLine ();   // issue #226
         s.rebuildLineOutline ();
     }
     return s;
@@ -4757,8 +4867,9 @@ void SpectralView::lineMouseDown (const juce::MouseEvent& e)
         if (e.mods.isShiftDown() && !e.mods.isCtrlDown())
             if (const auto seg = lineSegmentAt (e.getPosition()); seg.shape >= 0)
             {
-                const auto& bars = d->spectralSel.shapes()[(size_t) seg.shape].bars;
-                const auto nb = SpectralShape::lineBarAlong (bars[(size_t) seg.seg], bars[(size_t) seg.seg + 1], seg.u);
+                const auto& shape = d->spectralSel.shapes()[(size_t) seg.shape];
+                // On the line as drawn: straight, or on its curve (issue #226).
+                const auto nb = SpectralShape::lineBarOnPath (shape.bars, seg.seg, seg.u, shape.smooth);
                 if (d->spectralSel.insertLineBar (seg.shape, seg.seg + 1, nb))
                 {
                     selectionChanged();
@@ -4813,7 +4924,7 @@ bool SpectralView::finishLineDraft()
     if (auto* d = app.doc())
     {
         if (bars.size() >= 2)
-            d->spectralSel.addLine (std::move (bars), lineSubtract_, lineReplace_);
+            d->spectralSel.addLine (std::move (bars), lineSubtract_, lineReplace_, app.smoothLine ());
         else if (lineReplace_ && !lineSubtract_)
             d->spectralSel.clear();   // a lone point selects nothing, as a click with the other tools
         // As the other tools' release: mirror the extent, push the playback
@@ -4966,6 +5077,18 @@ SpectralView::LineHit SpectralView::lineHandleAt (juce::Point<int> p) const
     return best;
 }
 
+int SpectralView::linePathSteps (const SpectralShape::LineBar& a, const SpectralShape::LineBar& b,
+                                 int rowHeight, bool curved) const
+{
+    const double dx = std::abs (timeToX (b.t) - timeToX (a.t));
+    if (! curved)
+        return std::clamp ((int) (dx / 4.0), 1, 64);
+    // A curve (issue #226): a point every 3 pixels or so along its chord,
+    // enough to stay round where it bends.
+    const double dy = std::abs ((double) freqToY (b.f, rowHeight) - (double) freqToY (a.f, rowHeight));
+    return std::clamp ((int) ((dx + dy) / 3.0), 8, 160);
+}
+
 SpectralView::LineSegHit SpectralView::lineSegmentAt (juce::Point<int> p) const
 {
     LineSegHit best;
@@ -4986,20 +5109,24 @@ SpectralView::LineSegHit SpectralView::lineSegmentAt (juce::Point<int> p) const
         {
             const auto& a = s.bars[(size_t) i];
             const auto& b = s.bars[(size_t) i + 1];
-            if (std::max (a.t, b.t) < viewStart || std::min (a.t, b.t) > viewEnd) continue;
-            // As drawLineBars() draws it: straight in linear frequency,
-            // through points every few pixels.
-            auto at = [&] (double u)
+            // A curve (issue #226) may bulge past its points' times: a
+            // margin of the segment's own length.
+            const double margin = s.smooth ? std::abs (b.t - a.t) : 0.0;
+            if (std::max (a.t, b.t) + margin < viewStart || std::min (a.t, b.t) - margin > viewEnd) continue;
+            // As drawLineBars() draws it: straight in linear frequency, or
+            // its curve (issue #226), through points every few pixels.
+            const int steps = linePathSteps (a, b, rh, s.smooth && s.bars.size() >= 3);
+            const auto samples = SpectralShape::lineSegmentSamples (s.bars, i, steps, s.smooth);
+            auto at = [&] (int k)
             {
-                return juce::Point<double> (timeToX (a.t + (b.t - a.t) * u),
-                                            row.getY() + (double) freqToY (a.f + (b.f - a.f) * u, rh));
+                const auto& c = samples[(size_t) k];
+                return juce::Point<double> (timeToX (c.t), row.getY() + (double) freqToY (c.f, rh));
             };
-            const int steps = std::clamp ((int) (std::abs (timeToX (b.t) - timeToX (a.t)) / 4.0), 1, 64);
-            auto p0 = at (0.0);
+            auto p0 = at (0);
             for (int k = 1; k <= steps; ++k)
             {
                 const double u0 = (double) (k - 1) / steps, u1 = (double) k / steps;
-                const auto p1 = at (u1);
+                const auto p1 = at (k);
                 const auto seg = p1 - p0;
                 const double len2 = seg.x * seg.x + seg.y * seg.y;
                 const double frac = len2 > 0.0 ? std::clamp (((q - p0).x * seg.x + (q - p0).y * seg.y) / len2, 0.0, 1.0)
@@ -5104,23 +5231,23 @@ void SpectralView::drawLineBars (juce::Graphics& g)
         auto yOf = [&] (double f) { return (float) (row.getY() + freqToY (f, rh)); };
 
         // The line through the points, then each bar with its three handles.
-        auto drawBars = [&] (const std::vector<SpectralShape::LineBar>& bars, int shapeIndex, float alpha)
+        auto drawBars = [&] (const std::vector<SpectralShape::LineBar>& bars, int shapeIndex, float alpha,
+                             bool smooth = false)
         {
             if (bars.size() >= 2)
             {
+                // Straight in linear frequency, or the curve of a smooth
+                // line (issue #226), through points every few pixels.
                 juce::Path p;
-                for (size_t i = 0; i + 1 < bars.size(); ++i)
+                for (int i = 0; i + 1 < (int) bars.size(); ++i)
                 {
-                    const auto& a = bars[i];
-                    const auto& b = bars[i + 1];
-                    const double xa = timeToX (a.t), xb = timeToX (b.t);
-                    const int steps = std::clamp ((int) (std::abs (xb - xa) / 4.0), 1, 64);
-                    if (i == 0) p.startNewSubPath ((float) xa, yOf (a.f));
-                    for (int k = 1; k <= steps; ++k)
-                    {
-                        const double u = (double) k / steps;
-                        p.lineTo ((float) timeToX (a.t + (b.t - a.t) * u), yOf (a.f + (b.f - a.f) * u));
-                    }
+                    const auto& a = bars[(size_t) i];
+                    const auto& b = bars[(size_t) i + 1];
+                    const int steps = linePathSteps (a, b, rh, smooth && bars.size() >= 3);
+                    const auto samples = SpectralShape::lineSegmentSamples (bars, i, steps, smooth);
+                    if (i == 0) p.startNewSubPath ((float) timeToX (a.t), yOf (a.f));
+                    for (size_t k = 1; k < samples.size(); ++k)
+                        p.lineTo ((float) timeToX (samples[k].t), yOf (samples[k].f));
                 }
                 g.setColour (juce::Colours::black.withAlpha (0.5f * alpha));
                 g.strokePath (p, juce::PathStrokeType (3.0f));
@@ -5182,7 +5309,8 @@ void SpectralView::drawLineBars (juce::Graphics& g)
         if (lineDraft_.empty() || !selectionGestureReplaces())
             for (int si = 0; si < (int) shapes.size(); ++si)
                 if (shapes[(size_t) si].kind == SpectralShape::Kind::Line)
-                    drawBars (shapes[(size_t) si].bars, si, lineDraft_.empty() ? 1.0f : 0.5f);
+                    drawBars (shapes[(size_t) si].bars, si, lineDraft_.empty() ? 1.0f : 0.5f,
+                              shapes[(size_t) si].smooth);
 
         const auto& ins = lineInsertHover_;
         const bool insertHere = lineDraft_.empty() && ins.shape >= 0 && ins.shape < (int) shapes.size()
@@ -5193,16 +5321,340 @@ void SpectralView::drawLineBars (juce::Graphics& g)
         {
             auto bars = lineDraft_;
             if (haveCursor) bars.push_back (cursor);
-            drawBars (bars, -2, 1.0f);
+            drawBars (bars, -2, 1.0f, app.smoothLine ());
         }
         else if (insertHere)
         {
             // Shift near a line (issue #199): the point a click adds there.
-            const auto& bars = shapes[(size_t) ins.shape].bars;
-            drawBars ({ SpectralShape::lineBarAlong (bars[(size_t) ins.seg], bars[(size_t) ins.seg + 1], ins.u) },
-                      -3, 0.7f);
+            const auto& shape = shapes[(size_t) ins.shape];
+            drawBars ({ SpectralShape::lineBarOnPath (shape.bars, ins.seg, ins.u, shape.smooth) }, -3, 0.7f);
         }
         else if (haveCursor && ri == rowIndexAtY (lineMouseY_))
             drawBars ({ cursor }, -2, 0.6f);   // where the next click starts a line
+    }
+}
+
+// ------------------------------------- the Music Sheet's notes (the #227 review)
+
+juce::Rectangle<float> SpectralView::musicNoteBox (int noteId, int rowIndex) const
+{
+    const FileDoc* d = app.doc();
+    const auto rows = rowRects();
+    if (d == nullptr || rowIndex < 0 || rowIndex >= (int) rows.size()) return {};
+    const auto* n = d->musicSheet.find (noteId);
+    const int ch = rowIndex < (int) channels.size() ? channels[(size_t) rowIndex] : -1;
+    if (n == nullptr || ! sc::music::draw::noteInRow (d->musicSheet, *n, ch)) return {};
+    return sc::music::draw::overlayNoteBox (*n, rows[(size_t) rowIndex],
+                                            [this] (double t) { return (float) timeToX (t); },
+                                            [this] (double f, const juce::Rectangle<int>& row)
+                                            { return (float) row.getY() + freqToY (f, row.getHeight()); });
+}
+
+float SpectralView::autotuneTargetY (int noteId, double t, int rowIndex) const
+{
+    const FileDoc* d = app.doc();
+    const auto* line = app.autotuneShown() ? app.autotuneLine (noteId) : nullptr;
+    const auto rows = rowRects();
+    if (d == nullptr || line == nullptr || rowIndex < 0 || rowIndex >= (int) rows.size()) return -1.0f;
+    const auto* n = d->musicSheet.find (noteId);
+    const int ch = rowIndex < (int) channels.size() ? channels[(size_t) rowIndex] : -1;
+    if (n == nullptr || ! sc::music::draw::noteInRow (d->musicSheet, *n, ch)) return -1.0f;
+    const double f = line->target.at (t);
+    if (f <= 0.0) return -1.0f;
+    const auto& r = rows[(size_t) rowIndex];
+    return (float) r.getY() + freqToY (f, r.getHeight());
+}
+
+double SpectralView::musicFreqInRow (int y, int rowIndex) const
+{
+    const auto rows = rowRects();
+    if (rowIndex < 0 || rowIndex >= (int) rows.size()) return freqAtY (y);
+    const auto& r = rows[(size_t) rowIndex];
+    const int yc = juce::jlimit (r.getY(), r.getBottom(), y);
+    return yToFreq ((float) (yc - r.getY()), r.getHeight());
+}
+
+SpectralView::MusicEdit SpectralView::musicEditAt (juce::Point<int> p, juce::ModifierKeys mods, int* noteId) const
+{
+    if (noteId != nullptr) *noteId = 0;
+    const FileDoc* d = app.doc();
+    if (! app.moveTool || d == nullptr || ! app.musicOverlayShown || ! app.musicOverlayShown()
+        || ! plotRect().contains (p))
+        return MusicEdit::none;
+    const int ri = rowIndexAtY (p.y);
+    if (ri < 0) return MusicEdit::none;
+    const double t = xToTime (p.x);
+    // The Autotune's green lines first (Alt goes to the note's pitch).
+    if (app.autotuneShown() && ! mods.isAltDown())
+    {
+        int best = 0;
+        float bestD = 6.0f;
+        for (const auto& l : app.autotune.lines)
+        {
+            if (t < l.start || t > l.end) continue;
+            const float y = autotuneTargetY (l.noteId, t, ri);
+            if (y < 0.0f) continue;
+            const float dist = std::abs (y - (float) p.y);
+            if (dist < bestD) { bestD = dist; best = l.noteId; }
+        }
+        if (best != 0)
+        {
+            if (noteId != nullptr) *noteId = best;
+            return MusicEdit::tune;
+        }
+    }
+    // The notes, the one drawn last (on top) first.
+    const auto& notes = d->musicSheet.notes;
+    for (size_t i = notes.size(); i-- > 0;)
+    {
+        const auto box = musicNoteBox (notes[i].id, ri);
+        if (box.isEmpty() || ! box.expanded (3.0f, 3.0f).contains (p.toFloat())) continue;
+        if (noteId != nullptr) *noteId = notes[i].id;
+        if (mods.isAltDown()) return MusicEdit::pitch;
+        if (box.getWidth() >= 14.0f)
+        {
+            if (std::abs ((float) p.x - box.getX()) <= 5.0f) return MusicEdit::start;
+            if (std::abs ((float) p.x - box.getRight()) <= 5.0f) return MusicEdit::end;
+        }
+        return MusicEdit::move;
+    }
+    return MusicEdit::none;
+}
+
+int SpectralView::musicNoteAt (juce::Point<int> p) const
+{
+    const FileDoc* d = app.doc();
+    if (d == nullptr || ! app.musicOverlayShown || ! app.musicOverlayShown() || ! plotRect().contains (p)) return 0;
+    const int ri = rowIndexAtY (p.y);
+    if (ri < 0) return 0;
+    const auto& notes = d->musicSheet.notes;
+    for (size_t i = notes.size(); i-- > 0;)   // the one drawn last (on top) first
+    {
+        const auto box = musicNoteBox (notes[i].id, ri);
+        if (! box.isEmpty() && box.expanded (2.0f, 2.0f).contains (p.toFloat())) return notes[i].id;
+    }
+    return 0;
+}
+
+namespace
+{
+    /** Redraws the green line between two mouse points (frequencies in a log scale). */
+    void paintTarget (Application::AutotuneLine& l, double ta, double fa, double tb, double fb)
+    {
+        auto& c = l.target;
+        if (c.hz.empty() || ! (c.step > 0.0) || fa <= 0.0 || fb <= 0.0) return;
+        if (tb < ta) { std::swap (ta, tb); std::swap (fa, fb); }
+        const long last = (long) c.hz.size() - 1;
+        // Every point the mouse went over, both ends included.
+        const long i0 = (long) std::floor ((ta - c.t0) / c.step + 1e-9), i1 = (long) std::ceil ((tb - c.t0) / c.step - 1e-9);
+        for (long i = std::max (0L, i0); i <= std::min (last, i1); ++i)
+        {
+            const double t = c.timeOf ((size_t) i);
+            const double k = tb > ta ? std::clamp ((t - ta) / (tb - ta), 0.0, 1.0) : 1.0;
+            c.hz[(size_t) i] = (float) std::exp (std::log (fa) + k * (std::log (fb) - std::log (fa)));
+        }
+    }
+}
+
+bool SpectralView::musicMouseDown (const juce::MouseEvent& e)
+{
+    int id = 0;
+    const auto mode = musicEditAt (e.getPosition(), e.mods, &id);
+    FileDoc* d = app.doc();
+    const auto* n = d != nullptr ? d->musicSheet.find (id) : nullptr;
+    if (mode == MusicEdit::none || n == nullptr) return false;
+    musicDrag_ = {};
+    musicDrag_.mode = mode;
+    musicDrag_.noteId = id;
+    musicDrag_.orig = *n;
+    musicDrag_.row = rowIndexAtY (e.y);
+    musicDrag_.pressT = musicDrag_.lastT = xToTime (e.x);
+    musicDrag_.pressF = musicDrag_.lastF = musicFreqInRow (e.y, musicDrag_.row);
+    if (mode == MusicEdit::tune)
+    {
+        if (auto* l = app.autotuneLine (id))
+        {
+            paintTarget (*l, musicDrag_.pressT, musicDrag_.pressF, musicDrag_.pressT, musicDrag_.pressF);
+            l->custom = true;
+        }
+        repaint();
+        return true;
+    }
+    if (app.musicSelectedNote != id)
+    {
+        app.musicSelectedNote = id;
+        app.musicSelectedBar = INT_MIN;
+        if (app.onMusicSheetChanged) app.onMusicSheetChanged();
+    }
+    return true;
+}
+
+void SpectralView::musicMouseDrag (const juce::MouseEvent& e)
+{
+    auto& md = musicDrag_;
+    FileDoc* d = app.doc();
+    if (d == nullptr) return;
+    if (! md.moved && std::abs (e.getDistanceFromDragStartX()) < 2 && std::abs (e.getDistanceFromDragStartY()) < 2)
+        return;
+    md.moved = true;
+    const double t = xToTime (e.x);
+    const double f = musicFreqInRow (e.y, md.row);
+    if (md.mode == MusicEdit::tune)
+    {
+        if (auto* l = app.autotuneLine (md.noteId))
+        {
+            const double tc = std::clamp (t, l->start, l->end);
+            paintTarget (*l, std::clamp (md.lastT, l->start, l->end), md.lastF, tc, f);
+            l->custom = true;
+        }
+        md.lastT = t;
+        md.lastF = f;
+        repaint();
+        return;
+    }
+    auto* n = d->musicSheet.find (md.noteId);
+    if (n == nullptr) return;
+    // The times are free by default; with Shift held, rounded to the panel's
+    // Round to value (Max's third round on PR #227 reversed it). The pitch
+    // always moves by semitones (his fourth round).
+    const bool free = ! e.mods.isShiftDown();
+    const sc::music::BarMap map (d->musicSheet.tempo);
+    const double g = sc::music::gridQuarters (d->musicSheet.analysis.roundTo);
+    auto snap = [&] (double secs) { return map.timeOfQuarter (std::round (map.quarterAt (secs) / g) * g); };
+    const auto& o = md.orig;
+    switch (md.mode)
+    {
+        case MusicEdit::move:
+        {
+            const double dt = t - md.pressT;
+            if (free)
+            {
+                const double a = std::max (0.0, o.start + dt);
+                n->start = a;
+                n->end = a + o.length();
+            }
+            else
+            {
+                const double lenQ = std::max (g, std::round ((map.quarterAt (o.end) - map.quarterAt (o.start)) / g) * g);
+                double qa = std::round (map.quarterAt (o.start + dt) / g) * g;
+                if (map.timeOfQuarter (qa) < 0.0) qa = std::ceil (map.quarterAt (0.0) / g - 1e-9) * g;
+                n->start = map.timeOfQuarter (qa);
+                n->end = map.timeOfQuarter (qa + lenQ);
+            }
+            break;
+        }
+        case MusicEdit::start:
+        {
+            const double limit = free ? o.end - 0.01 : map.timeOfQuarter (map.quarterAt (o.end) - g);
+            n->start = std::max (0.0, std::min (free ? t : snap (t), limit));
+            n->end = o.end;
+            break;
+        }
+        case MusicEdit::end:
+        {
+            const double limit = free ? o.start + 0.01 : map.timeOfQuarter (map.quarterAt (o.start) + g);
+            n->start = o.start;
+            n->end = std::max (free ? t : snap (t), limit);
+            break;
+        }
+        case MusicEdit::pitch:
+        {
+            // Locked to semitones, Shift or not; a note left on its own pitch
+            // keeps the frequency it was measured at.
+            const double semis = 12.0 * std::log2 (std::max (1.0, f) / std::max (1.0, md.pressF));
+            const int k = (int) std::lround (semis);
+            n->midi = std::clamp (o.midi + k, 0, 127);
+            n->hz = n->midi == o.midi ? o.hz : 0.0;
+            break;
+        }
+        case MusicEdit::tune:
+        case MusicEdit::none:
+            break;
+    }
+    d->musicSheet.sort();
+    app.musicSheetChanged();
+}
+
+void SpectralView::musicMouseUp (const juce::MouseEvent&)
+{
+    const auto md = musicDrag_;
+    musicDrag_ = {};
+    if (md.mode == MusicEdit::tune)
+    {
+        if (app.onMusicSheetChanged) app.onMusicSheetChanged();
+        return;
+    }
+    if (! md.moved) app.selectMusicNote (md.noteId);   // a click: the playhead goes to the note
+}
+
+void SpectralView::drawAutotuneLines (juce::Graphics& g)
+{
+    const FileDoc* d = app.doc();
+    if (d == nullptr || ! app.autotuneShown() || ! app.musicOverlayShown || ! app.musicOverlayShown()) return;
+    const auto rows = rowRects();
+    const auto pr = plotRect();
+    const double v0 = getViewStart(), v1 = getViewEnd();
+    for (size_t ri = 0; ri < rows.size(); ++ri)
+    {
+        const auto clip = rows[ri].getIntersection (pr);
+        if (clip.isEmpty()) continue;
+        juce::Graphics::ScopedSaveState save (g);
+        g.reduceClipRegion (clip);
+        const int ch = ri < channels.size() ? channels[ri] : -1;
+        const auto& row = rows[ri];
+        auto pathOf = [&] (const sc::pitchfix::Curve& c)
+        {
+            juce::Path p;
+            bool pen = false;
+            for (size_t i = 0; i < c.hz.size(); ++i)
+            {
+                if (c.hz[i] <= 0.0f) { pen = false; continue; }
+                const float x = (float) timeToX (c.timeOf (i));
+                const float y = (float) row.getY() + freqToY (c.hz[i], row.getHeight());
+                if (pen) p.lineTo (x, y);
+                else p.startNewSubPath (x, y);
+                pen = true;
+            }
+            return p;
+        };
+        for (const auto& l : app.autotune.lines)
+        {
+            const auto* n = d->musicSheet.find (l.noteId);
+            if (n == nullptr || ! sc::music::draw::noteInRow (d->musicSheet, *n, ch) || l.end < v0 || l.start > v1) continue;
+            // A dark edge under each line keeps it visible on the note's band and on bright spectra.
+            const auto yellow = pathOf (l.measured), green = pathOf (l.target);
+            const float gw = l.custom ? 2.4f : 1.8f;
+            g.setColour (juce::Colours::black.withAlpha (0.65f));
+            g.strokePath (yellow, juce::PathStrokeType (3.6f));
+            g.strokePath (green, juce::PathStrokeType (gw + 2.0f));
+            g.setColour (juce::Colour (0xffffee00));   // yellow: the pitch measured
+            g.strokePath (yellow, juce::PathStrokeType (1.6f));
+            g.setColour (juce::Colour (0xff30e060));   // green: the correction
+            g.strokePath (green, juce::PathStrokeType (gw));
+            if (! app.autotune.shaping.identity())
+            {
+                // what Apply gives through Strength / Speed / Tolerance: dashed, lighter (each
+                // pitched run dashed on its own: JUCE's dashing would join the runs)
+                const auto rc = app.autotuneResult (l);
+                const float dash[] = { 5.0f, 4.0f };
+                for (size_t i = 0; i < rc.hz.size();)
+                {
+                    if (rc.hz[i] <= 0.0f) { ++i; continue; }
+                    juce::Path run, dashed;
+                    for (bool first = true; i < rc.hz.size() && rc.hz[i] > 0.0f; ++i, first = false)
+                    {
+                        const float x = (float) timeToX (rc.timeOf (i));
+                        const float y = (float) row.getY() + freqToY (rc.hz[i], row.getHeight());
+                        if (first) run.startNewSubPath (x, y);
+                        else run.lineTo (x, y);
+                    }
+                    juce::PathStrokeType (1.4f).createDashedStroke (dashed, run, dash, 2);
+                    g.setColour (juce::Colours::black.withAlpha (0.6f));
+                    g.strokePath (run, juce::PathStrokeType (3.0f));
+                    g.setColour (juce::Colour (0xffb8ffc8));
+                    g.fillPath (dashed);
+                }
+            }
+        }
     }
 }

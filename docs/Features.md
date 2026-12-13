@@ -12,6 +12,24 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
 
 ## Features
 
+- **Music Sheet panel** (Window > Music Sheet, issue #225; closed until
+  opened): finds the notes of the time selection (or the whole file), a
+  melody or chords, and writes them on a staff with bars from a tempo that can
+  be estimated and remapped bar by bar. A click on a note or a bar moves the
+  playhead there and shows it on the spectrogram, where every note is drawn;
+  notes are corrected by hand (pitch, start, length, lyric, added, removed;
+  Shift+click picks several, Del removes them, also from the dedicated track
+  and from the spectrogram), also dragged on the spectrogram with the Move
+  tool; the written notes can be transposed; Multi Track gives each channel
+  its own staff and instrument; a title, an artist and free text go on top,
+  the lyrics over the staff; the sheet prints and saves as PNG or MIDI (at the
+  written pitch, with the lyrics); a dedicated track shows the notes above the
+  data tracks, in time with them; dark or light themes; Autotune marks each
+  note's measured pitch and its correction on the spectrogram, then shifts the
+  audio (Strength, Speed and Tolerance set how far). The settings
+  are remembered from one file to the next; the sheet is saved in the file's
+  metadata. Details:
+  [music-sheet.md](music-sheet.md).
 - **Model panel** (Window > Model, issue #40): learns a sound model of the
   recording, i.e. **harmonic** components (whines at orders of a fundamental
   that follows a Tables parameter, or tracks measured in stored selections)
@@ -2698,7 +2716,9 @@ What the commands reach beyond the steps (issue #207; the full list: [docs/comma
   points, each **Line point with its size** - `t`, `f`, `lowHz` / `highHz`, `halfHeightHz`, `halfWidthSec` - and
   a brush stroke's path and size); `selection.addRect` (or an ellipse), `selection.addPolygon` and
   `selection.addLine` (points `[t, f]`, `[t, f, halfHeightHz]` or objects; a point without a size takes the
-  brush's) add to it, replace it or subtract from it (`mode`); `selection.clone` is Clone & Multiply.
+  brush's; `smooth` true / false, default Selection > Smooth Line, issue #226; a Line shape read back carries
+  its `smooth`) add to it, replace it or subtract from it (`mode`); `selection.clone` is Clone & Multiply.
+  The `smooth_line` setting is Selection > Smooth Line.
 - **Stored selections** (Selection panel): `selections.list`, `selections.get` (with the shapes),
   `selections.store` (the current selection, or one made of given `lines` / `rects`), `selections.edit`
   (rename, comment; alias `selections.rename`), `selections.delete`, `selections.group` /
@@ -3166,7 +3186,25 @@ widths by the time factor). Lines are saved with the named selections; older
 versions read them as plain polygons without the points' widths, and lines saved
 before #201 keep points with no width (the band between the bars). A deletion or
 insertion that cuts through a line leaves plain polygons (no handles), one per
-pair of neighbouring points.
+pair of neighbouring points (a smooth line: one per step along its curve).
+
+**Smooth Line** (issue #226; **Selection > Smooth Line**, just under Size in
+Percentage; **on for a new user**, the choice remembered between launches):
+the Line tool joins its points with a **smooth curve** through every point
+instead of straight segments. The curve (a centripetal Catmull-Rom spline: it
+passes through each point, with no corner there and no loop between two points)
+is drawn as the white line while the points are placed and after; the
+selection is the stroke of the points along it, the bars' heights (and the
+round points' widths) changing smoothly from one point to the next, never
+beyond either point's. A line of two points is straight either way. Ticking or
+unticking the option also changes the lines of the current spectral selection
+at once (stored selections keep their own form). Everything else works as with
+a straight line: the handles, Shift+click (the new point goes on the curve, which
+then bends slightly to pass through it), Ctrl+click, Shift while dragging an
+end, Scale Selection and Clone & Multiply (the curve scales with the points).
+Smooth lines are saved with `"smooth": 1` next to their bars; their outline -
+what older versions read - follows the curve, and lines saved before #226
+stay straight.
 
 Releasing the drag commits the shape, mirrors its time extent into the normal
 time selection (so time-based effects apply to exactly that stretch) and moves

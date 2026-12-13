@@ -57,6 +57,8 @@ enum ContextMenuIDs : int
     CtxTableFromSpectralSel = 43, // spectrogram: Tables > Table from Spectral Selection (issue #51)
     CtxSelectHarmonics    = 44,   // spectrogram: the selected partial's other harmonics (issue #219)
     CtxStoreHarmonicsGroup = 45,  // spectrogram: each harmonic stored, in a new group (issue #219)
+    CtxMusicAddNote       = 46,   // spectrogram: a Music Sheet note from the spectral selection, else where clicked (PR #227)
+    CtxMusicDeleteNotes   = 47,   // spectrogram: the picked Music Sheet notes deleted (PR #227)
     CtxAltRefTimeBase     = 100,  // + index: edit an existing time reference
     CtxAltRefFreqBase     = 200   // + index: edit an existing frequency reference
 };
@@ -197,6 +199,10 @@ struct Settings
     // and the Line bars are sized as a percentage of the frequency under the
     // cursor; off (the default), as a fixed height in Hz.
     bool brushSizeInPercent = false;
+    // Selection > Smooth Line (issue #226), persisted, on for a new user: the
+    // Line tool joins its points with a smooth curve instead of straight
+    // segments.
+    bool smoothLine = true;
 
     // Spectrogram harmonic markers (Spectral Controls panel), persisted between
     // sessions: while the mouse is over a channel row, small white circles mark
@@ -323,6 +329,7 @@ struct Settings
             && showMarkerIndicators == o.showMarkerIndicators
             && showTranscriptIndicators == o.showTranscriptIndicators
             && brushSizeInPercent == o.brushSizeInPercent
+            && smoothLine == o.smoothLine
             && specHarmVisible == o.specHarmVisible
             && specHarmMaxK == o.specHarmMaxK
             && specHarmN == o.specHarmN

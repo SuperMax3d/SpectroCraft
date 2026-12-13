@@ -268,6 +268,8 @@ static void appendSelectionObjects (const std::vector<SavedSpectralSelection>& l
                     for (const auto& b : sh.bars)
                         widths.add (b.w);
                     so->setProperty ("barw", widths);
+                    if (sh.smooth)   // issue #226: a curve through the points
+                        so->setProperty ("smooth", 1);
                     break;
                 }
                 default:   // Stroke - brush size as % of local frequency.
@@ -406,7 +408,9 @@ static bool readSelectionObjects (const juce::var& v, std::vector<SavedSpectralS
                     if (std::vector<double> w; readNumberArray (sp, "barw", w) && w.size() == bars.size())
                         for (size_t b = 0; b < bars.size(); ++b)
                             bars[b].w = w[b];
-                    sel.data.addLine (std::move (bars), subtract, false);
+                    // Issue #226: a smooth line (straight before it).
+                    const bool smooth = (int) sp.getWithDefault ("smooth", 0) != 0;
+                    sel.data.addLine (std::move (bars), subtract, false, smooth);
                 }
                 else
                     sel.data.addPolygon (std::move (pts), subtract, false);
@@ -558,6 +562,8 @@ std::string serialiseBundle (const MetaBundle& b, bool includeTranscription)
 
     if (b.soundModel.isObject())
         root->setProperty ("soundModel", b.soundModel);
+    if (b.musicSheet.isObject())
+        root->setProperty ("musicSheet", b.musicSheet);
     if (b.storedPlots.isArray() && b.storedPlots.size() > 0)
         root->setProperty ("storedPlots", b.storedPlots);
     if (b.soundMapPoint.isObject())
@@ -785,6 +791,10 @@ bool parseBundle (const juce::String& json, MetaBundle& out, std::string* errOut
     if (out.haveSoundModel)
         out.soundModel = p.getWithDefault ("soundModel", juce::var());
 
+    out.haveMusicSheet = p.contains ("musicSheet");
+    if (out.haveMusicSheet)
+        out.musicSheet = p.getWithDefault ("musicSheet", juce::var());
+
     out.haveStoredPlots = p.contains ("storedPlots");
     if (out.haveStoredPlots)
         out.storedPlots = p.getWithDefault ("storedPlots", juce::var());
@@ -983,6 +993,7 @@ bool migrateFileMetadata (const juce::File& wav, MetaSaveTarget target,
     b.tables       = unifiedB.haveTables       ? unifiedB.tables       : scmdB.tables;
     b.tablesMode   = unifiedB.haveTables       ? unifiedB.tablesMode   : scmdB.tablesMode;
     b.soundModel   = unifiedB.haveSoundModel   ? unifiedB.soundModel   : scmdB.soundModel;
+    b.musicSheet   = unifiedB.haveMusicSheet   ? unifiedB.musicSheet   : scmdB.musicSheet;
     b.storedPlots  = unifiedB.haveStoredPlots  ? unifiedB.storedPlots  : scmdB.storedPlots;
     b.soundMapPoint = unifiedB.haveSoundMapPoint ? unifiedB.soundMapPoint : scmdB.soundMapPoint;
     b.micCompensation = unifiedB.haveMicCompensation ? unifiedB.micCompensation : scmdB.micCompensation;

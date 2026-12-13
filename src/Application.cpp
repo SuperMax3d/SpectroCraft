@@ -140,6 +140,7 @@ Application::Application (const juce::File& recentStorePath)
 
     // Session settings: restore the persisted values (defaults when absent).
     loadSettings ();
+    loadMusicPrefs();   // the Music Sheet panel's View choices (the #227 review)
 
     // AI feature preferences (last model/language, auto-download toggle).
     aiAutoDownload        = recentStore->getIntValue ("ai_auto_download", 1) != 0;
@@ -239,6 +240,8 @@ void Application::loadSettings ()
     settings.showTranscriptIndicators = recentStore->getIntValue ("show_transcript_indicators", 1) != 0;
     // Selection > Size in Percentage (PR #203): off for a new user.
     settings.brushSizeInPercent = recentStore->getIntValue ("brush_size_percent", 0) != 0;
+    // Selection > Smooth Line (issue #226): on for a new user.
+    settings.smoothLine = recentStore->getIntValue ("smooth_line", 1) != 0;
     // Select Harmonics' dialog (issue #219): the user's last choice.
     harmonicOptions = sc::harmonics::fromVar (juce::JSON::parse (recentStore->getValue ("harmonic_options")));
     // Spectrogram harmonic markers (Spectral Controls panel).
@@ -397,6 +400,7 @@ void Application::saveSettings ()
     recentStore->setValue ("show_marker_indicators", settings.showMarkerIndicators ? 1 : 0);
     recentStore->setValue ("show_transcript_indicators", settings.showTranscriptIndicators ? 1 : 0);
     recentStore->setValue ("brush_size_percent", settings.brushSizeInPercent ? 1 : 0);
+    recentStore->setValue ("smooth_line", settings.smoothLine ? 1 : 0);
     recentStore->setValue ("spec_harm_visible", settings.specHarmVisible ? 1 : 0);
     recentStore->setValue ("spec_harm_max", settings.specHarmMaxK);
     recentStore->setValue ("spec_harm_n", settings.specHarmN);
@@ -751,6 +755,7 @@ void Application::activate (int index)
     }
 
     activeDocIndex = index;
+    seedMusicSheet (*d);   // a file without a sheet takes the remembered settings (the #227 review)
     selectionRow = -1;   // the restored selection spans all rows of this doc
     selection = d->selection;
     playhead = d->playhead;
@@ -2774,6 +2779,17 @@ juce::String Application::brushSizeText () const
 {
     return brushSizeInPercent () ? juce::String (brushPctValue ()) + "%"
                                  : juce::String (brushHzValue ()) + " Hz";
+}
+
+void Application::setSmoothLine (bool on)
+{
+    settings.smoothLine = on;
+    // The lines already in the spectral selection follow, so the option's
+    // effect shows at once (stored selections keep their own form).
+    if (auto* d = doc (); d != nullptr && d->spectralSel.setLinesSmooth (on) > 0)
+        refreshSpectralSelectionUI ();
+    else if (onStateChange)
+        onStateChange ();
 }
 
 void Application::setBrushPct (double pct)
@@ -5710,6 +5726,12 @@ void Application::restorePatchSideState (FileDoc* d, const Patch& p, bool isRedo
         d->drawings      = isRedo ? p.newDrawings : p.oldDrawings;
         d->sctt.segments = isRedo ? p.newScttSegs : p.oldScttSegs;
         d->tables        = isRedo ? p.newTables  : p.oldTables;
+        // The notes keep the settings changed since (only their times moved).
+        const auto& m = isRedo ? p.newMusic : p.oldMusic;
+        d->musicSheet.notes = m.notes;
+        d->musicSheet.tempo = m.tempo;
+        d->musicSheet.nextId = std::max (d->musicSheet.nextId, m.nextId);
+        if (onMusicSheetChanged) onMusicSheetChanged ();
     }
 
     // The table rows moved back with the audio: refresh the Tables panel and
@@ -5736,6 +5758,7 @@ Application::TimeAnchoredState Application::captureTimeAnchored () const
         t.drawings      = d->drawings;
         t.scttSegments  = d->sctt.segments;
         t.tables        = d->tables;   // warped by the same timeline edits
+        t.music         = d->musicSheet;   // issue #225
         t.session       = d->session;  // file offsets warp too (issue #21)
     }
     return t;
@@ -5753,6 +5776,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
     p.oldScttSegs  = before.scttSegments;
 
     p.oldTables    = before.tables;
+    p.oldMusic     = before.music;
     p.newPlayhead  = playhead;
     p.newSel       = selection;
     if (d != nullptr)
@@ -5761,6 +5785,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
         p.newDrawings  = d->drawings;
         p.newScttSegs  = d->sctt.segments;
         p.newTables    = d->tables;   // warped by the edit that just ran
+        p.newMusic     = d->musicSheet;
         if (before.session != d->session)
         {
             p.hasSessionState = true;

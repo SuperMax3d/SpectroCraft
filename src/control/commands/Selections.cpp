@@ -68,6 +68,7 @@ juce::var shapeVar (const SpectralShape& s, int index)
                 a.add (obj ({ { "t", r6 (bar.t) }, { "f", r6 (bar.f) }, { "lowHz", r6 (bar.lo) }, { "highHz", r6 (bar.hi) },
                               { "halfHeightHz", r6 (0.5 * (bar.hi - bar.lo)) }, { "halfWidthSec", r6 (bar.w) } }));
             set (v, "points", a);
+            set (v, "smooth", s.smooth);   // issue #226: a curve through the points
             break;
         }
         case SpectralShape::Kind::Stroke:
@@ -272,7 +273,8 @@ Outcome addLineCmd (Context& ctx)
     Outcome bad;
     if (!lineBarsOf (ctx.app, ctx.get ("points"), "points", bars, bad)) return bad;
     const auto m = modeOf (ctx);
-    ctx.doc->spectralSel.addLine (std::move (bars), m.subtract, m.replace);
+    // Issue #226: smooth as Selection > Smooth Line unless given.
+    ctx.doc->spectralSel.addLine (std::move (bars), m.subtract, m.replace, ctx.flag ("smooth", ctx.app.smoothLine()));
     selectionChanged (ctx);
     return spectralResult (ctx);
 }
@@ -400,7 +402,7 @@ Outcome storeCmd (Context& ctx)
             std::vector<SpectralShape::LineBar> bars;
             Outcome bad;
             if (!lineBarsOf (ctx.app, lines[i], "lines[" + juce::String (i) + "]", bars, bad)) return bad;
-            data.addLine (std::move (bars), false, false);
+            data.addLine (std::move (bars), false, false, ctx.flag ("smooth", ctx.app.smoothLine()));
         }
         if (data.empty()) return invalid ("lines", "one line or rectangle at least", "nothing to store");
     }
@@ -597,8 +599,10 @@ void registerSelectionCommands (CommandRegistry& r)
     r.add ({ "selection.addPolygon", "Add a polygon ([t, f] corners) to the spectral selection, as the Lasso's Alt polygon", "selection",
              { P ("points", PType::Array).req().describe ("Three or more [t, f] corners (seconds, Hz)"), mode },
              {}, NeedsDoc, {}, addPolygonCmd });
+    const auto smooth = P ("smooth", PType::Boolean)
+        .describe ("A smooth curve through the points (true) or straight segments; default: Selection > Smooth Line");
     r.add ({ "selection.addLine", "Add a Line (points, each with its bar's size) to the spectral selection, as the Line tool", "selection",
-             { linePoints, mode }, {}, NeedsDoc, {}, addLineCmd });
+             { linePoints, smooth, mode }, {}, NeedsDoc, {}, addLineCmd });
     r.add ({ "selection.clone", "Clone & Multiply: add copies of the spectral selection at frequency multipliers "
                                 "(the original stays)", "selection",
              { P ("multipliers", PType::Array).req().items (PType::Number, 0.0).describe ("e.g. [2, 3] for the 2nd and 3rd harmonics") },
@@ -610,7 +614,7 @@ void registerSelectionCommands (CommandRegistry& r)
              whichStored(), {}, NeedsDoc | Query, {}, storedGetCmd });
     r.add ({ "selections.store", "Store a selection: the current one, or one made of the given lines / rectangles", "selections",
              { P ("name", PType::String).describe ("Default: Selection NN"), P ("comment", PType::String),
-               P ("lines", PType::Array).describe ("Lines, each an array of points as selection.addLine"),
+               P ("lines", PType::Array).describe ("Lines, each an array of points as selection.addLine"), smooth,
                P ("rects", PType::Array).describe ("Rectangles {start, end, lowHz, highHz}") },
              {}, NeedsDoc, {}, storeCmd });
     r.add ({ "selections.duplicate", "Copy a stored selection (placed after it)", "selections",

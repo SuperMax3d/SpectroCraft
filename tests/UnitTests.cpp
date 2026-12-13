@@ -31,6 +31,7 @@
 #include "Panels.h"
 #include "ScrollBars.h"
 #include "MainWindow.h"
+#include "PrintImages.h"   // the Music Sheet's print pages (issue #225)
 #include "SoundMapPanel.h"    // the Sound Map panel (tests/regression/soundmap3d.inc)
 #include "SmInterp.h"         // the phone's map interpolation, also in space (soundmap3d.inc, issue #146)
 #include "SoundMapModels.h"   // its Models tab (soundmap_models.inc)
@@ -4301,11 +4302,11 @@ const int kNumPanels = 10;
         // panels, +1: "Video" listed with them (after Drawing, issue #10),
         // +1: "Model" (issue #40), +1: "File Info" (issue #67),
         // +1: "Markers - Folder" (#93, right under Markers), +1: "Sound Map" (last; issue #146),
-        // +1 "Keyboard Shortcuts..." (issue #189), +1 the "Allow multiple instances" toggle,
+        // +1 "Music Sheet" (issue #225), +1 "Keyboard Shortcuts..." (issue #189), +1 the "Allow multiple instances" toggle,
         // +1 "Allow AI control (localhost)" when the control server is built
         // in (separators are not counted by getNumItems). The Diagnostic Log
         // toggle moved to the Help menu (issue #11).
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");
 
         // The toggle is checked by default; clicking it flips the setting and
         // persists it to the store file immediately.
@@ -4441,7 +4442,7 @@ const int kNumPanels = 10;
 
         const int wIdx = windowMenuIndex (*win);
         juce::PopupMenu wm = win->getMenuForIndex (wIdx, "Window");
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");   // + Music Sheet (#225)
 
         // Reopening a closed panel from the Window menu works after restart too.
         win->menuItemSelected (MainWindow::MenuIDs::WindowPanelBase + 4, wIdx);   // tables
@@ -32076,6 +32077,13 @@ static void testWriteDataToNewChannels()
 #include "regression/levels_223.inc"        // levels of a multi-channel file in one pass (#223)
 #include "regression/coherence_220.inc"     // the Coherence colour maps: coherence on the Stereo Pan colours (#220)
 #include "regression/harmonics_219.inc"     // Select Harmonics / Store Harmonics as Group: a partial's other harmonics (#219)
+#include "regression/smooth_line_226.inc"   // Selection > Smooth Line: a curve through the Line's points (#226)
+#include "regression/music_225.inc"         // the Music Sheet panel: notes, tempo map, staff, track (#225)
+#include "regression/music_227.inc"         // the #227 review: Multi Track, MIDI, View / Export, themes, Move, Autotune
+#include "regression/music_227b.inc"        // Max's second round on #227: lyrics, MIDI transposed, Autotune settings, Del
+#include "NoteSynth.h"                          // Play Notes (#227c)
+#include "regression/music_227c.inc"        // Max's third round on #227: Configure Sheet, texts in place, engines, Play Notes
+#include "regression/music_227d.inc"        // Max's fourth round on #227: the track zoomed out, greyed fields' hints
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32396,6 +32404,20 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("harmonics: the spectrogram's and the Selection panel's menus (#219)", testHarmonicsMenus219);
     SC_RUN_TEST ("harmonics: the settings dialog, options, Nyquist and round ends (#219)", testHarmonicsDialog219);
     SC_RUN_TEST ("harmonics: timings with SC_HARM219_BENCH=1 (#219)", testHarmonicsBench219);
+    SC_RUN_TEST ("smooth line: the curve, its area, transforms, saved (#226)", testSmoothLineModel226);
+    SC_RUN_TEST ("smooth line: the menu item, the Line tool, Shift+click, AI control, remembered (#226)", testSmoothLineInApp226);
+    SC_RUN_TEST ("music sheet: names, tempo map, JSON, score (#225)", testMusicModel225);
+    SC_RUN_TEST ("music sheet: note detection (#225)", testMusicDetect225);
+    SC_RUN_TEST ("music sheet: panel, page, track, overlay, saved in the WAV (#225)", testMusicPanel225);
+    SC_RUN_TEST ("music sheet: tracks, texts, MIDI, themes, layout (#227)", testMusicModel227);
+    SC_RUN_TEST ("music sheet: autotune pitch curves and correction (#227)", testMusicAutotune227);
+    SC_RUN_TEST ("music sheet: panel review, View / Export, Multi Track, Move, Autotune (#227)", testMusicPanel227);
+    SC_RUN_TEST ("music sheet: lyrics, MIDI transposed, Autotune settings (#227b)", testMusicLyricsMidiAutotune227b);
+    SC_RUN_TEST ("music sheet: Lyric field, Del in the track and on the spectrogram, Autotune settings (#227b)", testMusicPanel227b);
+    SC_RUN_TEST ("music sheet: Autotune engines and vibrato, synthesizer, page hits (#227c)", testMusicEnginesSynth227c);
+    SC_RUN_TEST ("music sheet: Configure Sheet, texts in place, playhead, Add Note, Play Notes (#227c)", testMusicPanel227c);
+    SC_RUN_TEST ("music sheet: the dedicated track zoomed out, bars left out behind a gap (#227d)", testMusicTrackLayout227d);
+    SC_RUN_TEST ("music sheet: greyed fields' hints, the shortened track in the window (#227d)", testMusicTrackPanel227d);
     SC_RUN_TEST ("resample is undoable in the app, sessions included (#127)", testResampleUndoInApp);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);

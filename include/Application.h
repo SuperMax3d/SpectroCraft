@@ -15,6 +15,7 @@
 #include "TrackIndicators.h"   // sc::ind::StoredRange (storedCurveRanges)
 #include "Favorites.h"         // File > Open Favorite (issue #196)
 #include "HarmonicSelect.h"    // Select Harmonics (issue #219)
+#include "PitchCorrect.h"      // the Music Sheet's Autotune (the #227 review)
 #include <vector>
 #include <memory>
 #include <functional>
@@ -114,6 +115,14 @@ public:
     double brushRadiusHz () const { return brushSizeInPercent () ? 0.0 : (double) brushHzValue (); }
     /** The brush size as the menus and the footer show it: "4%" or "50 Hz". */
     juce::String brushSizeText () const;
+    /** Issue #226 (Selection > Smooth Line, settings.smoothLine, on for a new
+        user): the Line tool's new lines are smooth curves through their
+        points. */
+    bool smoothLine () const { return settings.smoothLine; }
+    /** Turns Smooth Line on or off (saved with the settings by the caller)
+        and makes the active file's lines in the spectral selection follow,
+        so the change shows at once. */
+    void setSmoothLine (bool on);
     bool playSpectralSel = false;
 
     // Clone & Multiply interactive picking (Selection panel): the first click
@@ -924,6 +933,171 @@ public:
     bool modelPickClick (double t, double fHz);
     std::function<void()> onModelPickChanged;
 
+    // ---- Music Sheet panel (issue #225): the active file's notes -----------
+    // Model: include/MusicSheet.h; drawing: include/MusicNotation.h; actions:
+    // src/ApplicationMusic.cpp; behaviour: docs/music-sheet.md.
+    /** The active document's sheet (nullptr when no file is open). */
+    sc::music::Sheet* musicSheet();
+    /** Call after changing the sheet: marks the file's metadata dirty and
+        fires onMusicSheetChanged. */
+    void musicSheetChanged();
+    /** Set by MainWindow: the sheet, or the note / bar picked, changed
+        (the panel, the track and the spectrogram's overlay follow). */
+    std::function<void()> onMusicSheetChanged;
+    /** The note and the bar picked in the sheet, the track or the panel
+        (0 / INT_MIN: none); the spectrogram shows them highlighted. */
+    int musicSelectedNote = 0;
+    int musicSelectedBar = INT_MIN;
+    /** More notes picked with Shift+click (the page, the track, the
+        spectrogram; Max's comment on PR #227), besides musicSelectedNote. */
+    std::vector<int> musicExtraNotes;
+    /** Every picked note (musicSelectedNote first) that is still in the sheet. */
+    std::vector<int> musicPickedNotes() const;
+    /** Shift+click: adds the note to the pick (it becomes the one the panel's
+        fields show), or takes it out when it was in. */
+    void toggleMusicNote (int id);
+    /** Deletes every picked note (Del in the panel, the track or on the
+        spectrogram); returns how many went. */
+    int deleteMusicNotes();
+    /** Picks a note: the playhead goes to its start and the views show it
+        (time, and the frequency when the spectrogram's axis does not). */
+    void selectMusicNote (int id);
+    /** Picks a bar (0 = bar 1): the playhead goes to its start and the views
+        show it. */
+    void selectMusicBar (int bar);
+    /** Forgets the picked note and bar (another file, the notes replaced). */
+    void clearMusicSelection();
+    /** The band Detect searches: the override when Auto is off, else the
+        spectral selection's band when there is one, else 50 - 2000 Hz. */
+    std::pair<double, double> musicDetectionBand() const;
+    /** The time range Detect analyses: the time selection, else the whole file. */
+    juce::Range<double> musicDetectionSpan() const;
+    /** The active file's visible channels mixed to mono, for the detection. */
+    sc::music::Source musicSource (const FileDoc& d) const;
+    /** Detects the notes of musicDetectionSpan() with the sheet's settings and
+        replaces the notes that start in it. */
+    bool detectMusicNotes (juce::String* err = nullptr, const std::function<bool (double)>& progress = {});
+    /** Set by MainWindow: true while the notes are drawn over the spectrogram
+        (the Music Sheet panel open or its track shown, and the panel's
+        View > Spectrogram on). */
+    std::function<bool()> musicOverlayShown;
+    /** The sources Detect reads: the visible channels mixed (track 0), or
+        with Multi Track each visible channel on its own (track = channel). */
+    std::vector<sc::music::TrackSource> musicSources (const FileDoc& d) const;
+    /** One channel of the file, for Multi Track and the Autotune. */
+    sc::music::Source musicChannelSource (const FileDoc& d, int channel) const;
+    /** After a detection from `sources`: the tracks exist and know their channel. */
+    void applyDetectedTracks (FileDoc& d, const std::vector<sc::music::TrackSource>& sources);
+    /** Reads the View choices (the constructor). */
+    void loadMusicPrefs();
+
+    // The #227 review: the panel's View menu (the user's choice for every
+    // file, settings key "music_view"), and the analysis / display settings
+    // remembered from one file to the next ("music_settings").
+    struct MusicView
+    {
+        bool track = false;      // View > Dedicated Track
+        bool overlay = true;     // View > Spectrogram (the notes over it)
+        bool panelDark = true;   // the panel's sheet in the app's colours (Print / PNG stay white)
+        bool trackDark = true;   // the dedicated track's colours
+        bool operator== (const MusicView& o) const
+        {
+            return track == o.track && overlay == o.overlay && panelDark == o.panelDark && trackDark == o.trackDark;
+        }
+    };
+    MusicView musicView;
+    /** Sets and saves the View choices; the panel, the track and the overlay follow. */
+    void setMusicView (const MusicView& v);
+    /** Remembers the active sheet's analysis and display settings for the
+        files that have no sheet yet. */
+    void rememberMusicSettings();
+    /** A file without a saved sheet takes the remembered settings (called on
+        activation; harmless on a sheet that has its own). */
+    void seedMusicSheet (FileDoc& d);
+    /** View > Reset Settings: the active sheet's analysis and display, the
+        remembered ones and the View choices back to their defaults (the
+        notes, the tempo, the texts and the tracks stay). */
+    void resetMusicSettings();
+
+    // The #227 review's Autotune: each note's measured pitch (yellow on the
+    // spectrogram) and its correction (green, the note's own pitch unless
+    // redrawn), then Apply shifts the audio. Headless DSP: include/PitchCorrect.h.
+    struct AutotuneLine
+    {
+        int noteId = 0;
+        double refHz = 0.0;             // where the pitch was searched (the note's first measure)
+        double start = 0.0, end = 0.0;  // the note's span when measured
+        int midi = 60;                  // the note's pitch the target follows
+        sc::pitchfix::Curve measured, target;
+        bool custom = false;            // the green line was redrawn by hand
+    };
+    struct Autotune
+    {
+        bool active = false;
+        int docId = -1;
+        double vibrato = 0.0;           // 0..1 of the measured wobble the green line keeps (Max's comment on PR #227)
+        sc::pitchfix::Shaping shaping;  // Strength, Speed, Tolerance (Max's comment on PR #227)
+        sc::pitchfix::Method method = sc::pitchfix::Method::soundTouch;   // the engine Apply shifts with
+        std::vector<AutotuneLine> lines;
+    };
+    Autotune autotune;
+    /** Measures the notes of the time selection (else all of them) and shows
+        the lines; false with a message when there is no note to measure. */
+    bool startAutotune (juce::String* err = nullptr);
+    void stopAutotune();
+    /** The lines are shown for the active file. */
+    bool autotuneShown() const;
+    AutotuneLine* autotuneLine (int noteId);
+    /** The lines follow their notes: a moved note is measured again, a green
+        line not redrawn follows its note's pitch. */
+    void refreshAutotune();
+    /** The green lines that were not redrawn keep this much (0..1) of the
+        measured vibrato around their note's pitch (0: flat). */
+    void setAutotuneVibrato (double amount);
+    /** Strength, Speed and Tolerance (remembered with the Vibrato and the
+        engine, settings key "music_autotune"); the lines' result follows. */
+    void setAutotuneShaping (const sc::pitchfix::Shaping& shaping);
+    /** The engine Apply shifts the pitch with (SoundTouch or PSOLA; remembered). */
+    void setAutotuneMethod (sc::pitchfix::Method method);
+    /** The pitch Apply gives for a line: its green line through the shaping
+        (drawn dashed when that differs from the green line). */
+    sc::pitchfix::Curve autotuneResult (const AutotuneLine& line) const;
+    /** Every green line back to its note's pitch. */
+    void resetAutotuneTargets();
+    /** Shifts the audio under the lines (one undo step) and hides them. */
+    bool applyAutotune (std::string* err = nullptr);
+    /** Set by MainWindow: runs applyAutotune as an edit (streamed files are
+        loaded first, the views refreshed). */
+    std::function<void()> onApplyAutotune;
+
+    // Max's comment on PR #227 (third round): a note made from the spectral
+    // selection, and the sheet's notes played.
+    /** The note a spectral selection stands for: its time extent, and the
+        pitch of the strongest partial inside it (the median of the tracked
+        frequency), the nearest semitone; false when there is no spectral
+        selection or nothing to track in it. */
+    bool musicNoteFromSelection (sc::music::Note& out, juce::String* err = nullptr) const;
+    /** Adds a note (sounding pitch `midi`) on track `part`: picked, the views
+        follow. Returns its id. */
+    int addMusicNote (double start, double end, int midi, int part = 0);
+    /** The spectrogram's Add Note: the spectral selection's note when there
+        is one, else a note one beat long at (t, hz), its start rounded to
+        Round to and its pitch to the nearest semitone. Returns its id (0: none). */
+    int addMusicNoteAt (double t, double hz);
+    /** Plays the sheet's notes (include/NoteSynth.h) from the playhead, or
+        from the first note when the playhead is not among them, through the
+        engine's solo audio: the transport runs as usual (the playhead moves,
+        Space stops). False with a message when there is no note. */
+    bool startMusicPlayback (juce::String* err = nullptr);
+    void stopMusicPlayback();
+    bool musicPlaybackActive() const { return musicPlayback_.active; }
+    /** MainWindow's timer: the notes' playback ends when the transport
+        stopped or passed the last note's release. */
+    void updateMusicPlayback();
+    /** Set by MainWindow: the notes' playback started or ended (the play
+        buttons follow; the video's solo comes back). */
+    std::function<void()> onMusicPlaybackChanged;
+
     /** The active document's tables (empty vector when no file is open). */
     std::vector<sc::tables::TableData>& activeTables();
     int  tablesMode() const;
@@ -1080,6 +1254,7 @@ public:
         std::vector<DrawingItem> drawings;
         std::vector<ScttSegment> scttSegments;
         std::vector<sc::tables::TableData> tables;
+        sc::music::Sheet music;         // issue #225
         sc::session::Session session;   // issue #21
     };
 
@@ -1355,6 +1530,15 @@ public:
     std::function<void()> onBeforeActiveDocChange;
 
 private:
+    // The notes' playback (Max's comment on PR #227).
+    struct MusicPlayback
+    {
+        bool active = false;
+        int docId = -1;
+        double end = 0.0;       // the last note's release end (s)
+        bool wasLooping = false;
+    } musicPlayback_;
+
     std::unique_ptr<sc::control::ControlState> control_;
     // Set first thing in the destructor: workers waiting for a message-thread
     // commit (AI ops, Python) give up instead of deadlocking while the

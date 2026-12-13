@@ -222,6 +222,14 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   goes through `SpectralShape::brushHalfHeight (pct, hz, f)` (`Application::brushRadiusHz` is 0 in percentage mode). A
   stroke keeps it in `strokeRadiusHz` (saved as `hz`, beside the equivalent `pct` older readers use). The footer's
   Alt hint is `MainWindow::altModifierMeaning`. Tests in `round_201.inc` ("brush size in Hz").
+  Smooth Line (issue #226; Selection > Smooth Line, `Settings::smoothLine`, key `smooth_line`, on by default):
+  `SpectralShape::smooth` makes a Line's path a centripetal Catmull-Rom curve through its points
+  (`lineBarOnPath`, `lineSegmentSamples`, `linePathBars`: `lineSmoothSteps` bars per segment, the user's among
+  them; `rebuildLineOutline` builds the pieces and `pts` from them). The view draws and picks the curve
+  (`drawLineBars`, `lineSegmentAt`, `linePathSteps`); `Application::setSmoothLine` also switches the selection's
+  lines (`SpectralSelection::setLinesSmooth`). Saved as `"smooth": 1`; AI control `selection.addLine {smooth}`.
+  A dashed Line border is dashed run by run (JUCE's dashes join separate sub-paths). Tests
+  `tests/regression/smooth_line_226.inc` (`SC_SMOOTH226_SNAPSHOT=<folder>` writes pictures).
 - Select Harmonics / Store Harmonics as Group (issue #219; the spectrogram's right-click menu with a spectral
   selection, `CtxSelectHarmonics` / `CtxStoreHarmonicsGroup`, and the Selection panel's, items 22 / 23): the search is the
   headless `include/HarmonicSelect.h` + `src/HarmonicSelect.cpp` (`sc::harmonics::find`: the selected partial's track,
@@ -361,6 +369,46 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `include/Directionality.h` + `src/Directionality.cpp` (`sc::dir::extract`), the window `include/DirectionalityWindow.h`
   (`PanRangesEditor`: the pan bar and the directions' handles); the result goes through
   `Application::applyStemSeparationResult` (modes 1 and 3). Tests `tests/regression/directionality_185.inc`.
+- Music Sheet panel (issue #225; Window > Music Sheet, closed by default, dock id `musicsheet`): notes found in the audio
+  and written on a staff. The model is headless in `include/MusicSheet.h` + `src/MusicSheet.cpp` (`sc::music`: `Sheet`
+  with its JSON, `BarMap` / `moveBarLine` for the tempo map, `estimateTempo`, `detect`, `buildScore`; the mobile app
+  compiles it with `FileDoc`), kept in `FileDoc::musicSheet` (metadata key `musicSheet`; warped with the timeline in
+  `FileDoc::remapFor*`, restored by undo through `Patch::oldMusic` / `newMusic`). Drawing (page, PNG, print pages,
+  track, the spectrogram's overlay `SpectralView::drawOverlays`) is `include/MusicNotation.h` (`sc::music::draw`),
+  the panel `include/MusicSheetPanel.h`, the dedicated track `include/MusicTrack.h` (stacked above the tables strip by
+  `MainWindow::layoutEditor`), the actions `src/ApplicationMusic.cpp` (`Application::selectMusicNote` / `selectMusicBar`,
+  `musicSheetChanged`, `onMusicSheetChanged`, `musicOverlayShown`); printing `include/PrintImages.h` (Cocoa
+  `src/PrintImages_mac.mm`, GDI `src/PrintImages_win.cpp`, `lp` on Linux). Behaviour: `docs/music-sheet.md`; tests
+  `tests/regression/music_225.inc` (`SC_MUSIC225_SNAPSHOT=<folder>` writes pictures).
+  The #227 review: the View menu's choices are `Application::musicView` (settings key `music_view`; the track and the
+  overlay are no longer per file), the analysis / display settings are remembered for files without a sheet
+  (`rememberMusicSettings` / `seedMusicSheet`, key `music_settings`); Multi Track gives `Sheet::parts` (a `Part` per
+  channel, `Note::part`, `buildParts`, several staves a line in `layoutPage`, `drawTracks`, `noteInRow`); `Sheet::info`
+  (title, artist, text) and `draw::Header`; Save as MIDI is `sc::music::toMidi`; the notes are dragged with Move on the
+  spectrogram (`SpectralView::musicEditAt`); the Autotune's DSP is `include/PitchCorrect.h` (`sc::pitchfix`: YIN-like
+  `measure`, PSOLA `correct`), its state `Application::autotune`. Tests `tests/regression/music_227.inc`
+  (`SC_MUSIC227_SNAPSHOT=<folder>`). Max's second round on PR #227: a note's lyric `Note::text` (JSON index 7,
+  `ScoreEvent::text` on a chord's first piece, the page's lyric line `StaffGeom::lyricRoom` / `lyricY`, MIDI lyric
+  events), MIDI at the written pitch (Transpose applied), the Autotune's `sc::pitchfix::Shaping` / `shapeTarget`
+  (Strength, Speed, Tolerance; `Application::setAutotuneShaping`, key `music_autotune`), several notes picked
+  (`Application::musicExtraNotes`, `toggleMusicNote`, `deleteMusicNotes`; Del in `MusicTrackView::keyPressed` and
+  `MainWindow::keyPressed`; a selection tool's click on a note: `SpectralView::musicNoteAt`). Tests
+  `tests/regression/music_227b.inc`.
+  Max's third round: the texts, Transpose, Clef, Accidentals and instruments moved to the sheet's right-click
+  Configure Sheet... window (`MusicSheetConfigView`, `answerForTests`); a text on the page is edited in place by a slow
+  second click (`draw::Hits::texts` / `TextHit`, `SheetView::beginTextEdit`); the page's red playhead
+  (`Hits::timeLines`, `MusicSheetPanel::setPlayhead`); Add Note from the spectral selection
+  (`Application::musicNoteFromSelection`, `addMusicNoteAt`; the spectrogram's menu `CtxMusicAddNote` /
+  `CtxMusicDeleteNotes`); Shift now snaps the Move tool's note drags (free without); the Autotune's Vibrato strength
+  (`flatTarget (..., vibrato)`) and engines (`sc::pitchfix::Method`: SoundTouch's TDStretch after a sinc resampling, or
+  PSOLA; only the stretches whose pitch moves change, `correctedStretches`); Play Notes (`include/NoteSynth.h`,
+  `Application::startMusicPlayback` through `AudioEngine::setSoloAudio`, ended by `updateMusicPlayback` from MainWindow's
+  timer). Tests `tests/regression/music_227c.inc`.
+  Max's fourth round: the Move tool's Alt drag always moves the pitch by semitones; zoomed out, the dedicated track
+  spaces crowded bars as on the page and leaves out the bars under a widened one behind a "..." (`md::trackLayout`,
+  `TrackLayout`, the gaps passed to `drawSystem`; worked out from the first bar so panning keeps the same bars;
+  `MusicTrackView::barLineNear` only drags lines drawn at their time); a click on a greyed field of the panel shows
+  why in a bubble (`MusicSheetPanel::fieldHint` / `showFieldHint` / `shownHint`). Tests `tests/regression/music_227d.inc`.
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation

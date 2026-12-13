@@ -102,6 +102,8 @@ juce::String serialiseSavedSelections (const std::vector<SavedSpectralSelection>
                         for (size_t b = 0; b < sh.bars.size(); ++b)
                             s += (b > 0 ? "," : "") + num (sh.bars[b].w);
                         s += "]";
+                        if (sh.smooth)   // issue #226: a curve through the points
+                            s += ", \"smooth\": 1";
                     }
                     break;
                 default:   // Stroke: re-stamped from pts at load time. The
@@ -298,7 +300,9 @@ bool deserialiseSavedSelections (const juce::String& json,
                     if (std::vector<double> w; numbers (sp, "barw", w) && w.size() == bars.size())
                         for (size_t b = 0; b < bars.size(); ++b)
                             bars[b].w = w[b];
-                    sel.data.addLine (std::move (bars), subtract, false);
+                    // Issue #226: a smooth line (straight before it).
+                    const bool smooth = (int) sp.getWithDefault ("smooth", 0) != 0;
+                    sel.data.addLine (std::move (bars), subtract, false, smooth);
                 }
                 else
                     sel.data.addPolygon (pts, subtract, false);
