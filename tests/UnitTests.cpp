@@ -32066,6 +32066,7 @@ static void testWriteDataToNewChannels()
 #include "regression/playhead_186.inc"      // a Rectangle / Lasso click moves the playhead like the Time Range tool (#186)
 #include "regression/cursors_205.inc"       // the spectrogram tools' mouse pointers (#205)
 #include "regression/shortcuts_189.inc"     // Window > Keyboard Shortcuts...: the user's own keys for menu commands (#189)
+#include "regression/shortcuts_231.inc"     // Shift+Home / Shift+End select to the file's start / end (#231)
 #include "regression/directionality_185.inc" // Effects > Directionality Extractor: directions by the spectral stereo pan (#185)
 #include "regression/mcp_207.inc"          // AI control: selections, stored selections, markers, tables, analysis, export (#207)
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
@@ -32371,6 +32372,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("keyboard shortcuts: the bindings and the search (#189)", testKeyBindingsModel189);
     SC_RUN_TEST ("keyboard shortcuts: set, refused, run, shown in the menus, saved (#189)", testUserShortcutsInApp189);
     SC_RUN_TEST ("keyboard shortcuts: the editor (#189)", testShortcutsEditor189);
+    SC_RUN_TEST ("keyboard shortcuts: Shift+Home / Shift+End select to the start / end (#231)", testShiftHomeEnd231);
     SC_RUN_TEST ("directionality extractor: weights, presets, extraction (#185)", testDirectionalityDsp185);
     SC_RUN_TEST ("directionality extractor: menu, window, handles, new file / new tracks (#185)", testDirectionalityWindow185);
     SC_RUN_TEST ("mcp #207: spectral and stored selections", testMcpSelections207);

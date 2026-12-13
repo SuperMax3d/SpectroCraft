@@ -12838,6 +12838,22 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
         goToFileEdge (key == juce::KeyPress::homeKey);
         return true;
     }
+    // Issue #231: Shift+Home / Shift+End select from the playhead to the file's
+    // start / end (the playhead goes there, as with Home / End). The anchor is
+    // the Shift+arrows' one, so Shift+Home then Shift+End (Shift held) selects
+    // from the same place to the other end.
+    if ((keyCode == juce::KeyPress::homeKey || keyCode == juce::KeyPress::endKey)
+        && mods.withoutMouseButtons() == juce::ModifierKeys (juce::ModifierKeys::shiftModifier)
+        && app.audioEngine().isFileLoaded())
+    {
+        if (shiftAnchorTime < 0.0)
+            shiftAnchorTime = app.playhead;
+        const double anchor = shiftAnchorTime;
+        goToFileEdge (keyCode == juce::KeyPress::homeKey);
+        app.selectionRow = -1;   // keyboard selection spans all rows
+        app.setSelection ({ std::min (anchor, app.playhead), std::max (anchor, app.playhead) });
+        return true;
+    }
     // Horizontal zoom: Ctrl+= / Ctrl+-   (Shift+ = produces '>', Shift+ - still '-')
     if (key == juce::KeyPress ('=', juce::ModifierKeys::commandModifier, 0)) { zoomHorizontal (1.5); return true; }
     if (key == juce::KeyPress ('-', juce::ModifierKeys::commandModifier, 0)) { zoomHorizontal (1.0 / 1.5); return true; }
@@ -13565,6 +13581,7 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "cmd+left", "the playhead (one video frame)" }, { "cmd+right", "the playhead (one video frame)" },
             { "cmd+shift+left", "selecting by one sample" }, { "cmd+shift+right", "selecting by one sample" },
             { "home", "Go to the start" }, { "end", "Go to the end" },
+            { "shift+home", "Select to the start" }, { "shift+end", "Select to the end" },
             { "cmd+tab", "Next file" }, { "cmd+shift+tab", "Previous file" }, { "`", "Maximise the panel group" },
             { "cmd+o", "File > Open" }, { "cmd+s", "File > Save" }, { "cmd+shift+s", "File > Save As" },
             { "cmd+shift+g", "Change Gain" }, { "cmd+shift+n", "Normalize" }, { "cmd+shift+i", "Fade In" },
