@@ -29,7 +29,9 @@ Outcome playCmd (Context& ctx)
         app.setPlayhead (std::clamp (ctx.num ("from", 0.0), 0.0, app.audioEngine().duration()));
     if (ctx.has ("loop") && ctx.flag ("loop", false) != app.audioEngine().isLooping())
         app.toggleLoop();
-    app.play();
+    // Issue #251: without "from", Play plays the time selection like the
+    // Play button (stops at its end unless looping); "from" plays from there.
+    app.play (! ctx.has ("from"));
     return Outcome::success (transportState (app));
 }
 
@@ -217,7 +219,9 @@ Outcome markersDeleteCmd (Context& ctx)
 
 void registerTransportCommands (CommandRegistry& r)
 {
-    r.add ({ "transport.play", "Start playback (from a position, optionally looping)", "transport",
+    r.add ({ "transport.play", "Start playback (from a position, optionally looping). Without from, a time selection "
+                               "is played like the Play button: from the playhead inside it, else from its start, "
+                               "stopping at its end unless looping", "transport",
              { P ("from", PType::Number).min (0).describe ("Start position (s)"), P ("loop", PType::Boolean) },
              {}, NeedsDoc | ActiveDocOnly, {}, playCmd });
     r.add ({ "transport.stop", "Stop playback", "transport", {}, {}, ActiveDocOnly, {}, stopCmd });

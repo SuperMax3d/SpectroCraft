@@ -600,14 +600,18 @@ public:
     bool runCustomShortcut (int slot);
     /** Right-click on the toolbar (issue #50): on a custom button Edit /
         Remove it; on any button Hide it; always Add Custom Button, Manage
-        Visible Buttons and Hide Toolbar. `id` = the button ("" = between). */
+        Visible Buttons and Hide Toolbar. `id` = the button ("" = between).
+        On Play, Loop and Play Spectral Selection come first (issue #251). */
     void showToolbarMenu (const juce::String& id);
     void fillToolbarMenu (const juce::String& id, juce::PopupMenu& m);
     void runToolbarMenuItem (const juce::String& id, int item);
     enum ToolbarMenuItems { TbEditCustom = 1, TbRemoveCustom, TbAddCustom, TbManage, TbHideButton, TbHideToolbar,
                             // Position submenu (issue #65): TbDockBase + Placement::Dock,
                             // TbAlignBase + Placement::Align.
-                            TbDockBase = 100, TbAlignBase = 110 };
+                            TbDockBase = 100, TbAlignBase = 110,
+                            // Play's menu (issue #251): the Transport menu's Loop and
+                            // Play Spectral Selection.
+                            TbLoop = 120, TbPlaySpectralSel };
     /** Where the toolbar sits (issue #65): the menu bar row, a row of its own
         (top / bottom) or a column (left / right), aligned at the start, the
         centre or the end; saved as "toolbar_placement". */
@@ -1205,6 +1209,7 @@ private:
     juce::String autoFftLabel_;              // cached "Auto (N)" combo label text
     bool iconApplied = false;                 // window icon set once HWND is available
     bool audioInitKickedOff = false;          // lazy device init started (timer-driven)
+    bool timerSawPlaying_ = false;            // the last tick saw playback running (issue #251)
     sc::WorkProgressDialog* audioInitDialog = nullptr;   // open while waiting for init
 
     // Left-side panels

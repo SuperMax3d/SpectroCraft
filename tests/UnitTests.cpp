@@ -25539,7 +25539,7 @@ static void testMainToolbar()
             auto& eng = app.audioEngine ();
             const double dur = eng.duration ();
            #if ! JUCE_MAC
-            CHECK (bar->button ("transport.play")->getTooltip () == "Play (Space)"
+            CHECK (bar->button ("transport.play")->getTooltip ().startsWith ("Play (Space)")   // + its right-click (#251)
                        && bar->button ("transport.stop")->getTooltip () == "Stop (Ctrl+.)"
                        && bar->button ("transport.record")->getTooltip () == "Record (Shift+F10)"
                        && bar->button ("transport.home")->getTooltip () == "Go to Start (Home)",
@@ -32053,6 +32053,7 @@ static void testWriteDataToNewChannels()
 #include "regression/view_layout_173.inc"   // the views shown and their ratio survive a restart (#173)
 #include "regression/generate_181.inc"      // Generate Silence / Noise / Tone with no file open: a new file first (#181)
 #include "regression/fixes_97_98_118.inc"   // playback at another device rate (#118), stem model folders (#98), pan legend (#97)
+#include "regression/playback_251.inc"     // Play stops at the selection's end, the loop badge, Play's right-click menu (#251)
 #include "regression/fixes_124_129.inc"   // marker title band (#124), undoable resample (#127), Stereo Pan for 2 channels (#128), Ctrl+N and Y / N (#129)
 #include "regression/selection_gain_162.inc" // the volume slider on a selection, soft edges (#162)
 #include "regression/indicators_154.inc"   // transcription indicators, lanes, View toggles, closest title (#154)
@@ -32348,6 +32349,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("stereo pan colour maps (#97)", testStereoPanColours);
     SC_RUN_TEST ("stereo pan legend: level and pan bars, Color Map (#97)", testPanLegend);
     SC_RUN_TEST ("playback at another device rate keeps the pitch (#118)", testPlaybackAtOtherDeviceRate);
+    SC_RUN_TEST ("playback: the engine stops at the play end, silent after it (#251)", testPlayEndInEngine251);
+    SC_RUN_TEST ("playback: Play plays the selection, its end follows it (#251)", testSelectionPlayback251);
+    SC_RUN_TEST ("playback: the loop badge on Play, Play's right-click menu (#251)", testPlayButtonLoop251);
     SC_RUN_TEST ("stem separation model folders, Download and Run (#98)", testStemModelFolders);
     SC_RUN_TEST ("marker double-click in the titles' band only (#124)", testMarkerTitleBandDoubleClick);
     SC_RUN_TEST ("selection gain: slider, soft edges in time and frequency (#162)", testSelectionGainMaths162);

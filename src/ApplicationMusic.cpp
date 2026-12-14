@@ -746,7 +746,7 @@ bool Application::startMusicPlayback (juce::String* err)
     eng.setLooping (false);
     eng.setSoloAudio (solo);
     setPlayhead (t0);
-    play();
+    play (false);   // the notes, not the selection (issue #251)
     if (onMusicPlaybackChanged) onMusicPlaybackChanged();
     return true;
 }

@@ -1894,6 +1894,7 @@ void Application::setSelection (juce::Range<double> s, bool snapEdges)
     if (clamped == selection) return;
     selection = clamped;
     syncActiveDoc ();   // keep the active document's copy in step
+    syncPlayEnd ();     // a playback inside it stops at its new end (issue #251)
 
     // Notify the UI: both views need the new range and the status bar shows
     // the selection start/stop times. Firing on every change keeps the readout
@@ -6128,7 +6129,7 @@ bool Application::setPlaybackDevice (const juce::String& name)
     return true;
 }
 
-void Application::play()
+void Application::play (bool selectionPlayback)
 {
     if (!audioEngine().isFileLoaded()) return;
 
@@ -6150,10 +6151,35 @@ void Application::play()
             openPlaybackDevice (settings.playbackDevice);
     }
 
+    // Issue #251: with a time selection and Loop off, Play plays the
+    // selection - from the playhead when it is inside, else from its start
+    // (where a play that stopped at its end, or Stop, left it) - and stops at
+    // its end (syncPlayEnd).
+    playToSelectionEnd_ = selectionPlayback;
+    const auto sel = selection;
+    const double pos = audioEngine().position();
+    if (selectionPlayback && !audioEngine().isLooping() && sel.getLength() > 1e-6
+        && (pos < sel.getStart() - 1e-9 || pos >= sel.getEnd() - 1e-6))
+        setPlayhead (sel.getStart());
     // Restart from the beginning when playback is at (or past) the end.
-    if (audioEngine().position() >= audioEngine().duration() - 1e-6)
+    else if (pos >= audioEngine().duration() - 1e-6)
         setPlayhead (0.0);
+    syncPlayEnd();
     audioEngine().play();
+}
+
+void Application::syncPlayEnd()
+{
+    auto& eng = audioEngine();
+    double end = -1.0;
+    const auto sel = selection;
+    if (playToSelectionEnd_ && eng.isFileLoaded() && ! eng.isLooping() && sel.getLength() > 1e-6)
+    {
+        const double pos = eng.position();
+        if (pos >= sel.getStart() - 1e-9 && pos < sel.getEnd() - 1e-6)
+            end = sel.getEnd();
+    }
+    eng.setPlayEnd (end);
 }
 void Application::stop() { audioEngine().stop(); }
 void Application::pause() { audioEngine().pause(); }
@@ -6164,6 +6190,7 @@ void Application::toggleLoop()
     if (audioEngine().isLooping())
     {
         audioEngine().setLooping (false);
+        syncPlayEnd();   // a playback in the selection now stops at its end (issue #251)
         return;
     }
     // Loop the current selection, or the whole file when nothing is selected.
@@ -6172,6 +6199,7 @@ void Application::toggleLoop()
         r = { 0.0, audioEngine().duration() };
     audioEngine().setLoopRange (r);
     audioEngine().setLooping (true);
+    syncPlayEnd();
 }
 
 void Application::setPlayhead (double t)
