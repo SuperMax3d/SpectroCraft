@@ -6332,6 +6332,10 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case RecOptUnlimited:
             app.setRecordingMode (Application::RecordingState::Mode::Unlimited);
             break;
+        case RecOptNewFile:   // issue #237
+            app.recording.newFile = ! app.recording.newFile;
+            app.saveSettings ();
+            break;
         case RecOptLoop:
         {
             double secs = 0.0;
@@ -12242,6 +12246,10 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             juce::PopupMenu opts;
             for (const auto& item : recordingOptionItems (app))
                 opts.addItem (item.id, item.text, true, item.checked);
+            // Issue #237: Record goes into the open file, from the playhead;
+            // this brings back a new file for every take.
+            opts.addSeparator ();
+            opts.addItem (RecOptNewFile, "Record into a New File", true, app.recording.newFile);
             menu.addSubMenu ("Recording Options", opts);
         }
         menu.addSubMenu ("Recording Device", buildRecordingDeviceMenu (app));

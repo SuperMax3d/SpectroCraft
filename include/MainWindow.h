@@ -1070,6 +1070,7 @@ public:
         RecOptUnlimited = 4100,   // Recording Options submenu
         RecOptLoop,
         RecOptTimed,
+        RecOptNewFile,            // Record into a New File (issue #237; off: into the open file)
         // Transport > Playback Device (issue #64): the default, a disabled
         // placeholder, then PlaybackDeviceBase + index of the output device.
         PlaybackDeviceDefault = 4300, PlaybackDeviceNone = 4301,

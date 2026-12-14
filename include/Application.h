@@ -16,6 +16,7 @@
 #include "Favorites.h"         // File > Open Favorite (issue #196)
 #include "HarmonicSelect.h"    // Select Harmonics (issue #219)
 #include "PitchCorrect.h"      // the Music Sheet's Autotune (the #227 review)
+#include "RecordTake.h"        // recording into the open file (issue #237)
 #include <vector>
 #include <memory>
 #include <functional>
@@ -178,6 +179,14 @@ public:
         int64_t loopCapFrames = 0;         // set at start: max doc length in frames (Loop)
         int64_t timedTargetFrames = 0;     // set at start: auto-stop after this many frames
         juce::Time startTime;              // session start (zero-data watchdog)
+
+        // Issue #237: a take goes into the open file, from the playhead, in
+        // the file's channels and rate (Record into a New File: the old way).
+        bool newFile = false;              // Recording Options > Record into a New File (persisted)
+        bool intoFile = false;             // this session writes into an open document
+        int64_t startFrame = 0;            // where the take starts in the document (frames)
+        int64_t origLength = 0;            // the document's length when the take started
+        double deviceRate = 0.0;           // what the device delivers (resampled to the file's rate)
     };
     RecordingState recording;
 
@@ -193,8 +202,11 @@ public:
     /** "10s" / "1:30" style menu label for a duration in seconds. */
     static juce::String formatRecDurationSecs (double secs);
 
-    /** Creates a fresh in-memory document and starts capturing from the
-        selected recorder plugin/device (Transport > Recording Device). */
+    /** Starts capturing from the selected recorder plugin/device (Transport >
+        Recording Device). Issue #237: into the active file, from the
+        playhead, in its channels and rate (a take past the end lengthens it;
+        stopping records one undo step); into a fresh in-memory document when
+        no file is open or with Recording Options > Record into a New File. */
     bool startRecording (std::string* errOut);
     void stopRecording();
     FileDoc* recDoc() const { return recDoc_; }
@@ -1561,6 +1573,16 @@ private:
     // Recording session state (see startRecording/stopRecording).
     FileDoc* recDoc_ = nullptr;      // document being recorded into (validated on every tick)
     std::vector<float> recTmpBuf_;   // scratch for pulled frames
+    // Issue #237: the take in the file's layout and rate, frames not written
+    // yet (the audio thread was busy), and the samples the take overwrote
+    // (one row per channel, from recording.startFrame: its undo step).
+    sc::rec::StreamResampler recResampler_;
+    std::vector<float> recPending_;
+    std::vector<std::vector<float>> recSaved_;
+    int64_t recSavedFrames_ = 0;
+    /** Writes `frames` frames (the document's layout) where the take is up
+        to; false when the engine refused (the rest stays in recPending_). */
+    bool writeRecFrames (FileDoc* d, const float* data, int64_t frames);
 
     void loadSettings();   // restore persisted session settings from recentStore
 
