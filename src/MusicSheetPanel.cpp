@@ -570,7 +570,7 @@ MusicSheetPanel::MusicSheetPanel (Application& appIn) : app (appIn)
     styleLabel (slashLab, "/");
     styleLabel (firstBarLab, "Bar 1 at", "Where bar 1 starts in the file.");
     styleLabel (secLab, "s");
-    styleLabel (tuneLab, "Autotune", "Yellow: the pitch measured under each note. Green: its correction. With the Move tool, drag on a green line to redraw it (Alt+drag a note moves its pitch).");
+    styleLabel (tuneLab, "Autotune", "Yellow: the pitch measured under each note. Green: its correction. With the Move tool, drag on a green line to redraw it (a drag on a note moves it in time and pitch, Alt+drag its pitch only).");
     styleLabel (noteLab, "Note", "The picked note's written pitch: type C4, F#3, Bb2...");
     styleLabel (startLab, "Start", "The picked note's start, in seconds.");
     styleLabel (lengthLab, "Length", "The picked note's length, in seconds.");
