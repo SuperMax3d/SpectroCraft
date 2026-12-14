@@ -105,6 +105,7 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/Ed25519.cpp     # standalone SHA-512 + Ed25519 (signed update manifest)
         ${CMAKE_SOURCE_DIR}/src/Updates.cpp     # Help > Check for Updates
         ${CMAKE_SOURCE_DIR}/src/Recorder.cpp    # recorder plugin host (Transport > Record)
+        ${CMAKE_SOURCE_DIR}/src/RecordTake.cpp  # recording into the open file: channels, rate (issue #237)
         ${CMAKE_SOURCE_DIR}/src/AI/DfStft.cpp   # pure DSP (no OpenVINO dependency)
         ${SC_CONTROL_SOURCES}                   # AI control (registry, journal, jobs, --json)
 )

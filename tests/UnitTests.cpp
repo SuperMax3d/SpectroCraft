@@ -32084,6 +32084,7 @@ static void testWriteDataToNewChannels()
 #include "NoteSynth.h"                          // Play Notes (#227c)
 #include "regression/music_227c.inc"        // Max's third round on #227: Configure Sheet, texts in place, engines, Play Notes
 #include "regression/music_227d.inc"        // Max's fourth round on #227: the track zoomed out, greyed fields' hints
+#include "regression/record_237.inc"        // Record into the open file from the playhead, one undo step (#237)
 #include "regression/music_233.inc"         // Music Sheet: no track without notes, play button on the left, Alt = pitch only (#233)
 #include "regression/view_menu_235.inc"     // View > Show All Channels just above Channel 1, 2, ... (#235)
 
@@ -32375,6 +32376,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("keyboard shortcuts: set, refused, run, shown in the menus, saved (#189)", testUserShortcutsInApp189);
     SC_RUN_TEST ("keyboard shortcuts: the editor (#189)", testShortcutsEditor189);
     SC_RUN_TEST ("keyboard shortcuts: Shift+Home / Shift+End select to the start / end (#231)", testShiftHomeEnd231);
+    SC_RUN_TEST ("recording: take helpers, channels and rate (#237)", testRecordTakeHelpers237);
+    SC_RUN_TEST ("recording: into the open file from the playhead, one undo step (#237)", testRecordIntoFile237);
     SC_RUN_TEST ("music sheet: no track without notes, play button left, Alt drags the pitch only (#233)", testMusicSheet233);
     SC_RUN_TEST ("view menu: Show All Channels just above Channel 1 (#235)", testViewMenuShowAllChannels235);
     SC_RUN_TEST ("directionality extractor: weights, presets, extraction (#185)", testDirectionalityDsp185);

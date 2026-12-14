@@ -1729,13 +1729,24 @@ switches back to it once it is plugged in again.
      host, so any plugin works with it.
    - Devices whose width varies (e.g. loopback endpoints) show a plain count
      list instead.
-2. **Transport > Record** (or press **Shift+F10**) — starts recording into a new
-   document named `rec_YYYYMMDD_HHMMSS.wav` (made unique against other open
-documents). The menu item becomes **Stop Recording**; stopping drains whatever is
-still buffered in the plugin and rebuilds the mipmap pyramid so the overview
-shows the whole take. Pressing Shift+F10 again stops it.
-3. Save the document as usual (File > Save) to keep it on disk — until then it
-   lives only in memory like any other unsaved file.
+2. **Transport > Record** (or press **Shift+F10**) — with a file open, records
+   **into that file, from the playhead** (issue #237): the take overwrites what
+   was there and lengthens the file when it runs past its end; the playhead
+   follows the take. It has the file's channels (a mono file records one
+   channel: the device channel picked in the device dialog, else the device's
+   first; a file with more channels than the device repeats the device's last
+   one) and the file's sample rate (the device's rate is converted when it
+   differs; a file streamed from disk is loaded into memory first). Stopping
+   makes the take **one undo step** ("Record"): Undo puts back the samples it
+   overwrote and the file's length. With no file open, or with **Recording
+   Options > Record into a New File** checked, it records into a new document
+   named `Recording_YYYY-MM-DD_HHMMSS` (made unique against other open
+   documents) in the device's channels and rate, as before.
+   The menu item becomes **Stop Recording**; stopping drains whatever is
+   still buffered in the plugin and rebuilds the mipmap pyramid so the overview
+   shows the whole take. Pressing Shift+F10 again stops it.
+3. Save the document as usual (File > Save) to keep it on disk — until then the
+   take lives only in memory like any other unsaved change.
 
 ### Recording options (Unlimited / Loop Mode / Timed)
 
@@ -1754,6 +1765,11 @@ shows the whole take. Pressing Shift+F10 again stops it.
 - **Timed** — clicking it asks for a recording duration and updates the menu to
   e.g. *"Timed (10s)"*. Recording starts as usual and stops automatically when
   the requested amount has been captured; the finished document stays open.
+
+Into an open file, Loop Mode loops over that duration from the playhead
+(lengthening the file if the loop runs past its end) and Timed stops after it.
+**Record into a New File** (issue #237, off by default) is a separate check in
+the same submenu.
 
 The mode and its duration are remembered between sessions (like the device
 selection). If a mode is selected without a usable duration it falls back to

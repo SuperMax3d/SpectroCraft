@@ -355,6 +355,7 @@ void Application::loadSettings ()
                              .getDoubleValue ();
         recording.durationSecs = (d > 0.0 && std::isfinite (d)) ? d : 0.0;
     }
+    recording.newFile = recentStore->getIntValue ("rec_new_file", 0) != 0;   // issue #237
 
     // Recorded actions survive restarts via the same store.
     actions.loadFromJson (recentStore->getValue ("actions_json"));
@@ -464,6 +465,7 @@ void Application::saveSettings ()
     recentStore->setValue ("rec_depth", recording.bitDepth);
     recentStore->setValue ("rec_mode", (int) recording.mode);
     recentStore->setValue ("rec_duration", juce::String (recording.durationSecs));
+    recentStore->setValue ("rec_new_file", recording.newFile ? 1 : 0);
     recentStore->save ();
 }
 
@@ -1400,65 +1402,105 @@ juce::String Application::formatRecDurationSecs (double secs)
            + juce::String (totalSecs % 60).paddedLeft ('0', 2);
 }
 
+bool Application::writeRecFrames (FileDoc* d, const float* data, int64_t frames)
+{
+    // Where the take is up to: from its start, wrapping inside the loop
+    // window in Loop mode. Inside the document's length a frame overwrites
+    // (keeping what was there for the undo step, issue #237), past its end
+    // it lengthens the document.
+    auto& eng = d->engine;
+    const int ch = eng.numChannels ();
+    const int64_t cap = (recording.mode == RecordingState::Mode::Loop) ? recording.loopCapFrames : 0;
+    int64_t done = 0;
+    while (done < frames)
+    {
+        const int64_t rel = cap > 0 ? recording.framesRecorded % cap : recording.framesRecorded;
+        const int64_t pos = recording.startFrame + rel;
+        const int64_t m = std::min (frames - done, cap > 0 ? cap - rel : frames - done);
+        const int64_t total = eng.numSamples ();
+        const int64_t over = std::clamp<int64_t> (total - pos, 0, m);
+        const float* src = data + (size_t) done * (size_t) ch;
+        if (over > 0)
+        {
+            // The original samples under the take, the first time it gets there.
+            if (recording.intoFile)
+            {
+                const int64_t savedEnd = recording.startFrame + recSavedFrames_;
+                const int64_t wantEnd = std::min (pos + over, recording.origLength);
+                if (wantEnd > savedEnd)
+                {
+                    const int64_t n = wantEnd - savedEnd;
+                    if ((int) recSaved_.size () != ch) recSaved_.assign ((size_t) ch, {});
+                    for (int c = 0; c < ch; ++c)
+                    {
+                        auto& row = recSaved_[(size_t) c];
+                        row.resize ((size_t) (recSavedFrames_ + n));
+                        eng.readSamples (c, savedEnd, n, row.data () + recSavedFrames_);
+                    }
+                    recSavedFrames_ += n;
+                }
+            }
+            if (! eng.overwriteSamples (src, pos, over))
+                break;   // the audio thread is in the buffer: next tick
+        }
+        if (m > over && ! eng.appendSamples (src + (size_t) over * (size_t) ch, m - over))
+        {
+            recording.framesRecorded += over;
+            done += over;
+            break;
+        }
+        recording.framesRecorded += m;
+        done += m;
+    }
+    if (done < frames)
+    {
+        recPending_.assign (data + (size_t) done * (size_t) ch, data + (size_t) frames * (size_t) ch);
+        return false;
+    }
+    return true;
+}
+
 bool Application::pullRecFrames (FileDoc* d, long long cap)
 {
     auto& eng = d->engine;
     const int ch = eng.numChannels ();
     if (ch <= 0 || cap <= 0) return false;
 
-    // Loop mode: once the document reaches its configured length it stops
-    // growing and progressively overwrites from the start instead. The write
-    // position is where the running capture stream currently sits inside the
-    // fixed-size window, so the buffer always holds one contiguous stretch of
-    // the stream (a sliding window). While still filling, pulls are clamped
-    // so the document lands exactly on its capacity.
-    const bool loopMode = recording.mode == RecordingState::Mode::Loop
-                          && recording.loopCapFrames > 0;
-    // numSamples() is the per-channel length, i.e. the frame count.
-    const bool loopFull = loopMode
-                          && eng.numSamples () >= recording.loopCapFrames;
+    // Frames a busy audio thread refused last time go first.
+    if (! recPending_.empty ())
+    {
+        const std::vector<float> pending = std::move (recPending_);
+        recPending_.clear ();
+        if (! writeRecFrames (d, pending.data (), (int64_t) (pending.size () / (size_t) ch)))
+            return false;
+    }
 
     auto& host = sc::rec::RecorderHost::instance ();
     const long long avail = host.availableFrames ();
     if (avail <= 0) return false;
-    long long n = std::min (avail, cap);
-    int64_t writePosFrame = 0;   // only used in loop mode
-    if (loopMode)
-    {
-        const int64_t pos = recording.framesRecorded % recording.loopCapFrames;
-        writePosFrame = pos;
-        n = std::min (n, (long long) (recording.loopCapFrames - pos));   // stop at the wrap edge
-    }
+    const long long n = std::min (avail, cap);
 
-    // The plugin delivers in its own source layout. When a single channel is
-    // selected we read the full source width and pick that channel out.
-    const int srcCh = std::max (ch, recording.srcChannels > 0 ? recording.srcChannels : ch);
+    // The plugin delivers in its own source layout: read its full width,
+    // then put it in the document's channels (a picked channel, or the
+    // device's channels in order) and the document's rate (issue #237).
+    const int srcCh = std::max (1, recording.srcChannels > 0 ? recording.srcChannels : ch);
     recTmpBuf_.resize ((size_t) n * (size_t) srcCh);
     const int frames = host.read (recTmpBuf_.data (), srcCh, n);
     if (frames <= 0) return false;
 
-    float* docData = recTmpBuf_.data ();
-    std::vector<float> mapped;   // only used when a channel pick is needed
-    if (!(srcCh == ch && recording.channelMode == 0))
+    std::vector<float> mapped;
+    sc::rec::mapChannels (recTmpBuf_.data (), srcCh, frames, ch,
+                          recording.channelMode >= 1 ? recording.channelMode - 1 : -1, mapped);
+    if (recResampler_.converts ())
     {
-        const int pick = recording.channelMode >= 1 ? recording.channelMode - 1 : 0;
-        mapped.resize ((size_t) frames * (size_t) ch);
-        for (long long f = 0; f < frames; ++f)
-            for (int c = 0; c < ch; ++c)
-                mapped[(size_t) f * (size_t) ch + (size_t) c] =
-                    recTmpBuf_[(size_t) f * (size_t) srcCh
-                              + (recording.channelMode >= 1 ? (size_t) pick : (size_t) c)];
-        docData = mapped.data ();
+        std::vector<float> out;
+        out.reserve (mapped.size () + 16 * (size_t) ch);
+        recResampler_.process (mapped.data (), frames, out);
+        mapped.swap (out);
     }
-
-    // overwriteSamples() takes a frame position (not an interleaved sample index).
-    const bool ok = loopFull ? eng.overwriteSamples (docData, writePosFrame, frames)
-                             : eng.appendSamples (docData, frames);
-    if (!ok)
-        return false;   // audio thread busy - data stays in the plugin ring
-
-    recording.framesRecorded += frames;
-    return true;
+    const int64_t outFrames = (int64_t) (mapped.size () / (size_t) ch);
+    if (outFrames <= 0) return true;
+    return writeRecFrames (d, mapped.data (), outFrames);
 }
 
 bool Application::startRecording (std::string* errOut)
@@ -1480,28 +1522,48 @@ bool Application::startRecording (std::string* errOut)
     if (host.findPlugin (recording.pluginId) == nullptr)
         return fail ("The selected recorder plugin is no longer available.");
 
+    // Issue #237: the take goes into the open file, from the playhead, unless
+    // no file is open or Recording Options > Record into a New File is on.
+    FileDoc* target = (! recording.newFile && doc () != nullptr && doc ()->engine.isFileLoaded ()
+                       && doc ()->engine.numChannels () > 0) ? doc () : nullptr;
+    if (target != nullptr)
+    {
+        // A file streamed from disk is loaded into memory first.
+        std::string e;
+        if (! target->engine.ensureEditable (&e))
+            return fail ("Could not record into this file: " + juce::String (e.empty () ? "it cannot be edited" : e));
+    }
+    const double fileRate = target != nullptr ? target->engine.sampleRate () : 0.0;
+
     // Determine the device's source channel count so a single-channel
     // selection can be honoured host-side: the plugin always captures its
     // full width and pullRecFrames() picks out the wanted channel.
     int devCh = recording.channels;
+    double wantRate = recording.rate;
     if (const auto* p = host.findPlugin (recording.pluginId))
         for (const auto& d : p->devices)
         {
             if (d.id != recording.deviceId) continue;
             devCh = std::max (1, d.maxChannels);
 
+            auto supports = [&d] (double r)
+            {
+                if (! d.rates.empty ())
+                {
+                    for (double x : d.rates)
+                        if (std::abs (x - r) <= 1.0) return true;
+                    return false;
+                }
+                return r >= d.minRate && r <= d.maxRate;
+            };
             // Shared-mode WASAPI can only capture at the endpoint's engine rate.
             // If the persisted/selected rate isn't supported by this device,
             // fall back to its default instead of failing the whole session
             // (e.g. a 44100 Hz mic setting carried over to a 48000 Hz loopback).
-            bool rateOk = false;
-            if (!d.rates.empty ())
-                for (double r : d.rates)
-                    if (std::abs (r - recording.rate) <= 1.0) { rateOk = true; break; }
-            else if (recording.rate >= d.minRate && recording.rate <= d.maxRate)
-                rateOk = true;
-            if (!rateOk && d.defaultRate > 0.0)
+            // Into a file: its own rate when the device has it (no resampling).
+            if (! supports (recording.rate) && d.defaultRate > 0.0)
                 recording.rate = d.defaultRate;
+            wantRate = (fileRate > 0.0 && supports (fileRate)) ? fileRate : recording.rate;
             break;
         }
 
@@ -1511,62 +1573,91 @@ bool Application::startRecording (std::string* errOut)
     else
     {
         recording.channelMode = 0;   // stale/invalid selection - record all channels
-        wantCh = std::clamp (recording.channels, 1, devCh);
+        wantCh = target != nullptr ? devCh : std::clamp (recording.channels, 1, devCh);
     }
 
     sc_rec_negotiated neg {};
     if (!host.configure (recording.pluginId, recording.deviceId,
-                         wantCh, recording.rate, recording.bitDepth,
+                         wantCh, wantRate, recording.bitDepth,
                          &neg, errOut))
         return false;   // *errOut already set by the host
     recording.srcChannels = neg.channels;
-    recording.channels = (recording.channelMode >= 1) ? 1 : neg.channels;
-    recording.rate     = neg.rate;
+    recording.deviceRate = neg.rate;
     recording.bitDepth = neg.bitDepth;
+    if (target == nullptr)
+    {
+        recording.channels = (recording.channelMode >= 1) ? 1 : neg.channels;
+        recording.rate     = neg.rate;
+    }
+    // Into a file, the chosen rate stays as it was: the take is resampled
+    // from the device's rate to the file's when they differ.
+    const double docRate = target != nullptr ? fileRate : neg.rate;
 
-    // Mode-specific limits (Transport > Recording Options).
+    // Mode-specific limits (Transport > Recording Options), in the document's frames.
     recording.startTime = juce::Time::getCurrentTime ();
     if (recording.mode == RecordingState::Mode::Timed && recording.durationSecs > 0.0)
-        recording.timedTargetFrames = (int64_t) std::llround (recording.durationSecs * neg.rate);
+        recording.timedTargetFrames = (int64_t) std::llround (recording.durationSecs * docRate);
     else
         recording.timedTargetFrames = 0;
     if (recording.mode == RecordingState::Mode::Loop && recording.durationSecs > 0.0)
-        recording.loopCapFrames = (int64_t) std::llround (recording.durationSecs * neg.rate);
+        recording.loopCapFrames = (int64_t) std::llround (recording.durationSecs * docRate);
     else
         recording.loopCapFrames = 0;
 
-    if (!newFile (recording.channels, recording.rate))
-        return fail ("Could not create a new document for the recording.");
-    FileDoc* d = doc ();
-
-    // Timestamped name, made unique against the other open documents.
-    juce::String nm = recordingDocName ();
-    int k = 2;
-    for (;;)
+    FileDoc* d = target;
+    if (d == nullptr)
     {
-        bool used = false;
-        for (const auto& dd : docs)
-            if (dd->name == nm) { used = true; break; }
-        if (!used) break;
-        nm = recordingDocName () + " " + juce::String (k++);
+        if (!newFile (recording.channels, recording.rate))
+            return fail ("Could not create a new document for the recording.");
+        d = doc ();
+
+        // Timestamped name, made unique against the other open documents.
+        juce::String nm = recordingDocName ();
+        int k = 2;
+        for (;;)
+        {
+            bool used = false;
+            for (const auto& dd : docs)
+                if (dd->name == nm) { used = true; break; }
+            if (!used) break;
+            nm = recordingDocName () + " " + juce::String (k++);
+        }
+        d->name = nm;
+        recording.intoFile = false;
+        recording.startFrame = 0;
+        recording.origLength = 0;
     }
-    d->name = nm;
+    else
+    {
+        recording.intoFile = true;
+        recording.origLength = d->engine.numSamples ();
+        recording.startFrame = std::clamp<int64_t> ((int64_t) std::llround (playhead * fileRate), 0, recording.origLength);
+    }
+    recSaved_.clear ();
+    recSavedFrames_ = 0;
+    recPending_.clear ();
+    recResampler_.reset (d->engine.numChannels (), neg.rate, d->engine.sampleRate ());
 
     recDoc_ = d;
     if (!host.start (errOut))
     {
         host.stop ();
         recDoc_ = nullptr;
-        closeDoc ((int) docs.size () - 1);   // drop the empty document we just made
+        if (! recording.intoFile)
+            closeDoc ((int) docs.size () - 1);   // drop the empty document we just made
+        recording.intoFile = false;
         return false;   // *errOut already set by the host
     }
 
     recording.active = true;
     recording.framesRecorded = 0;
     recording.followEnd = true;
-    viewStart = 0.0;
-    viewEnd = std::max (1e-3, d->engine.duration ());   // ~0 at start; the first
-                                                       // tick snaps to the end
+    if (! recording.intoFile)
+    {
+        viewStart = 0.0;
+        viewEnd = std::max (1e-3, d->engine.duration ());   // ~0 at start; the first
+                                                           // tick snaps to the end
+    }
     recTmpBuf_.clear ();
     startTimerHz (25);
     if (onStateChange) onStateChange ();
@@ -1591,6 +1682,30 @@ void Application::stopRecording ()
         for (int guard = 0; guard < 100 && host.availableFrames () > 0; ++guard)
             if (!pullRecFrames (d, eng.sampleRate ()))
                 break;   // nothing left or audio thread busy - rest stays in ring
+        // The resampler's last frames, then anything a busy audio thread refused.
+        std::vector<float> tail;
+        recResampler_.flush (tail);
+        const int ch = std::max (1, eng.numChannels ());
+        for (int guard = 0; guard < 200 && (! recPending_.empty () || ! tail.empty ()); ++guard)
+        {
+            if (! recPending_.empty ())
+            {
+                const std::vector<float> pending = std::move (recPending_);
+                recPending_.clear ();
+                if (! writeRecFrames (d, pending.data (), (int64_t) (pending.size () / (size_t) ch)))
+                {
+                    juce::Thread::sleep (2);
+                    continue;
+                }
+            }
+            if (! tail.empty ())
+            {
+                const std::vector<float> t = std::move (tail);
+                tail.clear ();
+                writeRecFrames (d, t.data (), (int64_t) (t.size () / (size_t) ch));
+            }
+        }
+        recPending_.clear ();
     }
 
     // A session that ran for at least a second without receiving a single
@@ -1608,10 +1723,42 @@ void Application::stopRecording ()
     recording.active = false;
     recDoc_ = nullptr;
     stopTimer ();
+    const bool intoFile = recording.intoFile;
+    recording.intoFile = false;
+
+    // Issue #237: a take recorded into a file is one undo step (the samples
+    // it overwrote come back, a file it lengthened gets its length back).
+    if (d != nullptr && intoFile && recording.framesRecorded > 0)
+    {
+        const int64_t cap = recording.mode == RecordingState::Mode::Loop ? recording.loopCapFrames : 0;
+        const int64_t takeLen = std::min (cap > 0 ? std::min (recording.framesRecorded, cap) : recording.framesRecorded,
+                                          d->engine.numSamples () - recording.startFrame);
+        auto& eng = d->engine;
+        if ((int) recSaved_.size () != eng.numChannels ())
+            recSaved_.assign ((size_t) eng.numChannels (), {});
+        for (auto& row : recSaved_)
+            row.resize ((size_t) recSavedFrames_);
+        if (takeLen > 0)
+            eng.recordTakeStep (recording.startFrame, std::move (recSaved_), takeLen, "Record");
+        // The playhead ends where the take ends, as on a tape.
+        if (doc () == d && ! eng.isPlaying ())
+            setPlayhead ((double) (recording.startFrame + std::max<int64_t> (0, takeLen)) / eng.sampleRate ());
+    }
+    recSaved_.clear ();
+    recSavedFrames_ = 0;
 
     if (d != nullptr)
     {
-        if (zeroData)
+        if (zeroData && intoFile)
+        {
+            // Nothing came in: the file is as it was; say why.
+            juce::String msg = "No audio data was received from the device.";
+            const juce::String le = lastErr.trim ();
+            if (!le.isEmpty () && le != "no error")
+                msg += "\n\n" + le;
+            sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Recording", msg);
+        }
+        else if (zeroData)
         {
             int idx = -1;
             for (int i = 0; i < (int) docs.size (); ++i)
@@ -1690,8 +1837,19 @@ void Application::timerCallback ()
     // document is the active one; otherwise data keeps accumulating silently.
     if (doc () == d)
     {
+        // Into a file (issue #237) the edge is where the take is up to, which
+        // the playhead follows (unless the transport is playing).
+        double edge = eng.duration ();
+        if (recording.intoFile)
+        {
+            const int64_t cap = recording.mode == RecordingState::Mode::Loop ? recording.loopCapFrames : 0;
+            const int64_t rel = cap > 0 ? recording.framesRecorded % cap : recording.framesRecorded;
+            edge = (double) (recording.startFrame + rel) / eng.sampleRate ();
+            if (! eng.isPlaying () && std::abs (playhead - edge) > 1e-9)
+                setPlayhead (edge);
+        }
         const double oldT0 = viewStart, oldT1 = viewEnd;
-        stepRecordingWindow (viewStart, viewEnd, recording.followEnd, eng.duration ());
+        stepRecordingWindow (viewStart, viewEnd, recording.followEnd, edge);
         if (viewStart != oldT0 || viewEnd != oldT1)
         {
             if (onSetTimeWindow) onSetTimeWindow (viewStart, viewEnd);
