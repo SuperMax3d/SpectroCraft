@@ -5,6 +5,7 @@
 
 #include "AlertGate.h"
 #include "VideoWindow.h"
+#include "Appearance.h"
 
 //==============================================================================
 void applyImageAdjustments (juce::Image& image, double contrast, double brightness)
@@ -929,9 +930,9 @@ void VideoTracksPanel::paint (juce::Graphics& g)
         const float hi = std::min ((float) b.getWidth(), x2);
         if (hi > lo)
         {
-            g.setColour (juce::Colour::fromRGBA (70, 130, 255, 80));
+            g.setColour (sc::look::get().selectionFill());   // Window > Configuration (issue #234)
             g.fillRect (lo, 0.0f, hi - lo, (float) (b.getHeight() - kBarW));
-            g.setColour (juce::Colour::fromRGB (96, 150, 255));
+            g.setColour (sc::look::get().selectionEdge());
             if (x1 >= 0.0f && x1 <= (float) b.getWidth())
                 g.drawVerticalLine (x1, 0.0f, (float) (b.getHeight() - kBarW));
             if (x2 >= 0.0f && x2 <= (float) b.getWidth())

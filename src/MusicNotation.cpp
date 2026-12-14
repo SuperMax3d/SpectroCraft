@@ -4,6 +4,7 @@
  * overlay. See include/MusicNotation.h.
  */
 #include "MusicNotation.h"
+#include "Appearance.h"   // the overlay's note colours (issue #234)
 
 #include <algorithm>
 #include <cmath>
@@ -1282,13 +1283,15 @@ void drawOverlay (juce::Graphics& g, const Sheet& sheet, juce::Rectangle<int> pl
             const float x0 = r.getX(), x1 = r.getRight(), yTop = r.getY();
             const bool sel = n.id == selectedNote
                              || std::find (alsoSelected.begin(), alsoSelected.end(), n.id) != alsoSelected.end();
-            g.setColour (sel ? juce::Colour (0x80ffb020) : juce::Colour (0x5530d0ff));
+            // Window > Configuration (issue #234): the notes' and the picked notes' colours.
+            const auto& look = sc::look::get();
+            g.setColour (sel ? look.selectedNote.withAlpha ((juce::uint8) 0x80) : look.notes.withAlpha ((juce::uint8) 0x55));
             g.fillRect (r);
-            g.setColour (sel ? juce::Colour (0xffffb020) : juce::Colour (0xc030d0ff));
+            g.setColour (sel ? look.selectedNote : look.notes.withAlpha ((juce::uint8) 0xc0));
             g.drawRect (r, sel ? 2.0f : 1.0f);
             if (x1 - x0 >= 16.0f || sel)
             {
-                g.setColour (sel ? juce::Colour (0xffffd080) : juce::Colours::white.withAlpha (0.85f));
+                g.setColour (sel ? look.selectedNote.interpolatedWith (juce::Colours::white, 0.5f) : juce::Colours::white.withAlpha (0.85f));
                 // The picked note also says its frequency.
                 const auto label = sel ? noteName (n.midi, sheet.display.spelling) + "  " + juce::String (f, 1) + " Hz"
                                        : noteName (n.midi, sheet.display.spelling);
