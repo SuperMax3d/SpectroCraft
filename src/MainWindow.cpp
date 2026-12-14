@@ -1160,7 +1160,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     {
         const auto* s = app.doc() != nullptr ? &app.doc()->musicSheet : nullptr;
         return s != nullptr && app.musicView.overlay && (! s->notes.empty() || app.autotuneShown())
-               && (isPanelOpen ("musicsheet") || musicTrackWanted());
+               && (isPanelOpen ("musicsheet") || musicTrackChosen());
     };
     // The #227 review's Autotune: Apply shifts the audio as an edit (a
     // streamed file is loaded first; the views follow).
@@ -1938,6 +1938,13 @@ void MainWindow::handleTablesSepDrag (const juce::MouseEvent& e)
 }
 
 bool MainWindow::musicTrackWanted() const
+{
+    // Issue #233: a file without notes shows no track, even with View >
+    // Dedicated Track checked (it comes back with the first note).
+    return musicTrackChosen() && ! app.doc()->musicSheet.notes.empty();
+}
+
+bool MainWindow::musicTrackChosen() const
 {
     const auto* d = app.doc();
     return d != nullptr && app.musicView.track && app.audioEngine().isFileLoaded();
