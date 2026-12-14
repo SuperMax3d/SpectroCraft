@@ -14,7 +14,9 @@
  * Del removes them), a click in a bar picks
  * the bar; a bar line dragged sideways moves (remaps) that bar; the wheel and
  * a pinch zoom and pan the time like the other tracks. The little play button at
- * the top of the axis strip plays the notes (Max's third round on PR #227).
+ * the top left plays the notes (Max's third round on PR #227; on the left even
+ * with the vertical axis on the right, issue #233). MainWindow hides the track
+ * while the file has no notes (issue #233).
  */
 #pragma once
 
@@ -60,7 +62,8 @@ public:
     const sc::music::draw::Hits& hits() const { return hits_; }
     /** Computes the hits without drawing (headless tests). */
     void layoutHits();
-    /** The play button, at the top of the axis strip (the clef's place). */
+    /** The play button, always at the top left (issue #233): the axis strip's
+        top, or the plot's when the vertical axis is on the right. */
     juce::Rectangle<float> playButtonBox() const;
 
     std::function<void (double t0, double t1)> onTimeWindow;

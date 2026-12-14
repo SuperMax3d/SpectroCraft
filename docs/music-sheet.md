@@ -182,8 +182,8 @@ instrument's part).
   there (the line or space clicked, the position rounded).
 - The red line is the playhead, as in the tracks; while the transport runs the
   page scrolls to keep it in sight.
-- The round button at the page's top left (and at the top of the dedicated
-  track's axis strip) plays the notes: see "Play Notes" below.
+- The round button at the page's top left (and at the dedicated track's top
+  left) plays the notes: see "Play Notes" below.
 - **Export > Print...** opens the system's print dialog (macOS, Windows; on
   Linux the pages go to the default printer through CUPS's `lp`) with the
   sheet on A4 pages, the texts on top. **Export > Save as PNG...** writes the
@@ -200,7 +200,9 @@ that edit puts them back.
 continuous line: each bar between its times, so the notes line up with the
 data tracks. The clef sits in the axis strip. A click on a note or in a bar
 picks it as on the page; a bar line dragged sideways moves it; the wheel and a
-pinch zoom and pan the time; the separator under it resizes it.
+pinch zoom and pan the time; the separator under it resizes it. A file without
+notes shows no track, even with Dedicated Track checked (issue #233): it
+appears with the first note (Detect, Add Note, an imported MIDI file).
 
 Zoomed out, the notes would run into each other (Max's fourth round on PR
 #227). A bar whose notes no longer have room at their times is spaced as on
@@ -224,11 +226,12 @@ track is shown: a band a quarter tone either side of its frequency, named
 With the **Move** tool (V), the notes are edited right there (the #227
 review):
 
-- a drag in the middle of a note moves it in time; a drag on its left or right
-  edge moves its start or its end;
-- **Alt** + drag up or down changes its pitch, always by whole semitones
-  (Max's fourth round on PR #227; a note left on its own pitch keeps the
-  frequency it was measured at);
+- a drag in the middle of a note moves it in time and in pitch (issue #233); a
+  drag on its left or right edge moves its start or its end;
+- **Alt** + drag moves only its pitch (issue #233 swapped the two: Alt used to
+  be the only way to change the pitch);
+- the pitch always moves by whole semitones (Max's fourth round on PR #227; a
+  note left on its own pitch keeps the frequency it was measured at);
 - the times go anywhere; with **Shift** held, they are rounded to **Round to**
   (the start, and the length kept a whole number of steps; Max's third round
   on PR #227 reversed Shift);
@@ -333,8 +336,9 @@ overlapping notes (chords) are shifted one after the other.
 
 ## Play Notes
 
-The round button at the top left of the panel's page, or at the top of the
-dedicated track's axis strip (and **Play Notes** in the sheet's right-click
+The round button at the top left of the panel's page, or at the top left of
+the dedicated track (always on the left, even with View > Vertical Axis on
+Right, issue #233; and **Play Notes** in the sheet's right-click
 menu), plays the sheet's notes (Max's third round on PR #227): from the
 playhead when it is among the notes, else from the first note. The transport
 runs as usual (the playhead moves, Space stops); the button shows a square
