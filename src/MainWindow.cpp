@@ -12163,7 +12163,6 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addSeparator();
         menu.addItem (ViewShowWaveform, "Waveform View", true, showWaveformView);
         menu.addItem (ViewShowSpectral, "Spectrogram View", true, showSpectralView);
-        menu.addItem (ViewShowAllChannels, "Show All Channels", app.audioEngine().isFileLoaded(), false);
         menu.addItem (ViewShowLeftPanels, "Side Panels Visible\tCtrl+Shift+Enter", true, areLeftPanelsVisible ());
         menu.addItem (ViewShowToolbar, "Toolbar", true, toolbarVisible_);
         if (titleBarHidingSupported ())
@@ -12203,10 +12202,12 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         // Per-channel visibility toggles (applies to both views).
         // Ctrl/Shift+click shows only that channel; the same is available from
         // the keyboard: Ctrl+1..9 toggles a channel, Ctrl+Shift+1..9 solos it.
+        // Show All Channels heads that section, just above Channel 1 (issue #235).
         const int nch = app.audioEngine().numChannels();
+        menu.addSeparator();
+        menu.addItem (ViewShowAllChannels, "Show All Channels", app.audioEngine().isFileLoaded(), false);
         if (nch > 0)
         {
-            menu.addSeparator();
             for (int i = 0; i < nch; ++i)
             {
                 juce::String label = "Channel " + juce::String (i + 1);
