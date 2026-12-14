@@ -1228,7 +1228,8 @@ private:
     int musicTrackH_ = -1;            // dragged height; -1 = the track's preferred one
     double musicSepAnchorY_ = 0.0;    // the track's top in Editor coordinates (the drag)
     /** True when the active file's sheet asks for its dedicated track. */
-    bool musicTrackWanted() const;
+    bool musicTrackWanted() const;   // shown: chosen and the file has notes (issue #233)
+    bool musicTrackChosen() const;   // View > Dedicated Track on, a file open
     std::unique_ptr<TablesPanel> tablesPanel;                 // imported CSV tables (top group)
     std::unique_ptr<HistoryPanel> historyPanel;
     std::unique_ptr<ActionsPanel> actionsPanel;              // recorded actions (top group)
