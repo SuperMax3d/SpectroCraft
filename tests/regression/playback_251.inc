@@ -34,7 +34,7 @@ namespace play251
         return blocks;
     }
 
-    static bool near (double a, double b, double tol = 1e-9) { return std::abs (a - b) <= tol; }
+    static bool closeTo (double a, double b, double tol = 1e-9) { return std::abs (a - b) <= tol; }
 }
 
 static void testPlayEndInEngine251()
@@ -52,7 +52,7 @@ static void testPlayEndInEngine251()
     // An end at 0.1 s (frame 800): three full blocks, then 32 samples.
     eng.setPosition (0.0);
     eng.setPlayEnd (0.1);
-    CHECK (near (eng.playEnd(), 0.1), "#251 engine: the play end is kept");
+    CHECK (closeTo (eng.playEnd(), 0.1), "#251 engine: the play end is kept");
     eng.play();
     int blocks = 0;
     while (eng.isPlaying() && blocks < 10)
@@ -64,7 +64,7 @@ static void testPlayEndInEngine251()
         ++blocks;
     }
     CHECK (blocks == 4 && ! eng.isPlaying() && ! eng.isPaused(), "#251 engine: stopped in the block that reaches the end");
-    CHECK (near (eng.position(), 0.1), "#251 engine: the playhead stops exactly at the end: " + juce::String (eng.position(), 6));
+    CHECK (closeTo (eng.position(), 0.1), "#251 engine: the playhead stops exactly at the end: " + juce::String (eng.position(), 6));
     bool soundBefore = true, silentAfter = true;
     for (int i = 0; i < 32; ++i)
         soundBefore = soundBefore && std::abs (out.getSample (0, i) - 0.5f) < 1e-6f;
@@ -78,7 +78,7 @@ static void testPlayEndInEngine251()
     eng.setPosition (0.2);
     eng.play();
     runBlocks (eng, out, 1);
-    CHECK (eng.isPlaying() && near (eng.position(), 0.2 + 256.0 / 8000.0), "#251 engine: an end behind the playhead is ignored");
+    CHECK (eng.isPlaying() && closeTo (eng.position(), 0.2 + 256.0 / 8000.0), "#251 engine: an end behind the playhead is ignored");
     eng.stop();
 
     // Looping ignores it.
@@ -87,7 +87,7 @@ static void testPlayEndInEngine251()
     eng.setPosition (0.0);
     eng.play();
     runBlocks (eng, out, 4);
-    CHECK (eng.isPlaying() && near (eng.position(), 1024.0 / 8000.0), "#251 engine: looping plays past the end");
+    CHECK (eng.isPlaying() && closeTo (eng.position(), 1024.0 / 8000.0), "#251 engine: looping plays past the end");
     eng.stop();
     eng.setLooping (false);
 
@@ -97,7 +97,7 @@ static void testPlayEndInEngine251()
     eng.setPosition (0.5);
     eng.play();
     runBlocks (eng, out, 100);
-    CHECK (! eng.isPlaying() && near (eng.position(), 1.0), "#251 engine: without an end, the file's end");
+    CHECK (! eng.isPlaying() && closeTo (eng.position(), 1.0), "#251 engine: without an end, the file's end");
 
     // Another device rate (48 kHz: a sixth of a file sample per output
     // sample): the end is still met exactly.
@@ -106,7 +106,7 @@ static void testPlayEndInEngine251()
     eng.setPlayEnd (0.01);   // frame 80: the second block
     eng.play();
     const int b48 = runBlocks (eng, out, 10);
-    CHECK (b48 == 2 && ! eng.isPlaying() && near (eng.position(), 0.01), "#251 engine: at another device rate too");
+    CHECK (b48 == 2 && ! eng.isPlaying() && closeTo (eng.position(), 0.01), "#251 engine: at another device rate too");
     bool tail48 = true;
     for (int i = 226; i < 256; ++i)   // the end falls at output sample 224 (a rounding either side)
         tail48 = tail48 && out.getSample (0, i) == 0.0f;
@@ -129,40 +129,40 @@ static void testSelectionPlayback251()
         // No selection: from the playhead to the end of the file.
         app.setPlayhead (3.5);
         app.play();
-        CHECK (eng.isPlaying() && eng.playEnd() < 0.0 && near (eng.position(), 3.5), "#251: no selection, from the playhead");
+        CHECK (eng.isPlaying() && eng.playEnd() < 0.0 && closeTo (eng.position(), 3.5), "#251: no selection, from the playhead");
         runBlocks (eng, out, 1000);
-        CHECK (! eng.isPlaying() && near (eng.position(), 4.0), "#251: no selection, to the end of the file");
+        CHECK (! eng.isPlaying() && closeTo (eng.position(), 4.0), "#251: no selection, to the end of the file");
 
         // A selection with the playhead before it: from its start to its end.
         app.setPlayhead (0.5);
         app.setSelection ({ 1.0, 2.0 });
         CHECK (eng.playEnd() < 0.0, "#251: the playhead outside the selection: no end yet");
         app.play();
-        CHECK (near (app.playhead, 1.0) && near (eng.position(), 1.0), "#251: outside the selection, Play starts at its start");
-        CHECK (near (eng.playEnd(), 2.0), "#251: ... and stops at its end");
+        CHECK (closeTo (app.playhead, 1.0) && closeTo (eng.position(), 1.0), "#251: outside the selection, Play starts at its start");
+        CHECK (closeTo (eng.playEnd(), 2.0), "#251: ... and stops at its end");
         runBlocks (eng, out, 1000);
-        CHECK (! eng.isPlaying() && ! eng.isPaused() && near (eng.position(), 2.0),
+        CHECK (! eng.isPlaying() && ! eng.isPaused() && closeTo (eng.position(), 2.0),
                "#251: playback stopped at the selection's end: " + juce::String (eng.position(), 6));
 
         // Play again: the selection again (the playhead was left at its end).
         app.play();
-        CHECK (eng.isPlaying() && near (eng.position(), 1.0), "#251: Play again replays the selection");
+        CHECK (eng.isPlaying() && closeTo (eng.position(), 1.0), "#251: Play again replays the selection");
         runBlocks (eng, out, 10);   // 0.32 s in
         app.pause();
         const double paused = eng.position();
         CHECK (paused > 1.3 && paused < 1.4, "#251: paused inside the selection");
         app.play();
-        CHECK (near (eng.position(), paused) && near (eng.playEnd(), 2.0), "#251: resumed where it paused, same end");
+        CHECK (closeTo (eng.position(), paused) && closeTo (eng.playEnd(), 2.0), "#251: resumed where it paused, same end");
         runBlocks (eng, out, 1000);
-        CHECK (near (eng.position(), 2.0), "#251: the resumed playback stops at the end too");
+        CHECK (closeTo (eng.position(), 2.0), "#251: the resumed playback stops at the end too");
 
         // The playhead inside: from there.
         app.setPlayhead (1.5);
         app.play();
-        CHECK (near (eng.position(), 1.5) && near (eng.playEnd(), 2.0), "#251: inside the selection, Play starts at the playhead");
+        CHECK (closeTo (eng.position(), 1.5) && closeTo (eng.playEnd(), 2.0), "#251: inside the selection, Play starts at the playhead");
         // The selection changes while playing: the end follows it; gone, no end.
         app.setSelection ({ 1.0, 3.0 });
-        CHECK (near (eng.playEnd(), 3.0), "#251: a new selection around the playhead moves the end");
+        CHECK (closeTo (eng.playEnd(), 3.0), "#251: a new selection around the playhead moves the end");
         app.setSelection ({ 2.5, 3.0 });
         CHECK (eng.playEnd() < 0.0, "#251: a selection the playhead is not in: no end");
         app.setSelection ({ 0.0, 0.0 });
@@ -172,7 +172,7 @@ static void testSelectionPlayback251()
         // Stop rewinds to 0: Play starts at the selection's start.
         app.setSelection ({ 1.0, 2.0 });
         app.play();
-        CHECK (near (eng.position(), 1.0), "#251: after Stop, Play plays the selection from its start");
+        CHECK (closeTo (eng.position(), 1.0), "#251: after Stop, Play plays the selection from its start");
         app.stop();
 
         // Loop on: loops the selection, no end.
@@ -180,7 +180,7 @@ static void testSelectionPlayback251()
         CHECK (eng.isLooping(), "#251: Loop on");
         app.setPlayhead (1.5);
         app.play();
-        CHECK (near (eng.position(), 1.5) && eng.playEnd() < 0.0, "#251: looping, from the playhead, no end");
+        CHECK (closeTo (eng.position(), 1.5) && eng.playEnd() < 0.0, "#251: looping, from the playhead, no end");
         runBlocks (eng, out, 100);   // 3.2 s: past the selection's end several times
         CHECK (eng.isPlaying() && eng.position() >= 1.0 && eng.position() <= 2.0, "#251: looping goes on in the selection");
         app.toggleLoop();
@@ -190,13 +190,13 @@ static void testSelectionPlayback251()
         // Notes): from the playhead, to the end of the file.
         app.setPlayhead (0.5);
         app.play (false);
-        CHECK (near (eng.position(), 0.5) && eng.playEnd() < 0.0, "#251: play (false) keeps a playhead outside the selection");
+        CHECK (closeTo (eng.position(), 0.5) && eng.playEnd() < 0.0, "#251: play (false) keeps a playhead outside the selection");
         app.setPlayhead (1.5);
         app.syncPlayEnd();
         CHECK (eng.playEnd() < 0.0, "#251: ... and sets no end while it goes on, even inside the selection");
         app.stop();
         app.play();
-        CHECK (near (eng.playEnd(), 2.0), "#251: the next Play is a selection playback again");
+        CHECK (closeTo (eng.playEnd(), 2.0), "#251: the next Play is a selection playback again");
         app.stop();
     }
     wav.deleteFile();
