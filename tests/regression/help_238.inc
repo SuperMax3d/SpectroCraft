@@ -123,9 +123,12 @@ static void testHelpSpeech238()
         CHECK (v.sha256.size() == 64 && v.voiceSha256.size() == 64 && v.url.rfind ("https://huggingface.co/", 0) == 0
                    && sc::acpp::knownSha256ForUrl (v.voiceUrl) == v.voiceSha256 && sc::acpp::generationSpec (juce::String (v.id)).has_value(),
                "#238: " + juce::String (v.id) + ": hashes known, found by id");
-    const auto args = sc::acpp::buildSpeechCliArgs (voices[0], juce::File ("/m/model.gguf"), "cpu", "Hello there.", juce::File ("/o/out.wav"));
-    CHECK (args.joinIntoString (" ") == "--task tts --family pocket_tts_small --model /m/model.gguf --backend cpu --voice-id alba "
-                                        "--text Hello there. --out /o/out.wav --log",
+    // Paths built by the OS: on Windows a literal "/m/model.gguf" reads back as D:\m\model.gguf.
+    const auto base = juce::File::getSpecialLocation (juce::File::tempDirectory);
+    const auto model = base.getChildFile ("m").getChildFile ("model.gguf"), out = base.getChildFile ("o").getChildFile ("out.wav");
+    const auto args = sc::acpp::buildSpeechCliArgs (voices[0], model, "cpu", "Hello there.", out);
+    CHECK (args.joinIntoString (" ") == "--task tts --family pocket_tts_small --model " + model.getFullPathName() + " --backend cpu --voice-id alba "
+                                        "--text Hello there. --out " + out.getFullPathName() + " --log",
            "#238: the CLI arguments: " + args.joinIntoString (" "));
     const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("help238_models");
     tmp.deleteRecursively();
