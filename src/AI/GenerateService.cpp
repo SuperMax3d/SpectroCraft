@@ -51,8 +51,10 @@ juce::String GenerateService::validate (const Request& req, juce::String* codeOu
     if (! sc::acpp::isKnownBackend (req.backend))
         return bad ("invalid_backend", "Unknown backend '" + req.backend + "' (expected cpu, cuda, vulkan or metal).");
     if (req.prompt.trim ().isEmpty ())
-        return bad ("empty_prompt", "Describe the sound to generate.");
-    if (! std::isfinite (req.seconds) || req.seconds < kMinSeconds - 1e-9 || req.seconds > spec->maxSeconds + 1e-9)
+        return bad ("empty_prompt", spec->speech () ? "Type the text to speak." : "Describe the sound to generate.");
+    // A speech model's length comes from its text (issue #238).
+    if (! spec->speech ()
+        && (! std::isfinite (req.seconds) || req.seconds < kMinSeconds - 1e-9 || req.seconds > spec->maxSeconds + 1e-9))
         return bad ("invalid_duration", "The length must be between " + juce::String (kMinSeconds, 1) + " and "
                                             + juce::String (spec->maxSeconds, 0) + " seconds for "
                                             + spec->label + ".");
@@ -65,6 +67,9 @@ juce::String GenerateService::validate (const Request& req, juce::String* codeOu
                                            + " and cannot generate audio: download it again.");
     if (! modelFileFor (req, *spec).existsAsFile ())
         return bad ("model_missing", "The " + spec->label + " model file is missing.");
+    if (spec->speech () && ! modelFileFor (req, *spec).getParentDirectory ().getChildFile ("embeddings")
+                                 .getChildFile (juce::String (spec->voiceId) + ".safetensors").existsAsFile ())
+        return bad ("model_missing", "The voice of " + spec->label + " is missing.");
     return {};
 }
 
@@ -114,22 +119,24 @@ GenerateService::Result GenerateService::run (const Request& req, const Progress
     const juce::File outWav = work.dir.getChildFile ("generated.wav");
     if (outWav.existsAsFile ()) outWav.deleteFile ();   // leftover from an earlier run
 
-    const juce::String label ("Generating with " + spec.label);
+    const juce::String label ((spec.speech () ? "Speaking with " : "Generating with ") + spec.label);
     report (0.0, label + "...");
 
     sc::acpp::RunResult rr;
     std::string err;
     auto lastUi = std::chrono::steady_clock::now () - std::chrono::milliseconds (500);
-    const bool ok = sc::acpp::runGenerateTask (
-        binary, spec, modelFileFor (req, spec), req.backend, req.prompt.trim (), req.seconds, req.seed, outWav,
-        [&cancel] { return cancel == nullptr || ! cancel (); },
-        [&] (const juce::String& line) {
-            const auto now = std::chrono::steady_clock::now ();
-            if (now - lastUi < std::chrono::milliseconds (300)) return;
-            lastUi = now;
-            report (-1.0, label + "  |  " + line);
-        },
-        &rr, &err);
+    auto keepGoing = [&cancel] { return cancel == nullptr || ! cancel (); };
+    auto onLine = [&] (const juce::String& line) {
+        const auto now = std::chrono::steady_clock::now ();
+        if (now - lastUi < std::chrono::milliseconds (300)) return;
+        lastUi = now;
+        report (-1.0, label + "  |  " + line);
+    };
+    const bool ok = spec.speech ()
+        ? sc::acpp::runSpeechTask (binary, spec, modelFileFor (req, spec), req.backend, req.prompt.trim (), outWav,
+                                   keepGoing, onLine, &rr, &err)
+        : sc::acpp::runGenerateTask (binary, spec, modelFileFor (req, spec), req.backend, req.prompt.trim (),
+                                     req.seconds, req.seed, outWav, keepGoing, onLine, &rr, &err);
 
     if (! ok)
     {

@@ -25,8 +25,9 @@ struct GenerateService
         juce::File binary;                       // empty = sc::acpp::binaryPath()
         juce::File model;                        // empty = the spec's file in sc::acpp::dir()
         juce::String backend = "cpu";            // "cpu" | "cuda" | "vulkan" | "metal"
-        juce::String prompt;                     // what to generate (English; MOSS also reads Chinese)
-        double seconds = 10.0;                   // 0.5 .. the model's maxSeconds
+        juce::String prompt;                     // what to generate (English; MOSS also reads Chinese);
+                                                 // a speech model's text to speak (issue #238)
+        double seconds = 10.0;                   // 0.5 .. the model's maxSeconds (not used by speech models)
         int64_t seed = -1;                       // < 0: the tool picks one
         // Working folder. Empty: a fresh temp folder deleted when run() returns
         // (Result::outputFile is then empty). Non-empty: created and KEPT.

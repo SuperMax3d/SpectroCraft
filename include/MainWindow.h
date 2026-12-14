@@ -15,6 +15,7 @@
 #include "BlindSeparationWindow.h"   // Effects > Blind Source Separation (issue #68)
 #include "ReverbWindow.h"            // Effects > Reverberation Analysis
 #include "DirectionalityWindow.h"    // Effects > Directionality Extractor (issue #185)
+#include "HelpPanel.h"               // Help > Help: topics, tutorials, subtitles (issue #238)
 #include <memory>
 #include <algorithm>
 #include <atomic>
@@ -144,6 +145,18 @@ public:
     // The open Super Resolution window, if any (null when closed).
     SuperResolutionWindow* superResWindow() const { return superResWin_.get (); }
     GenerateAudioWindow* generateWindow() const { return generateWin_.get (); }
+    GenerateAudioWindow* speechWindow() const { return speechWin_.get (); }   // Effects > Generate Speech (issue #238)
+
+    // Help > Help (issue #238): the panel, the subtitles, what a tutorial step
+    // does and where its targets are ("menu:File", "button:play", "tool:marquee",
+    // "view:waveform", "view:spectrogram", "time:<s>", "spec:<s>:<Hz>", "panel:<id>").
+    sc::help::HelpPanel* helpPanel() const noexcept { return helpPanel_.get(); }
+    sc::help::SubtitleOverlay* subtitleOverlay() const noexcept { return subtitles_.get(); }
+    void setTutorialOpensMenus (bool b) noexcept { tutorialOpensMenus_ = b; }
+    juce::Point<float> tutorialTarget (const juce::String& target);
+    void performTutorialStep (const sc::help::Step& step);
+    /** Help > Help: opens the panel (floating the first time) or closes it. */
+    void toggleHelpPanel();
 
     /** Opens (or activates) a file; large files go to the async path. `done`,
         when set, hears whether the file ended up open and active. */
@@ -907,6 +920,8 @@ public:
     void showSuperResolutionWindow();
     /** Effects > Generate AI... (issue #131): at most one window. */
     void showGenerateWindow();
+    /** Effects > Generate Speech... (issue #238): text to speech through audio.cpp. */
+    void showSpeechWindow();
     /** Background resample (+ optional channel remix) with a progress
         dialog. Empty remixWeights keeps the current channels. */
     /** onDone (optional) is called with the success flag when the resample
@@ -1088,6 +1103,7 @@ public:
         ToolsBlindSeparation = 5100,   // Effects > Blind Source Separation... (issue #68)
         ToolsReverberation = 5101,     // Effects > Reverberation Analysis...
         ToolsGenerateAi = 5102,        // Effects > Generate AI... (issue #131, audio.cpp CLI)
+        ToolsGenerateSpeech = 5105,    // Effects > Generate Speech... (issue #238, audio.cpp CLI)
         ToolsDirectionality = 5103,    // Effects > Directionality Extractor... (issue #185, stereo only)
         ActionsRunSelected = 6800, // Actions > Run Selected Action (Ctrl+Shift+P)
         ActionsBatch = 6801,       // Actions > Batch...
@@ -1108,6 +1124,7 @@ public:
         WindowWsDelete = 6654,        // ... > Delete Workspace
         WindowMaximizeGroup = 6655,   // Window > Maximize Panel Group (backquote key)
         HelpAbout = 6000,
+        HelpShowHelp = 6016,          // Help > Help: the Help panel (issue #238)
         HelpOpenDiagFolder = 6010,    // Help > Open Diagnostic Log Folder
         HelpCopyDiagSummary = 6011,   // Help > Copy Diagnostic Summary
         HelpSupportBundle = 6012,     // Help > Create Support Bundle...
@@ -1222,6 +1239,9 @@ private:
     std::unique_ptr<SoundMapViewer> soundMapPanel_;           // a phone's sound map in 3D (issue #146); closed by default
     std::unique_ptr<ModelPanel> modelPanel;                   // sound model (issue #40); closed by default
     std::unique_ptr<MusicSheetPanel> musicPanel;              // music sheet (issue #225); closed by default
+    std::unique_ptr<sc::help::HelpPanel> helpPanel_;          // Help > Help (issue #238); closed by default
+    std::unique_ptr<sc::help::SubtitleOverlay> subtitles_;    // the tutorials' subtitles and pointer, on top
+    bool tutorialOpensMenus_ = true;                          // tests: no real popup menus
     // The Music Sheet's dedicated track (issue #225) above the data views, with its separator.
     std::unique_ptr<MusicTrackView> musicTrack;
     std::unique_ptr<ViewSplitter> musicSep;
@@ -1243,6 +1263,7 @@ private:
     // Effects > Super Resolution window (at most one open at a time).
     std::unique_ptr<SuperResolutionWindow> superResWin_;
     std::unique_ptr<GenerateAudioWindow> generateWin_;
+    std::unique_ptr<GenerateAudioWindow> speechWin_;   // Effects > Generate Speech (issue #238)
 
 
     // Zoom/pan scrollbars: time bar at the bottom, one vertical

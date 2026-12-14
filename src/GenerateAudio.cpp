@@ -27,6 +27,8 @@ struct LayoutYs
 
 juce::String licenceText (const sc::acpp::GenModelSpec& s)
 {
+    if (s.speech ())
+        return "Weights: CC-BY-4.0 (Kyutai PocketTTS), personal and commercial use; credit Kyutai when you publish.";
     if (s.license == "CC-BY-4.0")
         return "Weights: CC-BY-4.0, personal and commercial use. Google claims no rights in the audio you generate.";
     return "Weights: " + juce::String (s.license) + ", personal and commercial use.";
@@ -44,6 +46,11 @@ juce::String nameFromPrompt (const juce::String& prompt)
     return stem.isEmpty () ? juce::String ("generated") : "generated_" + stem;
 }
 
+// Effects > Generate Speech (issue #238): its own remembered fields.
+constexpr const char* kSpeechModelKey = "speech_model";
+constexpr const char* kSpeechTextKey = "speech_text";
+constexpr int kMaxSpeechChars = 4000;
+
 } // namespace
 
 struct GenerateAudioWindow::RunJob
@@ -59,14 +66,15 @@ struct GenerateAudioWindow::RunJob
     juce::String resultName;
 };
 
-GenerateAudioWindow::GenerateAudioWindow (Application& app)
-    : juce::DocumentWindow ("Generate AI", juce::Colour (0xff3a3f4b),
+GenerateAudioWindow::GenerateAudioWindow (Application& app, bool speech)
+    : juce::DocumentWindow (speech ? "Generate Speech" : "Generate AI", juce::Colour (0xff3a3f4b),
                             juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton),
       app_ (app),
+      speech_ (speech),
       alive_ (std::make_shared<std::atomic<bool>> (true))
 {
     setUsingNativeTitleBar (true);
-    specs_ = sc::acpp::generationChoices ();
+    specs_ = speech ? sc::acpp::speechChoices () : sc::acpp::generationChoices ();
 
     auto setupLabel = [] (juce::Label& l, const char* text)
     {
@@ -90,8 +98,15 @@ GenerateAudioWindow::GenerateAudioWindow (Application& app)
     {
         if (const auto* s = selectedSpec ())
         {
-            app_.settings.genModel = juce::String (s->id);
-            app_.saveSettings ();
+            if (speech_)
+            {
+                if (app_.recentStore != nullptr) app_.recentStore->setValue (kSpeechModelKey, juce::String (s->id));
+            }
+            else
+            {
+                app_.settings.genModel = juce::String (s->id);
+                app_.saveSettings ();
+            }
         }
         refreshStatusIdle ();
     };
@@ -105,6 +120,17 @@ GenerateAudioWindow::GenerateAudioWindow (Application& app)
                             "(the music models make no vocals).");
     promptEdit_.onReturnKey = [this] { startRun (); };
     promptEdit_.onTextChange = [this] { refreshStatusIdle (); };
+    if (speech_)
+    {
+        promptLbl_.setText ("Text:", juce::dontSendNotification);
+        promptEdit_.setTextToShowWhenEmpty ("e.g. Welcome to SpectroCraft.", juce::Colours::grey);
+        promptEdit_.setText (app_.recentStore != nullptr ? app_.recentStore->getValue (kSpeechTextKey) : juce::String (),
+                             juce::dontSendNotification);
+        promptEdit_.setTooltip ("The text to speak, in English (up to " + juce::String (kMaxSpeechChars) + " characters).");
+        modelCombo_.setTooltip ("Small Voice is light and quick (it also reads the Help panel's tutorials aloud); "
+                                "Medium Voice sounds a little better. A model marked (Download Required) is "
+                                "downloaded when you press Run.");
+    }
 
     for (auto* e : { &secondsEdit_, &seedEdit_ })
     {
@@ -167,6 +193,9 @@ GenerateAudioWindow::GenerateAudioWindow (Application& app)
              &seedLbl_, &seedEdit_, &limitLabel_, &backendLbl_, &backendCombo_, &statusLabel_, &outputCombo_,
              &cancelBtn_, &runBtn_ })
         juce::Component::addAndMakeVisible (c);   // ResizableWindow's own addAndMakeVisible asserts
+    if (speech_)
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &secondsLbl_, &secondsEdit_, &seedLbl_, &seedEdit_ })
+            c->setVisible (false);   // a speech's length comes from its text
 
     refreshModelList ();
     centreWithSize (kWinW, LayoutYs{}.totalH);
@@ -238,9 +267,11 @@ void GenerateAudioWindow::refreshModelList()
         modelCombo_.addItem (sc::aidl::label (text, options_.back ().installed ()), (int) i + 1);
     }
     int pos = keep;
+    const juce::String remembered = speech_ ? (app_.recentStore != nullptr ? app_.recentStore->getValue (kSpeechModelKey) : juce::String())
+                                            : app_.settings.genModel;
     if (pos < 0)
         for (size_t i = 0; i < specs_.size () && pos < 0; ++i)
-            if (app_.settings.genModel == juce::String (specs_[i].id)) pos = (int) i;
+            if (remembered == juce::String (specs_[i].id)) pos = (int) i;
     modelCombo_.setSelectedItemIndex (std::clamp (pos, 0, (int) specs_.size () - 1), juce::dontSendNotification);
     refreshStatusIdle ();
 }
@@ -250,6 +281,14 @@ juce::String GenerateAudioWindow::checkRequest() const
     const auto* s = selectedSpec ();
     if (s == nullptr)
         return "Pick a model first.";
+    if (speech_)
+    {
+        const auto text = promptEdit_.getText ().trim ();
+        if (text.isEmpty ()) return "Type the text to speak.";
+        if (text.length () > kMaxSpeechChars)
+            return "The text is too long: " + juce::String (kMaxSpeechChars) + " characters at most.";
+        return {};
+    }
     if (promptEdit_.getText ().trim ().isEmpty ())
         return "Describe the sound to generate.";
     const double secs = secondsEdit_.getText ().getDoubleValue ();
@@ -264,9 +303,10 @@ void GenerateAudioWindow::refreshStatusIdle()
     if (running_.load ()) return;
     const auto* s = selectedSpec ();
     licenceLabel_.setText (s != nullptr ? licenceText (*s) : juce::String (), juce::dontSendNotification);
-    limitLabel_.setText (s != nullptr ? (s->music ? "music, stereo 48 kHz, up to " : "sound effect, mono 48 kHz, up to ")
-                                            + juce::String (s->maxSeconds, 0) + " s"
-                                      : juce::String (),
+    limitLabel_.setText (s == nullptr ? juce::String ()
+                         : s->speech () ? juce::String ("speech, mono, as long as the text")
+                                        : (s->music ? "music, stereo 48 kHz, up to " : "sound effect, mono 48 kHz, up to ")
+                                              + juce::String (s->maxSeconds, 0) + " s",
                          juce::dontSendNotification);
     if (s == nullptr)
     {
@@ -299,6 +339,11 @@ void GenerateAudioWindow::refreshStatusIdle()
 
 void GenerateAudioWindow::saveFields()
 {
+    if (speech_)
+    {
+        if (app_.recentStore != nullptr) app_.recentStore->setValue (kSpeechTextKey, promptEdit_.getText ());
+        return;
+    }
     app_.settings.genPrompt = promptEdit_.getText ();
     const double secs = secondsEdit_.getText ().getDoubleValue ();
     if (secs > 0.0) app_.settings.genSeconds = secs;
@@ -326,7 +371,7 @@ void GenerateAudioWindow::startRun()
     if (! sc::acpp::binaryCanGenerate (modelsRoot ()) || ! option.installed ())
     {
         int binaryChoice = -1;
-        if (! sc::acpp::confirmMissing ("Generate AI", modelsRoot (), sc::acpp::backendForChoiceId (backendId),
+        if (! sc::acpp::confirmMissing (speech_ ? "Generate Speech" : "Generate AI", modelsRoot (), sc::acpp::backendForChoiceId (backendId),
                                         &option, this, &binaryChoice, true))
         {
             statusLabel_.setText ("Nothing was downloaded or run.", juce::dontSendNotification);
@@ -369,6 +414,7 @@ void GenerateAudioWindow::startRun()
     job.outputMode = app_.audioEngine ().isFileLoaded () ? outputCombo_.getSelectedItemIndex () + 1 : 1;
     job.docAtStart = app_.doc ();
     job.resultName = nameFromPrompt (job.prompt);
+    if (speech_) job.resultName = job.resultName.replace ("generated", "speech");
 
     running_ = true;
     statusLabel_.setText ("Starting...", juce::dontSendNotification);
@@ -377,7 +423,7 @@ void GenerateAudioWindow::startRun()
 
 void GenerateAudioWindow::runWorker (std::unique_ptr<RunJob> job)
 {
-    auto* prog = new sc::WorkProgressDialog ("Generate AI", "Loading the model...", true, nullptr);
+    auto* prog = new sc::WorkProgressDialog (speech_ ? "Generate Speech" : "Generate AI", "Loading the model...", true, nullptr);
     prog->setProgress (-1.0);
     prog->beginModal ();
 
@@ -406,7 +452,8 @@ void GenerateAudioWindow::runWorker (std::unique_ptr<RunJob> job)
         // with init-captures, and applyGeneratedAudio takes a reference.
         auto* resPtr = new sc::GenerateService::Result (std::move (res));
         juce::MessageManager::callAsync ([this, guard, prog, resPtr, outMode = j.outputMode,
-                                          docAtStart = j.docAtStart, name = j.resultName, seed = j.seed] {
+                                          docAtStart = j.docAtStart, name = j.resultName, seed = j.seed,
+                                          speech = j.spec.speech ()] {
             delete prog;
             std::unique_ptr<sc::GenerateService::Result> r (resPtr);
             if (! guard || ! guard->load ()) return;   // window closed meanwhile
@@ -415,7 +462,7 @@ void GenerateAudioWindow::runWorker (std::unique_ptr<RunJob> job)
             {
                 statusLabel_.setText (r->error, juce::dontSendNotification);
                 if (r->detail.isNotEmpty ())
-                    sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Generate AI failed",
+                    sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, speech ? "Generate Speech failed" : "Generate AI failed",
                                                r->error + "\n\n" + r->detail, "", this);
                 return;
             }
@@ -432,7 +479,7 @@ void GenerateAudioWindow::runWorker (std::unique_ptr<RunJob> job)
             const juce::String where = mode == 2 ? "Inserted at the cursor"
                                      : mode == 3 ? "Mixed in at the cursor"
                                                  : "Created '" + (app_.doc () != nullptr ? app_.doc ()->name : name) + "'";
-            statusLabel_.setText (where + " (seed " + juce::String (seed) + ").", juce::dontSendNotification);
+            statusLabel_.setText (speech ? where + "." : where + " (seed " + juce::String (seed) + ").", juce::dontSendNotification);
         });
     }).detach ();
 }
