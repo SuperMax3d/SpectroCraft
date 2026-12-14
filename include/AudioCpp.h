@@ -226,6 +226,15 @@ struct GenModelSpec
     int channels = 1;        // what it produces (48 kHz)
     std::string license;     // SPDX id of the weights
     std::string source;      // the model card
+    // Effects > Generate Speech (issue #238): text to speech ("tts") instead
+    // of "gen"; the predefined voice and its file, kept beside the model.
+    std::string task = "gen";
+    std::string voiceId;         // --voice-id
+    std::string voiceFile;       // relative to dir() (the model's own embeddings folder)
+    std::string voiceUrl;
+    int64_t voiceSizeBytes = 0;
+    std::string voiceSha256;
+    bool speech() const { return task == "tts"; }
 };
 
 /** The generation models, in the window's order: Small SFX
@@ -233,8 +242,20 @@ struct GenModelSpec
     CC-BY-4.0), Medium Music (Magenta RealTime 2 Base, CC-BY-4.0). */
 std::vector<GenModelSpec> generationChoices();
 
-/** The model with that id, if any. */
+/** Effects > Generate Speech (issue #238): the text-to-speech models, small
+    first (PocketTTS Small 7M ReFL, English, CC-BY-4.0: light enough to read
+    the Help panel's tutorials aloud), then PocketTTS Small 18M ReFL. Both
+    take the predefined "alba" voice that comes with them. */
+std::vector<GenModelSpec> speechChoices();
+
+/** The model with that id, if any (generation or speech). */
 std::optional<GenModelSpec> generationSpec(const juce::String& id);
+
+/** Full argument vector for one text-to-speech run (issue #238):
+    --task tts --family <f> --model <m> --backend <b> --voice-id <v>
+    --text <text> --out <o> --log */
+juce::StringArray buildSpeechCliArgs(const GenModelSpec& spec, const juce::File& model,
+                                     const juce::String& backend, const juce::String& text, const juce::File& outWav);
 
 /** Seconds as the CLI gets them: one decimal ("10.0"). */
 juce::String formatGenSeconds(double secs);
@@ -260,6 +281,10 @@ struct ModelOption
     juce::String url;        // download URL; empty = not downloadable (manual family)
     int64_t sizeBytes = 0;   // download size (0 = unknown)
     juce::File dest;         // where a download goes
+    // Files the model needs beside it (a speech model's voice, issue #238):
+    // downloaded with it; the option is installed only when they are there.
+    struct Extra { juce::String url; juce::File dest; int64_t sizeBytes = 0; };
+    std::vector<Extra> extras;
     bool installed() const { return file != juce::File(); }
 };
 
@@ -478,5 +503,12 @@ bool runGenerateTask(const juce::File& binary, const GenModelSpec& spec, const j
                      const std::function<bool()>& shouldContinue,
                      const std::function<void(const juce::String&)>& onLogLine,
                      RunResult* resOut, std::string* errOut);
+
+/** Blocking text-to-speech run (issue #238; same contract as runGenerateTask). */
+bool runSpeechTask(const juce::File& binary, const GenModelSpec& spec, const juce::File& model,
+                   const juce::String& backend, const juce::String& text, const juce::File& outWav,
+                   const std::function<bool()>& shouldContinue,
+                   const std::function<void(const juce::String&)>& onLogLine,
+                   RunResult* resOut, std::string* errOut);
 
 }} // namespace sc::acpp

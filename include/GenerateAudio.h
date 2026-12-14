@@ -13,7 +13,10 @@
 class GenerateAudioWindow : public juce::DocumentWindow
 {
 public:
-    explicit GenerateAudioWindow (Application& app);
+    /** speech = true: Effects > Generate Speech (issue #238): the text-to-speech
+        models (sc::acpp::speechChoices), the text to speak, no length or seed. */
+    explicit GenerateAudioWindow (Application& app, bool speech = false);
+    bool isSpeech() const noexcept { return speech_; }
     ~GenerateAudioWindow() override;
 
     void userTriedToCloseWindow() override;
@@ -51,6 +54,7 @@ private:
     void runWorker (std::unique_ptr<RunJob> job);
 
     Application& app_;
+    const bool speech_ = false;
     juce::File modelsRoot_;   // test-only override ("" = sc::acpp::dir())
 
     std::vector<sc::acpp::GenModelSpec> specs_;            // the Model list's rows

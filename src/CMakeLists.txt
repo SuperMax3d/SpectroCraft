@@ -103,6 +103,9 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/ConfigurationPanel.cpp     # ... and the panel
         ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceExtract.cpp       # Effects > Coherence Extractor: the DSP (issue #236)
         ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceWindow.cpp        # ... and its window
+        ${CMAKE_CURRENT_SOURCE_DIR}/HelpContent.cpp            # Help > Help: topics and tutorials (issue #238)
+        ${CMAKE_CURRENT_SOURCE_DIR}/TutorialPlayer.cpp         # ... the tutorials' timing
+        ${CMAKE_CURRENT_SOURCE_DIR}/HelpPanel.cpp              # ... the panel and the subtitles
         ${CMAKE_CURRENT_SOURCE_DIR}/SuperResolution.cpp   # audio.cpp super-resolution (FlashSR/AudioSR)
         ${CMAKE_CURRENT_SOURCE_DIR}/AI/StemService.cpp      # headless stem separation (audio.cpp CLI, no UI)
         ${CMAKE_CURRENT_SOURCE_DIR}/AI/SuperResService.cpp  # headless super resolution (audio.cpp CLI, no UI)

@@ -281,9 +281,54 @@ std::vector<GenModelSpec> generationChoices()
     return v;
 }
 
+std::vector<GenModelSpec> speechChoices()
+{
+    // Effects > Generate Speech (issue #238). PocketTTS Small (Kyutai,
+    // CC-BY-4.0: personal and commercial use with attribution), English, no
+    // phonemizer to install (the tokenizer is in the GGUF), packaged for
+    // audio.cpp's pocket_tts_small family (in the CLI since v0.9.4). Each
+    // variant has its own "alba" voice next to it, in embeddings/. Sizes and
+    // SHA-256 = the Git LFS objects Hugging Face publishes (2026-12-13).
+    std::vector<GenModelSpec> v;
+    auto pocket = [&v] (const char* id, const char* label, const char* variant, int64_t size, const char* sha,
+                        int64_t voiceSize, const char* voiceSha)
+    {
+        const std::string folder = std::string ("PocketTTS-Small-GGUF/") + variant;
+        GenModelSpec m;
+        m.id = id;
+        m.label = label;
+        m.task = "tts";
+        m.family = "pocket_tts_small";
+        m.file = folder + "/" + variant + "-f32.gguf";
+        m.url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/" + m.file;
+        m.sizeBytes = size;
+        m.sha256 = sha;
+        m.voiceId = "alba";
+        m.voiceFile = folder + "/embeddings/alba.safetensors";
+        m.voiceUrl = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/" + m.voiceFile;
+        m.voiceSizeBytes = voiceSize;
+        m.voiceSha256 = voiceSha;
+        m.music = false;
+        m.maxSeconds = 600.0;
+        m.channels = 1;
+        m.license = "CC-BY-4.0";
+        m.source = "https://huggingface.co/kyutai/pocket-tts";
+        v.push_back (m);
+    };
+    pocket ("pocket-tts-7m", "Small Voice: PocketTTS Small 7M (English)", "english-7m-refl", 66564096,
+            "43aabac6b8778d7ae2d41cf5a22068119cdf05e80710815510a2b188ead82913", 1042832,
+            "2132e156c08f57779a694bb4b57174b1dd8dd1ccb414e8d8df090a648fac13cd");
+    pocket ("pocket-tts-18m", "Medium Voice: PocketTTS Small 18M (English)", "english-18m-refl", 111809536,
+            "f19bbf172c443ce63aaf22ce2d2fbabf45726cc48694c3c4904e8ec4a8661a3c", 4163992,
+            "e1aa12e17245952e044853867deef5e77ec4474df119cbeefa4ed2a3d878a7b1");
+    return v;
+}
+
 std::optional<GenModelSpec> generationSpec(const juce::String& id)
 {
     for (const auto& m : generationChoices())
+        if (id == juce::String (m.id)) return m;
+    for (const auto& m : speechChoices())
         if (id == juce::String (m.id)) return m;
     return std::nullopt;
 }
@@ -366,6 +411,15 @@ std::vector<ModelOption> modelOptions(const juce::String& family, const juce::Fi
         const juce::File f = root.getChildFile (juce::String (gen->file));
         if (f.existsAsFile()) installed.push_back (f);
         addCatalogue (gen->file, gen->url, gen->sizeBytes);
+        // A speech model's voice (issue #238): downloaded with it, needed to run.
+        if (gen->speech() && ! out.empty())
+        {
+            auto& o = out.back();
+            const juce::File voice = root.getChildFile (juce::String (gen->voiceFile));
+            o.extras.push_back ({ juce::String (gen->voiceUrl), voice, gen->voiceSizeBytes });
+            o.sizeBytes += gen->voiceSizeBytes;
+            if (! voice.existsAsFile()) o.file = juce::File();
+        }
         return out;
     }
     else if (family == "demucs6")
@@ -602,6 +656,11 @@ std::vector<KnownAsset> knownAssets()
         v.push_back ({ demucsEngineUrl (m.file).toStdString (), m.sha256, m.sizeBytes });
     for (const auto& m : generationChoices ())
         v.push_back ({ m.url, m.sha256, m.sizeBytes });
+    for (const auto& m : speechChoices ())
+    {
+        v.push_back ({ m.url, m.sha256, m.sizeBytes });
+        v.push_back ({ m.voiceUrl, m.voiceSha256, m.voiceSizeBytes });
+    }
     return v;
 }
 } // namespace
@@ -1952,6 +2011,34 @@ juce::StringArray buildGenerateCliArgs(const GenModelSpec& spec, const juce::Fil
     args.add ("--out");             args.add (outWav.getFullPathName());
     args.add ("--log");
     return args;
+}
+
+juce::StringArray buildSpeechCliArgs(const GenModelSpec& spec, const juce::File& model,
+                                     const juce::String& backend, const juce::String& text, const juce::File& outWav)
+{
+    juce::StringArray args;
+    args.add ("--task");      args.add ("tts");
+    args.add ("--family");    args.add (juce::String (spec.family));
+    args.add ("--model");     args.add (model.getFullPathName());
+    args.add ("--backend");   args.add (backend);
+    if (! spec.voiceId.empty())
+    {
+        args.add ("--voice-id");  args.add (juce::String (spec.voiceId));
+    }
+    args.add ("--text");      args.add (text);
+    args.add ("--out");       args.add (outWav.getFullPathName());
+    args.add ("--log");
+    return args;
+}
+
+bool runSpeechTask(const juce::File& binary, const GenModelSpec& spec, const juce::File& model,
+                   const juce::String& backend, const juce::String& text, const juce::File& outWav,
+                   const std::function<bool()>& shouldContinue,
+                   const std::function<void(const juce::String&)>& onLogLine,
+                   RunResult* resOut, std::string* errOut)
+{
+    return runProcessWithPipes (binary, buildSpeechCliArgs (spec, model, backend, text, outWav),
+                                outWav.getParentDirectory (), shouldContinue, onLogLine, resOut, errOut);
 }
 
 bool runGenerateTask(const juce::File& binary, const GenModelSpec& spec, const juce::File& model,

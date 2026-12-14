@@ -19,6 +19,7 @@
 #include "control/CommandRegistry.h" // menu actions run through the registry
 #include "Diagnostics.h"               // opt-in diagnostic log (Window / Help menus)
 #include "Updates.h"                  // Help > Check for Updates (docs/updates.md)
+#include <map>
 #include <thread>
 #include "WaveformView.h"
 #include "SpectralView.h"
@@ -549,6 +550,13 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     drawingPanel   = std::make_unique<DrawingPanel> (app);
     modelPanel     = std::make_unique<ModelPanel> (app);
     musicPanel     = std::make_unique<MusicSheetPanel> (app);   // issue #225
+    // Help > Help (issue #238): the panel, and the subtitles over this window.
+    helpPanel_ = std::make_unique<sc::help::HelpPanel> (app);
+    subtitles_ = std::make_unique<sc::help::SubtitleOverlay>();
+    juce::Component::addChildComponent (subtitles_.get());   // DocumentWindow's own add asserts
+    helpPanel_->overlay = subtitles_.get();
+    helpPanel_->onTarget = [this] (const juce::String& t) { return tutorialTarget (t); };
+    helpPanel_->onPerform = [this] (const sc::help::Step& s) { performTutorialStep (s); };
     // Window > Configuration (issue #234): the tracks' colours and
     // transparencies, set at once, saved, and the views repainted.
     configPanel_ = std::make_unique<ConfigurationPanel>();
@@ -753,20 +761,24 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
             // other panels: its table has six columns.
             const bool wide = (juce::String (e.id) == "markersfolder");
             const bool map = (juce::String (e.id) == "soundmap");   // a 3D view and a list: room
+            const bool help = (juce::String (e.id) == "help");      // its lists and the topic's text
             const bool config = (juce::String (e.id) == "config");  // its rows, no scrolling
-            dock_->registerPanel ({ e.id, e.name, c, true, map ? 900 : wide ? 780 : config ? 440 : 340,
-                                    map ? 700 : wide ? 480 : config ? 380 : 300 });
+            dock_->registerPanel ({ e.id, e.name, c, true, map ? 900 : wide ? 780 : (help || config) ? 440 : 340,
+                                    map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
         }
     dock_->setClosedByDefault ("fileinfo");   // issue #67: also in layouts saved before it existed
     dock_->setClosedByDefault ("markersfolder");   // #93: floats on demand from the Folder... button
     dock_->setClosedByDefault ("soundmap");   // #146: opened from the Window menu or by a map's ZIP
     dock_->setClosedByDefault ("musicsheet");   // #225: off for new users, opened from the Window menu
+    dock_->setClosedByDefault ("help");   // #238: off for new users, opened from the Help menu
     dock_->setClosedByDefault ("config");   // #234: off for new users, opened from the Window menu
     // A panel with no remembered place joins its default group (the one of
     // Frequency Analysis or Spectral Controls).
     for (const auto& e : leftPanelEntries ())
     {
         const juce::String id (e.id);
+        if (id == "soundmap" || id == "help")
+            continue;   // no buddy: the first time it floats, centred on the main window (#146, #238)
         if (id == "soundmap" || id == "config")
             continue;   // no buddy: the first time it floats, centred on the main window (#146, #234)
         dock_->setDefaultBuddy (id, e.defaultTop ? (id == "fft" ? "history" : "fft")
@@ -1447,6 +1459,7 @@ MainWindow::~MainWindow()
     // members are destroyed in reverse order (dock_, the views and the
     // scroll bars go before these windows would).
     generateWin_.reset ();
+    speechWin_.reset ();
     superResWin_.reset ();
     reverbWin_.reset ();
     bssWin_.reset ();
@@ -1732,6 +1745,10 @@ void MainWindow::resized()
     // The Editor's layout also depends on app state (open files, view
     // toggles, the tables track): callers run resized() to refresh it.
     layoutEditor ();
+
+    // The tutorials' subtitles cover the whole window (issue #238).
+    if (subtitles_ != nullptr)
+        subtitles_->setBounds (getLocalBounds());
 }
 
 void MainWindow::layoutEditor()
@@ -1986,6 +2003,7 @@ const char* MainWindow::panelIdFor (juce::Component* c) const
     if (c == fileInfoPanel.get())       return "fileinfo";
     if (c == soundMapPanel_.get())      return "soundmap";
     if (c == musicPanel.get())          return "musicsheet";
+    if (c == helpPanel_.get())          return "help";
     if (c == configPanel_.get())        return "config";
     return nullptr;
 }
@@ -2024,6 +2042,9 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         // Music Sheet (issue #225): closed everywhere until opened from the
         // Window menu.
         { "musicsheet",  "Music Sheet",        true  },
+        // Help (issue #238): in the Help menu (not the Window menu), closed
+        // everywhere until opened; floats the first time.
+        { "help",        "Help",               true  },
         // Configuration (issue #234): closed everywhere until opened from the
         // Window menu; floats the first time.
         { "config",      "Configuration",      true  },
@@ -2051,6 +2072,7 @@ juce::Component* MainWindow::panelForId (const juce::String& id) const
     if (id == "fileinfo")    return fileInfoPanel.get ();
     if (id == "soundmap")    return soundMapPanel_.get ();
     if (id == "musicsheet")  return musicPanel.get ();
+    if (id == "help")        return helpPanel_.get ();
     if (id == "config")      return configPanel_.get ();
     return nullptr;
 }
@@ -2303,7 +2325,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockGroup ({ "tables", "video" }), 0.26 } }), 0.57 },
             { dockSplit (false, {
                   { dockGroup ({ "controls", "drawing" }), 0.55 },
-                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "config" });
+                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
 
     if (id == "analysis")
         // A wide Frequency Analysis beside the Editor, three groups below.
@@ -2314,7 +2336,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
             { dockSplit (true, {
                   { dockGroup ({ "controls", "selection", "drawing" }), 0.34 },
                   { dockGroup ({ "markers", "transcription", "history" }), 0.33 },
-                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "config" });
+                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
 
     if (id == "video")
         // The picture large above the Editor.
@@ -2326,7 +2348,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockSplit (true, {
                         { dockGroup ({ "video" }), 0.55 },
                         { dockGroup ({ "controls", "fft" }), 0.45 } }), 0.46 },
-                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "config" });
+                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
 
     // "default": the classic arrangement - a left column with two groups
     // beside the Editor. Frequency Analysis is the selected tab, Model sits
@@ -2336,7 +2358,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
         { dockSplit (false, {
               { dockGroup ({ "fft", "python", "tables", "model", "video" }, "fft"), 0.52 },
               { dockGroup ({ "controls", "markers", "transcription", "selection", "drawing" }), 0.48 } }), 0.245 },
-        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "config" });
+        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
 }
 
 std::vector<sc::dock::Workspaces::Entry> MainWindow::builtInWorkspaces() const
@@ -2375,6 +2397,7 @@ juce::var MainWindow::legacyLeftLayout() const
     closed.addIfNotAlreadyThere ("fileinfo");
     closed.addIfNotAlreadyThere ("soundmap");
     closed.addIfNotAlreadyThere ("musicsheet");
+    closed.addIfNotAlreadyThere ("help");
     closed.addIfNotAlreadyThere ("config");
     juce::StringArray top = ids (sep < 0 ? saved : saved.substring (0, sep));
     juce::StringArray bottom = ids (sep < 0 ? juce::String () : saved.substring (sep + 1));
@@ -6398,6 +6421,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case ToolsReverberation: showReverbWindow(); break;
         case ToolsSuperResolve: showSuperResolutionWindow(); break;
         case ToolsGenerateAi:   showGenerateWindow(); break;
+        case ToolsGenerateSpeech: showSpeechWindow(); break;
         case ToolsSplitSpectralSelCfg:
             showSplitConfigDialog ();
             break;
@@ -6425,6 +6449,9 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
 
         case HelpAbout:
             showAboutDialog (this);
+            break;
+        case HelpShowHelp:   // issue #238
+            toggleHelpPanel();
             break;
         case HelpOpenDiagFolder:
         {
@@ -10591,6 +10618,19 @@ void MainWindow::showGenerateWindow()
     generateWin_->onCloseRequested = [this] { generateWin_.reset (); };
 }
 
+// Effects > Generate Speech... (issue #238): the same window with the
+// text-to-speech models.
+void MainWindow::showSpeechWindow()
+{
+    if (speechWin_ != nullptr)
+    {
+        speechWin_->toFront (true);
+        return;
+    }
+    speechWin_ = std::make_unique<GenerateAudioWindow> (app, true);
+    speechWin_->onCloseRequested = [this] { speechWin_.reset (); };
+}
+
 // Effects > Stem Separation... - non-modal window driving the external
 // audio.cpp CLI tool. At most one instance is kept open; re-opening brings
 // it to front.
@@ -12365,6 +12405,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         // CLI; the first use downloads the tool and the model). Works without
         // an open file: the result then becomes a new one.
         menu.addItem (ToolsGenerateAi, "Generate AI...", sc::acpp::platformSupported(), false);
+        menu.addItem (ToolsGenerateSpeech, "Generate Speech...", sc::acpp::platformSupported(), false);   // issue #238
     }
     else if (menuName == "Window")
     {
@@ -12392,6 +12433,8 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
                               isPanelOpen ("video") || isVideoWindowVisible ());
                 continue;
             }
+            if (juce::String (entries[i].id) == "help")
+                continue;   // Help > Help (issue #238)
             menu.addItem ((int) (WindowPanelBase + i), entries[i].name, true,
                           isPanelOpen (entries[i].id));
         }
@@ -12412,7 +12455,9 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
     }
     else if (menuName == "Help")
     {
-        menu.addItem (HelpAbout, "About SpectroCraft", true, false);
+        // Issue #238: Help first (the Help panel, checked while it is open),
+        // About SpectroCraft last.
+        menu.addItem (HelpShowHelp, "Help\tF1", true, isPanelOpen ("help"));
         menu.addItem (HelpShowTooltips, "Show Tooltips", true, app.settings.showTooltips);
         // Diagnostic log: local file of errors, freezes and slow operations
         // (docs/diagnostics.md), off by default, and what to give support.
@@ -12427,6 +12472,8 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addItem (HelpCheckUpdates, "Check for Updates...", true, false);
         menu.addItem (HelpCheckUpdatesAtStartup, "Check for Updates at Startup", true,
                      app.settings.checkUpdatesAtStartup);
+        menu.addSeparator();
+        menu.addItem (HelpAbout, "About SpectroCraft", true, false);
     }
 
     if (! keyBindings_.empty ())
@@ -12675,6 +12722,8 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     // F5 refreshes the spectrogram (Spectral Controls > Refresh): clears the
     // tile cache and forces a full re-render. Global, like the other shortcuts.
     if (key.getKeyCode() == juce::KeyPress::F5Key) { refreshSpectrogram (); return true; }
+    // F1 opens Help > Help, or brings it to the front (it does not close it).
+    if (key == juce::KeyPress (juce::KeyPress::F1Key)) { showHelpPanel (); return true; }
     // Ctrl+H toggles the spectrogram's harmonic markers (Spectral Controls >
     // "Show harmonics CTRL+H"). Global, like the other shortcuts.
     if (key == juce::KeyPress ('h', juce::ModifierKeys::commandModifier, 0)) { toggleHarmonicMarkers (); return true; }
@@ -14111,4 +14160,171 @@ void MainWindow::showCustomShortcutDialog (int slot)
             problem = setCustomShortcut (slot, ns);   // "" = done; else the key is in use
         if (problem.isEmpty ()) return;
     }
+}
+
+// ------------------------------------------------- Help > Help (issue #238)
+
+void MainWindow::toggleHelpPanel()
+{
+    if (helpPanel_ == nullptr || dock_ == nullptr) return;
+    if (isPanelOpen ("help"))
+    {
+        setPanelVisible ("help", false);
+        return;
+    }
+    showHelpPanel ();
+}
+
+void MainWindow::showHelpPanel()
+{
+    if (helpPanel_ == nullptr || dock_ == nullptr) return;
+    if (! isPanelOpen ("help"))
+        setPanelVisible ("help", true);   // where it was last, else floating centred on this window
+    dock_->showPanel ("help");
+}
+
+juce::Point<float> MainWindow::tutorialTarget (const juce::String& target)
+{
+    const juce::Point<float> none { -1.0f, -1.0f };
+    auto centreOf = [this, none] (juce::Component* c) -> juce::Point<float>
+    {
+        if (c == nullptr || ! c->isShowing () || c->getWidth () <= 0) return none;
+        return getLocalPoint (c, c->getLocalBounds ().getCentre ()).toFloat ();
+    };
+    const juce::String kind = target.upToFirstOccurrenceOf (":", false, false);
+    const juce::String rest = target.fromFirstOccurrenceOf (":", false, false);
+    if (kind == "menu")
+    {
+        const auto names = getMenuBarNames ();
+        const int idx = names.indexOf (rest);
+        if (idx < 0) return none;
+        int x = menuBar.getX ();
+        for (int i = 0; i < idx; ++i)
+            x += getLookAndFeel ().getMenuBarItemWidth (menuBar, i, names[i]);
+        const int w = getLookAndFeel ().getMenuBarItemWidth (menuBar, idx, names[idx]);
+        return getLocalPoint (menuBar.getParentComponent () != nullptr ? menuBar.getParentComponent () : this,
+                              juce::Point<int> (x + w / 2, menuBar.getBounds ().getCentreY ())).toFloat ();
+    }
+    if (kind == "button" || kind == "tool")
+    {
+        if (toolbar_ == nullptr) return none;
+        static const std::map<juce::String, juce::String> ids {
+            { "button:play", "transport.play" }, { "button:stop", "transport.stop" }, { "button:pause", "transport.pause" },
+            { "tool:timerange", "tool.timeRange" }, { "tool:marquee", "tool.marquee" }, { "tool:lasso", "tool.lasso" },
+            { "tool:brush", "tool.paintbrush" }, { "tool:line", "tool.line" }, { "tool:move", "tool.move" } };
+        const auto it = ids.find (target);
+        return it == ids.end () ? none : centreOf (toolbar_->button (it->second));
+    }
+    if (kind == "view")
+    {
+        if (rest == "waveform" && waveformView != nullptr && showWaveformView)
+            return getLocalPoint (waveformView.get (), waveformView->plotRect ().getCentre ()).toFloat ();
+        if (rest == "spectrogram" && spectralView != nullptr && showSpectralView)
+            return getLocalPoint (spectralView.get (), spectralView->plotRect ().getCentre ()).toFloat ();
+        return none;
+    }
+    if (kind == "time")
+    {
+        const double t = rest.getDoubleValue ();
+        if (waveformView != nullptr && showWaveformView && waveformView->isShowing ())
+        {
+            const auto pr = waveformView->plotRect ();
+            return getLocalPoint (waveformView.get (), juce::Point<int> ((int) waveformView->timeToX (t), pr.getCentreY ())).toFloat ();
+        }
+        if (spectralView != nullptr && spectralView->isShowing ())
+        {
+            const auto pr = spectralView->plotRect ();
+            return getLocalPoint (spectralView.get (), juce::Point<int> ((int) spectralView->timeToX (t), pr.getCentreY ())).toFloat ();
+        }
+        return none;
+    }
+    if (kind == "spec")
+    {
+        if (spectralView == nullptr || ! spectralView->isShowing () || spectralView->rowRects ().empty ()) return none;
+        const double t = rest.upToFirstOccurrenceOf (":", false, false).getDoubleValue ();
+        const double hz = rest.fromFirstOccurrenceOf (":", false, false).getDoubleValue ();
+        const auto row = spectralView->rowRects ().front ();
+        const float y = (float) row.getY () + spectralView->freqToY (hz, row.getHeight ());
+        return getLocalPoint (spectralView.get (), juce::Point<float> ((float) spectralView->timeToX (t), y));
+    }
+    if (kind == "panel")
+        return centreOf (panelForId (rest));
+    return none;
+}
+
+void MainWindow::performTutorialStep (const sc::help::Step& step)
+{
+    using A = sc::help::Action;
+    // A menu a step opened closes at the next one.
+    juce::PopupMenu::dismissAllActiveMenus ();
+    switch (step.action)
+    {
+        case A::none: break;
+        case A::openDemo:
+        {
+            const juce::File demo = sc::help::demoFile ();
+            for (int i = 0; i < app.numDocs (); ++i)
+                if (app.docs[(size_t) i]->file == demo)
+                {
+                    activateDocById (app.docs[(size_t) i]->id);
+                    applyTimeWindow (0.0, app.audioEngine ().duration ());
+                    return;
+                }
+            if (! sc::help::writeDemoFile (demo)) return;
+            openFile (demo, [this] (bool ok)
+            {
+                if (ok) applyTimeWindow (0.0, app.audioEngine ().duration ());
+            });
+            break;
+        }
+        case A::zoomTo: applyTimeWindow (step.a, step.b); break;
+        case A::zoomFit:
+            if (app.audioEngine ().isFileLoaded ()) applyTimeWindow (0.0, app.audioEngine ().duration ());
+            break;
+        case A::select:
+            app.selectionRow = -1;
+            app.setSelection ({ step.a, step.b });
+            break;
+        case A::clearSelection:
+            app.setSelection ({});
+            if (app.hasSpectralSelection ()) menuItemSelected (SelectionClear, 0);
+            break;
+        case A::setTool:
+        {
+            static const std::map<juce::String, int> tools {
+                { "timerange", SelectionToolTimeRange }, { "marquee", SelectionToolMarquee }, { "lasso", SelectionToolLasso },
+                { "brush", SelectionToolPaintbrush }, { "line", SelectionToolLine }, { "move", SelectionMoveFiles } };
+            if (const auto it = tools.find (step.arg); it != tools.end ()) menuItemSelected (it->second, 0);
+            break;
+        }
+        case A::spectralRect:
+        {
+            SpectralSelection s;
+            s.addRect (step.a, step.b, step.c, step.d, false, true);
+            app.setSpectralSelectionFrom (s);
+            if (spectralView != nullptr) spectralView->repaint ();
+            break;
+        }
+        case A::setPlayhead: app.setPlayhead (step.a); break;
+        case A::play:
+            if (app.audioEngine ().isFileLoaded () && ! app.audioEngine ().isPlaying ()) menuItemSelected (TransportPlay, 0);
+            break;
+        case A::playSpectral:
+            if (app.hasSpectralSelection () && ! app.playSpectralSel) menuItemSelected (TransportPlaySpectralSel, 0);
+            if (app.audioEngine ().isFileLoaded () && ! app.audioEngine ().isPlaying ()) menuItemSelected (TransportPlay, 0);
+            break;
+        case A::stop:
+            if (app.audioEngine ().isPlaying ()) menuItemSelected (TransportStop, 0);
+            if (app.playSpectralSel) menuItemSelected (TransportPlaySpectralSel, 0);
+            break;
+        case A::openPanel:
+            setPanelVisible (step.arg, true);
+            if (dock_ != nullptr) dock_->showPanel (step.arg);
+            break;
+        case A::showMenu:
+            if (tutorialOpensMenus_)
+                if (const int idx = getMenuBarNames ().indexOf (step.arg); idx >= 0) menuBar.showMenu (idx);
+            break;
+    }
+    syncSharedState ();
 }

@@ -133,9 +133,21 @@ inline void downloadMissing (juce::Component* parent, const juce::File& root, in
             lastSent = -1.0;
             model->dest.getParentDirectory().createDirectory();
             setStatus ("Downloading " + model->name + "...");
-            ok = downloadFile (model->url.toStdString(), model->dest,
-                [&] (float f) { sendProgress (f); return ! prog->cancelled.load(); }, &err,
-                model->sizeBytes);
+            const int64_t mainSize = model->sizeBytes - [&] { int64_t s = 0; for (const auto& x : model->extras) s += x.sizeBytes; return s; }();
+            if (! model->dest.existsAsFile())
+                ok = downloadFile (model->url.toStdString(), model->dest,
+                    [&] (float f) { sendProgress (f); return ! prog->cancelled.load(); }, &err,
+                    mainSize);
+            // The files it needs beside it (a speech model's voice, issue #238).
+            for (const auto& x : model->extras)
+            {
+                if (! ok || x.dest.existsAsFile()) continue;
+                lastSent = -1.0;
+                x.dest.getParentDirectory().createDirectory();
+                setStatus ("Downloading " + x.dest.getFileName() + "...");
+                ok = downloadFile (x.url.toStdString(), x.dest,
+                    [&] (float f) { sendProgress (f); return ! prog->cancelled.load(); }, &err, x.sizeBytes);
+            }
         }
 
         const bool cancelled = prog->cancelled.load();
