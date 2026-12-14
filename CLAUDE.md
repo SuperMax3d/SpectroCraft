@@ -250,6 +250,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`panBy`). A frequency drag (`SpectralView::panFrequencyByCursorY`, the analysis graph's log axis) stops at 1 Hz /
   Nyquist keeping the zoom. Tests `tests/regression/wheel_211.inc`, `wheel_216.inc` and the tracks panel part of
   `video.inc`.
+- Window > Configuration (issue #234; dock panel `config`, closed by default, floats the first time like `soundmap`): the
+  tracks' colours and transparencies in `include/Appearance.h` + `src/Appearance.cpp` (`sc::look::get()`, a process-wide
+  struct the views read while they paint: waveform, track background, selection colour / transparency, the spectral
+  selection's time band transparency, playhead, transcription, Music Sheet notes; store key `appearance`, loaded by
+  `Application`), the panel `include/ConfigurationPanel.h` (one row per `sc::look::options()` entry; MainWindow's
+  `onChange` sets, saves and repaints). A new colour in a view: add an option there instead of a literal. Tests
+  `tests/regression/config_234.inc`.
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

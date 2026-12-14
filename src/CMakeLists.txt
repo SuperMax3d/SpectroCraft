@@ -99,6 +99,8 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/BlindSeparationWindow.cpp   # Effects > Blind Source Separation window (issue #68)
         ${CMAKE_CURRENT_SOURCE_DIR}/Directionality.cpp         # Effects > Directionality Extractor: the DSP (issue #185)
         ${CMAKE_CURRENT_SOURCE_DIR}/DirectionalityWindow.cpp   # ... and its window
+        ${CMAKE_CURRENT_SOURCE_DIR}/Appearance.cpp             # Window > Configuration: the colours (issue #234)
+        ${CMAKE_CURRENT_SOURCE_DIR}/ConfigurationPanel.cpp     # ... and the panel
         ${CMAKE_CURRENT_SOURCE_DIR}/SuperResolution.cpp   # audio.cpp super-resolution (FlashSR/AudioSR)
         ${CMAKE_CURRENT_SOURCE_DIR}/AI/StemService.cpp      # headless stem separation (audio.cpp CLI, no UI)
         ${CMAKE_CURRENT_SOURCE_DIR}/AI/SuperResService.cpp  # headless super resolution (audio.cpp CLI, no UI)

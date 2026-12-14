@@ -4306,7 +4306,7 @@ const int kNumPanels = 10;
         // +1 "Allow AI control (localhost)" when the control server is built
         // in (separators are not counted by getNumItems). The Diagnostic Log
         // toggle moved to the Help menu (issue #11).
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");   // + Configuration (#234)
 
         // The toggle is checked by default; clicking it flips the setting and
         // persists it to the store file immediately.
@@ -4442,7 +4442,7 @@ const int kNumPanels = 10;
 
         const int wIdx = windowMenuIndex (*win);
         juce::PopupMenu wm = win->getMenuForIndex (wIdx, "Window");
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");   // + Music Sheet (#225)
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");   // + Music Sheet (#225), Configuration (#234)
 
         // Reopening a closed panel from the Window menu works after restart too.
         win->menuItemSelected (MainWindow::MenuIDs::WindowPanelBase + 4, wIdx);   // tables
@@ -32084,6 +32084,7 @@ static void testWriteDataToNewChannels()
 #include "NoteSynth.h"                          // Play Notes (#227c)
 #include "regression/music_227c.inc"        // Max's third round on #227: Configure Sheet, texts in place, engines, Play Notes
 #include "regression/music_227d.inc"        // Max's fourth round on #227: the track zoomed out, greyed fields' hints
+#include "regression/config_234.inc"        // Window > Configuration: the tracks' colours and transparencies (#234)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32373,6 +32374,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("keyboard shortcuts: set, refused, run, shown in the menus, saved (#189)", testUserShortcutsInApp189);
     SC_RUN_TEST ("keyboard shortcuts: the editor (#189)", testShortcutsEditor189);
     SC_RUN_TEST ("keyboard shortcuts: Shift+Home / Shift+End select to the start / end (#231)", testShiftHomeEnd231);
+    SC_RUN_TEST ("configuration panel: colours and transparencies (#234)", testConfiguration234);
     SC_RUN_TEST ("directionality extractor: weights, presets, extraction (#185)", testDirectionalityDsp185);
     SC_RUN_TEST ("directionality extractor: menu, window, handles, new file / new tracks (#185)", testDirectionalityWindow185);
     SC_RUN_TEST ("mcp #207: spectral and stored selections", testMcpSelections207);

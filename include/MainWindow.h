@@ -15,6 +15,7 @@
 #include "BlindSeparationWindow.h"   // Effects > Blind Source Separation (issue #68)
 #include "ReverbWindow.h"            // Effects > Reverberation Analysis
 #include "DirectionalityWindow.h"    // Effects > Directionality Extractor (issue #185)
+#include "ConfigurationPanel.h"      // Window > Configuration (issue #234)
 #include <memory>
 #include <algorithm>
 #include <atomic>
@@ -1222,6 +1223,7 @@ private:
     std::unique_ptr<SoundMapViewer> soundMapPanel_;           // a phone's sound map in 3D (issue #146); closed by default
     std::unique_ptr<ModelPanel> modelPanel;                   // sound model (issue #40); closed by default
     std::unique_ptr<MusicSheetPanel> musicPanel;              // music sheet (issue #225); closed by default
+    std::unique_ptr<ConfigurationPanel> configPanel_;         // Window > Configuration (issue #234); closed by default
     // The Music Sheet's dedicated track (issue #225) above the data views, with its separator.
     std::unique_ptr<MusicTrackView> musicTrack;
     std::unique_ptr<ViewSplitter> musicSep;

@@ -3,6 +3,7 @@
 // labels showing the unscaled values of curves near the cursor.
 #include <cstdlib>
 #include "TablesTrack.h"
+#include "Appearance.h"   // Window > Configuration (issue #234)
 #include "TrackIndicators.h"
 
 // Grab-and-drag pans at half cursor speed, exactly like the waveform and
@@ -181,7 +182,7 @@ static int valueDecimals (double v)
 void TablesTrackView::paint (juce::Graphics& g)
 {
     // Same background as the waveform/spectral data tracks.
-    g.fillAll (juce::Colour::fromRGB (30, 30, 30));
+    g.fillAll (sc::look::get().trackBackground);   // Window > Configuration (issue #234)
     if (!app.audioEngine().isFileLoaded()) return;
 
     const auto pr = plotRect();
@@ -267,13 +268,13 @@ void TablesTrackView::paint (juce::Graphics& g)
         const float hi = std::min ((float) pr.getRight(), (float) x2);
         if (hi > lo)
         {
-            g.setColour (juce::Colour::fromRGBA (70, 130, 255, 80));
+            g.setColour (sc::look::get().selectionFill());
             g.fillRect (lo, 0.0f, hi - lo, (float) getHeight());
             // Edge lines clipped to the plot so edges before the visible
             // window don't paint over the value axis.
             const juce::Graphics::ScopedSaveState save (g);
             g.reduceClipRegion (pr);
-            g.setColour (juce::Colour::fromRGB (96, 150, 255));
+            g.setColour (sc::look::get().selectionEdge());
             g.drawVerticalLine ((float) x1, 0.0f, (float) getHeight());
             g.drawVerticalLine ((float) x2, 0.0f, (float) getHeight());
         }
@@ -293,7 +294,7 @@ void TablesTrackView::paint (juce::Graphics& g)
         const double px = pr.getX() + (playheadT - t0) / (t1 - t0) * pr.getWidth();
         if (px >= pr.getX() && px <= pr.getRight())
         {
-            g.setColour (juce::Colour::fromRGB (255, 60, 60));
+            g.setColour (sc::look::get().playhead);
             g.drawVerticalLine ((int) std::lround (px), 0.0f, (float) getHeight());
         }
     }

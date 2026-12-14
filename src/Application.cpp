@@ -3,6 +3,7 @@
  */
 
 #include "Application.h"
+#include "Appearance.h"   // Window > Configuration (issue #234)
 #include "AlertGate.h"
 #include "AudioCpp.h"
 #include "Diagnostics.h"
@@ -333,6 +334,9 @@ void Application::loadSettings ()
             }
         }
     }
+    // Window > Configuration (issue #234): the tracks' colours, read by the views.
+    sc::look::set (sc::look::fromJson (recentStore->getValue ("appearance")));
+
     // Recording device selection (Transport menu).
     recording.pluginId   = recentStore->getValue ("rec_plugin", juce::String ());
     recording.deviceId   = recentStore->getValue ("rec_device", juce::String ());

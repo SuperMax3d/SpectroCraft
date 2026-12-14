@@ -7,6 +7,7 @@
  */
 
 #include "SpectralView.h"
+#include "Appearance.h"   // Window > Configuration (issue #234)
 #include "MusicNotation.h"   // the Music Sheet's notes over the spectrogram (issue #225)
 #include "Diagnostics.h"
 #include "WaveformView.h"   // niceTimeStep / formatTimeTickLabel (shared ruler style)
@@ -3025,9 +3026,11 @@ void SpectralView::drawTimeSelectionOverlay (juce::Graphics& g)
     // (issue #199): the shapes' own mask is what is selected.
     const FileDoc* d = app.doc();
     const bool ofSpectral = (d != nullptr && !d->spectralSel.empty()) || selectionGestureLive();
-    g.setColour (juce::Colour::fromRGBA (70, 130, 255, ofSpectral ? 40 : 80));
+    // Window > Configuration (issue #234): the colour and both transparencies.
+    const auto& look = sc::look::get();
+    g.setColour (ofSpectral ? look.spectralBandFill() : look.selectionFill());
     g.fillRect ((float) x1, (float) selTop, (float) std::max (0.0, x2 - x1), (float) (selBot - selTop));
-    g.setColour (juce::Colour::fromRGB (96, 150, 255));
+    g.setColour (look.selectionEdge());
     g.drawVerticalLine ((float) x1, (float) selTop, (float) selBot);
     g.drawVerticalLine ((float) x2, (float) selTop, (float) selBot);
 }
@@ -3093,10 +3096,11 @@ void SpectralView::drawSpectralShapesOverlay (juce::Graphics& g, bool includeLiv
     const auto& shown = hideCommitted ? emptyShapes : committed;
 
     // Same blue family as the time selection; previews are brighter.
-    const juce::Colour fillCol = haveLive ? juce::Colour::fromRGBA (70, 130, 255, 96)
-                                          : juce::Colour::fromRGBA (70, 130, 255, 80);
-    const juce::Colour edgeCol = haveLive ? juce::Colour::fromRGB (140, 180, 255)
-                                          : juce::Colour::fromRGB (96, 150, 255);
+    // Window > Configuration (issue #234): the selection's colour and transparency.
+    const auto& look = sc::look::get();
+    const juce::Colour fillCol = haveLive ? look.selection.withAlpha (std::min (1.0f, look.selectionFill().getFloatAlpha() * 1.2f))
+                                          : look.selectionFill();
+    const juce::Colour edgeCol = haveLive ? look.selection.brighter (0.6f) : look.selectionEdge();
     drawSpectralShapes (g, shown, haveLive ? &live : nullptr, fillCol, edgeCol);
 }
 
@@ -3487,7 +3491,7 @@ void SpectralView::drawOverlays (juce::Graphics& g)
     const double px = timeToX (playhead);
     if (px >= pr.getX() && px <= pr.getRight())
     {
-        g.setColour (juce::Colour::fromRGB (255, 60, 60));
+        g.setColour (sc::look::get().playhead);
         const float yTop = (showOwnTimeRuler && !rulerAtBottom()) ? 0.0f : (float) pr.getY();
         const float yBot = (showOwnTimeRuler && rulerAtBottom()) ? (float) getLocalBounds().getHeight()
                                                                  : (float) pr.getBottom();
