@@ -15,6 +15,7 @@
 #include "BlindSeparationWindow.h"   // Effects > Blind Source Separation (issue #68)
 #include "ReverbWindow.h"            // Effects > Reverberation Analysis
 #include "DirectionalityWindow.h"    // Effects > Directionality Extractor (issue #185)
+#include "ConfigurationPanel.h"      // Window > Configuration (issue #234)
 #include "CoherenceWindow.h"         // Effects > Coherence Extractor (issue #236)
 #include "HelpPanel.h"               // Help > Help: topics, tutorials, subtitles (issue #238)
 #include <memory>
@@ -1247,6 +1248,7 @@ private:
     std::unique_ptr<SoundMapViewer> soundMapPanel_;           // a phone's sound map in 3D (issue #146); closed by default
     std::unique_ptr<ModelPanel> modelPanel;                   // sound model (issue #40); closed by default
     std::unique_ptr<MusicSheetPanel> musicPanel;              // music sheet (issue #225); closed by default
+    std::unique_ptr<ConfigurationPanel> configPanel_;         // Window > Configuration (issue #234); closed by default
     std::unique_ptr<sc::help::HelpPanel> helpPanel_;          // Help > Help (issue #238); closed by default
     std::unique_ptr<sc::help::SubtitleOverlay> subtitles_;    // the tutorials' subtitles and pointer, on top
     bool tutorialOpensMenus_ = true;                          // tests: no real popup menus

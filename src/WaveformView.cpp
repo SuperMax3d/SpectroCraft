@@ -5,6 +5,7 @@
  */
 
 #include "WaveformView.h"
+#include "Appearance.h"   // Window > Configuration (issue #234)
 #include "Diagnostics.h"
 #include "TrackIndicators.h"
 #include <algorithm>
@@ -1012,7 +1013,7 @@ void WaveformView::paint (juce::Graphics& g)
 {
     sc::diag::ScopedPaint diagPaint ("waveform", getWidth(), getHeight());   // paint.slow above 50 ms
     const auto bounds = getLocalBounds();
-    g.fillAll (juce::Colour::fromRGB (30, 30, 30));
+    g.fillAll (sc::look::get().trackBackground);   // Window > Configuration (issue #234)
 
     const int chans = app.audioEngine().numChannels();
     if (chans == 0 || !app.audioEngine().isFileLoaded())
@@ -1106,10 +1107,10 @@ void WaveformView::paint (juce::Graphics& g)
         }
         const juce::Graphics::ScopedSaveState save (g);
         g.reduceClipRegion (pr);
-        g.setColour (juce::Colour::fromRGBA (70, 130, 255, 80));
+        g.setColour (sc::look::get().selectionFill());   // Window > Configuration (issue #234)
         g.fillRect ((float) x1, (float) selTop,
                    (float) std::max (0.0, x2 - x1), (float) (selBot - selTop));
-        g.setColour (juce::Colour::fromRGB (96, 150, 255));
+        g.setColour (sc::look::get().selectionEdge());
         g.drawVerticalLine ((float) x1, (float) selTop, (float) selBot);
         g.drawVerticalLine ((float) x2, (float) selTop, (float) selBot);
     }
@@ -1157,7 +1158,7 @@ void WaveformView::paint (juce::Graphics& g)
     if (px >= pr.getX() && px <= pr.getRight())
     {
         const int pxI = (int) std::lround (px);
-        g.setColour (juce::Colour::fromRGB (255, 60, 60));
+        g.setColour (sc::look::get().playhead);
         g.drawVerticalLine (pxI, 0.0f, (float) bounds.getHeight());
     }
 
@@ -1390,7 +1391,7 @@ void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH
     if (s1 <= s0)
         return;
 
-    g.setColour (juce::Colour::fromRGB (0, 212, 170));
+    g.setColour (sc::look::get().waveform);   // Window > Configuration (issue #234)
 
     const float rowTop = (float) chanY, rowBottom = (float) (chanY + chanH);
 
@@ -1617,7 +1618,7 @@ void WaveformView::paintSampleDots (juce::Graphics& g, int ch, int chanY, int ch
     if (n <= 0 || n > kSampleDotMaxSamples) return;
 
     const float rowTop = (float) chanY, rowBottom = (float) (chanY + chanH);
-    const juce::Colour col = juce::Colour::fromRGB (0, 212, 170);   // the curve colour
+    const juce::Colour col = sc::look::get().waveform;   // the curve colour (issue #234)
     g.setColour (col);
 
     auto dotY = [&] (int64_t i) -> float
