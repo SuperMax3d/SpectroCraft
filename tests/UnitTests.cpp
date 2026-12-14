@@ -32085,12 +32085,12 @@ static void testWriteDataToNewChannels()
 #include "regression/music_227c.inc"        // Max's third round on #227: Configure Sheet, texts in place, engines, Play Notes
 #include "regression/music_227d.inc"        // Max's fourth round on #227: the track zoomed out, greyed fields' hints
 #include "regression/config_234.inc"        // Window > Configuration: the tracks' colours and opacities (#234, #246)
+#include "regression/stored_menu_246.inc"   // Frequency Analysis stored curves' right-click menu, opacity sliders (#246)
 #include "regression/coherence_236.inc"     // Effects > Coherence Extractor: coherent / incoherent parts (#236)
 #include "regression/record_237.inc"        // Record into the open file from the playhead, one undo step (#237)
 #include "regression/music_233.inc"         // Music Sheet: no track without notes, play button on the left, Alt = pitch only (#233)
 #include "regression/view_menu_235.inc"     // View > Show All Channels just above Channel 1, 2, ... (#235)
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
-#include "regression/stored_menu_246.inc"   // Frequency Analysis stored curves' right-click menu, opacity sliders (#246)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32381,6 +32381,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("keyboard shortcuts: the editor (#189)", testShortcutsEditor189);
     SC_RUN_TEST ("keyboard shortcuts: Shift+Home / Shift+End select to the start / end (#231)", testShiftHomeEnd231);
     SC_RUN_TEST ("configuration panel: colours and opacities (#234)", testConfiguration234);
+    SC_RUN_TEST ("frequency analysis: the stored curves' right-click menu, Select Data (#246)", testStoredCurveMenu246);
+    SC_RUN_TEST ("configuration panel: opacity sliders first, stored analysis range opacity (#246)", testOpacitySliders246);
     SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);
     SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);
     SC_RUN_TEST ("recording: take helpers, channels and rate (#237)", testRecordTakeHelpers237);
@@ -32391,8 +32393,6 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("help: Generate Speech models and CLI (#238)", testHelpSpeech238);
     SC_RUN_TEST ("help: the Help panel, tutorials driving the app (#238)", testHelpPanel238);
     SC_RUN_TEST ("help: a real speech run (#238, SC_HELP238_TTS_DIR)", testHelpRealSpeech238);
-    SC_RUN_TEST ("frequency analysis: the stored curves' right-click menu, Select Data (#246)", testStoredCurveMenu246);
-    SC_RUN_TEST ("configuration panel: opacity sliders first, stored analysis range opacity (#246)", testOpacitySliders246);
     SC_RUN_TEST ("directionality extractor: weights, presets, extraction (#185)", testDirectionalityDsp185);
     SC_RUN_TEST ("directionality extractor: menu, window, handles, new file / new tracks (#185)", testDirectionalityWindow185);
     SC_RUN_TEST ("mcp #207: spectral and stored selections", testMcpSelections207);
