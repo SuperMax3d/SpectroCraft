@@ -1499,6 +1499,55 @@ right; `SC_DIR185_SNAPSHOT=<folder>` writes a picture of the window).
 
 ---
 
+## Stereo Pan Control
+
+**Effects > Stereo Pan Control...** (issue #247; stereo files only, just under
+Coherence Extractor) shows where the selected sound is and moves it.
+
+- **The range** is the time selection (a spectral selection's time span), or
+  the whole file without one. With a spectral selection only its frequencies
+  are looked at and moved.
+- **The map** is the half plane in front of the listener: left / right and
+  distance, rings every half metre up to 2 m, rays every 30 degrees. The two
+  channels are taken as two microphones 20 cm apart (the dots at the bottom).
+  Each moment of the range is a point, coloured by time: **blue** at the
+  start, **green** in the middle, **red** at the end (louder moments more
+  opaque). The **angle** comes from the **phase difference** of the channels
+  (the time one reaches before the other, read by a phase-only
+  cross-correlation within +-0.58 ms), the **distance** from their **level
+  difference** (a near sound is much louder in the nearer microphone, a far one
+  nearly the same in both): the point of the map whose model differences best
+  match the measured ones. A sound panned by level only (no time difference)
+  lands near the louder side's microphone; a sound that is the same in both
+  channels (straight ahead) has no distance to read and shows at the far edge.
+  The angle and distance under the mouse are shown at the top right.
+- **Keyframes**: a click on the **colour bar** (the time axis, in the map's
+  colours) picks a moment - blue for the start, green for the middle, red for
+  the end; a click on the **map** then puts the sound there at that moment
+  instead of where it was (a ring shows where it was). Keyframes are coloured
+  by their time, with a mark under the colour bar. A drag moves a keyframe on
+  the map or in time on the bar; a right-click removes it; **Clear Keyframes**
+  removes them all. Before the first keyframe the sound stays at the first
+  one's place, after the last one at the last one's, and between two it goes
+  in a straight line. The keyframes are remembered (`pan_control_keys`).
+- **Apply** renders every selected time-frequency cell again at its moment's
+  place: its energy kept, its own phase, then the model's time difference and
+  level ratio. One undo step "Stereo Pan Control"; the map then shows the
+  sound where the keyframes put it. Cells outside the range and the spectral
+  selection are left as they were (only the change is added back), so only the
+  window's last half length around the range's ends blends.
+- **FFT size** (1024 - 8192, default 2048): the analysis window.
+
+Code: `include/PanControl.h` + `src/PanControl.cpp` (headless, `sc::panctl`:
+the model `itdOf` / `ildOf`, `locate`, `analyse`, `process`, `targetAt`,
+`placeSource` for test signals), the window `include/PanControlWindow.h`
+(`MapView`, `TimeBar`, `PanControlView`, `PanControlWindow`), the edit
+`Application::applyStereoPanControl` / `panControlRange`; tests
+`tests/regression/stereo_pan_247.inc` (`SC_PAN247_SNAPSHOT=<folder>` writes a
+picture of the window).
+
+---
+
 ## Reverberation analysis
 
 **Effects > Reverberation Analysis...** measures the reverberation of the place a

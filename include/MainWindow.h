@@ -15,6 +15,7 @@
 #include "BlindSeparationWindow.h"   // Effects > Blind Source Separation (issue #68)
 #include "ReverbWindow.h"            // Effects > Reverberation Analysis
 #include "DirectionalityWindow.h"    // Effects > Directionality Extractor (issue #185)
+#include "PanControlWindow.h"        // Effects > Stereo Pan Control (issue #247)
 #include "ConfigurationPanel.h"      // Window > Configuration (issue #234)
 #include "CoherenceWindow.h"         // Effects > Coherence Extractor (issue #236)
 #include "HelpPanel.h"               // Help > Help: topics, tutorials, subtitles (issue #238)
@@ -910,6 +911,9 @@ public:
     /** Effects > Coherence Extractor... (issue #236): any file. */
     void showCoherenceWindow();
     CoherenceWindow* coherenceWindow() const noexcept { return cohWin_.get(); }
+    /** Effects > Stereo Pan Control... (issue #247): stereo files only. */
+    void showStereoPanControlWindow();
+    PanControlWindow* stereoPanControlWindow() const noexcept { return panCtlWin_.get(); }
     /** Effects > Reverberation Analysis...: EDT, T20, T30, clarity per band from a recorded sweep or impulse. */
     void showReverbWindow();
     ReverbWindow* reverbWindow() const noexcept { return reverbWin_.get(); }
@@ -1114,6 +1118,7 @@ public:
         ToolsGenerateSpeech = 5105,    // Effects > Generate Speech... (issue #238, audio.cpp CLI)
         ToolsDirectionality = 5103,    // Effects > Directionality Extractor... (issue #185, stereo only)
         ToolsCoherence = 5104,         // Effects > Coherence Extractor... (issue #236)
+        ToolsStereoPanControl = 5106,  // Effects > Stereo Pan Control... (issue #247, stereo only)
         ActionsRunSelected = 6800, // Actions > Run Selected Action (Ctrl+Shift+P)
         ActionsBatch = 6801,       // Actions > Batch...
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
@@ -1270,6 +1275,7 @@ private:
     std::unique_ptr<BlindSeparationWindow> bssWin_;   // Effects > Blind Source Separation (issue #68)
     std::unique_ptr<DirectionalityWindow> dirWin_;    // Effects > Directionality Extractor (issue #185)
     std::unique_ptr<CoherenceWindow> cohWin_;         // Effects > Coherence Extractor (issue #236)
+    std::unique_ptr<PanControlWindow> panCtlWin_;     // Effects > Stereo Pan Control (issue #247)
     std::unique_ptr<ReverbWindow> reverbWin_;         // Effects > Reverberation Analysis
 
     // Effects > Super Resolution window (at most one open at a time).

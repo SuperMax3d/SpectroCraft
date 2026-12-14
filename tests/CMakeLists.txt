@@ -100,6 +100,8 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/ConfigurationPanel.cpp     # ... and the panel
         ${CMAKE_SOURCE_DIR}/src/CoherenceExtract.cpp       # Effects > Coherence Extractor: the DSP (issue #236)
         ${CMAKE_SOURCE_DIR}/src/CoherenceWindow.cpp        # ... and its window
+        ${CMAKE_SOURCE_DIR}/src/PanControl.cpp             # Effects > Stereo Pan Control: the DSP (issue #247)
+        ${CMAKE_SOURCE_DIR}/src/PanControlWindow.cpp       # ... and its window
         ${CMAKE_SOURCE_DIR}/src/HelpContent.cpp            # Help > Help: topics and tutorials (issue #238)
         ${CMAKE_SOURCE_DIR}/src/TutorialPlayer.cpp         # ... the tutorials' timing
         ${CMAKE_SOURCE_DIR}/src/HelpPanel.cpp              # ... the panel and the subtitles

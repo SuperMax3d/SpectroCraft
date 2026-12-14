@@ -1,0 +1,652 @@
+// SpectroCraft - Effects > Stereo Pan Control... (issue #247); see include/PanControlWindow.h
+#include "PanControlWindow.h"
+#include "Application.h"
+
+namespace
+{
+const juce::Colour kBg (45, 45, 48), kInk (225, 225, 230), kFaint (150, 154, 162), kMapBg (28, 28, 31);
+constexpr float kKeyRadius = 7.0f;
+
+juce::String metres (double d) { return juce::String (d, d < 1.0 ? 2 : 1) + " m"; }
+} // namespace
+
+namespace sc::panctl
+{
+
+// ---------------------------------------------------------------- the map
+
+MapView::MapView()
+{
+    setComponentID ("pan-control-map");
+    setTooltip ("Where the selected sound is, one point per moment: blue at the start, green in the middle, red at the "
+                "end. Pick a moment on the color bar, then click here to put the sound at that place at that moment. "
+                "Drag a keyframe to move it; right-click it to remove it.");
+}
+
+juce::Rectangle<float> MapView::plotBounds() const
+{
+    // A half disc: twice as wide as tall, with room for the labels.
+    auto b = getLocalBounds().toFloat().reduced (24.0f, 18.0f);
+    const float h = std::min (b.getHeight(), b.getWidth() * 0.5f);
+    return juce::Rectangle<float> (b.getCentreX() - h, b.getBottom() - h, 2.0f * h, h);
+}
+
+juce::Point<float> MapView::toScreen (Point p) const
+{
+    const auto pb = plotBounds();
+    const double r = geo_.maxDistance;
+    return { pb.getCentreX() + (float) (p.x / r) * pb.getWidth() * 0.5f, pb.getBottom() - (float) (p.y / r) * pb.getHeight() };
+}
+
+Point MapView::toMap (juce::Point<float> s) const
+{
+    const auto pb = plotBounds();
+    const double r = geo_.maxDistance;
+    if (pb.getWidth() <= 0.0f || pb.getHeight() <= 0.0f) return {};
+    return { (double) (s.x - pb.getCentreX()) / (pb.getWidth() * 0.5) * r, (double) (pb.getBottom() - s.y) / pb.getHeight() * r };
+}
+
+int MapView::keyframeAt (juce::Point<float> s) const
+{
+    int best = -1;
+    float bestD = kKeyRadius + 4.0f;
+    for (int i = 0; i < (int) keys_.size(); ++i)
+    {
+        const float d = toScreen (keys_[(size_t) i].p).getDistanceFrom (s);
+        if (d <= bestD) { bestD = d; best = i; }
+    }
+    return best;
+}
+
+int MapView::frameNear (double u) const
+{
+    int best = -1;
+    double bestD = 1e9;
+    for (int i = 0; i < (int) frames_.size(); ++i)
+        if (frames_[(size_t) i].valid && std::abs (frames_[(size_t) i].u - u) < bestD)
+        {
+            bestD = std::abs (frames_[(size_t) i].u - u);
+            best = i;
+        }
+    return best;
+}
+
+void MapView::paint (juce::Graphics& g)
+{
+    const auto pb = plotBounds();
+    const double r = geo_.maxDistance;
+    const auto centre = toScreen ({ 0.0, 0.0 });
+    // The half disc, rings every half metre, rays every 30 degrees.
+    juce::Path disc;
+    disc.addPieSegment (pb.getX(), pb.getY(), pb.getWidth(), pb.getHeight() * 2.0f, -juce::MathConstants<float>::halfPi,
+                        juce::MathConstants<float>::halfPi, 0.0f);
+    g.setColour (kMapBg);
+    g.fillPath (disc);
+    g.setFont (juce::FontOptions (10.5f));
+    for (double d = 0.5; d <= r + 1e-9; d += 0.5)
+    {
+        const float rx = (float) (d / r) * pb.getWidth() * 0.5f, ry = (float) (d / r) * pb.getHeight();
+        juce::Path ring;
+        ring.addCentredArc (centre.x, centre.y, rx, ry, 0.0f, -juce::MathConstants<float>::halfPi,
+                            juce::MathConstants<float>::halfPi, true);
+        g.setColour (juce::Colours::white.withAlpha (0.12f));
+        g.strokePath (ring, juce::PathStrokeType (1.0f));
+        g.setColour (kFaint);
+        g.drawText (metres (d), juce::Rectangle<float> (centre.x + rx - 30.0f, centre.y + 2.0f, 34.0f, 12.0f),
+                    juce::Justification::centredRight);
+    }
+    for (int a = -90; a <= 90; a += 30)
+    {
+        const auto end = toScreen (fromPolar (a, r));
+        g.setColour (juce::Colours::white.withAlpha (a == 0 ? 0.2f : 0.1f));
+        g.drawLine (centre.x, centre.y, end.x, end.y, 1.0f);
+        if (a != 90 && a != -90)
+        {
+            const auto lab = toScreen (fromPolar (a, r * 1.05));
+            g.setColour (kFaint);
+            g.drawText (juce::String (a) + juce::String::fromUTF8 (u8"°"),
+                        juce::Rectangle<float> (lab.x - 18.0f, lab.y - 12.0f, 36.0f, 12.0f), juce::Justification::centred);
+        }
+    }
+    g.setColour (kInk);
+    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+    g.drawText ("L", juce::Rectangle<float> (pb.getX() - 20.0f, pb.getBottom() - 14.0f, 16.0f, 14.0f), juce::Justification::centred);
+    g.drawText ("R", juce::Rectangle<float> (pb.getRight() + 4.0f, pb.getBottom() - 14.0f, 16.0f, 14.0f), juce::Justification::centred);
+    // The two microphones.
+    for (const double mx : { -0.5 * geo_.spacing, 0.5 * geo_.spacing })
+    {
+        const auto m = toScreen ({ mx, 0.0 });
+        g.setColour (kInk);
+        g.fillEllipse (m.x - 3.0f, m.y - 3.0f, 6.0f, 6.0f);
+    }
+
+    // The located moments, louder ones more opaque, joined in time order.
+    double loud = -1e300;
+    for (const auto& f : frames_)
+        if (f.valid) loud = std::max (loud, f.level);
+    const Frame* prev = nullptr;
+    for (const auto& f : frames_)
+    {
+        if (! f.valid) { prev = nullptr; continue; }
+        const auto s = toScreen (f.p);
+        const float alpha = (float) std::clamp (1.0 - (loud - f.level) / 40.0, 0.25, 1.0);
+        const auto col = timeColour (f.u);
+        if (prev != nullptr)
+        {
+            const auto ps = toScreen (prev->p);
+            g.setColour (col.withAlpha (0.25f * alpha));
+            g.drawLine (ps.x, ps.y, s.x, s.y, 1.0f);
+        }
+        g.setColour (col.withAlpha (alpha));
+        g.fillEllipse (s.x - 2.5f, s.y - 2.5f, 5.0f, 5.0f);
+        prev = &f;
+    }
+
+    // Where the sound was at the chosen moment: a ring in that moment's colour.
+    if (const int i = frameNear (moment_); i >= 0)
+    {
+        const auto s = toScreen (frames_[(size_t) i].p);
+        g.setColour (timeColour (moment_));
+        g.drawEllipse (s.x - 9.0f, s.y - 9.0f, 18.0f, 18.0f, 1.5f);
+    }
+
+    // The keyframes' path and the keyframes.
+    if (! keys_.empty())
+    {
+        juce::Point<float> last = toScreen (targetAt (keys_, 0.0));
+        for (int k = 1; k <= 100; ++k)
+        {
+            const double u = k / 100.0;
+            const auto s = toScreen (targetAt (keys_, u));
+            g.setColour (timeColour (u).withAlpha (0.85f));
+            g.drawLine (last.x, last.y, s.x, s.y, 2.0f);
+            last = s;
+        }
+        for (int i = 0; i < (int) keys_.size(); ++i)
+        {
+            const auto& k = keys_[(size_t) i];
+            const auto s = toScreen (k.p);
+            g.setColour (timeColour (k.u));
+            g.fillEllipse (s.x - kKeyRadius, s.y - kKeyRadius, 2.0f * kKeyRadius, 2.0f * kKeyRadius);
+            g.setColour (i == selected_ ? juce::Colours::white : juce::Colours::black.withAlpha (0.7f));
+            g.drawEllipse (s.x - kKeyRadius, s.y - kKeyRadius, 2.0f * kKeyRadius, 2.0f * kKeyRadius, i == selected_ ? 2.5f : 1.5f);
+        }
+    }
+
+    // The place under the mouse.
+    if (pb.expanded (2.0f).contains (hover_))
+    {
+        const Point p = toMap (hover_);
+        g.setColour (kInk);
+        g.setFont (juce::FontOptions (11.5f));
+        g.drawText (juce::String (angleOf (p), 0) + juce::String::fromUTF8 (u8"°") + ", " + metres (distanceOf (p)),
+                    getLocalBounds().removeFromTop (16).reduced (6, 0), juce::Justification::centredRight);
+    }
+}
+
+void MapView::mouseDown (const juce::MouseEvent& e)
+{
+    const int k = keyframeAt (e.position);
+    if (e.mods.isPopupMenu())
+    {
+        if (k >= 0 && onRemoveKeyframe)
+        {
+            juce::PopupMenu m;
+            m.addItem (1, "Remove Keyframe");
+            juce::Component::SafePointer<MapView> safe (this);
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, k] (int r)
+            {
+                if (safe != nullptr && r == 1 && safe->onRemoveKeyframe) safe->onRemoveKeyframe (k);
+            });
+        }
+        return;
+    }
+    if (k >= 0)
+    {
+        dragKey_ = k;
+        if (onSelectKeyframe) onSelectKeyframe (k);
+        return;
+    }
+    if (plotBounds().expanded (4.0f).contains (e.position))
+    {
+        if (onPlace) onPlace (clampToMap (toMap (e.position), geo_));
+        // The new keyframe follows the mouse until it is released.
+        dragKey_ = keyframeAt (e.position);
+    }
+}
+
+void MapView::mouseDrag (const juce::MouseEvent& e)
+{
+    hover_ = e.position;
+    if (dragKey_ >= 0 && onDragKeyframe)
+        onDragKeyframe (dragKey_, clampToMap (toMap (e.position), geo_));
+    repaint();
+}
+
+void MapView::mouseUp (const juce::MouseEvent&) { dragKey_ = -1; }
+
+void MapView::mouseMove (const juce::MouseEvent& e)
+{
+    hover_ = e.position;
+    repaint();
+}
+
+void MapView::mouseExit (const juce::MouseEvent&)
+{
+    hover_ = { -1.0f, -1.0f };
+    repaint();
+}
+
+// ---------------------------------------------------------------- the colour bar
+
+TimeBar::TimeBar()
+{
+    setComponentID ("pan-control-time");
+    setTooltip ("The time of the range in the map's colors: blue = start, green = middle, red = end. Click to pick a "
+                "moment, then click the map to put the sound there at that moment. Drag a keyframe's mark to change "
+                "its time; right-click it to remove it.");
+}
+
+juce::Rectangle<float> TimeBar::barBounds() const
+{
+    return getLocalBounds().toFloat().reduced (24.0f, 0.0f).withTrimmedTop ((float) kLabelH).withHeight ((float) kBarH);
+}
+
+float TimeBar::xOf (double u) const
+{
+    const auto b = barBounds();
+    return b.getX() + (float) std::clamp (u, 0.0, 1.0) * b.getWidth();
+}
+
+double TimeBar::uOf (float x) const
+{
+    const auto b = barBounds();
+    return b.getWidth() > 0.0f ? std::clamp ((double) (x - b.getX()) / b.getWidth(), 0.0, 1.0) : 0.0;
+}
+
+int TimeBar::keyframeAt (float x) const
+{
+    int best = -1;
+    float bestD = 7.0f;
+    for (int i = 0; i < (int) keys_.size(); ++i)
+    {
+        const float d = std::abs (xOf (keys_[(size_t) i].u) - x);
+        if (d <= bestD) { bestD = d; best = i; }
+    }
+    return best;
+}
+
+void TimeBar::paint (juce::Graphics& g)
+{
+    const auto b = barBounds();
+    juce::ColourGradient grad (timeColour (0.0), b.getX(), 0.0f, timeColour (1.0), b.getRight(), 0.0f, false);
+    for (int k = 1; k < 8; ++k)
+        grad.addColour (k / 8.0, timeColour (k / 8.0));
+    g.setGradientFill (grad);
+    g.fillRoundedRectangle (b, 3.0f);
+    g.setColour (kInk);
+    g.setFont (juce::FontOptions (11.0f));
+    auto labels = getLocalBounds().toFloat().reduced (24.0f, 0.0f).withHeight ((float) kLabelH);
+    auto timeOf = [this] (double u) { return juce::String (range_.start + u * (range_.end - range_.start), 2) + " s"; };
+    g.drawText ("Start " + timeOf (0.0), labels, juce::Justification::centredLeft);
+    g.drawText ("Middle " + timeOf (0.5), labels, juce::Justification::centred);
+    g.drawText ("End " + timeOf (1.0), labels, juce::Justification::centredRight);
+    // The chosen moment.
+    const float mx = xOf (moment_);
+    g.setColour (juce::Colours::white);
+    g.drawLine (mx, b.getY() - 2.0f, mx, b.getBottom() + 2.0f, 2.0f);
+    // The keyframes' marks under the bar.
+    for (int i = 0; i < (int) keys_.size(); ++i)
+    {
+        const float x = xOf (keys_[(size_t) i].u);
+        juce::Path tri;
+        const float top = b.getBottom() + 2.0f;
+        tri.addTriangle (x, top, x - 6.0f, top + (float) kMarkH, x + 6.0f, top + (float) kMarkH);
+        g.setColour (timeColour (keys_[(size_t) i].u));
+        g.fillPath (tri);
+        g.setColour (i == selected_ ? juce::Colours::white : juce::Colours::black.withAlpha (0.7f));
+        g.strokePath (tri, juce::PathStrokeType (i == selected_ ? 2.0f : 1.0f));
+    }
+}
+
+void TimeBar::mouseDown (const juce::MouseEvent& e)
+{
+    const int k = keyframeAt (e.position.x);
+    if (e.mods.isPopupMenu())
+    {
+        if (k >= 0 && onRemoveKeyframe)
+        {
+            juce::PopupMenu m;
+            m.addItem (1, "Remove Keyframe");
+            juce::Component::SafePointer<TimeBar> safe (this);
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, k] (int r)
+            {
+                if (safe != nullptr && r == 1 && safe->onRemoveKeyframe) safe->onRemoveKeyframe (k);
+            });
+        }
+        return;
+    }
+    if (k >= 0)
+    {
+        dragKey_ = k;
+        if (onSelectKeyframe) onSelectKeyframe (k);
+        return;
+    }
+    if (onMoment) onMoment (uOf (e.position.x));
+}
+
+void TimeBar::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragKey_ >= 0)
+    {
+        if (e.getDistanceFromDragStart() > 2 && onMoveKeyframe)
+            onMoveKeyframe (dragKey_, uOf (e.position.x));
+    }
+    else if (onMoment)
+        onMoment (uOf (e.position.x));
+}
+
+void TimeBar::mouseUp (const juce::MouseEvent&) { dragKey_ = -1; }
+
+// ---------------------------------------------------------------- the view
+
+PanControlView::PanControlView (Application& a) : app (a)
+{
+    setComponentID ("pan-control-view");
+    auto label = [this] (juce::Label& l, const juce::String& text, float size, juce::Colour c)
+    {
+        l.setText (text, juce::dontSendNotification);
+        l.setFont (juce::FontOptions (size));
+        l.setColour (juce::Label::textColourId, c);
+        addAndMakeVisible (l);
+    };
+    label (help_, "Pick a moment on the color bar (blue = start, green = middle, red = end), then click the map: the "
+                  "sound will be there at that moment. Before the first keyframe and after the last one it stays at "
+                  "their places. The angle comes from the phase difference of the channels, the distance from their "
+                  "level difference. With a spectral selection, only its frequencies move.",
+           12.0f, kFaint);
+    help_.setJustificationType (juce::Justification::topLeft);
+    label (range_, {}, 12.5f, kInk);
+    label (status_, {}, 12.5f, kInk);
+    label (fftLabel_, "FFT size", 12.5f, kInk);
+    fftLabel_.setJustificationType (juce::Justification::centredRight);
+    for (int n = 1024; n <= 8192; n *= 2)
+        fft_.addItem (juce::String (n), n);
+    fft_.setSelectedId (2048, juce::dontSendNotification);
+    fft_.setTooltip ("Analysis window (samples). Longer: finer frequencies; shorter: follows fast movements better.");
+    fft_.onChange = [this] { analyseNow(); };
+    addAndMakeVisible (fft_);
+
+    map_.onPlace = [this] (Point p) { placeAt (p); };
+    map_.onDragKeyframe = [this] (int i, Point p) { moveKeyframe (i, p); };
+    map_.onSelectKeyframe = [this] (int i) { selectKeyframe (i); };
+    map_.onRemoveKeyframe = [this] (int i) { removeKeyframe (i); };
+    bar_.onMoment = [this] (double u) { setMoment (u); };
+    bar_.onSelectKeyframe = [this] (int i) { selectKeyframe (i); };
+    bar_.onMoveKeyframe = [this] (int i, double u) { retimeKeyframe (i, u); };
+    bar_.onRemoveKeyframe = [this] (int i) { removeKeyframe (i); };
+    addAndMakeVisible (map_);
+    addAndMakeVisible (bar_);
+
+    clear_.setTooltip ("Removes every keyframe.");
+    clear_.onClick = [this] { clearKeyframes(); };
+    addAndMakeVisible (clear_);
+    apply_.setTooltip ("Moves the sound to the keyframes' places (one undo step).");
+    apply_.onClick = [this] { apply(); };
+    addAndMakeVisible (apply_);
+    close_.onClick = [this] { if (onClose) onClose(); };
+    addAndMakeVisible (close_);
+
+    if (app.recentStore != nullptr)
+        keys_ = parse (app.recentStore->getValue ("pan_control_keys"));
+    keysChanged();
+    analyseNow();
+    startTimer (400);
+}
+
+PanControlView::~PanControlView() { stopTimer(); }
+
+bool PanControlView::hasStereoFile() const
+{
+    const FileDoc* d = app.doc();
+    return d != nullptr && d->engine.isFileLoaded() && d->engine.numChannels() == 2;
+}
+
+Range PanControlView::range() const
+{
+    const FileDoc* d = app.doc();
+    if (d == nullptr || ! d->engine.isFileLoaded()) return {};
+    return app.panControlRange();
+}
+
+int PanControlView::fftSize() const { return fft_.getSelectedId() > 0 ? fft_.getSelectedId() : 2048; }
+
+void PanControlView::setFftSize (int n)
+{
+    if (fft_.indexOfItemId (n) >= 0) fft_.setSelectedId (n);
+}
+
+juce::String PanControlView::currentStateKey() const
+{
+    const FileDoc* d = app.doc();
+    if (d == nullptr) return "none";
+    const auto r = range();
+    const auto bb = d->spectralSel.boundingBox();
+    return juce::String (d->id) + "|" + juce::String (d->engine.contentVersion()) + "|" + juce::String (r.start, 6) + "|"
+           + juce::String (r.end, 6) + "|" + juce::String (d->spectralSel.count()) + "|" + juce::String (bb.getX(), 6) + "|"
+           + juce::String (bb.getY(), 3) + "|" + juce::String (bb.getRight(), 6) + "|" + juce::String (bb.getBottom(), 3) + "|"
+           + juce::String (fftSize()) + "|" + juce::String (d->engine.numChannels());
+}
+
+void PanControlView::analyseNow()
+{
+    stateKey_ = currentStateKey();
+    std::vector<Frame> frames;
+    if (hasStereoFile())
+    {
+        const FileDoc* d = app.doc();
+        const auto& eng = d->engine;
+        const int64_t total = eng.numSamples();
+        const Reader read = [&eng, total] (int64_t start, int count, float* l, float* r)
+        {
+            std::fill (l, l + count, 0.0f);
+            std::fill (r, r + count, 0.0f);
+            const int64_t a = std::max<int64_t> (0, start), b = std::min<int64_t> (total, start + count);
+            if (b <= a) return;
+            eng.readSamples (0, a, b - a, l + (a - start));
+            eng.readSamples (1, a, b - a, r + (a - start));
+        };
+        AnalyseParams p;
+        p.fftSize = fftSize();
+        const auto r = range();
+        if (r.end > r.start)
+            analyse (read, eng.sampleRate(), r, d->spectralSel.empty() ? nullptr : &d->spectralSel, p, frames);
+    }
+    map_.setFrames (std::move (frames));
+    refreshLabels();
+}
+
+void PanControlView::refreshLabels()
+{
+    juce::String r;
+    if (! hasStereoFile())
+        r = "Needs a stereo file (two channels).";
+    else
+    {
+        const FileDoc* d = app.doc();
+        const auto rg = range();
+        r = (app.selection.getLength() > 1e-6 ? "Selection " : "Whole file ") + juce::String (rg.start, 2) + " s - "
+            + juce::String (rg.end, 2) + " s" + (d->spectralSel.empty() ? juce::String() : juce::String (", spectral selection"));
+        int located = 0;
+        for (const auto& f : frames())
+            if (f.valid) ++located;
+        if (located == 0) r += ": nothing to locate (silent?)";
+    }
+    range_.setText (r, juce::dontSendNotification);
+    bar_.setRange (range());
+    apply_.setEnabled (hasStereoFile() && ! keys_.empty() && range().end > range().start);
+}
+
+void PanControlView::timerCallback()
+{
+    if (currentStateKey() != stateKey_)
+        analyseNow();
+}
+
+void PanControlView::keysChanged()
+{
+    keys_ = normalised (keys_);
+    if (selected_ >= (int) keys_.size()) selected_ = (int) keys_.size() - 1;
+    map_.setKeyframes (keys_, selected_);
+    bar_.setKeyframes (keys_, selected_);
+    map_.setMoment (moment_);
+    bar_.setMoment (moment_);
+    if (app.recentStore != nullptr)
+        app.recentStore->setValue ("pan_control_keys", serialise (keys_));
+    refreshLabels();
+}
+
+void PanControlView::setMoment (double u)
+{
+    moment_ = std::isfinite (u) ? std::clamp (u, 0.0, 1.0) : 0.0;
+    selected_ = -1;
+    for (int i = 0; i < (int) keys_.size(); ++i)
+        if (std::abs (keys_[(size_t) i].u - moment_) < 1e-6) selected_ = i;
+    keysChanged();
+}
+
+void PanControlView::selectKeyframe (int index)
+{
+    if (index < 0 || index >= (int) keys_.size()) return;
+    selected_ = index;
+    moment_ = keys_[(size_t) index].u;
+    keysChanged();
+}
+
+void PanControlView::placeAt (Point p)
+{
+    p = clampToMap (p, map_.geometry());
+    for (int i = 0; i < (int) keys_.size(); ++i)
+        if (std::abs (keys_[(size_t) i].u - moment_) < 1e-6)
+        {
+            keys_[(size_t) i].p = p;
+            selected_ = i;
+            keysChanged();
+            return;
+        }
+    keys_.push_back ({ moment_, p });
+    keys_ = normalised (keys_);
+    for (int i = 0; i < (int) keys_.size(); ++i)
+        if (std::abs (keys_[(size_t) i].u - moment_) < 1e-6) selected_ = i;
+    keysChanged();
+}
+
+void PanControlView::moveKeyframe (int index, Point p)
+{
+    if (index < 0 || index >= (int) keys_.size()) return;
+    keys_[(size_t) index].p = clampToMap (p, map_.geometry());
+    selected_ = index;
+    keysChanged();
+}
+
+void PanControlView::retimeKeyframe (int index, double u)
+{
+    if (index < 0 || index >= (int) keys_.size() || ! std::isfinite (u)) return;
+    u = std::clamp (u, 0.0, 1.0);
+    // Never onto another keyframe's moment.
+    for (int i = 0; i < (int) keys_.size(); ++i)
+        if (i != index && std::abs (keys_[(size_t) i].u - u) < 1e-6) return;
+    const Point p = keys_[(size_t) index].p;
+    keys_[(size_t) index].u = u;
+    keys_ = normalised (keys_);
+    for (int i = 0; i < (int) keys_.size(); ++i)
+        if (std::abs (keys_[(size_t) i].p.x - p.x) < 1e-12 && std::abs (keys_[(size_t) i].p.y - p.y) < 1e-12
+            && std::abs (keys_[(size_t) i].u - u) < 1e-9)
+            selected_ = i;
+    moment_ = u;
+    keysChanged();
+}
+
+void PanControlView::removeKeyframe (int index)
+{
+    if (index < 0 || index >= (int) keys_.size()) return;
+    keys_.erase (keys_.begin() + index);
+    selected_ = -1;
+    keysChanged();
+}
+
+void PanControlView::clearKeyframes()
+{
+    keys_.clear();
+    selected_ = -1;
+    keysChanged();
+}
+
+void PanControlView::apply()
+{
+    if (! hasStereoFile())
+    {
+        setStatus ("Needs a stereo file (two channels).");
+        return;
+    }
+    if (keys_.empty())
+    {
+        setStatus ("Place a keyframe first: pick a moment on the color bar, then click the map.");
+        return;
+    }
+    if (onApply)
+    {
+        onApply (keys_, fftSize());
+        setStatus ("Moved (" + juce::String ((int) keys_.size()) + (keys_.size() == 1 ? " keyframe)." : " keyframes)."));
+        analyseNow();
+    }
+}
+
+void PanControlView::resized()
+{
+    auto b = getLocalBounds().reduced (12);
+    help_.setBounds (b.removeFromTop (46));
+    b.removeFromTop (4);
+    range_.setBounds (b.removeFromTop (20));
+    auto buttons = b.removeFromBottom (30);
+    close_.setBounds (buttons.removeFromRight (90));
+    buttons.removeFromRight (8);
+    apply_.setBounds (buttons.removeFromRight (100));
+    buttons.removeFromRight (8);
+    clear_.setBounds (buttons.removeFromRight (130));
+    buttons.removeFromRight (12);
+    fftLabel_.setBounds (buttons.removeFromLeft (64));
+    buttons.removeFromLeft (6);
+    fft_.setBounds (buttons.removeFromLeft (90).reduced (0, 2));
+    b.removeFromBottom (6);
+    status_.setBounds (b.removeFromBottom (20));
+    b.removeFromBottom (4);
+    bar_.setBounds (b.removeFromBottom (TimeBar::kLabelH + TimeBar::kBarH + TimeBar::kMarkH + 6));
+    b.removeFromBottom (4);
+    map_.setBounds (b);
+}
+
+void PanControlView::paint (juce::Graphics& g) { g.fillAll (kBg); }
+
+} // namespace sc::panctl
+
+// ---------------------------------------------------------------- window
+
+PanControlWindow::PanControlWindow (Application& app)
+    : juce::DocumentWindow ("Stereo Pan Control", kBg, juce::DocumentWindow::closeButton)
+{
+    view_ = std::make_unique<sc::panctl::PanControlView> (app);
+    view_->onClose = [this] { if (onCloseRequested) onCloseRequested(); };
+    setUsingNativeTitleBar (true);
+    setContentNonOwned (view_.get(), false);
+    setResizable (true, false);
+    centreWithSize (640, 600);
+    setVisible (true);
+}
+
+PanControlWindow::~PanControlWindow() { clearContentComponent(); }
+
+void PanControlWindow::closeButtonPressed()
+{
+    if (onCloseRequested) onCloseRequested();
+}

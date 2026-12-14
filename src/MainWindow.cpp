@@ -6418,6 +6418,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case ToolsBlindSeparation: showBlindSeparationWindow(); break;
         case ToolsDirectionality: showDirectionalityWindow(); break;
         case ToolsCoherence: showCoherenceWindow(); break;
+        case ToolsStereoPanControl: showStereoPanControlWindow(); break;
         case ToolsReverberation: showReverbWindow(); break;
         case ToolsSuperResolve: showSuperResolutionWindow(); break;
         case ToolsGenerateAi:   showGenerateWindow(); break;
@@ -10675,6 +10676,25 @@ void MainWindow::showDirectionalityWindow()
     dirWin_->onCloseRequested = [this] { dirWin_.reset(); };
 }
 
+void MainWindow::showStereoPanControlWindow()
+{
+    if (! app.audioEngine().isFileLoaded() || app.audioEngine().numChannels() != 2)
+        return;
+    if (panCtlWin_ != nullptr)
+    {
+        panCtlWin_->view().analyseNow();
+        panCtlWin_->toFront (true);
+        return;
+    }
+    panCtlWin_ = std::make_unique<PanControlWindow> (app);
+    panCtlWin_->onCloseRequested = [this] { panCtlWin_.reset(); };
+    // Apply: an edit of the active file (a streamed one is loaded first).
+    panCtlWin_->view().onApply = [this] (const std::vector<sc::panctl::Keyframe>& keys, int fftSize)
+    {
+        runDestructiveEdit ([this, keys, fftSize] (std::string* e) { return app.applyStereoPanControl (keys, fftSize, e); });
+    };
+}
+
 void MainWindow::showCoherenceWindow()
 {
     if (! app.audioEngine().isFileLoaded())
@@ -12392,6 +12412,9 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
                       app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2, false);
         // Issue #236: the coherent / incoherent parts, by the Coherence maps' measure.
         menu.addItem (ToolsCoherence, "Coherence Extractor...", app.audioEngine().isFileLoaded(), false);
+        // Issue #247: where the selected sound is on a map, and moving it with keyframes.
+        menu.addItem (ToolsStereoPanControl, "Stereo Pan Control...",
+                      app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2, false);
 
         // Generation: replaces the spectral selection region if one is active,
         // else the time selection; with neither present a dialog asks for a
