@@ -4,6 +4,9 @@
 // Speech (text to speech through audio.cpp), whose small model can read the
 // tutorials aloud (include/HelpContent.h, TutorialPlayer.h, HelpPanel.h).
 // Included by tests/UnitTests.cpp (writeWav, scPumpUntil).
+#include <atomic>
+#include <memory>
+
 
 namespace help238
 {
@@ -54,8 +57,10 @@ namespace help238
     // test raises it (no timing race). Shared state, the worker may outlive the test's scope.
     struct FakeVoice
     {
-        std::shared_ptr<std::atomic<int>> made = std::make_shared<std::atomic<int>> (0),
-                                          allowed = std::make_shared<std::atomic<int>> (1 << 20);
+        // Two declarations, not one comma-separated pair: MSVC 14.28 mis-parses
+        // `shared_ptr<atomic<int>> a = ..., b = ...;` inside a class (C2143).
+        std::shared_ptr<std::atomic<int>> made = std::make_shared<std::atomic<int>> (0);
+        std::shared_ptr<std::atomic<int>> allowed = std::make_shared<std::atomic<int>> (1 << 20);
         sc::help::HelpPanel::SpeechMaker maker (int ms, int failAt = 0) const
         {
             return [made = made, allowed = allowed, ms, failAt] (const juce::String&, const juce::File& wav) -> juce::String
