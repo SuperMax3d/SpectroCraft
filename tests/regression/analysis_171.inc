@@ -66,7 +66,7 @@ static juce::File an171Wav (const char* name, double seconds)
     return wav;
 }
 
-// Stores [t0, t1] into slot `slot` of the current mode's store: Ctrl+click
+// Stores [t0, t1] into slot `slot` of the current mode's store: storeSnapshot (the menu's Re-store)
 // (stores an empty slot, re-stores a stored one) until the slot holds that
 // range - the panel may still hold the previous region while its 60 ms
 // recompute throttle runs. The curve is shown afterwards.
@@ -74,10 +74,9 @@ static bool an171Store (FFTAnalysisView& view, Application& app, int slot, doubl
 {
     app.setSelection ({ t0, t1 });
     const bool curve = view.axisMode() >= 3;
-    const juce::ModifierKeys ctrl (juce::ModifierKeys::commandModifier);
     return scRecomputeUntil (view, [&]
     {
-        view.handleSnapshotClick (slot, ctrl);
+        view.storeSnapshot (slot);
         const double a = curve ? view.curveSnapshotT0 (slot) : view.snapshotT0 (slot);
         const double b = curve ? view.curveSnapshotT1 (slot) : view.snapshotT1 (slot);
         return std::abs (a - t0) < 1e-9 && std::abs (b - t1) < 1e-9;
@@ -133,16 +132,16 @@ static void testStoredRangesModel171()
 
         // A plain click hides curve 1: its range goes too.
         changes = 0;
-        view.handleSnapshotClick (0, juce::ModifierKeys());
+        view.handleSnapshotClick (0);
         r = view.shownStoredRanges (a);
         CHECK (! view.snapshotShown (0) && r.size() == 1 && r[0].slot == 2, "#171: a hidden curve has no range, got " + rangesText (a));
         CHECK (changes > 0, "#171: hiding a curve says the ranges changed");
-        view.handleSnapshotClick (0, juce::ModifierKeys());
+        view.handleSnapshotClick (0);
         CHECK (view.shownStoredRanges (a).size() == 2, "#171: shown again");
 
-        // Shift+click clears curve 3.
+        // The menu's Clear empties curve 3.
         changes = 0;
-        view.handleSnapshotClick (2, juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
+        view.clearSnapshot (2);
         r = view.shownStoredRanges (a);
         CHECK (r.size() == 1 && r[0].slot == 0 && changes > 0, "#171: a cleared curve has no range, got " + rangesText (a));
 
@@ -291,7 +290,7 @@ static void testStoredRangesInTracks171()
         win->syncSharedState();
 
         // Hidden curve: no range.
-        fft->handleSnapshotClick (0, juce::ModifierKeys());
+        fft->handleSnapshotClick (0);
         CHECK (! fft->snapshotShown (0), "#171: curve 1 hidden");
         {
             const auto img = paintOf (*wave);
@@ -299,7 +298,7 @@ static void testStoredRangesInTracks171()
             CHECK (std::abs ((int) in.getRed() - (int) out.getRed()) <= 4, "#171: a hidden curve's range is not drawn ("
                                                                              + colText (in) + " vs " + colText (out) + ")");
         }
-        fft->handleSnapshotClick (0, juce::ModifierKeys());
+        fft->handleSnapshotClick (0);
 
         // Closed panel: no range in the tracks.
         win->setPanelVisible ("fft", false);

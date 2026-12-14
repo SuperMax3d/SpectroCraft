@@ -255,7 +255,8 @@ void TablesTrackView::paint (juce::Graphics& g)
     if (t1 > t0)
         sc::ind::drawStoredRanges (g, sc::ind::storedRangesForView (app),
                                    { pr.getX(), 0, pr.getWidth(), getHeight() },
-                                   [&] (double t) { return pr.getX() + (t - t0) / (t1 - t0) * pr.getWidth(); });
+                                   [&] (double t) { return pr.getX() + (t - t0) / (t1 - t0) * pr.getWidth(); },
+                                   sc::look::get().storedRangeOpacity, sc::look::get().storedRangeEdgeAlpha());
 
     // Blue time-selection band: the same translucent blue as the waveform and
     // spectral views, spanning the whole strip height, with light-blue edge

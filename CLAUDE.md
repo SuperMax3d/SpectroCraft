@@ -188,7 +188,10 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `TablesTrack`. Tests `tests/regression/indicators_154.inc` (`SC_IND154_SNAPSHOT=<folder>` writes pictures).
   The same views mark the time segments of the Frequency Analysis panel's shown stored curves in their buttons'
   colours (issue #171): `FFTAnalysisView::shownStoredRanges` through `app.storedCurveRanges` (set by MainWindow, empty
-  while the panel is closed), drawn by `sc::ind::drawStoredRanges`; tests `tests/regression/analysis_171.inc`.
+  while the panel is closed), drawn by `sc::ind::drawStoredRanges`; tests `tests/regression/analysis_171.inc`. A click on
+  a stored curve's button only stores (empty) or shows / hides it; Re-store, Select Data, Convert to Marker, Clear and
+  Clear All are its right-click menu (issue #246: `FFTAnalysisView::snapshotMenuFor` / `runSnapshotMenuItem`,
+  `storeSnapshot`, `selectSnapshotData`; a curve slot keeps its mask in `CurveSnapshot::mask`).
 - Line selection (issue #179; Selection > Line, G since #201, toolbar `tool.line`): `SpectralShape::Kind::Line` keeps its
   `bars` (`LineBar`: t, f, lo, hi) and their outline in `pts` (`rebuildLineOutline`; contains / bounds as a polygon);
   every transform goes through `mapLineBars`, so Scale scales the bars' heights; a cut through a line leaves plain
@@ -251,12 +254,14 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   Nyquist keeping the zoom. Tests `tests/regression/wheel_211.inc`, `wheel_216.inc` and the tracks panel part of
   `video.inc`.
 - Window > Configuration (issue #234; dock panel `config`, closed by default, floats the first time like `soundmap`): the
-  tracks' colours and transparencies in `include/Appearance.h` + `src/Appearance.cpp` (`sc::look::get()`, a process-wide
-  struct the views read while they paint: waveform, track background, selection colour / transparency, the spectral
-  selection's time band transparency, playhead, transcription, Music Sheet notes; store key `appearance`, loaded by
-  `Application`), the panel `include/ConfigurationPanel.h` (one row per `sc::look::options()` entry; MainWindow's
-  `onChange` sets, saves and repaints). A new colour in a view: add an option there instead of a literal. Tests
-  `tests/regression/config_234.inc`.
+  tracks' colours and opacities in `include/Appearance.h` + `src/Appearance.cpp` (`sc::look::get()`, a process-wide
+  struct the views read while they paint: waveform, track background, selection colour / opacity, the spectral
+  selection's time band opacity, the Frequency Analysis stored curves' ranges opacity, playhead, transcription, Music
+  Sheet notes; store key `appearance`, loaded by `Application`), the panel `include/ConfigurationPanel.h` (one row per
+  `sc::look::options()` entry, the sliders first; MainWindow's `onChange` sets, saves and repaints). A new colour in a
+  view: add an option there instead of a literal. Issue #246 turned the transparencies into opacities (0 = invisible;
+  `Option::legacyTransparencyId` reads the #234 keys as 1 - x). Tests `tests/regression/config_234.inc`,
+  `stored_menu_246.inc`.
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

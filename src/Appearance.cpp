@@ -1,4 +1,4 @@
-// SpectroCraft - the user's colours and transparencies (issue #234); see include/Appearance.h
+// SpectroCraft - the user's colours and opacities (issues #234, #246); see include/Appearance.h
 #include "Appearance.h"
 
 namespace sc::look
@@ -16,8 +16,8 @@ bool Appearance::operator== (const Appearance& o) const
 {
     for (const auto& opt : options())
     {
-        if (opt.transparency ? std::abs (this->*opt.amount - o.*opt.amount) > 1e-6f
-                             : this->*opt.colour != o.*opt.colour)
+        if (opt.opacity ? std::abs (this->*opt.amount - o.*opt.amount) > 1e-6f
+                        : this->*opt.colour != o.*opt.colour)
             return false;
     }
     return true;
@@ -29,16 +29,20 @@ void set (const Appearance& a) { current() = a; }
 const std::vector<Option>& options()
 {
     static const std::vector<Option> list {
+        // Issue #246: the sliders first, as opacities (0 % invisible, 100 % opaque).
+        { "selectionOpacity", "Selection Opacity",
+          "How opaque the time selection and the spectral shapes are: 0 % invisible, 100 % opaque.", true, nullptr,
+          &Appearance::selectionOpacity, "selectionTransparency" },
+        { "spectralBandOpacity", "Spectral Band Opacity",
+          "The time band a spectral selection shows across the tracks: 0 % invisible, 100 % opaque.", true, nullptr,
+          &Appearance::spectralBandOpacity, "spectralBandTransparency" },
+        { "storedRangeOpacity", "Stored Analysis Range Opacity",
+          "The time range of a curve stored in the Frequency Analysis panel (its buttons 1-8), drawn over the tracks "
+          "in the button's color: 0 % invisible, 100 % opaque.", true, nullptr, &Appearance::storedRangeOpacity },
         { "waveform", "Waveform Color", "The waveform's trace in the waveform view.", false, &Appearance::waveform, nullptr },
         { "trackBackground", "Track Background", "Behind the waveform and the Tables panel's dedicated track.", false,
           &Appearance::trackBackground, nullptr },
         { "selection", "Selection Color", "The time selection and the spectral selection's shapes.", false, &Appearance::selection, nullptr },
-        { "selectionTransparency", "Selection Transparency",
-          "How see-through the time selection and the spectral shapes are: 0 % opaque, 100 % invisible.", true, nullptr,
-          &Appearance::selectionTransparency },
-        { "spectralBandTransparency", "Spectral Band Transparency",
-          "The time band a spectral selection shows across the tracks: 0 % opaque, 100 % invisible.", true, nullptr,
-          &Appearance::spectralBandTransparency },
         { "playhead", "Playhead Color", "The playhead line in the tracks.", false, &Appearance::playhead, nullptr },
         { "transcription", "Transcription Color", "The transcription segments over the tracks (View > Transcription Indicators).",
           false, &Appearance::transcription, nullptr },
@@ -54,7 +58,7 @@ juce::String toJson (const Appearance& a)
     auto* o = new juce::DynamicObject();
     for (const auto& opt : options())
     {
-        if (opt.transparency) o->setProperty (opt.id, (double) (a.*opt.amount));
+        if (opt.opacity) o->setProperty (opt.id, (double) (a.*opt.amount));
         else o->setProperty (opt.id, (a.*opt.colour).toDisplayString (true));
     }
     return juce::JSON::toString (juce::var (o), true);
@@ -67,12 +71,18 @@ Appearance fromJson (const juce::String& json)
     if (! v.isObject()) return a;
     for (const auto& opt : options())
     {
-        const auto p = v.getProperty (opt.id, juce::var());
+        auto p = v.getProperty (opt.id, juce::var());
+        bool inverted = false;
+        if (p.isVoid() && opt.legacyTransparencyId != nullptr)
+        {
+            p = v.getProperty (opt.legacyTransparencyId, juce::var());   // saved by #234
+            inverted = true;
+        }
         if (p.isVoid()) continue;
-        if (opt.transparency)
+        if (opt.opacity)
         {
             const double x = (double) p;
-            if (std::isfinite (x)) a.*opt.amount = (float) std::clamp (x, 0.0, 1.0);
+            if (std::isfinite (x)) a.*opt.amount = (float) std::clamp (inverted ? 1.0 - x : x, 0.0, 1.0);
         }
         else
         {

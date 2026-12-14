@@ -62,14 +62,14 @@ struct ConfigurationPanel::Row : public juce::Component
         reset.setTooltip ("Back to the default");
         reset.onClick = [this] { panel.resetOption (opt.id); };
         addAndMakeVisible (reset);
-        if (o.transparency)
+        if (o.opacity)
         {
             slider.setSliderStyle (juce::Slider::LinearHorizontal);
             slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 20);
             slider.setRange (0.0, 100.0, 1.0);
             slider.setTextValueSuffix (" %");
             slider.setTooltip (o.tooltip);
-            slider.onValueChange = [this] { panel.setTransparency (opt.id, (float) slider.getValue() / 100.0f); };
+            slider.onValueChange = [this] { panel.setOpacity (opt.id, (float) slider.getValue() / 100.0f); };
             addAndMakeVisible (slider);
         }
         else
@@ -90,7 +90,7 @@ struct ConfigurationPanel::Row : public juce::Component
 
     void show (const sc::look::Appearance& a)
     {
-        if (opt.transparency)
+        if (opt.opacity)
             slider.setValue (std::round ((double) (a.*opt.amount) * 100.0), juce::dontSendNotification);
         else
         {
@@ -105,7 +105,7 @@ struct ConfigurationPanel::Row : public juce::Component
         reset.setBounds (b.removeFromRight (54));
         b.removeFromRight (6);
         label.setBounds (b.removeFromLeft (std::min (190, b.getWidth() / 2)));
-        if (opt.transparency) slider.setBounds (b);
+        if (opt.opacity) slider.setBounds (b);
         else swatch.setBounds (b.removeFromLeft (std::min (b.getWidth(), 64)));
     }
 
@@ -120,7 +120,7 @@ struct ConfigurationPanel::Row : public juce::Component
 ConfigurationPanel::ConfigurationPanel()
 {
     setComponentID ("config-panel");
-    title_.setText ("Colors and transparency of the tracks (saved at once):", juce::dontSendNotification);
+    title_.setText ("Opacity and colors of the tracks (saved at once):", juce::dontSendNotification);
     title_.setColour (juce::Label::textColourId, kFaint);
     title_.setFont (12.0f);
     content_.addAndMakeVisible (title_);
@@ -129,7 +129,7 @@ ConfigurationPanel::ConfigurationPanel()
         rows_.push_back (std::make_unique<Row> (*this, o));
         content_.addAndMakeVisible (*rows_.back());
     }
-    resetAll_.setTooltip ("Every color and transparency back to its default");
+    resetAll_.setTooltip ("Every opacity and color back to its default");
     resetAll_.onClick = [this] { resetAll(); };
     content_.addAndMakeVisible (resetAll_);
     viewport_.setViewedComponent (&content_, false);
@@ -150,7 +150,7 @@ void ConfigurationPanel::refresh()
 bool ConfigurationPanel::setColour (const juce::String& id, juce::Colour c)
 {
     for (const auto& o : sc::look::options())
-        if (! o.transparency && id == o.id)
+        if (! o.opacity && id == o.id)
         {
             if (look_.*o.colour == c.withAlpha (1.0f)) return true;
             look_.*o.colour = c.withAlpha (1.0f);
@@ -160,10 +160,10 @@ bool ConfigurationPanel::setColour (const juce::String& id, juce::Colour c)
     return false;
 }
 
-bool ConfigurationPanel::setTransparency (const juce::String& id, float amount)
+bool ConfigurationPanel::setOpacity (const juce::String& id, float amount)
 {
     for (const auto& o : sc::look::options())
-        if (o.transparency && id == o.id)
+        if (o.opacity && id == o.id)
         {
             const float v = std::clamp (amount, 0.0f, 1.0f);
             if (std::abs (look_.*o.amount - v) < 1e-6f) return true;
@@ -180,7 +180,7 @@ void ConfigurationPanel::resetOption (const juce::String& id)
     for (const auto& o : sc::look::options())
         if (id == o.id)
         {
-            if (o.transparency) look_.*o.amount = defaults.*o.amount;
+            if (o.opacity) look_.*o.amount = defaults.*o.amount;
             else look_.*o.colour = defaults.*o.colour;
         }
     changed();

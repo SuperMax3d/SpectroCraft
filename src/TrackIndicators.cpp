@@ -190,9 +190,9 @@ void draw (juce::Graphics& g, const std::vector<Indicator>& items, juce::Rectang
 
 
 void drawStoredRanges (juce::Graphics& g, const std::vector<StoredRange>& ranges, juce::Rectangle<int> area,
-                       const std::function<double (double)>& timeToX)
+                       const std::function<double (double)>& timeToX, float fillAlpha, float edgeAlpha)
 {
-    if (ranges.empty() || area.isEmpty())
+    if (ranges.empty() || area.isEmpty() || (fillAlpha <= 0.0f && edgeAlpha <= 0.0f))
         return;
     const juce::Graphics::ScopedSaveState save (g);
     g.reduceClipRegion (area);
@@ -202,9 +202,9 @@ void drawStoredRanges (juce::Graphics& g, const std::vector<StoredRange>& ranges
         const double x1 = timeToX (r.start), x2 = timeToX (std::max (r.start, r.end));
         if (x2 < area.getX() - 1 || x1 > area.getRight() + 1)
             continue;
-        g.setColour (r.colour.withAlpha (kStoredFillAlpha));
+        g.setColour (r.colour.withAlpha (fillAlpha));
         g.fillRect ((float) x1, top, (float) std::max (0.0, x2 - x1), bottom - top);
-        g.setColour (r.colour.withAlpha (kStoredEdgeAlpha));
+        g.setColour (r.colour.withAlpha (edgeAlpha));
         g.drawVerticalLine ((int) std::lround (x1), top, bottom);
         g.drawVerticalLine ((int) std::lround (x2), top, bottom);
     }

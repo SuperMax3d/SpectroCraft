@@ -393,12 +393,13 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     a stored curve is shown and the panel is open, the time segment it was
     stored from is marked in the tracks (waveform, spectrogram, Tables track)
     of the file it came from, like the time selection but in the button's
-    colour and more transparent; the time selection is drawn over it.
-    **Plain click** on an empty slot stores the current live region (selection
-    or playhead) and shows it; plain click on a stored slot only toggles
-    visibility — it does *not* update the value. **Ctrl+click** re-stores/
-    updates from the current selection/cursor position and shows the curve.
-    **Shift+click** clears the slot. Stored curves are drawn in their button's
+    colour and more transparent (Window > Configuration > Stored Analysis
+    Range Opacity sets how opaque, issue #246); the time selection is drawn
+    over it. **A click** on an empty slot stores the current live region
+    (selection or playhead) and shows it; a click on a stored slot only
+    toggles visibility — it does *not* update the value. Modifier keys do not
+    change a click (issue #246): the other actions are in the button's
+    right-click menu (below). Stored curves are drawn in their button's
     full colour — just a little thinner than the live curves — beneath them,
     at their own stored FFT size, in the classic axis modes (the curve modes
     keep their separate per-mode snapshot store described above). Snapshots are **shared across
@@ -406,10 +407,15 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     curve captured from another file keeps working (and is recomputed from
     that file's engine when the FFT size or window type changes). The tooltip
     shows the stored time segment plus the source file name. **Right-clicking
-    a snapshot button** offers **Convert to marker** (creates a region marker
-    spanning the snapshot's time range in its source file), **Clear** (same as
-    Shift+click) and **Clear All** (wipes every stored curve of the active
-    store type at once).
+    a snapshot button** (Ctrl+click on macOS) offers **Re-store from Current
+    Analysis** (stores the current selection / cursor's curve in the slot and
+    shows it; **Store Current Analysis** on an empty slot), **Select Data**
+    (makes the snapshot's source file active and selects its time segment
+    again - the playhead alone when it was stored from the cursor; in the
+    curve modes it also puts back the spectral selection that masked the
+    curve, or none), **Convert to Marker** (creates a region marker spanning
+    the snapshot's time range in its source file), **Clear** and **Clear All**
+    (wipes every stored curve of the active store type at once).
 
     The analysis view has **display ranges fully decoupled from the FFT
     settings**: magnitudes are always normalised against a fixed −160 dB

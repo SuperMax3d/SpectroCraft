@@ -93,7 +93,8 @@ const std::vector<Topic>& topics()
         { "panels", "", "Panels", "Each panel has its topic below. Open one from the Window menu.", {} },
         { "p-fft", "panels", "Frequency Analysis",
           "The spectrum of the selection (or of the view): level against frequency. **Store** keeps a curve to "
-          "compare with later ones; the stored curves' time ranges show in the tracks in their colours. Other "
+          "compare with later ones; the stored curves' time ranges show in the tracks in their colours. "
+          "Right-click a stored curve's button to store it again, select its data, make it a marker or clear it. Other "
           "modes show 1/3 octave bands and curves over time.",
           { "analysis" } },
         { "p-controls", "panels", "Spectral Controls",
@@ -130,7 +131,8 @@ const std::vector<Topic>& topics()
         { "p-soundmap", "panels", "Sound Map",
           "A sound map recorded with the phone app, in 3D: the takes coloured by level or reverberation.", {} },
         { "p-config", "panels", "Configuration",
-          "The tracks' colours and transparencies: the waveform, the selection, the playhead, the notes. "
+          "The tracks' opacities and colours: the selection, the stored analysis ranges, the waveform, the "
+          "playhead, the notes. "
           "Changes show and are saved at once; Reset All brings back the defaults.", {} },
         { "p-help", "panels", "Help and tutorials",
           "This panel (F1). **Topics** explain each part; **All Tutorials** play short guided tours that drive the "
