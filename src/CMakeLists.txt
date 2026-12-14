@@ -101,6 +101,8 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/DirectionalityWindow.cpp   # ... and its window
         ${CMAKE_CURRENT_SOURCE_DIR}/Appearance.cpp             # Window > Configuration: the colours (issue #234)
         ${CMAKE_CURRENT_SOURCE_DIR}/ConfigurationPanel.cpp     # ... and the panel
+        ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceExtract.cpp       # Effects > Coherence Extractor: the DSP (issue #236)
+        ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceWindow.cpp        # ... and its window
         ${CMAKE_CURRENT_SOURCE_DIR}/SuperResolution.cpp   # audio.cpp super-resolution (FlashSR/AudioSR)
         ${CMAKE_CURRENT_SOURCE_DIR}/AI/StemService.cpp      # headless stem separation (audio.cpp CLI, no UI)
         ${CMAKE_CURRENT_SOURCE_DIR}/AI/SuperResService.cpp  # headless super resolution (audio.cpp CLI, no UI)
@@ -112,6 +114,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/Tables.cpp      # CSV table import/alignment/persistence
         ${CMAKE_CURRENT_SOURCE_DIR}/TablesTrack.cpp # dedicated tables track view
         ${CMAKE_CURRENT_SOURCE_DIR}/Recorder.cpp    # recorder plugin host (Transport > Record)
+        ${CMAKE_CURRENT_SOURCE_DIR}/RecordTake.cpp  # recording into the open file: channels, rate (issue #237)
         ${CMAKE_CURRENT_SOURCE_DIR}/AI/DfStft.cpp   # pure DSP (no OpenVINO dependency)
         ${CMAKE_SOURCE_DIR}/tests/UnitTests.cpp
         ${SC_CONTROL_SOURCES}                       # AI control: registry, journal, jobs, --json

@@ -376,6 +376,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `include/Directionality.h` + `src/Directionality.cpp` (`sc::dir::extract`), the window `include/DirectionalityWindow.h`
   (`PanRangesEditor`: the pan bar and the directions' handles); the result goes through
   `Application::applyStemSeparationResult` (modes 1 and 3). Tests `tests/regression/directionality_185.inc`.
+- Coherence Extractor (issue #236; Effects menu, just under Directionality Extractor, any file): the coherent and / or
+  incoherent parts as channels, by the Coherence maps' measure (the five looks and the stray of
+  `SpectralEngine::computeCoherenceFrames`, then `coherenceFromError`); weights by a smooth step around a threshold, averaged
+  over frames / bins, the parts add back up to the input. DSP headless in `include/CoherenceExtract.h` +
+  `src/CoherenceExtract.cpp` (`sc::cohx::extract`, `coherentShare`), the window `include/CoherenceWindow.h` (weight curve in
+  the map's hues, Measure); the result goes through `Application::applyStemSeparationResult` (modes 1 and 3). Keep the stray
+  in step with `computeCoherenceFrames`. Tests `tests/regression/coherence_236.inc` (`SC_COH236_SNAPSHOT=<folder>`).
 - Music Sheet panel (issue #225; Window > Music Sheet, closed by default, dock id `musicsheet`): notes found in the audio
   and written on a staff. The model is headless in `include/MusicSheet.h` + `src/MusicSheet.cpp` (`sc::music`: `Sheet`
   with its JSON, `BarMap` / `moveBarLine` for the tempo map, `estimateTempo`, `detect`, `buildScore`; the mobile app

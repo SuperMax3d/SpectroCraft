@@ -355,6 +355,15 @@ public:
     bool appendSamples (const juce::AudioBuffer<float>& append,
                         const juce::String& description);
 
+    /** A take recorded into the file (issue #237), written in place by
+        overwriteSamples / appendSamples(float*), as ONE undo step: the
+        buffer's [start, start + takeLen) is the take, `oldData` (one row per
+        channel, all the same length) the samples it overwrote from `start`
+        (shorter than the take when it ran past the file's old end, which
+        the step then restores on undo). False when it does not fit. */
+    bool recordTakeStep (int64_t start, std::vector<std::vector<float>>&& oldData, int64_t takeLen,
+                         const juce::String& description);
+
     // Apply an undo/redo patch to the in-memory buffer
     // rebuild = false is used by batched undo/redo jumps so the mipmap
     // pyramid is rebuilt only once for the whole run of patches.
