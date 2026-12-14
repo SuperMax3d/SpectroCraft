@@ -16510,9 +16510,9 @@ static void testSplitSpectralSelectionApp()
         // Menu bar order: File Edit Selection Transport Effects View Window Help.
         const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-        CHECK (fxMenu.getNumItems() == 23, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185)
+        CHECK (fxMenu.getNumItems() == 24, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236)
 #else
-        CHECK (fxMenu.getNumItems() == 22, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185)
+        CHECK (fxMenu.getNumItems() == 23, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236)
 #endif
     }
     app.settings.splitConfig = { { 0, 1 } };   // ch1 -> new ch2 (the old F12 behaviour)
@@ -26161,9 +26161,9 @@ static void testTrackAxisPlacement()
     CHECK (editMenu.getNumItems() == 13, "Edit menu includes the Resample item");
     const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-    CHECK (fxMenu.getNumItems() == 23, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185)
+    CHECK (fxMenu.getNumItems() == 24, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236)
 #else
-    CHECK (fxMenu.getNumItems() == 22, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185)
+    CHECK (fxMenu.getNumItems() == 23, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236)
 #endif
 
     app.settings.trackAxisOnRight = false;
@@ -32084,6 +32084,7 @@ static void testWriteDataToNewChannels()
 #include "NoteSynth.h"                          // Play Notes (#227c)
 #include "regression/music_227c.inc"        // Max's third round on #227: Configure Sheet, texts in place, engines, Play Notes
 #include "regression/music_227d.inc"        // Max's fourth round on #227: the track zoomed out, greyed fields' hints
+#include "regression/coherence_236.inc"     // Effects > Coherence Extractor: coherent / incoherent parts (#236)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32373,6 +32374,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("keyboard shortcuts: set, refused, run, shown in the menus, saved (#189)", testUserShortcutsInApp189);
     SC_RUN_TEST ("keyboard shortcuts: the editor (#189)", testShortcutsEditor189);
     SC_RUN_TEST ("keyboard shortcuts: Shift+Home / Shift+End select to the start / end (#231)", testShiftHomeEnd231);
+    SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);
+    SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);
     SC_RUN_TEST ("directionality extractor: weights, presets, extraction (#185)", testDirectionalityDsp185);
     SC_RUN_TEST ("directionality extractor: menu, window, handles, new file / new tracks (#185)", testDirectionalityWindow185);
     SC_RUN_TEST ("mcp #207: spectral and stored selections", testMcpSelections207);

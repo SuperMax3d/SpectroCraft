@@ -1437,6 +1437,7 @@ MainWindow::~MainWindow()
     reverbWin_.reset ();
     bssWin_.reset ();
     dirWin_.reset ();
+    cohWin_.reset ();
     stemWin_.reset ();
     scaleForm.reset ();
 
@@ -6361,6 +6362,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case ToolsStemSeparate: showStemSeparationWindow(); break;
         case ToolsBlindSeparation: showBlindSeparationWindow(); break;
         case ToolsDirectionality: showDirectionalityWindow(); break;
+        case ToolsCoherence: showCoherenceWindow(); break;
         case ToolsReverberation: showReverbWindow(); break;
         case ToolsSuperResolve: showSuperResolutionWindow(); break;
         case ToolsGenerateAi:   showGenerateWindow(); break;
@@ -10601,6 +10603,20 @@ void MainWindow::showDirectionalityWindow()
     dirWin_->onCloseRequested = [this] { dirWin_.reset(); };
 }
 
+void MainWindow::showCoherenceWindow()
+{
+    if (! app.audioEngine().isFileLoaded())
+        return;
+    if (cohWin_ != nullptr)
+    {
+        cohWin_->view().refresh();
+        cohWin_->toFront (true);
+        return;
+    }
+    cohWin_ = std::make_unique<CoherenceWindow> (app);
+    cohWin_->onCloseRequested = [this] { cohWin_.reset(); };
+}
+
 void MainWindow::showReverbWindow()
 {
     if (! app.audioEngine().isFileLoaded())
@@ -12297,6 +12313,8 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         // spectral stereo pan (as the Stereo Pan colour maps show it).
         menu.addItem (ToolsDirectionality, "Directionality Extractor...",
                       app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2, false);
+        // Issue #236: the coherent / incoherent parts, by the Coherence maps' measure.
+        menu.addItem (ToolsCoherence, "Coherence Extractor...", app.audioEngine().isFileLoaded(), false);
 
         // Generation: replaces the spectral selection region if one is active,
         // else the time selection; with neither present a dialog asks for a
