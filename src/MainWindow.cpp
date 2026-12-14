@@ -557,7 +557,6 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     helpPanel_->overlay = subtitles_.get();
     helpPanel_->onTarget = [this] (const juce::String& t) { return tutorialTarget (t); };
     helpPanel_->onPerform = [this] (const sc::help::Step& s) { performTutorialStep (s); };
-    helpPanel_->onOpenSpeechWindow = [this] { showSpeechWindow(); };
     fileInfoPanel  = std::make_unique<FileInfoPanel> (app);   // issue #67
     fileInfoPanel->onEdited = [this] { updateTitle (); };
     fileInfoPanel->onCloseRequested = [this] { setPanelVisible ("fileinfo", false); };
@@ -12403,7 +12402,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
     {
         // Issue #238: Help first (the Help panel, checked while it is open),
         // About SpectroCraft last.
-        menu.addItem (HelpShowHelp, "Help", true, isPanelOpen ("help"));
+        menu.addItem (HelpShowHelp, "Help\tF1", true, isPanelOpen ("help"));
         menu.addItem (HelpShowTooltips, "Show Tooltips", true, app.settings.showTooltips);
         // Diagnostic log: local file of errors, freezes and slow operations
         // (docs/diagnostics.md), off by default, and what to give support.
@@ -12668,6 +12667,8 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     // F5 refreshes the spectrogram (Spectral Controls > Refresh): clears the
     // tile cache and forces a full re-render. Global, like the other shortcuts.
     if (key.getKeyCode() == juce::KeyPress::F5Key) { refreshSpectrogram (); return true; }
+    // F1 opens Help > Help, or brings it to the front (it does not close it).
+    if (key == juce::KeyPress (juce::KeyPress::F1Key)) { showHelpPanel (); return true; }
     // Ctrl+H toggles the spectrogram's harmonic markers (Spectral Controls >
     // "Show harmonics CTRL+H"). Global, like the other shortcuts.
     if (key == juce::KeyPress ('h', juce::ModifierKeys::commandModifier, 0)) { toggleHarmonicMarkers (); return true; }
@@ -14116,7 +14117,14 @@ void MainWindow::toggleHelpPanel()
         setPanelVisible ("help", false);
         return;
     }
-    setPanelVisible ("help", true);   // where it was last, else floating centred on this window
+    showHelpPanel ();
+}
+
+void MainWindow::showHelpPanel()
+{
+    if (helpPanel_ == nullptr || dock_ == nullptr) return;
+    if (! isPanelOpen ("help"))
+        setPanelVisible ("help", true);   // where it was last, else floating centred on this window
     dock_->showPanel ("help");
 }
 

@@ -4,6 +4,7 @@
 #include "AcppSetup.h"
 #include "AI/GenerateService.h"
 #include "Markdown.h"
+#include "SplitterStyle.h"
 
 #include <map>
 #include <thread>
@@ -18,6 +19,12 @@ const juce::Colour kBg (38, 40, 44), kInk (225, 228, 234), kFaint (150, 156, 166
 juce::String watchedKey() { return "help_watched"; }
 juce::String readAloudKey() { return "help_read_aloud"; }
 juce::String voiceKey() { return "help_voice"; }
+juce::String volumeKey() { return "help_voice_volume"; }
+juce::String collapsedKey() { return "help_tutorials_collapsed"; }
+
+// The clickable play mark / check at the right of a tutorial row, and the
+// play mark at the right of a topic with a tutorial (pixels from the right).
+constexpr int kRowIconW = 30, kTopicIconW = 24;
 
 // A spoken subtitle's file name in the cache: the voice and the text, hashed.
 juce::String cacheName (const juce::String& voice, const juce::String& text)
@@ -49,6 +56,32 @@ void drawPlayMark (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c)
     t.addTriangle (r.getX(), r.getY(), r.getX(), r.getBottom(), r.getRight(), r.getCentreY());
     g.setColour (c);
     g.fillPath (t);
+}
+
+// A loudspeaker; "lit" adds its sound waves.
+void drawSpeaker (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool lit)
+{
+    const float s = std::min (r.getWidth(), r.getHeight());
+    r = r.withSizeKeepingCentre (s, s);
+    juce::Path p;
+    const auto q = r.reduced (s * 0.1f);
+    p.startNewSubPath (q.getX(), q.getY() + q.getHeight() * 0.35f);
+    p.lineTo (q.getX() + q.getWidth() * 0.3f, q.getY() + q.getHeight() * 0.35f);
+    p.lineTo (q.getX() + q.getWidth() * 0.6f, q.getY());
+    p.lineTo (q.getX() + q.getWidth() * 0.6f, q.getBottom());
+    p.lineTo (q.getX() + q.getWidth() * 0.3f, q.getY() + q.getHeight() * 0.65f);
+    p.lineTo (q.getX(), q.getY() + q.getHeight() * 0.65f);
+    p.closeSubPath();
+    g.setColour (c);
+    g.fillPath (p);
+    if (lit)
+        for (int i = 1; i <= 2; ++i)
+        {
+            juce::Path w;
+            const float rr = q.getWidth() * (0.18f * (float) i);
+            w.addCentredArc (q.getX() + q.getWidth() * 0.62f, q.getCentreY(), rr, rr * 1.4f, 0.0f, 0.5f, 2.6f, true);
+            g.strokePath (w, juce::PathStrokeType (1.4f));
+        }
 }
 } // namespace
 
@@ -150,7 +183,7 @@ void SubtitleOverlay::paint (juce::Graphics& g)
 class HelpPanel::IconButton : public juce::Button
 {
 public:
-    enum class Kind { play, pause, stop, speaker };
+    enum class Kind { play, pause, stop };
     IconButton (Kind k, const juce::String& tip) : juce::Button (tip), kind (k) { setTooltip (tip); }
     Kind kind;
     bool lit = false;
@@ -169,29 +202,111 @@ public:
                 g.fillRect (r.reduced (s * 0.15f).removeFromRight (s * 0.25f));
                 break;
             case Kind::stop: g.fillRect (r.reduced (s * 0.18f)); break;
-            case Kind::speaker:
-            {
-                juce::Path p;
-                const auto q = r.reduced (s * 0.1f);
-                p.startNewSubPath (q.getX(), q.getY() + q.getHeight() * 0.35f);
-                p.lineTo (q.getX() + q.getWidth() * 0.3f, q.getY() + q.getHeight() * 0.35f);
-                p.lineTo (q.getX() + q.getWidth() * 0.6f, q.getY());
-                p.lineTo (q.getX() + q.getWidth() * 0.6f, q.getBottom());
-                p.lineTo (q.getX() + q.getWidth() * 0.3f, q.getY() + q.getHeight() * 0.65f);
-                p.lineTo (q.getX(), q.getY() + q.getHeight() * 0.65f);
-                p.closeSubPath();
-                g.fillPath (p);
-                if (lit)
-                    for (int i = 1; i <= 2; ++i)
-                    {
-                        juce::Path w;
-                        const float rr = q.getWidth() * (0.18f * (float) i);
-                        w.addCentredArc (q.getX() + q.getWidth() * 0.62f, q.getCentreY(), rr, rr * 1.4f, 0.0f, 0.5f, 2.6f, true);
-                        g.strokePath (w, juce::PathStrokeType (1.4f));
-                    }
-                break;
-            }
         }
+    }
+};
+
+// The speaker: a click turns Read Subtitles Aloud on / off; held (or dragged),
+// it shows the volume and moving up / down sets it until the button is let go.
+class HelpPanel::SpeakerButton : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
+{
+public:
+    static constexpr int kHoldMs = 350;
+    bool lit = false;
+    std::function<void()> onClick, onHoldStart, onHoldEnd;
+    std::function<void (int dy)> onHoldDrag;   // pixels moved since the hold began (down > 0)
+    bool holding() const noexcept { return holding_; }
+
+    void paint (juce::Graphics& g) override
+    {
+        const bool hot = isMouseOver() || pressed_ || lit;
+        if (holding_)
+        {
+            g.setColour (kRowSel);
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
+        }
+        drawSpeaker (g, getLocalBounds().toFloat().reduced (3.0f), hot ? juce::Colours::white : kInk, lit);
+    }
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) return;
+        pressed_ = true;
+        holding_ = false;
+        lastDy_ = dy0_ = 0;
+        startTimer (kHoldMs);
+        repaint();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! pressed_) return;
+        lastDy_ = e.getDistanceFromDragStartY();
+        if (! holding_ && e.getDistanceFromDragStart() > 4) beginHold();
+        if (holding_ && onHoldDrag) onHoldDrag (lastDy_ - dy0_);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        stopTimer();
+        if (! pressed_) return;
+        const bool held = holding_;
+        pressed_ = holding_ = false;
+        repaint();
+        if (held) { if (onHoldEnd) onHoldEnd(); }
+        else if (getLocalBounds().contains (e.getPosition()) && onClick) onClick();
+    }
+
+private:
+    bool pressed_ = false, holding_ = false;
+    int lastDy_ = 0, dy0_ = 0;
+    void beginHold()
+    {
+        stopTimer();
+        holding_ = true;
+        dy0_ = lastDy_;
+        if (onHoldStart) onHoldStart();
+        repaint();
+    }
+    void timerCallback() override
+    {
+        if (pressed_ && ! holding_) beginHold();
+        else stopTimer();
+    }
+};
+
+// The voice's volume while the speaker is held: a vertical bar, the mouse
+// still on the button moves it.
+class HelpPanel::VolumePopup : public juce::Component
+{
+public:
+    static constexpr int kW = 50, kH = 150, kTrack = 100;   // kTrack pixels = 0..100 %
+    float value = 1.0f;
+    VolumePopup() { setInterceptsMouseClicks (false, false); }
+    void setValue (float v)
+    {
+        if (std::abs (v - value) < 1.0e-4f) return;
+        value = v;
+        repaint();
+    }
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (juce::Colour (24, 26, 29).withAlpha (0.96f));
+        g.fillRoundedRectangle (r, 5.0f);
+        g.setColour (kAccent.withAlpha (0.8f));
+        g.drawRoundedRectangle (r, 5.0f, 1.2f);
+        g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+        g.setColour (kInk);
+        g.drawText ("Voice", r.removeFromTop (20.0f), juce::Justification::centred);
+        g.drawText (juce::String (juce::roundToInt (value * 100.0f)) + "%", r.removeFromBottom (20.0f), juce::Justification::centred);
+        const auto track = juce::Rectangle<float> (r.getCentreX() - 3.0f, r.getCentreY() - (float) kTrack * 0.5f, 6.0f, (float) kTrack);
+        g.setColour (kListBg);
+        g.fillRoundedRectangle (track, 3.0f);
+        const float y = track.getBottom() - track.getHeight() * juce::jlimit (0.0f, 1.0f, value);
+        g.setColour (kAccent);
+        g.fillRoundedRectangle (track.withTop (y), 3.0f);
+        g.setColour (juce::Colours::white);
+        g.fillEllipse (track.getCentreX() - 7.0f, y - 7.0f, 14.0f, 14.0f);
     }
 };
 
@@ -208,18 +323,30 @@ struct HelpPanel::ListModel : public juce::ListBoxModel
         const bool playing = panel.player_.active() && panel.player_.tutorialId() == t.id;
         g.setColour (playing ? kAccent : kInk);
         g.setFont (juce::FontOptions (13.0f));
-        g.drawText (t.title, 10, 0, w - 40, h, juce::Justification::centredLeft, true);
+        g.drawText (t.title, 10, 0, w - kRowIconW - 10, h, juce::Justification::centredLeft, true);
+        // Watched: a green check; not yet: an orange play mark. Either plays it.
         if (panel.isWatched (t.id))
-            drawCheck (g, { (float) w - 26.0f, (float) h * 0.25f, 14.0f, (float) h * 0.5f }, juce::Colour (110, 220, 120));
+            drawCheck (g, { (float) w - 24.0f, (float) h * 0.25f, 14.0f, (float) h * 0.5f }, juce::Colour (110, 220, 120));
+        else
+            drawPlayMark (g, { (float) w - 21.0f, (float) h * 0.27f, 10.0f, (float) h * 0.46f }, kAccent);
     }
     void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override
     {
-        if (juce::isPositiveAndBelow (row, (int) tutorials().size())) panel.playTutorial (tutorials()[(size_t) row].id);
+        // A double-click on the play mark already started it: not again.
+        if (juce::isPositiveAndBelow (row, (int) tutorials().size()) && ! panel.isRunning (tutorials()[(size_t) row].id))
+            panel.playTutorial (tutorials()[(size_t) row].id);
     }
     void listBoxItemClicked (int row, const juce::MouseEvent& e) override
     {
-        if (! e.mods.isPopupMenu() || ! juce::isPositiveAndBelow (row, (int) tutorials().size())) return;
+        if (! juce::isPositiveAndBelow (row, (int) tutorials().size())) return;
         const auto id = tutorials()[(size_t) row].id;
+        if (! e.mods.isPopupMenu())
+        {
+            // The play mark / check at the row's right plays the tutorial.
+            if (e.eventComponent != nullptr && e.x >= e.eventComponent->getWidth() - kRowIconW && ! panel.isRunning (id))
+                panel.playTutorial (id);
+            return;
+        }
         juce::PopupMenu m;
         m.addItem (1, "Play");
         m.addItem (2, "Reset", panel.isWatched (id));
@@ -238,7 +365,8 @@ struct HelpPanel::ListModel : public juce::ListBoxModel
     {
         if (! juce::isPositiveAndBelow (row, (int) tutorials().size())) return {};
         const auto& t = tutorials()[(size_t) row];
-        return t.title + " (" + juce::String ((int) t.steps.size()) + " steps). Double-click to play; right-click to reset.";
+        return t.title + " (" + juce::String ((int) t.steps.size()) + " steps). Click the play mark (or double-click) to play; "
+               "right-click to reset.";
     }
 };
 
@@ -257,12 +385,22 @@ struct HelpPanel::TopicItem : public juce::TreeViewItem
         g.setColour (kInk);
         g.setFont (juce::FontOptions (13.0f));
         g.drawText (topic->title, 4, 0, w - 24, h, juce::Justification::centredLeft, true);
-        if (! topic->tutorials.isEmpty())   // a tutorial is available
-            drawPlayMark (g, { (float) w - 16.0f, (float) h * 0.3f, 8.0f, (float) h * 0.4f }, kAccent);
+        if (! topic->tutorials.isEmpty())   // a tutorial is available: its play mark plays it
+            drawPlayMark (g, { (float) w - 18.0f, (float) h * 0.27f, 10.0f, (float) h * 0.46f }, kAccent);
     }
     void itemSelectionChanged (bool now) override
     {
         if (now && topic != nullptr) panel.showTopic (topic->id);
+    }
+    void itemClicked (const juce::MouseEvent& e) override
+    {
+        if (topic == nullptr || topic->tutorials.isEmpty() || e.mods.isPopupMenu()) return;
+        if (e.x >= getItemPosition (false).getWidth() - kTopicIconW && ! panel.isRunning (topic->tutorials[0]))
+            panel.playTutorial (topic->tutorials[0]);
+    }
+    juce::String getTooltip() override
+    {
+        return topic != nullptr && ! topic->tutorials.isEmpty() ? juce::String ("Click the play mark to play its tutorial") : juce::String();
     }
 };
 
@@ -292,7 +430,7 @@ struct HelpPanel::TextView : public juce::Component
 // of its own (the file's playback stays as it is).
 struct HelpPanel::Narration
 {
-    juce::File cacheDir() const { return sc::acpp::dir().getChildFile ("speech-cache"); }
+    juce::File cacheDir() const { return cacheOverride != juce::File() ? cacheOverride : sc::acpp::dir().getChildFile ("speech-cache"); }
     juce::File fileFor (const juce::String& voice, const juce::String& text) const
     {
         return cacheDir().getChildFile (cacheName (voice, text));
@@ -331,10 +469,16 @@ struct HelpPanel::Narration
         if (reader == nullptr) return;
         source = std::make_unique<juce::AudioFormatReaderSource> (reader, true);
         transport.setSource (source.get(), 0, nullptr, reader->sampleRate);
+        transport.setGain (gain);
         transport.start();
 #else
         juce::ignoreUnused (f);
 #endif
+    }
+    void setGain (float g)
+    {
+        gain = g;
+        transport.setGain (g);
     }
     void pause (bool p)
     {
@@ -363,8 +507,8 @@ struct HelpPanel::Narration
     juce::AudioSourcePlayer player;
     juce::AudioTransportSource transport;
     std::unique_ptr<juce::AudioFormatReaderSource> source;
-    std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>> (false);
-    bool preparing = false;
+    juce::File cacheOverride;   // tests
+    float gain = 1.0f;
 };
 
 // ---------------------------------------------------------------- the panel
@@ -377,8 +521,11 @@ HelpPanel::HelpPanel (Application& a) : app (a), narration_ (std::make_unique<Na
         watched_ = parseWatched (app.recentStore->getValue (watchedKey()));
         readAloud_ = app.recentStore->getIntValue (readAloudKey(), 0) != 0;
         voiceId_ = app.recentStore->getValue (voiceKey(), "pocket-tts-7m");
+        volume_ = juce::jlimit (0.0f, 1.0f, (float) app.recentStore->getDoubleValue (volumeKey(), 1.0));
+        collapsed_ = app.recentStore->getIntValue (collapsedKey(), 0) != 0;
     }
     if (! sc::acpp::generationSpec (voiceId_).has_value()) voiceId_ = "pocket-tts-7m";
+    narration_->setGain (volume_);
 
     styleHeader (playingLabel_, "Currently Playing: -");
     stepLabel_.setColour (juce::Label::textColourId, kFaint);
@@ -398,7 +545,10 @@ HelpPanel::HelpPanel (Application& a) : app (a), narration_ (std::make_unique<Na
 
     playBtn_ = std::make_unique<IconButton> (IconButton::Kind::play, "Play / Pause the tutorial");
     stopBtn_ = std::make_unique<IconButton> (IconButton::Kind::stop, "Stop the tutorial");
-    speakerBtn_ = std::make_unique<IconButton> (IconButton::Kind::speaker, "Read Subtitles Aloud (Configure to choose or download the voice)");
+    speakerBtn_ = std::make_unique<SpeakerButton>();
+    speakerBtn_->setTooltip ("Read Subtitles Aloud. Hold to set the voice's volume (move up / down while holding).");
+    volumePopup_ = std::make_unique<VolumePopup>();
+    addChildComponent (*volumePopup_);
     playBtn_->onClick = [this]
     {
         if (player_.active()) pauseOrResume();
@@ -411,8 +561,28 @@ HelpPanel::HelpPanel (Application& a) : app (a), narration_ (std::make_unique<Na
     };
     stopBtn_->onClick = [this] { stopTutorial(); };
     speakerBtn_->onClick = [this] { setReadAloud (! readAloud_); };
-    for (auto* b : { playBtn_.get(), stopBtn_.get(), speakerBtn_.get() })
+    speakerBtn_->onHoldStart = [this]
+    {
+        holdBase_ = volume_;
+        showVolumePopup (true);
+    };
+    speakerBtn_->onHoldDrag = [this] (int dy) { setVoiceVolume (holdBase_ - (float) dy / (float) VolumePopup::kTrack, false); };
+    speakerBtn_->onHoldEnd = [this]
+    {
+        showVolumePopup (false);
+        saveSettings();
+    };
+    for (auto* b : { static_cast<juce::Component*> (playBtn_.get()), static_cast<juce::Component*> (stopBtn_.get()),
+                     static_cast<juce::Component*> (speakerBtn_.get()) })
         addAndMakeVisible (*b);
+    {
+        auto chevron = std::make_unique<sc::ui::CollapseChevron>();
+        chevron->setTooltip ("Hide / show the list of tutorials");
+        chevron->setCollapsed (collapsed_);
+        chevron->onClick = [this] { setTutorialsCollapsed (! collapsed_); };
+        chevron_ = std::move (chevron);
+        addAndMakeVisible (*chevron_);
+    }
     progress_.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (progress_);
 
@@ -461,7 +631,7 @@ HelpPanel::HelpPanel (Application& a) : app (a), narration_ (std::make_unique<Na
 HelpPanel::~HelpPanel()
 {
     alive_->store (false);
-    narration_->cancel->store (true);
+    if (jobCancel_ != nullptr) jobCancel_->store (true);
     stopTimer();
     if (player_.active()) player_.stop();
     tree_.setRootItem (nullptr);
@@ -474,6 +644,8 @@ void HelpPanel::saveSettings() const
     app.recentStore->setValue (watchedKey(), serialiseWatched (watched_));
     app.recentStore->setValue (readAloudKey(), readAloud_ ? 1 : 0);
     app.recentStore->setValue (voiceKey(), voiceId_);
+    app.recentStore->setValue (volumeKey(), (double) volume_);
+    app.recentStore->setValue (collapsedKey(), collapsed_ ? 1 : 0);
 }
 
 void HelpPanel::rebuildTree()
@@ -537,6 +709,7 @@ void HelpPanel::playTutorial (const juce::String& id)
     const auto* t = tutorial (id);
     if (t == nullptr) return;
     if (player_.active()) player_.stop();
+    cancelSpeechJob();
     for (int i = 0; i < (int) tutorials().size(); ++i)
         if (tutorials()[(size_t) i].id == id) list_.selectRow (i, true, true);
     if (! readAloud_)
@@ -550,7 +723,9 @@ void HelpPanel::playTutorial (const juce::String& id)
         startNow (*t);
         return;
     }
-    // Speak: every subtitle not spoken yet is made first (in the background).
+    // Speak: the subtitles not spoken yet are made in the background, in the
+    // tutorial's order; it starts once its first ones are ready (leadReady)
+    // and a step whose speech is not made yet waits for it (speechReady).
     juce::StringArray todo;
     for (const auto& s : t->steps)
         if (s.text.isNotEmpty() && ! narration_->fileFor (voiceId_, s.text).existsAsFile()) todo.addIfNotAlreadyThere (s.text);
@@ -559,55 +734,131 @@ void HelpPanel::playTutorial (const juce::String& id)
         startNow (*t);
         return;
     }
-    const auto spec = *sc::acpp::generationSpec (voiceId_);
-    const auto options = sc::acpp::modelOptions (voiceId_);
-    const juce::File model = options.empty() ? juce::File() : options.front().file;
-    const juce::String backend = sc::acpp::backendForChoiceId (app.settings.acppBackend);
+    voiceError_.clear();
+    startSpeechJob (todo);
+    startWhenReady_ = id;
+    refreshTransport();
+}
+
+void HelpPanel::startSpeechJob (const juce::StringArray& todo)
+{
+    const int job = ++jobId_;
+    auto cancel = std::make_shared<std::atomic<bool>> (false);
+    jobCancel_ = cancel;
+    pending_ = todo;
+    jobDone_ = 0;
+    jobTotal_ = todo.size();
     const juce::File cache = narration_->cacheDir();
     const juce::String voice = voiceId_;
-    auto cancel = narration_->cancel;
-    cancel->store (false);
-    narration_->preparing = true;
-    status_.setText ("Preparing the voice: 0 / " + juce::String (todo.size()) + "...", juce::dontSendNotification);
-    refreshTransport();
-    const Tutorial copy = *t;
-    std::thread ([this, guard = alive_, todo, spec, model, backend, cache, voice, cancel, copy]
+    // A working folder of its own: an earlier job still ending must not
+    // remove this one's files.
+    const juce::File work = cache.getChildFile ("work-" + juce::String (job) + "-"
+                                                + juce::String (juce::Random::getSystemRandom().nextInt (999998) + 1));
+    SpeechMaker maker = speechMaker_;
+    if (! maker)
     {
-        cache.createDirectory();
-        juce::String error;
-        for (int i = 0; i < todo.size() && ! cancel->load(); ++i)
+        const auto spec = *sc::acpp::generationSpec (voiceId_);
+        const auto options = sc::acpp::modelOptions (voiceId_);
+        const juce::File model = options.empty() ? juce::File() : options.front().file;
+        const juce::String backend = sc::acpp::backendForChoiceId (app.settings.acppBackend);
+        maker = [spec, model, backend, work, cancel] (const juce::String& text, const juce::File& dest) -> juce::String
         {
             sc::GenerateService::Request req;
             req.modelId = juce::String (spec.id);
             req.model = model;
             req.backend = backend;
-            req.prompt = todo[i];
-            req.workDir = cache.getChildFile ("work");
+            req.prompt = text;
+            req.workDir = work;
             auto res = sc::GenerateService::run (req, nullptr, [cancel] { return cancel->load(); });
             if (! res.ok)
-            {
-                error = res.error + (res.detail.isNotEmpty() ? " " + res.detail.getLastCharacters (200) : juce::String());
-                break;
-            }
-            const auto dest = cache.getChildFile (cacheName (voice, todo[i]));
-            res.outputFile.moveFileTo (dest);
-            juce::MessageManager::callAsync ([this, guard, i, n = todo.size()]
-            {
-                if (guard->load()) status_.setText ("Preparing the voice: " + juce::String (i + 1) + " / " + juce::String (n) + "...",
-                                                    juce::dontSendNotification);
-            });
-        }
-        cache.getChildFile ("work").deleteRecursively();
-        juce::MessageManager::callAsync ([this, guard, error, cancel, copy]
+                return res.error + (res.detail.isNotEmpty() ? " " + res.detail.getLastCharacters (200) : juce::String());
+            if (! res.outputFile.moveFileTo (dest)) return "the speech could not be kept in " + dest.getParentDirectory().getFullPathName();
+            return {};
+        };
+    }
+    std::thread ([this, guard = alive_, job, todo, maker, cache, voice, work, cancel]
+    {
+        cache.createDirectory();
+        for (int i = 0; i < todo.size() && ! cancel->load(); ++i)
         {
-            if (! guard->load()) return;
-            narration_->preparing = false;
-            if (cancel->load()) { status_.setText ("Stopped.", juce::dontSendNotification); refreshTransport(); return; }
-            if (error.isNotEmpty()) status_.setText ("The voice failed (" + error + "): playing without it.", juce::dontSendNotification);
-            else status_.setText ({}, juce::dontSendNotification);
-            startNow (copy);
+            const juce::String error = maker (todo[i], cache.getChildFile (cacheName (voice, todo[i])));
+            if (cancel->load()) break;
+            juce::MessageManager::callAsync ([this, guard, job, text = todo[i], error]
+            {
+                if (guard->load() && job == jobId_) speechMade (text, error);
+            });
+            if (error.isNotEmpty()) break;
+        }
+        work.deleteRecursively();
+        juce::MessageManager::callAsync ([this, guard, job]
+        {
+            if (guard->load() && job == jobId_) speechJobEnded();
         });
     }).detach();
+}
+
+void HelpPanel::cancelSpeechJob()
+{
+    if (jobCancel_ != nullptr) jobCancel_->store (true);
+    jobCancel_.reset();
+    ++jobId_;   // what the old job still posts is ignored
+    pending_.clear();
+    jobDone_ = jobTotal_ = 0;
+    startWhenReady_.clear();
+}
+
+void HelpPanel::speechMade (const juce::String& text, const juce::String& error)
+{
+    if (error.isEmpty())
+    {
+        pending_.removeString (text);
+        ++jobDone_;
+    }
+    else
+    {
+        // The rest plays silently: nothing waits for a speech that will not come.
+        pending_.clear();
+        voiceError_ = error;
+        status_.setText ("The voice failed (" + error + "): playing without it.", juce::dontSendNotification);
+    }
+    maybeStartPending();
+    refreshTransport();
+}
+
+void HelpPanel::speechJobEnded()
+{
+    pending_.clear();
+    jobDone_ = jobTotal_ = 0;
+    jobCancel_.reset();
+    if (voiceError_.isEmpty()) status_.setText ({}, juce::dontSendNotification);
+    maybeStartPending();
+    refreshTransport();
+}
+
+bool HelpPanel::leadReady (const Tutorial& t) const
+{
+    int seen = 0;
+    for (const auto& s : t.steps)
+    {
+        if (s.text.isEmpty()) continue;
+        if (pending_.contains (s.text)) return false;
+        if (++seen >= kLeadSegments) break;
+    }
+    return true;
+}
+
+void HelpPanel::maybeStartPending()
+{
+    if (startWhenReady_.isEmpty()) return;
+    const auto* t = tutorial (startWhenReady_);
+    if (t == nullptr)
+    {
+        startWhenReady_.clear();
+        return;
+    }
+    if (! leadReady (*t)) return;
+    startWhenReady_.clear();
+    startNow (*t);
 }
 
 void HelpPanel::startNow (const Tutorial& t)
@@ -626,8 +877,10 @@ void HelpPanel::pauseOrResume()
 
 void HelpPanel::stopTutorial()
 {
-    if (narration_->preparing) narration_->cancel->store (true);
+    const bool preparing = jobTotal_ > 0;
+    cancelSpeechJob();
     if (player_.active()) player_.stop();
+    if (preparing) status_.setText ("Stopped.", juce::dontSendNotification);
     refreshTransport();
 }
 
@@ -650,8 +903,15 @@ void HelpPanel::refreshTransport()
     const bool active = player_.active();
     playBtn_->kind = player_.state() == TutorialPlayer::State::playing ? IconButton::Kind::pause : IconButton::Kind::play;
     playBtn_->setTooltip (player_.state() == TutorialPlayer::State::playing ? "Pause the tutorial" : "Play the tutorial");
-    playBtn_->setEnabled (! narration_->preparing);
-    stopBtn_->setEnabled (active || narration_->preparing);
+    playBtn_->setEnabled (! startPending());
+    stopBtn_->setEnabled (active || startPending());
+    if (jobTotal_ > 0 && voiceError_.isEmpty())
+    {
+        const auto counts = juce::String (jobDone_) + " / " + juce::String (jobTotal_);
+        status_.setText ((startPending() || player_.waitingForSpeech() ? "Waiting for the voice: " : "Preparing the voice: ")
+                             + counts + "...",
+                         juce::dontSendNotification);
+    }
     playBtn_->repaint();
     playingLabel_.setText ("Currently Playing: " + (active ? player_.tutorialTitle() : juce::String ("-")), juce::dontSendNotification);
     stepLabel_.setText (active ? juce::String (player_.stepIndex() + 1) + " / " + juce::String (player_.numSteps()) : juce::String(),
@@ -700,6 +960,7 @@ void HelpPanel::setVoiceId (const juce::String& id)
 
 bool HelpPanel::voiceReady() const
 {
+    if (speechMaker_) return true;   // tests
     if (! sc::acpp::platformSupported() || ! sc::acpp::binaryCanGenerate()) return false;
     const auto o = sc::acpp::modelOptions (voiceId_);
     return ! o.empty() && o.front().installed();
@@ -719,8 +980,6 @@ juce::PopupMenu HelpPanel::configureMenu() const
                    true, voiceId_ == juce::String (voices[i].id));
     }
     m.addItem (CfgDownload, "Download Voice...", sc::acpp::platformSupported() && ! voiceReady());
-    m.addSeparator();
-    m.addItem (CfgSpeechWindow, "Generate Speech...", sc::acpp::platformSupported());
     return m;
 }
 
@@ -730,7 +989,56 @@ void HelpPanel::runConfigureItem (int id)
     if (id == CfgReadAloud) setReadAloud (! readAloud_);
     else if (id >= CfgVoiceBase && id < CfgVoiceBase + (int) voices.size()) setVoiceId (juce::String (voices[(size_t) (id - CfgVoiceBase)].id));
     else if (id == CfgDownload) downloadVoice();
-    else if (id == CfgSpeechWindow && onOpenSpeechWindow) onOpenSpeechWindow();
+}
+
+void HelpPanel::setVoiceVolume (float v, bool save)
+{
+    volume_ = juce::jlimit (0.0f, 1.0f, v);
+    narration_->setGain (volume_);
+    if (volumePopup_ != nullptr) volumePopup_->setValue (volume_);
+    if (save) saveSettings();
+}
+
+bool HelpPanel::isRunning (const juce::String& id) const
+{
+    return (player_.active() && player_.tutorialId() == id) || startWhenReady_ == id;
+}
+
+juce::Component& HelpPanel::speakerButton() noexcept { return *speakerBtn_; }
+
+bool HelpPanel::volumePopupVisible() const noexcept { return volumePopup_ != nullptr && volumePopup_->isVisible(); }
+
+void HelpPanel::showVolumePopup (bool show)
+{
+    if (! show)
+    {
+        volumePopup_->setVisible (false);
+        return;
+    }
+    volumePopup_->setValue (volume_);
+    // Under the speaker, or above it when the panel is too short.
+    const auto sb = speakerBtn_->getBounds();
+    const int x = juce::jlimit (0, std::max (0, getWidth() - VolumePopup::kW), sb.getCentreX() - VolumePopup::kW / 2);
+    const int y = sb.getBottom() + 4 + VolumePopup::kH <= getHeight() ? sb.getBottom() + 4 : std::max (0, sb.getY() - 4 - VolumePopup::kH);
+    volumePopup_->setBounds (x, y, VolumePopup::kW, VolumePopup::kH);
+    volumePopup_->setVisible (true);
+    volumePopup_->toFront (false);
+}
+
+void HelpPanel::setTutorialsCollapsed (bool c)
+{
+    collapsed_ = c;
+    static_cast<sc::ui::CollapseChevron*> (chevron_.get())->setCollapsed (c);
+    saveSettings();
+    resized();
+}
+
+juce::Component& HelpPanel::tutorialsChevron() noexcept { return *chevron_; }
+
+void HelpPanel::setSpeechMakerForTests (SpeechMaker maker, const juce::File& cacheDir)
+{
+    speechMaker_ = std::move (maker);
+    narration_->cacheOverride = cacheDir;
 }
 
 void HelpPanel::downloadVoice()
@@ -796,8 +1104,14 @@ void HelpPanel::speak (const juce::String& text)
 void HelpPanel::pauseSpeech (bool paused) { narration_->pause (paused); }
 void HelpPanel::stopSpeech() { narration_->stop(); }
 
+bool HelpPanel::speechReady (const juce::String& text)
+{
+    return ! readAloud_ || ! pending_.contains (text);
+}
+
 void HelpPanel::finished (const juce::String& id, bool completed)
 {
+    if (! completed && jobTotal_ > 0 && startWhenReady_.isEmpty()) cancelSpeechJob();   // its voice is not needed any more
     if (completed && id.isNotEmpty())
     {
         watched_.addIfNotAlreadyThere (id);
@@ -834,10 +1148,16 @@ void HelpPanel::resized()
         configureBtn_.setBounds (row.removeFromRight (84));
         row.removeFromRight (6);
         resetAllBtn_.setBounds (row.removeFromRight (78));
+        chevron_->setBounds (row.removeFromLeft (18).withSizeKeepingCentre (18, 18));
+        row.removeFromLeft (4);
         tutorialsLabel_.setBounds (row);
     }
-    const int listH = juce::jlimit (60, 160, (int) tutorials().size() * 24 + 4);
-    list_.setBounds (b.removeFromTop (listH));
+    list_.setVisible (! collapsed_);
+    if (! collapsed_)
+    {
+        const int listH = juce::jlimit (60, 160, (int) tutorials().size() * 24 + 4);
+        list_.setBounds (b.removeFromTop (listH));
+    }
     b.removeFromTop (8);
     {
         auto row = b.removeFromTop (26);

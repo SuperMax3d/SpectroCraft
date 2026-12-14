@@ -157,6 +157,8 @@ public:
     void performTutorialStep (const sc::help::Step& step);
     /** Help > Help: opens the panel (floating the first time) or closes it. */
     void toggleHelpPanel();
+    /** F1: opens the Help panel, or brings it to the front. */
+    void showHelpPanel();
 
     /** Opens (or activates) a file; large files go to the async path. `done`,
         when set, hears whether the file ended up open and active. */

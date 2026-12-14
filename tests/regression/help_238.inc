@@ -29,7 +29,42 @@ namespace help238
         void showSubtitle (const juce::String& t) override { subtitle = t; }
         void showPointer (juce::Point<float> p, float, bool v) override { pointer = p; pointerShown = v; }
         double speechSeconds (const juce::String& t) override { return t == "long" ? 6.0 : 0.0; }
+        juce::StringArray notReady;   // speeches still being made
+        bool speechReady (const juce::String& t) override { return ! notReady.contains (t); }
         void finished (const juce::String&, bool completed) override { done = completed ? 1 : 0; }
+    };
+
+    static juce::MouseEvent mouseAt (juce::Component& on, juce::Point<float> p, juce::Point<float> down,
+                                     juce::ModifierKeys mods = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier))
+    {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                 &on, &on, now, down, now, 1, p != down);
+    }
+
+    // A click: down and up at p (no drag).
+    static void click (juce::Component& c, juce::Point<float> p)
+    {
+        c.mouseDown (mouseAt (c, p, p));
+        c.mouseUp (mouseAt (c, p, p));
+    }
+
+    // Tests' voice: a second of silence per subtitle, made in `ms`; `failAt`
+    // (1-based) fails that call. Shared state, the worker may outlive the test's scope.
+    struct FakeVoice
+    {
+        std::shared_ptr<std::atomic<int>> made = std::make_shared<std::atomic<int>> (0);
+        sc::help::HelpPanel::SpeechMaker maker (int ms, int failAt = 0) const
+        {
+            return [made = made, ms, failAt] (const juce::String&, const juce::File& wav) -> juce::String
+            {
+                juce::Thread::sleep (ms);
+                const int n = ++(*made);
+                if (n == failAt) return "a test failure";
+                return writeWav (wav, 1, 24000.0, 24000, [] (int, int64_t, double) { return 0.0f; }) ? juce::String()
+                                                                                                    : juce::String ("no WAV");
+            };
+        }
     };
 }
 
@@ -111,6 +146,29 @@ static void testHelpContent238()
     p.start (t);
     p.stop();
     CHECK (! p.active() && host.done == 0, "#238: Stop ends it, not completed");
+
+    // PR #244: a step whose speech is still being made waits for it.
+    host.notReady = { "second" };
+    host.done = -1;
+    host.log.clear();
+    p.start (t);
+    p.advance (1.2);
+    CHECK (p.stepIndex() == 0 && p.waitingForSpeech() && host.subtitle == "first", "#244: the next speech is not ready: the step waits");
+    p.advance (3.0);
+    CHECK (p.stepIndex() == 0 && p.waitingForSpeech() && p.progress() > 0.3 && p.progress() < 0.34,
+           "#244: still waiting, the bar at the step's end: " + juce::String (p.progress(), 3));
+    host.notReady.clear();
+    p.advance (0.05);
+    CHECK (p.stepIndex() == 1 && ! p.waitingForSpeech() && host.subtitle == "second", "#244: ready: on to the next step");
+    p.stop();
+    host.notReady = { "first" };
+    host.log.clear();
+    p.start (t);
+    CHECK (p.active() && p.stepIndex() == -1 && p.waitingForSpeech() && host.subtitle.isEmpty(), "#244: even the first step waits");
+    host.notReady.clear();
+    p.advance (0.05);
+    CHECK (p.stepIndex() == 0 && host.subtitle == "first" && host.log == juce::StringArray { "first" }, "#244: then it starts");
+    p.stop();
 }
 
 static void testHelpSpeech238()
@@ -179,7 +237,7 @@ static void testHelpPanel238()
             return out;
         };
         auto items = helpItems();
-        CHECK (items[0] == "Help" && items[items.size() - 1] == "About SpectroCraft", "#238: Help first, About last: " + items.joinIntoString (" | "));
+        CHECK (items[0] == "Help\tF1" && items[items.size() - 1] == "About SpectroCraft", "#238: Help (F1) first, About last: " + items.joinIntoString (" | "));
         {
             const auto wm = win->getMenuForIndex (win->getMenuBarNames().indexOf ("Window"), "Window");
             bool inWindow = false;
@@ -188,11 +246,14 @@ static void testHelpPanel238()
             CHECK (! inWindow && ! win->isPanelOpen ("help"), "#238: not in the Window menu; closed for a new user");
         }
         win->menuItemSelected (MainWindow::HelpShowHelp, hIdx);
-        CHECK (win->isPanelOpen ("help") && win->dockManager().isFloating ("help") && helpItems()[0] == "Help*",
+        CHECK (win->isPanelOpen ("help") && win->dockManager().isFloating ("help") && helpItems()[0] == "Help\tF1*",
                "#238: Help opens the panel, floating the first time, and checks the item");
+        CHECK (win->keyPressed (juce::KeyPress (juce::KeyPress::F1Key), nullptr) && win->isPanelOpen ("help"),
+               "#244: F1 keeps it open (it does not close it)");
+        CHECK (win->shortcutUsedBy ("f1", -1, {}) == "Help > Help", "#244: F1 is taken by Help > Help: " + win->shortcutUsedBy ("f1", -1, {}));
         auto* panel = win->helpPanel();
-        CHECK (panel != nullptr && panel->tutorialList().getModel() != nullptr
-                   && panel->tutorialList().getModel()->getNumRows() == (int) sc::help::tutorials().size(),
+        CHECK (panel != nullptr && panel->tutorialList().getListBoxModel() != nullptr
+                   && panel->tutorialList().getListBoxModel()->getNumRows() == (int) sc::help::tutorials().size(),
                "#238: All Tutorials lists every tutorial");
         if (panel == nullptr) { win.reset(); return; }
 
@@ -284,9 +345,9 @@ static void testHelpPanel238()
             juce::StringArray texts;
             for (juce::PopupMenu::MenuItemIterator it (m); it.next();)
                 if (! it.getItem().isSeparator) texts.add (it.getItem().text);
-            CHECK (texts.contains ("Read Subtitles Aloud") && texts.contains ("Download Voice...") && texts.contains ("Generate Speech...")
+            CHECK (texts.contains ("Read Subtitles Aloud") && texts.contains ("Download Voice...") && ! texts.contains ("Generate Speech...")
                        && texts.joinIntoString ("|").contains ("Small Voice"),
-                   "#238: Configure: read aloud, the voices, the download, Generate Speech: " + texts.joinIntoString (" | "));
+                   "#244: Configure: read aloud, the voices, the download; no Generate Speech: " + texts.joinIntoString (" | "));
         }
         if (! panel->voiceReady())
         {
@@ -295,6 +356,168 @@ static void testHelpPanel238()
             panel->stopTutorial();
         }
         panel->setReadAloud (false);
+
+        // PR #244: the voice is made while the tutorial plays: it starts after
+        // the first kLeadSegments subtitles, a step waits for a speech not made yet.
+        {
+            const auto cache = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("help244_speech");
+            cache.deleteRecursively();
+            help238::FakeVoice voice;
+            panel->setSpeechMakerForTests (voice.maker (250), cache);
+            panel->setReadAloud (true);
+            const int n = (int) sc::help::tutorial ("menus")->steps.size();
+            panel->playTutorial ("menus");
+            CHECK (panel->startPending() && ! panel->player().active() && panel->pendingSpeech() == n
+                       && panel->statusText().startsWith ("Waiting for the voice: 0 / " + juce::String (n)),
+                   "#244: it waits for the first subtitles: " + panel->statusText());
+            CHECK (scPumpUntil ([panel] { return panel->player().active(); }, 10000), "#244: it starts");
+            CHECK (panel->pendingSpeech() > 0 && panel->pendingSpeech() <= n - sc::help::HelpPanel::kLeadSegments,
+                   "#244: started before every subtitle is spoken: " + juce::String (panel->pendingSpeech()) + " still to make");
+            bool sawWaiting = false, sawWaitingText = false;
+            // Faster than the voice (4 s a call): the steps run ahead of it.
+            for (int i = 0; i < 3000 && panel->player().active(); ++i)
+            {
+                panel->advanceForTests (4.0);
+                sawWaiting = sawWaiting || panel->player().waitingForSpeech();
+                sawWaitingText = sawWaitingText || panel->statusText().startsWith ("Waiting for the voice");
+                juce::Thread::sleep (5);
+                scDeliverPostedMessages();
+            }
+            CHECK (! panel->player().active() && panel->isWatched ("menus") && sawWaiting && sawWaitingText,
+                   "#244: steps waited for their speech, the tutorial ended watched");
+            CHECK (scPumpUntil ([panel] { return panel->pendingSpeech() == 0 && panel->statusText().isEmpty(); }, 5000)
+                       && cache.findChildFiles (juce::File::findFiles, false, "*.wav").size() == n
+                       && cache.findChildFiles (juce::File::findDirectories, false).isEmpty(),
+                   "#244: one WAV per subtitle, the working folder gone: " + panel->statusText());
+            CHECK (voice.made->load() == n, "#244: each subtitle spoken once: " + juce::String (voice.made->load()));
+
+            // Played again: everything is in the cache, it starts at once.
+            panel->playTutorial ("menus");
+            CHECK (panel->player().active() && ! panel->startPending() && panel->pendingSpeech() == 0, "#244: cached: it starts at once");
+            panel->stopTutorial();
+
+            // Stop while the first ones are made: nothing starts later.
+            cache.deleteRecursively();
+            panel->playTutorial ("menus");
+            CHECK (panel->startPending(), "#244: preparing again");
+            panel->stopTutorial();
+            CHECK (! panel->startPending() && panel->pendingSpeech() == 0 && panel->statusText() == "Stopped.", "#244: Stop cancels the voice");
+            scPumpUntil ([] { return false; }, 400);
+            CHECK (! panel->player().active() && panel->statusText() == "Stopped.", "#244: nothing starts after Stop");
+
+            // A voice that fails on the third subtitle: the rest plays silently, nothing waits for it.
+            help238::FakeVoice failing;
+            panel->setSpeechMakerForTests (failing.maker (20, 3), cache);
+            cache.deleteRecursively();
+            panel->playTutorial ("menus");
+            CHECK (scPumpUntil ([panel] { return panel->player().active(); }, 10000), "#244: the first two made, it starts");
+            CHECK (scPumpUntil ([panel] { return panel->statusText().contains ("failed"); }, 10000), "#244: the failure is said: " + panel->statusText());
+            bool waited = false;
+            for (int i = 0; i < 400 && panel->player().active(); ++i)
+            {
+                panel->advanceForTests (0.5);
+                waited = waited || panel->player().waitingForSpeech();
+                scDeliverPostedMessages();
+            }
+            CHECK (! panel->player().active() && ! waited && panel->pendingSpeech() == 0, "#244: after a failure, no step waits");
+            panel->resetWatched ("menus");
+            panel->setSpeechMakerForTests (nullptr, {});
+            panel->setReadAloud (false);
+            scPumpUntil ([] { return false; }, 200);   // the workers end
+            cache.deleteRecursively();
+        }
+
+        // PR #244: the speaker held shows the volume; moved up / down while held, it sets it.
+        {
+            auto& speaker = panel->speakerButton();
+            const auto c = speaker.getLocalBounds().getCentre().toFloat();
+            const bool aloud = panel->readAloud();
+            panel->setVoiceVolume (1.0f);
+            speaker.mouseDown (help238::mouseAt (speaker, c, c));
+            CHECK (! panel->volumePopupVisible(), "#244: not at once");
+            CHECK (scPumpUntil ([panel] { return panel->volumePopupVisible(); }, 3000), "#244: held, the volume shows");
+            speaker.mouseDrag (help238::mouseAt (speaker, c + juce::Point<float> (0.0f, 50.0f), c));
+            CHECK (std::abs (panel->voiceVolume() - 0.5f) < 0.01f, "#244: down 50 px: half: " + juce::String (panel->voiceVolume(), 3));
+            speaker.mouseDrag (help238::mouseAt (speaker, c + juce::Point<float> (0.0f, -400.0f), c));
+            CHECK (std::abs (panel->voiceVolume() - 1.0f) < 0.01f, "#244: up: at most 100 %");
+            speaker.mouseDrag (help238::mouseAt (speaker, c + juce::Point<float> (0.0f, 70.0f), c));
+            speaker.mouseUp (help238::mouseAt (speaker, c + juce::Point<float> (0.0f, 70.0f), c));
+            CHECK (! panel->volumePopupVisible() && panel->readAloud() == aloud && std::abs (panel->voiceVolume() - 0.3f) < 0.01f
+                       && std::abs (app.recentStore->getDoubleValue ("help_voice_volume", 1.0) - 0.3) < 0.01,
+                   "#244: let go: hidden, Read Aloud unchanged, the volume kept: " + juce::String (panel->voiceVolume(), 3));
+            // A drag starts it at once, from where the mouse is then.
+            speaker.mouseDown (help238::mouseAt (speaker, c, c));
+            speaker.mouseDrag (help238::mouseAt (speaker, c + juce::Point<float> (0.0f, -20.0f), c));
+            CHECK (panel->volumePopupVisible() && std::abs (panel->voiceVolume() - 0.3f) < 0.01f, "#244: a drag shows it at once");
+            speaker.mouseDrag (help238::mouseAt (speaker, c + juce::Point<float> (0.0f, -40.0f), c));
+            speaker.mouseUp (help238::mouseAt (speaker, c + juce::Point<float> (0.0f, -40.0f), c));
+            CHECK (std::abs (panel->voiceVolume() - 0.5f) < 0.01f && panel->readAloud() == aloud, "#244: up 20 px: +20 %");
+            // A plain click still turns Read Aloud on / off.
+            help238::click (speaker, c);
+            CHECK (panel->readAloud() != aloud && ! panel->volumePopupVisible(), "#244: a click turns Read Aloud on / off");
+            help238::click (speaker, c);
+            CHECK (panel->readAloud() == aloud, "#244: and back");
+            panel->setVoiceVolume (1.0f);
+        }
+
+        // PR #244: the orange play mark of a tutorial (a green check once watched) and of a topic plays it.
+        {
+            auto& list = panel->tutorialList();
+            int row = -1;
+            for (int i = 0; i < (int) sc::help::tutorials().size(); ++i)
+                if (sc::help::tutorials()[(size_t) i].id == "views") row = i;
+            list.selectRow (0);
+            // The row's own component (getComponentForRowNumber gives a custom one only).
+            auto* rc = list.getComponentAt (list.getRowPosition (row, true).getCentre());
+            CHECK (rc != nullptr && rc != &list && rc->getHeight() == list.getRowHeight(), "#244: the row is shown");
+            if (rc != nullptr)
+            {
+                help238::click (*rc, { 20.0f, (float) rc->getHeight() * 0.5f });
+                CHECK (! panel->player().active(), "#244: a click on the title does not play");
+                help238::click (*rc, { (float) rc->getWidth() - 12.0f, (float) rc->getHeight() * 0.5f });
+                CHECK (panel->player().active() && panel->player().tutorialId() == "views", "#244: a click on its play mark plays it");
+                for (int i = 0; i < 40; ++i) { panel->advanceForTests (0.1); scDeliverPostedMessages(); }
+                const int at = panel->player().stepIndex();
+                help238::click (*rc, { (float) rc->getWidth() - 12.0f, (float) rc->getHeight() * 0.5f });
+                CHECK (at > 0 && panel->player().stepIndex() == at, "#244: a second click (a double-click) does not restart it");
+                panel->stopTutorial();
+            }
+            std::function<juce::TreeViewItem* (juce::TreeViewItem*)> find = [&] (juce::TreeViewItem* it) -> juce::TreeViewItem*
+            {
+                if (it == nullptr) return nullptr;
+                if (it->getUniqueName() == "spectrogram-basics") return it;
+                for (int i = 0; i < it->getNumSubItems(); ++i)
+                    if (auto* f = find (it->getSubItem (i))) return f;
+                return nullptr;
+            };
+            auto* item = find (panel->topicTree().getRootItem());
+            CHECK (item != nullptr, "#244: the topic is in the tree");
+            if (item != nullptr)
+            {
+                juce::Component dummy;
+                const float w = (float) item->getItemPosition (false).getWidth();
+                item->itemClicked (help238::mouseAt (dummy, { 30.0f, 8.0f }, { 30.0f, 8.0f }));
+                CHECK (! panel->player().active(), "#244: a click on a topic's title only shows it");
+                item->itemClicked (help238::mouseAt (dummy, { w - 8.0f, 8.0f }, { w - 8.0f, 8.0f }));
+                CHECK (panel->player().active() && panel->player().tutorialId() == "views", "#244: its play mark plays its tutorial");
+                panel->stopTutorial();
+            }
+        }
+
+        // PR #244: the chevron in front of All Tutorials hides the list (remembered).
+        {
+            auto& chevron = panel->tutorialsChevron();
+            const auto c = chevron.getLocalBounds().getCentre().toFloat();
+            CHECK (chevron.isVisible() && chevron.getRight() <= panel->tutorialList().getX() + 24, "#244: the chevron, in front");
+            const int treeY = panel->topicTree().getY();
+            help238::click (chevron, c);
+            CHECK (panel->tutorialsCollapsed() && ! panel->tutorialList().isVisible() && panel->topicTree().getY() < treeY
+                       && app.recentStore->getIntValue ("help_tutorials_collapsed", 0) == 1,
+                   "#244: folded: the list hidden, the topics move up");
+            help238::click (chevron, c);
+            CHECK (! panel->tutorialsCollapsed() && panel->tutorialList().isVisible() && panel->topicTree().getY() == treeY,
+                   "#244: unfolded");
+        }
 
         // Effects > Generate Speech..., just under Generate AI...
         const int fxIdx = win->getMenuBarNames().indexOf ("Effects");
@@ -320,6 +543,8 @@ static void testHelpPanel238()
         }
         win->menuItemSelected (MainWindow::HelpShowHelp, hIdx);
         CHECK (! win->isPanelOpen ("help"), "#238: Help again closes the panel");
+        win->keyPressed (juce::KeyPress (juce::KeyPress::F1Key), nullptr);
+        CHECK (win->isPanelOpen ("help"), "#244: F1 opens it");
         win.reset();
     }
     sc::help::demoFile().deleteFile();
@@ -367,15 +592,28 @@ static void testHelpRealSpeech238()
         panel->setReadAloud (true);
         CHECK (panel->voiceReady(), "#238 real: the voice is ready (SC_MODELS_DIR/audiocpp = SC_HELP238_TTS_DIR)");
         juce::File(root.getChildFile ("speech-cache")).deleteRecursively();
+        const auto t1 = juce::Time::getMillisecondCounterHiRes();
         panel->playTutorial ("menus");
-        CHECK (scPumpUntil ([panel] { return panel->player().active(); }, 180000), "#238 real: the subtitles spoken, then it plays: "
+        CHECK (scPumpUntil ([panel] { return panel->player().active(); }, 180000), "#238 real: the first subtitles spoken, then it plays: "
                                                                                     + panel->statusText());
+        const double startMs = juce::Time::getMillisecondCounterHiRes() - t1;
         const auto& first = sc::help::tutorial ("menus")->steps.front();
         CHECK (panel->player().stepDuration() > first.seconds - 0.01, "#238 real: the step lasts its speech: "
                                                                          + juce::String (panel->player().stepDuration(), 2) + " s");
+        // PR #244: it starts before the rest is spoken; the rest is made while it plays.
+        CHECK (panel->pendingSpeech() > 0, "#244 real: started after " + juce::String (startMs, 0) + " ms, "
+                                               + juce::String (panel->pendingSpeech()) + " subtitles still to speak");
+        std::printf ("[help238 real] started after %.0f ms, %d of %d subtitles still to speak\n", startMs, panel->pendingSpeech(),
+                     (int) sc::help::tutorial ("menus")->steps.size());
+        bool waited = false;
+        CHECK (scPumpUntil ([panel, &waited] { waited = waited || panel->player().waitingForSpeech(); return ! panel->player().active(); },
+                            300000),
+               "#244 real: the tutorial plays to its end");
         CHECK (root.getChildFile ("speech-cache").findChildFiles (juce::File::findFiles, false, "*.wav").size()
-                   == (int) sc::help::tutorial ("menus")->steps.size(),
+                   == (int) sc::help::tutorial ("menus")->steps.size() && panel->isWatched ("menus"),
                "#238 real: one cached WAV per subtitle");
+        std::printf ("[help238 real] the whole tutorial took %.0f ms%s\n", juce::Time::getMillisecondCounterHiRes() - t1,
+                     waited ? ", a step waited for its speech" : ", no step waited");
         panel->stopTutorial();
         win.reset();
     }

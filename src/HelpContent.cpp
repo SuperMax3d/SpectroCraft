@@ -133,11 +133,13 @@ const std::vector<Topic>& topics()
           "The tracks' colours and transparencies: the waveform, the selection, the playhead, the notes. "
           "Changes show and are saved at once; Reset All brings back the defaults.", {} },
         { "p-help", "panels", "Help and tutorials",
-          "This panel. **Topics** explain each part; **All Tutorials** play short guided tours that drive the "
-          "application while subtitles say what is done. A check marks the ones you watched; right-click a "
-          "tutorial to reset it, or Reset All.\n\n"
+          "This panel (F1). **Topics** explain each part; **All Tutorials** play short guided tours that drive the "
+          "application while subtitles say what is done. Click the orange play mark of a tutorial or of a topic to "
+          "play it; a green check marks the ones you watched. Right-click a tutorial to reset it, or Reset All. "
+          "The arrow in front of All Tutorials hides the list.\n\n"
           "**Play / Pause / Stop** control a tutorial; the bar shows how far it is. With **Configure > Read "
-          "Subtitles Aloud**, a voice reads the subtitles (it is downloaded the first time).",
+          "Subtitles Aloud** (or a click on the speaker), a voice reads the subtitles (it is downloaded the first "
+          "time). Hold the speaker and move up or down to set the voice's volume.",
           {} },
 
         // ----------------------------------------------------------- effects

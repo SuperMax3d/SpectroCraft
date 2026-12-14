@@ -9,6 +9,8 @@ void TutorialPlayer::start (const Tutorial& t)
     if (active()) stop();
     tut_ = t;
     from_ = { -1.0f, -1.0f };
+    step_ = -1;
+    waiting_ = false;
     if (tut_.steps.empty())
     {
         state_ = State::stopped;
@@ -16,7 +18,7 @@ void TutorialPlayer::start (const Tutorial& t)
         return;
     }
     state_ = State::playing;
-    enterStep (0);
+    tryEnterStep (0);
 }
 
 void TutorialPlayer::pause()
@@ -47,7 +49,17 @@ void TutorialPlayer::finish (bool completed)
     host.showPointer ({}, -1.0f, false);
     const auto id = tut_.id;
     step_ = -1;
+    waiting_ = false;
     host.finished (id, completed);
+}
+
+bool TutorialPlayer::tryEnterStep (int i)
+{
+    const auto& text = tut_.steps[(size_t) i].text;
+    waiting_ = text.isNotEmpty() && ! host.speechReady (text);
+    if (waiting_) return false;
+    enterStep (i);
+    return true;
 }
 
 void TutorialPlayer::enterStep (int i)
@@ -89,7 +101,12 @@ double TutorialPlayer::progress() const
 
 void TutorialPlayer::advance (double dt)
 {
-    if (state_ != State::playing || step_ < 0) return;
+    if (state_ != State::playing) return;
+    if (step_ < 0)
+    {
+        tryEnterStep (0);   // the first subtitle's speech was not ready at start
+        return;
+    }
     t_ += std::max (0.0, dt);
     const auto& s = tut_.steps[(size_t) step_];
     if (to_.x >= 0.0f)
@@ -109,9 +126,16 @@ void TutorialPlayer::advance (double dt)
     }
     if (t_ >= stepDuration())
     {
-        if (to_.x >= 0.0f) from_ = to_;
-        if (step_ + 1 < numSteps()) enterStep (step_ + 1);
-        else finish (true);
+        if (step_ + 1 >= numSteps())
+        {
+            finish (true);
+            return;
+        }
+        const auto from = to_.x >= 0.0f ? to_ : from_;
+        const auto prev = from_;
+        from_ = from;
+        if (! tryEnterStep (step_ + 1))
+            from_ = prev;   // held on this step (its pointer stays) until the next speech is made
     }
 }
 

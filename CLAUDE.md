@@ -420,8 +420,12 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   data: a new panel or effect gets a topic; texts 7-bit ASCII), the timing `include/TutorialPlayer.h` (subtitle, pointer
   glide and click, then the step's action; no seeking), the panel and the subtitles `include/HelpPanel.h` (`HelpPanel`,
   `SubtitleOverlay` kept on top of MainWindow). What a step does and where its targets are: `MainWindow::performTutorialStep`
-  / `tutorialTarget` (tests call `setTutorialOpensMenus (false)`). Watched tutorials `help_watched`; Read Subtitles Aloud
-  speaks each subtitle with a Generate Speech model (cache `sc::acpp::dir()/speech-cache`, played on a device of its own).
+  / `tutorialTarget` (tests call `setTutorialOpensMenus (false)`); F1 is `MainWindow::showHelpPanel`. Watched tutorials
+  `help_watched`; a row's play mark / check and a topic's play mark play it. Read Subtitles Aloud speaks each subtitle with a
+  Generate Speech model (cache `sc::acpp::dir()/speech-cache`, played on a device of its own, volume `help_voice_volume` set
+  by holding the speaker): `HelpPanel::startSpeechJob` makes them in the background in step order, the tutorial starts after
+  `kLeadSegments` and `TutorialPlayer::Host::speechReady` holds a step until its speech is made (tests fake the voice with
+  `setSpeechMakerForTests`).
   Effects > Generate Speech (same issue) is `GenerateAudioWindow (app, true)` with `sc::acpp::speechChoices` (PocketTTS
   Small 7M / 18M, CC-BY-4.0, `--task tts --voice-id alba`, the voice file downloaded beside the GGUF through
   `ModelOption::extras`). Tests `tests/regression/help_238.inc` (`SC_HELP238_SNAPSHOT=<folder>`; a real speech run with
