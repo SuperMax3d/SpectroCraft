@@ -541,8 +541,9 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
         }
     }
 
-    // The Music Sheet's notes over the spectrogram, with Move (V): moved,
-    // resized, their pitch dragged with Alt; the Autotune's green lines
+    // The Music Sheet's notes over the spectrogram, with Move (V): moved in
+    // time and pitch, resized, their pitch alone dragged with Alt (issue
+    // #233); the Autotune's green lines
     // redrawn (the #227 review). A drawing under the mouse wins, above.
     if (app.moveTool && e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() && musicMouseDown (e))
         return;
@@ -5516,8 +5517,18 @@ void SpectralView::musicMouseDrag (const juce::MouseEvent& e)
     if (n == nullptr) return;
     // The times are free by default; with Shift held, rounded to the panel's
     // Round to value (Max's third round on PR #227 reversed it). The pitch
-    // always moves by semitones (his fourth round).
+    // always moves by semitones (his fourth round). A drag in the middle of a
+    // note moves it in time and in pitch; Alt moves only its pitch (issue #233).
     const bool free = ! e.mods.isShiftDown();
+    // Whole semitones between the press and the mouse; a note left on its own
+    // pitch keeps the frequency it was measured at.
+    auto applyPitch = [&] (const sc::music::Note& from)
+    {
+        const double semis = 12.0 * std::log2 (std::max (1.0, f) / std::max (1.0, md.pressF));
+        const int k = (int) std::lround (semis);
+        n->midi = std::clamp (from.midi + k, 0, 127);
+        n->hz = n->midi == from.midi ? from.hz : 0.0;
+    };
     const sc::music::BarMap map (d->musicSheet.tempo);
     const double g = sc::music::gridQuarters (d->musicSheet.analysis.roundTo);
     auto snap = [&] (double secs) { return map.timeOfQuarter (std::round (map.quarterAt (secs) / g) * g); };
@@ -5541,6 +5552,7 @@ void SpectralView::musicMouseDrag (const juce::MouseEvent& e)
                 n->start = map.timeOfQuarter (qa);
                 n->end = map.timeOfQuarter (qa + lenQ);
             }
+            applyPitch (o);   // issue #233: the pitch follows too
             break;
         }
         case MusicEdit::start:
@@ -5558,15 +5570,9 @@ void SpectralView::musicMouseDrag (const juce::MouseEvent& e)
             break;
         }
         case MusicEdit::pitch:
-        {
-            // Locked to semitones, Shift or not; a note left on its own pitch
-            // keeps the frequency it was measured at.
-            const double semis = 12.0 * std::log2 (std::max (1.0, f) / std::max (1.0, md.pressF));
-            const int k = (int) std::lround (semis);
-            n->midi = std::clamp (o.midi + k, 0, 127);
-            n->hz = n->midi == o.midi ? o.hz : 0.0;
+            // Alt: the pitch alone, locked to semitones, Shift or not.
+            applyPitch (o);
             break;
-        }
         case MusicEdit::tune:
         case MusicEdit::none:
             break;

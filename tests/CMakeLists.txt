@@ -96,6 +96,8 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/BlindSeparationWindow.cpp   # Effects > Blind Source Separation window (issue #68)
         ${CMAKE_SOURCE_DIR}/src/Directionality.cpp         # Effects > Directionality Extractor: the DSP (issue #185)
         ${CMAKE_SOURCE_DIR}/src/DirectionalityWindow.cpp   # ... and its window
+        ${CMAKE_SOURCE_DIR}/src/CoherenceExtract.cpp       # Effects > Coherence Extractor: the DSP (issue #236)
+        ${CMAKE_SOURCE_DIR}/src/CoherenceWindow.cpp        # ... and its window
         ${CMAKE_SOURCE_DIR}/src/HelpContent.cpp            # Help > Help: topics and tutorials (issue #238)
         ${CMAKE_SOURCE_DIR}/src/TutorialPlayer.cpp         # ... the tutorials' timing
         ${CMAKE_SOURCE_DIR}/src/HelpPanel.cpp              # ... the panel and the subtitles
@@ -108,6 +110,7 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/Ed25519.cpp     # standalone SHA-512 + Ed25519 (signed update manifest)
         ${CMAKE_SOURCE_DIR}/src/Updates.cpp     # Help > Check for Updates
         ${CMAKE_SOURCE_DIR}/src/Recorder.cpp    # recorder plugin host (Transport > Record)
+        ${CMAKE_SOURCE_DIR}/src/RecordTake.cpp  # recording into the open file: channels, rate (issue #237)
         ${CMAKE_SOURCE_DIR}/src/AI/DfStft.cpp   # pure DSP (no OpenVINO dependency)
         ${SC_CONTROL_SOURCES}                   # AI control (registry, journal, jobs, --json)
 )

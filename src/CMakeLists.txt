@@ -99,6 +99,8 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/BlindSeparationWindow.cpp   # Effects > Blind Source Separation window (issue #68)
         ${CMAKE_CURRENT_SOURCE_DIR}/Directionality.cpp         # Effects > Directionality Extractor: the DSP (issue #185)
         ${CMAKE_CURRENT_SOURCE_DIR}/DirectionalityWindow.cpp   # ... and its window
+        ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceExtract.cpp       # Effects > Coherence Extractor: the DSP (issue #236)
+        ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceWindow.cpp        # ... and its window
         ${CMAKE_CURRENT_SOURCE_DIR}/HelpContent.cpp            # Help > Help: topics and tutorials (issue #238)
         ${CMAKE_CURRENT_SOURCE_DIR}/TutorialPlayer.cpp         # ... the tutorials' timing
         ${CMAKE_CURRENT_SOURCE_DIR}/HelpPanel.cpp              # ... the panel and the subtitles
@@ -113,6 +115,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/Tables.cpp      # CSV table import/alignment/persistence
         ${CMAKE_CURRENT_SOURCE_DIR}/TablesTrack.cpp # dedicated tables track view
         ${CMAKE_CURRENT_SOURCE_DIR}/Recorder.cpp    # recorder plugin host (Transport > Record)
+        ${CMAKE_CURRENT_SOURCE_DIR}/RecordTake.cpp  # recording into the open file: channels, rate (issue #237)
         ${CMAKE_CURRENT_SOURCE_DIR}/AI/DfStft.cpp   # pure DSP (no OpenVINO dependency)
         ${CMAKE_SOURCE_DIR}/tests/UnitTests.cpp
         ${SC_CONTROL_SOURCES}                       # AI control: registry, journal, jobs, --json

@@ -1171,7 +1171,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     {
         const auto* s = app.doc() != nullptr ? &app.doc()->musicSheet : nullptr;
         return s != nullptr && app.musicView.overlay && (! s->notes.empty() || app.autotuneShown())
-               && (isPanelOpen ("musicsheet") || musicTrackWanted());
+               && (isPanelOpen ("musicsheet") || musicTrackChosen());
     };
     // The #227 review's Autotune: Apply shifts the audio as an edit (a
     // streamed file is loaded first; the views follow).
@@ -1449,6 +1449,7 @@ MainWindow::~MainWindow()
     reverbWin_.reset ();
     bssWin_.reset ();
     dirWin_.reset ();
+    cohWin_.reset ();
     stemWin_.reset ();
     scaleForm.reset ();
 
@@ -1953,6 +1954,13 @@ void MainWindow::handleTablesSepDrag (const juce::MouseEvent& e)
 }
 
 bool MainWindow::musicTrackWanted() const
+{
+    // Issue #233: a file without notes shows no track, even with View >
+    // Dedicated Track checked (it comes back with the first note).
+    return musicTrackChosen() && ! app.doc()->musicSheet.notes.empty();
+}
+
+bool MainWindow::musicTrackChosen() const
 {
     const auto* d = app.doc();
     return d != nullptr && app.musicView.track && app.audioEngine().isFileLoaded();
@@ -6346,6 +6354,10 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case RecOptUnlimited:
             app.setRecordingMode (Application::RecordingState::Mode::Unlimited);
             break;
+        case RecOptNewFile:   // issue #237
+            app.recording.newFile = ! app.recording.newFile;
+            app.saveSettings ();
+            break;
         case RecOptLoop:
         {
             double secs = 0.0;
@@ -6383,6 +6395,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case ToolsStemSeparate: showStemSeparationWindow(); break;
         case ToolsBlindSeparation: showBlindSeparationWindow(); break;
         case ToolsDirectionality: showDirectionalityWindow(); break;
+        case ToolsCoherence: showCoherenceWindow(); break;
         case ToolsReverberation: showReverbWindow(); break;
         case ToolsSuperResolve: showSuperResolutionWindow(); break;
         case ToolsGenerateAi:   showGenerateWindow(); break;
@@ -10640,6 +10653,20 @@ void MainWindow::showDirectionalityWindow()
     dirWin_->onCloseRequested = [this] { dirWin_.reset(); };
 }
 
+void MainWindow::showCoherenceWindow()
+{
+    if (! app.audioEngine().isFileLoaded())
+        return;
+    if (cohWin_ != nullptr)
+    {
+        cohWin_->view().refresh();
+        cohWin_->toFront (true);
+        return;
+    }
+    cohWin_ = std::make_unique<CoherenceWindow> (app);
+    cohWin_->onCloseRequested = [this] { cohWin_.reset(); };
+}
+
 void MainWindow::showReverbWindow()
 {
     if (! app.audioEngine().isFileLoaded())
@@ -12258,6 +12285,10 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             juce::PopupMenu opts;
             for (const auto& item : recordingOptionItems (app))
                 opts.addItem (item.id, item.text, true, item.checked);
+            // Issue #237: Record goes into the open file, from the playhead;
+            // this brings back a new file for every take.
+            opts.addSeparator ();
+            opts.addItem (RecOptNewFile, "Record into a New File", true, app.recording.newFile);
             menu.addSubMenu ("Recording Options", opts);
         }
         menu.addSubMenu ("Recording Device", buildRecordingDeviceMenu (app));
@@ -12337,6 +12368,8 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         // spectral stereo pan (as the Stereo Pan colour maps show it).
         menu.addItem (ToolsDirectionality, "Directionality Extractor...",
                       app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2, false);
+        // Issue #236: the coherent / incoherent parts, by the Coherence maps' measure.
+        menu.addItem (ToolsCoherence, "Coherence Extractor...", app.audioEngine().isFileLoaded(), false);
 
         // Generation: replaces the spectral selection region if one is active,
         // else the time selection; with neither present a dialog asks for a

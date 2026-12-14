@@ -668,8 +668,9 @@ static void testMusicPanel225()
         CHECK (app.openFile (other) && app.musicSheet()->notes.empty() && app.musicSelectedNote == 0
                    && ! app.musicOverlayShown(),
                "#225: another file, another sheet");
-        // The #227 review: the dedicated track is the user's choice for every file.
-        CHECK (track->isVisible(), "#227: the dedicated track stays for the next file");
+        // The #227 review: the dedicated track is the user's choice for every file;
+        // issue #233: a file without notes does not show it.
+        CHECK (app.musicView.track && ! track->isVisible(), "#227 / #233: the choice stays, hidden while the file has no notes");
         win->setPanelVisible ("musicsheet", false);
         win.reset();
     }

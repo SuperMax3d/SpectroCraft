@@ -524,10 +524,10 @@ public:
 
     // The Music Sheet's notes edited with the Move tool while they are drawn
     // over the spectrogram (the #227 review): a drag in a note moves it in
-    // time, on an edge moves its start or end (both rounded to the panel's
-    // Round to unless Shift is held), Alt+drag changes its pitch (semitones;
-    // Shift: any frequency). While the Autotune lines are shown, a drag that
-    // starts on a green line redraws it.
+    // time and in pitch (issue #233), on an edge moves its start or end (the
+    // times rounded to the panel's Round to while Shift is held), Alt+drag
+    // changes only its pitch; the pitch always moves by whole semitones. While
+    // the Autotune lines are shown, a drag that starts on a green line redraws it.
     enum class MusicEdit { none, move, start, end, pitch, tune };
     /** What a Move press at p does with these modifiers, and on which note. */
     MusicEdit musicEditAt (juce::Point<int> p, juce::ModifierKeys mods, int* noteId = nullptr) const;

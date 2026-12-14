@@ -15,6 +15,7 @@
 #include "BlindSeparationWindow.h"   // Effects > Blind Source Separation (issue #68)
 #include "ReverbWindow.h"            // Effects > Reverberation Analysis
 #include "DirectionalityWindow.h"    // Effects > Directionality Extractor (issue #185)
+#include "CoherenceWindow.h"         // Effects > Coherence Extractor (issue #236)
 #include "HelpPanel.h"               // Help > Help: topics, tutorials, subtitles (issue #238)
 #include <memory>
 #include <algorithm>
@@ -905,6 +906,9 @@ public:
     /** Effects > Directionality Extractor... (issue #185): stereo files only. */
     void showDirectionalityWindow();
     DirectionalityWindow* directionalityWindow() const noexcept { return dirWin_.get(); }
+    /** Effects > Coherence Extractor... (issue #236): any file. */
+    void showCoherenceWindow();
+    CoherenceWindow* coherenceWindow() const noexcept { return cohWin_.get(); }
     /** Effects > Reverberation Analysis...: EDT, T20, T30, clarity per band from a recorded sweep or impulse. */
     void showReverbWindow();
     ReverbWindow* reverbWindow() const noexcept { return reverbWin_.get(); }
@@ -1083,6 +1087,7 @@ public:
         RecOptUnlimited = 4100,   // Recording Options submenu
         RecOptLoop,
         RecOptTimed,
+        RecOptNewFile,            // Record into a New File (issue #237; off: into the open file)
         // Transport > Playback Device (issue #64): the default, a disabled
         // placeholder, then PlaybackDeviceBase + index of the output device.
         PlaybackDeviceDefault = 4300, PlaybackDeviceNone = 4301,
@@ -1107,6 +1112,7 @@ public:
         ToolsGenerateAi = 5102,        // Effects > Generate AI... (issue #131, audio.cpp CLI)
         ToolsGenerateSpeech = 5105,    // Effects > Generate Speech... (issue #238, audio.cpp CLI)
         ToolsDirectionality = 5103,    // Effects > Directionality Extractor... (issue #185, stereo only)
+        ToolsCoherence = 5104,         // Effects > Coherence Extractor... (issue #236)
         ActionsRunSelected = 6800, // Actions > Run Selected Action (Ctrl+Shift+P)
         ActionsBatch = 6801,       // Actions > Batch...
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
@@ -1250,7 +1256,8 @@ private:
     int musicTrackH_ = -1;            // dragged height; -1 = the track's preferred one
     double musicSepAnchorY_ = 0.0;    // the track's top in Editor coordinates (the drag)
     /** True when the active file's sheet asks for its dedicated track. */
-    bool musicTrackWanted() const;
+    bool musicTrackWanted() const;   // shown: chosen and the file has notes (issue #233)
+    bool musicTrackChosen() const;   // View > Dedicated Track on, a file open
     std::unique_ptr<TablesPanel> tablesPanel;                 // imported CSV tables (top group)
     std::unique_ptr<HistoryPanel> historyPanel;
     std::unique_ptr<ActionsPanel> actionsPanel;              // recorded actions (top group)
@@ -1260,6 +1267,7 @@ private:
     std::unique_ptr<StemSeparationWindow> stemWin_;
     std::unique_ptr<BlindSeparationWindow> bssWin_;   // Effects > Blind Source Separation (issue #68)
     std::unique_ptr<DirectionalityWindow> dirWin_;    // Effects > Directionality Extractor (issue #185)
+    std::unique_ptr<CoherenceWindow> cohWin_;         // Effects > Coherence Extractor (issue #236)
     std::unique_ptr<ReverbWindow> reverbWin_;         // Effects > Reverberation Analysis
 
     // Effects > Super Resolution window (at most one open at a time).
