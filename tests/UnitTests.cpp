@@ -32060,6 +32060,7 @@ static void testWriteDataToNewChannels()
 #include "regression/generate_131.inc"      // Effects > Generate AI: models, CLI, release marker, apply, window (#131)
 #include "regression/drawings_202.inc"      // drawings: Del with Move, arrow tip at release, tools that stay (#202)
 #include "regression/line_179.inc"          // Selection > Line: points with bars, handles, scaled heights (#179)
+#include "regression/line_axis_252.inc"     // a Line selection is not painted over the frequency axis (#252)
 #include "regression/selection_199.inc"     // spectral selections: Line points, crossing lines, polygon, ellipse, cursors (#199)
 #include "regression/round_201.inc"         // round Paintbrush and Line points, G for Line (#201)
 #include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
@@ -32362,6 +32363,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("line selection: shape, scaled heights, cuts, saved (#179)", testLineSelectionModel179);
     SC_RUN_TEST ("line selection: clicks, double-click, handles, Scale (#179)", testLineSelectionInView179);
     SC_RUN_TEST ("line selection: G (was Shift+L), toolbar, Esc / Enter (#179, #201)", testLineSelectionMenusAndKeys179);
+    SC_RUN_TEST ("line selection: not painted over the frequency axis (#252)", testLineSelectionOverAxis252);
     SC_RUN_TEST ("spectral selection: crossing lines, inserted points, ellipse (#199)", testSpectralSelectionModel199);
     SC_RUN_TEST ("spectral selection: Line points, cursors, hidden old selection, polygon, ellipse (#199)", testSpectralSelectionInView199);
     SC_RUN_TEST ("spectral selection: polygon lasso Esc / Enter, status bar (#199)", testSpectralSelectionKeys199);
