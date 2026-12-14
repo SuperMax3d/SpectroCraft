@@ -709,7 +709,7 @@ void registerEditCommands (CommandRegistry& r)
              { P ("mode", PType::String).req().oneOf ({ "embedded", "external" }) }, {}, NeedsDoc | ActiveDocOnly, {}, metaSetModeCmd });
     r.add ({ "meta.save", "Write the metadata only (no audio)", "meta", {}, {}, NeedsDoc | ActiveDocOnly, {}, metaSaveCmd });
 
-    r.add ({ "record.start", "Start recording (device chosen in the Transport menu)", "record", {}, {}, None, {}, recordStartCmd });
+    r.add ({ "record.start", "Start recording (device chosen in the Transport menu): into the active file from the playhead, else a new file", "record", {}, {}, None, {}, recordStartCmd });
     r.add ({ "record.stop", "Stop recording", "record", {}, {}, None, {}, recordStopCmd });
     r.add ({ "record.setMode", "Recording mode", "record",
              { P ("mode", PType::String).req().oneOf ({ "unlimited", "loop", "timed" }), P ("seconds", PType::Number).min (0) },

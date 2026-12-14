@@ -2453,6 +2453,42 @@ bool AudioEngine::appendSamples (const juce::AudioBuffer<float>& append,
     return true;
 }
 
+bool AudioEngine::recordTakeStep (int64_t start, std::vector<std::vector<float>>&& oldData, int64_t takeLen,
+                                  const juce::String& description)
+{
+    if (buffer == nullptr || start < 0 || takeLen <= 0 || start + takeLen > totalSamples
+        || (int) oldData.size () != nchans)
+        return false;
+    const int64_t oldLen = oldData.empty () ? 0 : (int64_t) oldData[0].size ();
+    for (const auto& row : oldData)
+        if ((int64_t) row.size () != oldLen)
+            return false;
+    if (oldLen > takeLen)
+        return false;
+    Patch p;
+    p.oldStart = start;
+    p.oldEnd = start + oldLen;
+    p.description = description;
+    p.oldData = std::move (oldData);
+    try
+    {
+        p.newData.resize ((size_t) nchans);
+        for (int ch = 0; ch < nchans; ++ch)
+        {
+            p.newData[(size_t) ch].resize ((size_t) takeLen);
+            readSamples (ch, start, takeLen, p.newData[(size_t) ch].data ());
+        }
+    }
+    catch (const std::bad_alloc&)
+    {
+        return false;
+    }
+    p.lengthDelta = takeLen - oldLen;
+    if (undo != nullptr)
+        undo->record (std::move (p));
+    return true;
+}
+
 bool AudioEngine::applyPatch (Patch& p, bool forward, bool rebuild)
 {
     if (!buffer)
