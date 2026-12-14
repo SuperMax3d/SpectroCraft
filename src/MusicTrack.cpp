@@ -184,10 +184,10 @@ void MusicTrackView::paint (juce::Graphics& g)
 
 juce::Rectangle<float> MusicTrackView::playButtonBox() const
 {
-    const int axisW = app.axisStripWidth();
-    const float x = app.settings.trackAxisOnRight ? (float) (getWidth() - axisW) : 0.0f;
+    // Always at the top left (issue #233): in the axis strip, or over the
+    // start of the plot when the vertical axis is on the right.
     const float size = std::clamp ((float) getHeight() * 0.22f, 12.0f, 18.0f);
-    return { x + 3.0f, 3.0f, size, size };
+    return { 3.0f, 3.0f, size, size };
 }
 
 void MusicTrackView::mouseDown (const juce::MouseEvent& e)
