@@ -2817,7 +2817,7 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Go to Time... (jump the playhead by time, sample count or any alternative-scale value) | Ctrl+G |
 | Add marker (region if selected, else point at cursor) | F2 / F8 |
 | Selection tool: Time Range / Marquee / Lasso / Paintbrush / Line | S / M / L / P / G |
-| Move tool: select, move and resize drawings; drag the files of a session | V |
+| Move tool: select, move and resize drawings; move or stretch the spectral selection (issue #245); drag the files of a session | V |
 | Brush size smaller / larger (Paintbrush, and the Line tool's next bar; in Hz, or % of cursor frequency with Selection > Size in Percentage) | [ / ] |
 | Line tool: end the line being placed / drop it | Double-click or Enter / Esc |
 | Paintbrush: straight line from the last stroke's end point to the click position (straight in linear-frequency space) | Alt+click |
@@ -3240,6 +3240,26 @@ every frequency is multiplied by the same factor (a selection that touches
 selection's start, which stays in place. Holding **Shift** locks to X-only or Y-only based
 on which direction the mouse has moved more. A second click applies the change;
 Esc or a right-click cancels and restores the original selection.
+
+**With the Move tool** (**V**, issue #245) the selection is dragged directly:
+
+- a drag from **inside** the selection moves it; with **Shift** it moves along
+  one axis only, the one the mouse went furthest on (time or frequency);
+- a drag from its **edge** (just inside or just outside it; the pointer shows
+  a left-right or an up-down arrow) stretches it along that axis: a side edge
+  stretches the times, the top or bottom edge the frequencies. Without Shift
+  the dragged side follows the mouse and the opposite extremity of the
+  selection stays where it is (a fine adjustment). With **Shift** every point
+  of the selection is scaled on that axis: the frequencies are all multiplied
+  by the same factor (0 Hz fixed, so a selection on one harmonic goes to
+  another one, its band widening in proportion), the times stretch about the
+  selection's middle;
+- a thin selection (a Line on a harmonic) is moved from inside and stretched
+  from just outside its edge;
+- the selection stops at the file's ends, 0 Hz and Nyquist; **Esc** during
+  the drag puts it back; a click without a drag moves the playhead. A drawing
+  or a Music Sheet note under the mouse is still picked first.
+  The headless part is `include/SelectionEdit.h` (`sc::seledit`).
 
 With a spectral selection active, destructive edits operate on its content
 over its own time extent instead of the time selection: **Del/Backspace**

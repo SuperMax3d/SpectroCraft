@@ -13004,6 +13004,9 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     // selection is untouched).
     if (keyCode == juce::KeyPress::escapeKey)
     {
+        // Issue #245: a Move drag of the spectral selection goes back first.
+        if (spectralView != nullptr && spectralView->cancelSelectionEdit ())
+            return true;
         if (app.cancelSelGesture ())
             return true;
         if (app.isClonePicking ())

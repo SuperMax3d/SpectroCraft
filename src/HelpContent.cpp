@@ -75,6 +75,8 @@ const std::vector<Topic>& topics()
           "- **Marquee** (M), **Lasso** (L), **Paintbrush** (P), **Line** (G): select frequencies in the spectrogram; "
           "an edit then changes only them.\n"
           "- **Shift** adds to the selection, **Ctrl** removes from it; **Esc** clears it.\n"
+          "- With **Move** (V), drag the spectral selection from inside to move it (Shift: one axis only), or from "
+          "its edge to stretch it (Shift: every point scaled, e.g. to another harmonic).\n"
           "- **Transport > Play Spectral Selection** plays only what is selected.",
           { "selecting" } },
         { "playback", "window", "Playing and recording",

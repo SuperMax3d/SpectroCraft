@@ -549,6 +549,12 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
     if (app.moveTool && e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() && musicMouseDown (e))
         return;
 
+    // Issue #245: with Move (V), a drag from inside the spectral selection
+    // moves it, a drag from its edge stretches it (drawings and notes under
+    // the mouse win, above).
+    if (app.moveTool && e.mods.isLeftButtonDown() && !e.mods.isPopupMenu() && selectionEditMouseDown (e))
+        return;
+
     // Sessions (issue #21): with Move (V) a left drag on a file moves it (a
     // drawing under the mouse wins, above); a drag from a file's name tag
     // moves it whatever the tool.
@@ -740,6 +746,11 @@ void SpectralView::mouseDrag (const juce::MouseEvent& e)
     if (musicDrag_.mode != MusicEdit::none)   // a note or a green line (the #227 review)
     {
         musicMouseDrag (e);
+        return;
+    }
+    if (selEditActive_)   // issue #245: the spectral selection moved / stretched
+    {
+        selectionEditMouseDrag (e);
         return;
     }
     reportHoverTime (e, true);
@@ -1003,6 +1014,11 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
     if (musicDrag_.mode != MusicEdit::none)   // the #227 review
     {
         musicMouseUp (e);
+        return;
+    }
+    if (selEditActive_)   // issue #245
+    {
+        selectionEditMouseUp (e);
         return;
     }
     if (sessionTrim_.active())
@@ -1509,6 +1525,16 @@ void SpectralView::updateMouseCursor (juce::Point<int> p, juce::ModifierKeys mod
         if (!onDrawing && d != nullptr && d->session.active()
             && sc::session::TrimGesture::edgeAt (d->session, sessionGeometry(), p) >= 1)
             cursor = juce::MouseCursor::LeftRightResizeCursor;
+        // Issue #245: the spectral selection's edges stretch it (inside, the
+        // four arrows already say it moves).
+        if (!onDrawing)
+            switch (selectionEditAt (p).part)
+            {
+                case sc::seledit::Part::timeEdge: cursor = juce::MouseCursor::LeftRightResizeCursor; break;
+                case sc::seledit::Part::freqEdge: cursor = juce::MouseCursor::UpDownResizeCursor; break;
+                case sc::seledit::Part::inside:
+                case sc::seledit::Part::none:     break;
+            }
         // The Music Sheet's notes and the Autotune's green lines (the #227 review).
         if (!onDrawing)
             switch (musicEditAt (p, mods))
@@ -2961,6 +2987,118 @@ void SpectralView::drawThirdOctaveGrid (juce::Graphics& g)
                         false);
         }
     }
+}
+
+// ------------------------------------------------ Move tool on the spectral selection (issue #245)
+
+sc::seledit::Hit SpectralView::selectionEditAt (juce::Point<int> p) const
+{
+    const FileDoc* d = app.doc();
+    if (! app.moveTool || isPendingDraw() || d == nullptr || d->spectralSel.empty() || ! d->spectralSel.hasAdditiveShape()
+        || ! app.audioEngine().isFileLoaded() || app.isSelGesturing() || app.isClonePicking()
+        || ! plotRect().contains (p))
+        return {};
+    const auto row = rowAt (p.y);
+    if (row.isEmpty() || ! row.contains (p))
+        return {};
+    const auto& sel = d->spectralSel;
+    // The selection goes on past the plot's and the row's edges: the probes
+    // read it there too (yToFreq goes on beyond the row).
+    return sc::seledit::hitAt ([this, &sel, &row, p] (int dx, int dy)
+    {
+        return sel.contains (xToTime (p.x + dx), yToFreq ((float) (p.y + dy - row.getY()), row.getHeight()));
+    });
+}
+
+bool SpectralView::selectionEditMouseDown (const juce::MouseEvent& e)
+{
+    const auto hit = selectionEditAt (e.getPosition());
+    if (hit.part == sc::seledit::Part::none)
+        return false;
+    FileDoc* d = app.doc();
+    if (d == nullptr)
+        return false;
+    const auto rows = rowRects();
+    selEditRow_ = -1;
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].contains (e.getPosition())) { selEditRow_ = (int) i; break; }
+    if (selEditRow_ < 0)
+        return false;
+    const auto& row = rows[(size_t) selEditRow_];
+    const double t = xToTime (e.x);
+    const double f = yToFreq ((float) (e.y - row.getY()), row.getHeight());
+    selEdit_ = sc::seledit::begin (d->spectralSel, hit, t, f);
+    selEditActive_ = true;
+    selEditMoved_ = false;
+    dragStartX = e.x;
+    dragStartY = e.y;
+    dragMode = DragMode::None;
+    return true;
+}
+
+void SpectralView::selectionEditMouseDrag (const juce::MouseEvent& e)
+{
+    FileDoc* d = app.doc();
+    if (d == nullptr || ! selEditActive_)
+        return;
+    if (! selEditMoved_ && std::abs (e.x - dragStartX) <= kToolClickSlopPx && std::abs (e.y - dragStartY) <= kToolClickSlopPx)
+        return;   // not a drag yet
+    selEditMoved_ = true;
+    const auto rows = rowRects();
+    if (selEditRow_ < 0 || selEditRow_ >= (int) rows.size())
+        return;
+    const auto& row = rows[(size_t) selEditRow_];
+    // The frequency goes on past the row's edges (yToFreq), so a stretch can
+    // reach beyond what is shown.
+    const double t = xToTime (e.x);
+    const double f = yToFreq ((float) (e.y - row.getY()), row.getHeight());
+    const bool shift = e.mods.isShiftDown();
+    // Shift on a move: only along the axis the mouse went furthest, in pixels.
+    auto lock = sc::seledit::Lock::none;
+    if (shift && selEdit_.hit.part == sc::seledit::Part::inside)
+        lock = std::abs (e.x - dragStartX) >= std::abs (e.y - dragStartY) ? sc::seledit::Lock::timeOnly
+                                                                          : sc::seledit::Lock::freqOnly;
+    sc::seledit::Limits lim;
+    lim.duration = app.audioEngine().duration();
+    lim.nyquist = app.audioEngine().sampleRate() * 0.5;
+    d->spectralSel = sc::seledit::dragged (selEdit_, t, f, lock, shift, lim);
+    app.refreshSpectralSelectionUI();
+    repaint();
+}
+
+void SpectralView::selectionEditMouseUp (const juce::MouseEvent& e)
+{
+    if (! selEditMoved_)
+    {
+        selEditActive_ = false;
+        // A click, not a drag: the playhead goes there, as elsewhere with Move.
+        selEdit_ = {};
+        app.setPlayhead (xToTime (e.x));
+        setPlayhead (app.playhead);
+        if (onChange) onChange (viewStart, viewEnd);
+        return;
+    }
+    selectionEditMouseDrag (e);   // where it was released
+    selEditActive_ = false;
+    selEditMoved_ = false;
+    selEdit_ = {};
+    app.refreshSpectralSelectionUI();
+    updateMouseCursor (e.getPosition(), e.mods);
+    repaint();
+}
+
+bool SpectralView::cancelSelectionEdit()
+{
+    if (! selEditActive_)
+        return false;
+    selEditActive_ = false;
+    selEditMoved_ = false;
+    if (FileDoc* d = app.doc())
+        d->spectralSel = selEdit_.base;
+    selEdit_ = {};
+    app.refreshSpectralSelectionUI();
+    repaint();
+    return true;
 }
 
 juce::Rectangle<int> SpectralView::selectionGainHandle() const

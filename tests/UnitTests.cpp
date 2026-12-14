@@ -32090,6 +32090,7 @@ static void testWriteDataToNewChannels()
 #include "regression/music_233.inc"         // Music Sheet: no track without notes, play button on the left, Alt = pitch only (#233)
 #include "regression/view_menu_235.inc"     // View > Show All Channels just above Channel 1, 2, ... (#235)
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
+#include "regression/move_selection_245.inc" // Move tool: drag the spectral selection to move it, its edges to stretch it (#245)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32390,6 +32391,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("help: Generate Speech models and CLI (#238)", testHelpSpeech238);
     SC_RUN_TEST ("help: the Help panel, tutorials driving the app (#238)", testHelpPanel238);
     SC_RUN_TEST ("help: a real speech run (#238, SC_HELP238_TTS_DIR)", testHelpRealSpeech238);
+    SC_RUN_TEST ("move tool: the selection's drags, headless (#245)", testSelectionEditModel245);
+    SC_RUN_TEST ("move tool: move and stretch the spectral selection in the spectrogram (#245)", testSelectionEditInView245);
     SC_RUN_TEST ("directionality extractor: weights, presets, extraction (#185)", testDirectionalityDsp185);
     SC_RUN_TEST ("directionality extractor: menu, window, handles, new file / new tracks (#185)", testDirectionalityWindow185);
     SC_RUN_TEST ("mcp #207: spectral and stored selections", testMcpSelections207);

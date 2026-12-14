@@ -222,6 +222,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   goes through `SpectralShape::brushHalfHeight (pct, hz, f)` (`Application::brushRadiusHz` is 0 in percentage mode). A
   stroke keeps it in `strokeRadiusHz` (saved as `hz`, beside the equivalent `pct` older readers use). The footer's
   Alt hint is `MainWindow::altModifierMeaning`. Tests in `round_201.inc` ("brush size in Hz").
+  Move tool on a spectral selection (issue #245): a drag from inside moves it (Shift: the axis the mouse went furthest
+  on), from its edge stretches it (no Shift: the opposite side stays; Shift: every point scaled, frequencies about 0 Hz,
+  times about the middle). Headless `include/SelectionEdit.h` + `src/SelectionEdit.cpp` (`sc::seledit::hitAt`, `begin`,
+  `dragged`); the view's `SpectralView::selectionEditAt` (also the pointer), `selectionEditMouseDown` / `Drag` / `Up`,
+  `cancelSelectionEdit` (Esc in `MainWindow::keyPressed`). Tests `tests/regression/move_selection_245.inc`.
   Smooth Line (issue #226; Selection > Smooth Line, `Settings::smoothLine`, key `smooth_line`, on by default):
   `SpectralShape::smooth` makes a Line's path a centripetal Catmull-Rom curve through its points
   (`lineBarOnPath`, `lineSegmentSamples`, `linePathBars`: `lineSmoothSteps` bars per segment, the user's among
