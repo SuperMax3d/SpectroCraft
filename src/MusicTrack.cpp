@@ -3,6 +3,7 @@
  * include/MusicTrack.h.
  */
 #include "MusicTrack.h"
+#include "Appearance.h"
 #include "AxisScale.h"
 #include "WheelGestures.h"
 
@@ -176,7 +177,7 @@ void MusicTrackView::paint (juce::Graphics& g)
     const float px = xOfTime (playheadT);
     if (px >= (float) pr.getX() && px <= (float) pr.getRight())
     {
-        g.setColour (juce::Colours::red);
+        g.setColour (sc::look::get().playhead);   // Window > Configuration (issue #234)
         g.drawLine (px, 0.0f, px, (float) getHeight(), 1.0f);
     }
 }

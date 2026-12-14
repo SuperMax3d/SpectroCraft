@@ -99,6 +99,8 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/BlindSeparationWindow.cpp   # Effects > Blind Source Separation window (issue #68)
         ${CMAKE_CURRENT_SOURCE_DIR}/Directionality.cpp         # Effects > Directionality Extractor: the DSP (issue #185)
         ${CMAKE_CURRENT_SOURCE_DIR}/DirectionalityWindow.cpp   # ... and its window
+        ${CMAKE_CURRENT_SOURCE_DIR}/Appearance.cpp             # Window > Configuration: the colours (issue #234)
+        ${CMAKE_CURRENT_SOURCE_DIR}/ConfigurationPanel.cpp     # ... and the panel
         ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceExtract.cpp       # Effects > Coherence Extractor: the DSP (issue #236)
         ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceWindow.cpp        # ... and its window
         ${CMAKE_CURRENT_SOURCE_DIR}/HelpContent.cpp            # Help > Help: topics and tutorials (issue #238)

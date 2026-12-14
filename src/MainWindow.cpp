@@ -557,6 +557,17 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     helpPanel_->overlay = subtitles_.get();
     helpPanel_->onTarget = [this] (const juce::String& t) { return tutorialTarget (t); };
     helpPanel_->onPerform = [this] (const sc::help::Step& s) { performTutorialStep (s); };
+    // Window > Configuration (issue #234): the tracks' colours and
+    // transparencies, set at once, saved, and the views repainted.
+    configPanel_ = std::make_unique<ConfigurationPanel>();
+    configPanel_->onChange = [this] (const sc::look::Appearance& a)
+    {
+        sc::look::set (a);
+        if (app.recentStore != nullptr)
+            app.recentStore->setValue ("appearance", sc::look::toJson (a));
+        repaint();   // every view inside this window paints with the new colours
+        if (musicTrack) musicTrack->repaint();
+    };
     fileInfoPanel  = std::make_unique<FileInfoPanel> (app);   // issue #67
     fileInfoPanel->onEdited = [this] { updateTitle (); };
     fileInfoPanel->onCloseRequested = [this] { setPanelVisible ("fileinfo", false); };
@@ -751,14 +762,16 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
             const bool wide = (juce::String (e.id) == "markersfolder");
             const bool map = (juce::String (e.id) == "soundmap");   // a 3D view and a list: room
             const bool help = (juce::String (e.id) == "help");      // its lists and the topic's text
-            dock_->registerPanel ({ e.id, e.name, c, true, map ? 900 : wide ? 780 : help ? 440 : 340,
-                                    map ? 700 : wide ? 480 : help ? 720 : 300 });
+            const bool config = (juce::String (e.id) == "config");  // its rows, no scrolling
+            dock_->registerPanel ({ e.id, e.name, c, true, map ? 900 : wide ? 780 : (help || config) ? 440 : 340,
+                                    map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
         }
     dock_->setClosedByDefault ("fileinfo");   // issue #67: also in layouts saved before it existed
     dock_->setClosedByDefault ("markersfolder");   // #93: floats on demand from the Folder... button
     dock_->setClosedByDefault ("soundmap");   // #146: opened from the Window menu or by a map's ZIP
     dock_->setClosedByDefault ("musicsheet");   // #225: off for new users, opened from the Window menu
     dock_->setClosedByDefault ("help");   // #238: off for new users, opened from the Help menu
+    dock_->setClosedByDefault ("config");   // #234: off for new users, opened from the Window menu
     // A panel with no remembered place joins its default group (the one of
     // Frequency Analysis or Spectral Controls).
     for (const auto& e : leftPanelEntries ())
@@ -766,6 +779,8 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         const juce::String id (e.id);
         if (id == "soundmap" || id == "help")
             continue;   // no buddy: the first time it floats, centred on the main window (#146, #238)
+        if (id == "soundmap" || id == "config")
+            continue;   // no buddy: the first time it floats, centred on the main window (#146, #234)
         dock_->setDefaultBuddy (id, e.defaultTop ? (id == "fft" ? "history" : "fft")
                                                  : (id == "controls" ? "markers" : "controls"));
     }
@@ -1989,6 +2004,7 @@ const char* MainWindow::panelIdFor (juce::Component* c) const
     if (c == soundMapPanel_.get())      return "soundmap";
     if (c == musicPanel.get())          return "musicsheet";
     if (c == helpPanel_.get())          return "help";
+    if (c == configPanel_.get())        return "config";
     return nullptr;
 }
 
@@ -2029,6 +2045,9 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         // Help (issue #238): in the Help menu (not the Window menu), closed
         // everywhere until opened; floats the first time.
         { "help",        "Help",               true  },
+        // Configuration (issue #234): closed everywhere until opened from the
+        // Window menu; floats the first time.
+        { "config",      "Configuration",      true  },
     };
 }
 
@@ -2054,6 +2073,7 @@ juce::Component* MainWindow::panelForId (const juce::String& id) const
     if (id == "soundmap")    return soundMapPanel_.get ();
     if (id == "musicsheet")  return musicPanel.get ();
     if (id == "help")        return helpPanel_.get ();
+    if (id == "config")      return configPanel_.get ();
     return nullptr;
 }
 
@@ -2305,7 +2325,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockGroup ({ "tables", "video" }), 0.26 } }), 0.57 },
             { dockSplit (false, {
                   { dockGroup ({ "controls", "drawing" }), 0.55 },
-                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help" });
+                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
 
     if (id == "analysis")
         // A wide Frequency Analysis beside the Editor, three groups below.
@@ -2316,7 +2336,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
             { dockSplit (true, {
                   { dockGroup ({ "controls", "selection", "drawing" }), 0.34 },
                   { dockGroup ({ "markers", "transcription", "history" }), 0.33 },
-                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help" });
+                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
 
     if (id == "video")
         // The picture large above the Editor.
@@ -2328,7 +2348,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockSplit (true, {
                         { dockGroup ({ "video" }), 0.55 },
                         { dockGroup ({ "controls", "fft" }), 0.45 } }), 0.46 },
-                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help" });
+                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
 
     // "default": the classic arrangement - a left column with two groups
     // beside the Editor. Frequency Analysis is the selected tab, Model sits
@@ -2338,7 +2358,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
         { dockSplit (false, {
               { dockGroup ({ "fft", "python", "tables", "model", "video" }, "fft"), 0.52 },
               { dockGroup ({ "controls", "markers", "transcription", "selection", "drawing" }), 0.48 } }), 0.245 },
-        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help" });
+        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
 }
 
 std::vector<sc::dock::Workspaces::Entry> MainWindow::builtInWorkspaces() const
@@ -2378,6 +2398,7 @@ juce::var MainWindow::legacyLeftLayout() const
     closed.addIfNotAlreadyThere ("soundmap");
     closed.addIfNotAlreadyThere ("musicsheet");
     closed.addIfNotAlreadyThere ("help");
+    closed.addIfNotAlreadyThere ("config");
     juce::StringArray top = ids (sep < 0 ? saved : saved.substring (0, sep));
     juce::StringArray bottom = ids (sep < 0 ? juce::String () : saved.substring (sep + 1));
     for (const auto& id : closed)
@@ -5922,7 +5943,8 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
     }
 
     // Window menu: toggle a panel open/closed.
-    if (menuItemID >= WindowPanelBase && menuItemID < WindowPanelBase + 16)
+    // (64 ids: more than the panels; the 16 of before were all taken by #225.)
+    if (menuItemID >= WindowPanelBase && menuItemID < WindowPanelBase + 64)
     {
         const auto entries = leftPanelEntries ();
         const int i = menuItemID - WindowPanelBase;
