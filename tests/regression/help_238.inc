@@ -50,14 +50,18 @@ namespace help238
     }
 
     // Tests' voice: a second of silence per subtitle, made in `ms`; `failAt`
-    // (1-based) fails that call. Shared state, the worker may outlive the test's scope.
+    // (1-based) fails that call; only `allowed` subtitles are made until the
+    // test raises it (no timing race). Shared state, the worker may outlive the test's scope.
     struct FakeVoice
     {
-        std::shared_ptr<std::atomic<int>> made = std::make_shared<std::atomic<int>> (0);
+        std::shared_ptr<std::atomic<int>> made = std::make_shared<std::atomic<int>> (0),
+                                          allowed = std::make_shared<std::atomic<int>> (1 << 20);
         sc::help::HelpPanel::SpeechMaker maker (int ms, int failAt = 0) const
         {
-            return [made = made, ms, failAt] (const juce::String&, const juce::File& wav) -> juce::String
+            return [made = made, allowed = allowed, ms, failAt] (const juce::String&, const juce::File& wav) -> juce::String
             {
+                for (int i = 0; i < 30000 && made->load() >= allowed->load(); ++i)   // held by the test (a minute at most)
+                    juce::Thread::sleep (2);
                 juce::Thread::sleep (ms);
                 const int n = ++(*made);
                 if (n == failAt) return "a test failure";
@@ -363,7 +367,8 @@ static void testHelpPanel238()
             const auto cache = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("help244_speech");
             cache.deleteRecursively();
             help238::FakeVoice voice;
-            panel->setSpeechMakerForTests (voice.maker (250), cache);
+            voice.allowed->store (sc::help::HelpPanel::kLeadSegments);   // the third subtitle is held back
+            panel->setSpeechMakerForTests (voice.maker (10), cache);
             panel->setReadAloud (true);
             const int n = (int) sc::help::tutorial ("menus")->steps.size();
             panel->playTutorial ("menus");
@@ -371,20 +376,25 @@ static void testHelpPanel238()
                        && panel->statusText().startsWith ("Waiting for the voice: 0 / " + juce::String (n)),
                    "#244: it waits for the first subtitles: " + panel->statusText());
             CHECK (scPumpUntil ([panel] { return panel->player().active(); }, 10000), "#244: it starts");
-            CHECK (panel->pendingSpeech() > 0 && panel->pendingSpeech() <= n - sc::help::HelpPanel::kLeadSegments,
-                   "#244: started before every subtitle is spoken: " + juce::String (panel->pendingSpeech()) + " still to make");
-            bool sawWaiting = false, sawWaitingText = false;
-            // Faster than the voice (4 s a call): the steps run ahead of it.
+            CHECK (panel->pendingSpeech() == n - sc::help::HelpPanel::kLeadSegments,
+                   "#244: started with only the first subtitles spoken: " + juce::String (panel->pendingSpeech()) + " still to make");
+            // The third subtitle is not made: the second step waits at its end.
+            for (int i = 0; i < 20 && ! panel->player().waitingForSpeech(); ++i)
+                panel->advanceForTests (1.0);
+            CHECK (panel->player().waitingForSpeech() && panel->player().stepIndex() == 1
+                       && panel->statusText().startsWith ("Waiting for the voice: 2 / " + juce::String (n)),
+                   "#244: the step before an unspoken subtitle waits: step " + juce::String (panel->player().stepIndex()) + ", "
+                       + panel->statusText());
+            panel->advanceForTests (5.0);
+            CHECK (panel->player().waitingForSpeech() && panel->player().stepIndex() == 1, "#244: still waiting");
+            voice.allowed->store (1 << 20);
             for (int i = 0; i < 3000 && panel->player().active(); ++i)
             {
-                panel->advanceForTests (4.0);
-                sawWaiting = sawWaiting || panel->player().waitingForSpeech();
-                sawWaitingText = sawWaitingText || panel->statusText().startsWith ("Waiting for the voice");
-                juce::Thread::sleep (5);
+                panel->advanceForTests (1.0);
+                juce::Thread::sleep (2);
                 scDeliverPostedMessages();
             }
-            CHECK (! panel->player().active() && panel->isWatched ("menus") && sawWaiting && sawWaitingText,
-                   "#244: steps waited for their speech, the tutorial ended watched");
+            CHECK (! panel->player().active() && panel->isWatched ("menus"), "#244: the voice let go, the tutorial ends watched");
             CHECK (scPumpUntil ([panel] { return panel->pendingSpeech() == 0 && panel->statusText().isEmpty(); }, 5000)
                        && cache.findChildFiles (juce::File::findFiles, false, "*.wav").size() == n
                        && cache.findChildFiles (juce::File::findDirectories, false).isEmpty(),
@@ -398,12 +408,17 @@ static void testHelpPanel238()
 
             // Stop while the first ones are made: nothing starts later.
             cache.deleteRecursively();
+            help238::FakeVoice held;
+            held.allowed->store (0);
+            panel->setSpeechMakerForTests (held.maker (10), cache);
             panel->playTutorial ("menus");
             CHECK (panel->startPending(), "#244: preparing again");
             panel->stopTutorial();
             CHECK (! panel->startPending() && panel->pendingSpeech() == 0 && panel->statusText() == "Stopped.", "#244: Stop cancels the voice");
+            held.allowed->store (1 << 20);
             scPumpUntil ([] { return false; }, 400);
-            CHECK (! panel->player().active() && panel->statusText() == "Stopped.", "#244: nothing starts after Stop");
+            CHECK (! panel->player().active() && panel->statusText() == "Stopped." && held.made->load() <= 1,
+                   "#244: nothing starts after Stop, the voice job ends: " + juce::String (held.made->load()));
 
             // A voice that fails on the third subtitle: the rest plays silently, nothing waits for it.
             help238::FakeVoice failing;
