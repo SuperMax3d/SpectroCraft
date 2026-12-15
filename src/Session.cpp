@@ -470,7 +470,7 @@ Session fromVar (const juce::var& v, const juce::File& baseDir, const juce::File
         {
             m.loopLength = m.length;   // the visible part as it is now
             m.loopPhase = positiveMod ((juce::int64) v.getProperty ("mainLoopPhase", 0), m.loopLength);
-            m.length = std::max<int64_t> (m.loopPhase + m.loopLength, (juce::int64) v.getProperty ("mainLength", m.length));
+            m.length = std::max<int64_t> (m.loopPhase + m.loopLength, (juce::int64) v.getProperty ("mainLength", (juce::int64) m.length));
         }
     }
     {
