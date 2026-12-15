@@ -3491,7 +3491,7 @@ void SpectralView::drawOverlays (juce::Graphics& g)
             for (int i = 0; i < (int) rows.size(); ++i)
             {
                 const juce::Graphics::ScopedSaveState save (g);
-                if (!g.reduceClipRegion (rows[(size_t) i])) continue;
+                if (!g.reduceClipRegion (rows[(size_t) i].getIntersection (pr))) continue;   // not over the axis (#252)
                 auto p = at;
                 p.applyTransform (juce::AffineTransform::translation (
                     0.0f, (float) (rows[(size_t) i].getY() - rows[(size_t) ri].getY())));
@@ -4642,7 +4642,9 @@ void SpectralView::drawSpectralShapes (juce::Graphics& g,
         // This JUCE build has no save/restoreGraphicsContext: use the RAII
         // ScopedSaveState + reduceClipRegion instead.
         const juce::Graphics::ScopedSaveState save (g);
-        if (!g.reduceClipRegion (row)) continue;   // row outside the repaint clip
+        // The plot's part of the row only: a shape's border never crosses
+        // onto the frequency axis (issue #252; the rows span the axis strip).
+        if (!g.reduceClipRegion (row.getIntersection (pr))) continue;   // row outside the repaint clip
         // Only the clipped part can show: rasterise just that (a playhead
         // repaint is a few pixels wide).
         const auto clip = g.getClipBounds();
@@ -5370,7 +5372,10 @@ void SpectralView::drawLineBars (juce::Graphics& g)
     {
         const auto& row = rows[(size_t) ri];
         const juce::Graphics::ScopedSaveState save (g);
-        if (!g.reduceClipRegion (row)) continue;
+        // Inside the plot only (issue #252): the rows span the frequency axis
+        // strip too, and a line going on past the view's start must not be
+        // painted over the axis.
+        if (!g.reduceClipRegion (row.getIntersection (plotRect()))) continue;
         const int rh = std::max (1, row.getHeight());
         auto yOf = [&] (double f) { return (float) (row.getY() + freqToY (f, rh)); };
 
