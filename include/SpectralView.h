@@ -7,6 +7,7 @@
 #include "Settings.h"
 #include "MarkerManager.h"
 #include "SelectionGain.h"   // the volume slider on a selection (issue #162)
+#include "SelectionEdit.h"   // the Move tool's drags on a spectral selection (issue #245)
 #include "TablesTrack.h"   // sc::tables::CursorLabel (table value readouts, issue #155)
 #include "WheelGestures.h"  // wheel / trackpad gestures (issue #211)
 #include <array>
@@ -377,6 +378,16 @@ public:
     juce::Rectangle<int> selectionGainHandle() const;
     const sc::selgain::Drag& selectionGainDrag() const { return gainDrag_; }
 
+    /** Issue #245: with Move (V), the part of the spectral selection under p
+        (inside: a drag moves it; a time / frequency edge: a drag stretches
+        it). Part::none without Move, a spectral selection or off the plot. */
+    sc::seledit::Hit selectionEditAt (juce::Point<int> p) const;
+    /** True while such a drag is under way. */
+    bool selectionEditActive() const noexcept { return selEditActive_; }
+    /** Esc during the drag: the selection goes back to where it was. True
+        when a drag was cancelled. */
+    bool cancelSelectionEdit();
+
     /** When both views are stacked the spectrogram hides its own time ruler
         (the waveform's top ruler covers it). */
     void setShowOwnTimeRuler (bool show);
@@ -635,6 +646,14 @@ private:
     juce::Range<double> selection{ 0, 0 };
     sc::selgain::Drag gainDrag_;   // the volume slider being dragged (issue #162)
     bool gainHover_ = false;
+    // Issue #245: the Move tool's drag of the spectral selection.
+    sc::seledit::Drag selEdit_;
+    bool selEditActive_ = false;
+    bool selEditMoved_ = false;   // left the press point (else a click: the playhead)
+    int selEditRow_ = -1;         // the channel row it started in
+    bool selectionEditMouseDown (const juce::MouseEvent& e);
+    void selectionEditMouseDrag (const juce::MouseEvent& e);
+    void selectionEditMouseUp (const juce::MouseEvent& e);
     double playhead = 0;
     const std::vector<Marker>* markerList = nullptr;
     bool dirty = true;
