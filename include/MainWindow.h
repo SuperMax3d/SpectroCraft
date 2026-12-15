@@ -306,6 +306,14 @@ public:
     juce::Component* specVScrollBarComp() { return specVScroll.get (); }   // unit tests
     juce::Component* tablesTrackComp() { return tablesTrack.get (); }      // unit tests
     TablesPanel* tablesPanelComp() { return tablesPanel.get (); }          // unit tests
+    MarkerListPanel* markersPanelComp() { return markersPanel.get (); }    // unit tests
+    SelectionPanel* selectionPanelComp() { return selectionPanel.get (); } // unit tests
+    /** F2 (issue #257): the list holding `focus` (the keyboard focus or one
+        of its parts) edits its selected item in place, in its first column
+        that can be edited, as a slow second click does (Markers,
+        Transcription, Selection, Drawing and Tables lists). False when
+        `focus` is in none of them or nothing there can be edited. */
+    bool editListSelection (const juce::Component* focus);
     StatusBar* statusBarComp() { return statusBar.get (); }                // unit tests
     /** The Editor tab (dock panel id) showing a document, empty when none
         (unit tests). */

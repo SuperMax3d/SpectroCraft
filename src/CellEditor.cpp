@@ -107,6 +107,32 @@ bool TableCellEditor::beginEdit (int row, int columnId)
     return true;
 }
 
+bool TableCellEditor::editSelection()
+{
+    if (isEditing())
+        return true;
+    stopTimer();
+    pendingRow_ = pendingCol_ = -1;
+    if (! canEdit)
+        return false;
+    // The first selected row stands for the whole selection when it is one
+    // item: a group's row comes before its members, an entry shown on
+    // several rows starts on its first one.
+    const int row = table_.getSelectedRow (0);
+    if (row < 0 || ! isTheSelection (row))
+        return false;
+    auto& header = table_.getHeader();
+    for (int i = 0, n = header.getNumColumns (true); i < n; ++i)
+        if (const int col = header.getColumnIdOfIndex (i, true); canEdit (row, col))
+            return beginEdit (row, col);
+    return false;
+}
+
+bool TableCellEditor::isPartOfList (const juce::Component* c) const
+{
+    return c != nullptr && (c == &table_ || table_.isParentOf (c));
+}
+
 void TableCellEditor::commit()
 {
     if (! isEditing())

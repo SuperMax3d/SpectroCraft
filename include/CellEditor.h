@@ -45,6 +45,14 @@ public:
 
     /** Opens the field over a cell now (the delay's end; tests). */
     bool beginEdit (int row, int columnId);
+    /** F2 (issue #257): what a slow second click does, on the row that is,
+        alone, the list's selection, in its first column (in the order shown)
+        that can be edited: a name rather than a check box or a colour. True
+        when the field is open (already open: kept as it is). */
+    bool editSelection();
+    /** Whether `c` is this editor's list or one of its parts (where the
+        keyboard focus is when the list is the one picked). */
+    bool isPartOfList (const juce::Component* c) const;
     void commit();
     void cancel();
 

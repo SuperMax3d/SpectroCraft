@@ -169,7 +169,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   markers live either inside the WAV's RIFF `cue` + LIST/`adtl` chunks (the
   classic DAW marker layout) or in a `.meta.json` sidecar, depending on the
   file's storage mode — files saved with that layout load their markers back
-  automatically. Sorted access, find-near. "Add Marker (F8)" (button, `F8` or `F2`) creates a **region
+  automatically. Sorted access, find-near. "Add Marker (F8)" (button or `F8`) creates a **region
   marker spanning the current selection** if there is one, otherwise a point
   marker at the cursor. Every file has its own marker list — switching files
   shows that file's markers, which are restored from the file's metadata store
@@ -241,7 +241,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   keeps the new text, Esc cancels. It works in the Markers list (Title, Begin,
   End, Comment), the Transcription list (Start, End, Text), the Selection list
   (Name, Comment, a group's name), the Drawing list (Comment, a group's name)
-  and the Tables list (Name, Comment). **DEL** with a list focused removes its
+  and the Tables list (Name, Comment). **F2** with a list focused does the
+  same on its selected item, in the first of its columns that can be edited
+  (the Title of a marker, the Name of a stored selection or a table, a
+  drawing's Comment, a group's name; issue #257). **DEL** with a list focused removes its
   selected items in every list: markers, transcription segments, stored
   selections, drawings, tables and parameters, actions, model components and
   their time ranges.
@@ -2879,7 +2882,8 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Find next match (opens the dialog first when no query is set yet) | F3 |
 | Find previous match | Ctrl+F3 |
 | Go to Time... (jump the playhead by time, sample count or any alternative-scale value) | Ctrl+G |
-| Add marker (region if selected, else point at cursor) | F2 / F8 |
+| Add marker (region if selected, else point at cursor) | F8 |
+| Edit the selected item of the focused list in place (its first column that can be edited, as a slow second click does) | F2 |
 | Selection tool: Time Range / Marquee / Lasso / Paintbrush / Line | S / M / L / P / G |
 | Move tool: select, move and resize drawings; move or stretch the spectral selection (issue #245); drag the files of a session | V |
 | Brush size smaller / larger (Paintbrush, and the Line tool's next bar; in Hz, or % of cursor frequency with Selection > Size in Percentage) | [ / ] |
