@@ -10,6 +10,7 @@
 #include "CellEditor.h"      // edit a list cell in place (issue #94)
 #include "LineRows.h"        // list entries on several rows (issue #161)
 #include "ColumnWidths.h"    // resizable list columns, the last one filling the rest (issue #183)
+#include "ListSearch.h"      // the Markers / Selection lists' search field (issues #262, #264)
 
 #include <array>
 #include <atomic>
@@ -1386,7 +1387,11 @@ public:
     juce::TableListBox& listTable() { return table; }
     sc::ui::FillLastColumn& listColumns() { return columns_; }   // issue #183
     juce::TextButton& addMarkerButton() { return addBtn; }
-    juce::TextButton& deleteMarkerButton() { return deleteBtn; }
+    // Issue #262 / #264: the search field after Add Marker (F8) keeps the
+    // markers whose title or comment matches (the Media panel's operators).
+    juce::TextEditor& searchField() { return searchEdit_; }
+    void setSearchText (const juce::String& text);
+    bool isMarkerShown (int marker) const;   // by the search field
     // Detail section layout (#42). Begin / End / Length sit on one line when
     // each box can still show "hh:mm:ss.xxxx", else Begin and End share a line
     // and Length takes the next, else one per line: timeRowCount() is 1, 2 or 3.
@@ -1401,7 +1406,7 @@ public:
     void setCommentHeight (int px);
     void resetCommentHeight();
     juce::Component& detailSplitter() { return splitter_; }
-    // Issue #94: the double chevron after Folder... hides the Begin / End /
+    // Issue #94: the double chevron after the search field hides the Begin / End /
     // Length / Title / Comments fields (the list takes their room); remembered.
     void setDetailsCollapsed (bool collapsed);
     bool detailsCollapsed() const { return detailsCollapsed_; }
@@ -1476,7 +1481,12 @@ private:
     /** The table's rows of these markers. */
     juce::SparseSet<int> rowsOfMarkers (int first, int last) const;
 
-    juce::TextButton addBtn, deleteBtn, folderBtn;
+    juce::TextButton addBtn;
+    sc::ui::ListSearchField searchEdit_ { "Search titles and comments",
+                                          "Show only the markers whose title or comment holds this text. "
+                                          "&& (AND), || (OR), ! before a word (NOT); Esc clears it." };
+    /** The search changed: the list keeps its selected markers that are still shown. */
+    void applySearch();
     juce::TextEditor beginEdit, endEdit, lengthEdit, titleEdit, commentEdit;
     ViewSplitter splitter_;          // list | details, between the buttons and Begin
     int commentWanted_ = -1;         // Comments height the user dragged to (-1 = 4 lines)
@@ -1770,6 +1780,13 @@ public:
     juce::PopupMenu buildContextMenu();
     void runContextMenuItem (int id);
 
+    // Issue #264: the button and the search field at the bottom.
+    juce::TextButton& addSelectionButton() { return saveBtn; }
+    juce::TextEditor& searchField() { return searchEdit_; }
+    void setSearchText (const juce::String& text);
+    /** Whether the search field shows stored selection `item`. */
+    bool isItemShown (int item) const;
+
     // Accessors for headless unit tests.
     int numSelectedRows() const { return table.getNumSelectedRows (); }
     std::vector<int> selectedRowIndices() const;
@@ -1829,7 +1846,13 @@ private:
     sc::ui::TableCellEditor cellEdit_ { table };   // Name / Comment in place (issue #94)
     sc::ui::FillLastColumn columns_ { table };      // resizable columns, Comment fills the rest (#183)
 
-    juce::TextButton saveBtn, recallBtn, deleteBtn;
+    // Issue #264: Add Selection (Shift+F8) and the search field; Recall
+    // (a click on a row recalls it) and Delete (DEL, right-click) are gone.
+    juce::TextButton saveBtn;
+    sc::ui::ListSearchField searchEdit_ { "Search names and comments",
+                                          "Show only the stored selections whose name or comment holds this text "
+                                          "(a group with them; a group whose name matches shows all its selections). "
+                                          "&& (AND), || (OR), ! before a word (NOT); Esc clears it." };
     juce::Label savedLab;
 
     FileDoc* selListDoc = nullptr;   // doc whose list the current rows belong to

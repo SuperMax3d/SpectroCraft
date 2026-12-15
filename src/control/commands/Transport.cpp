@@ -61,7 +61,8 @@ Outcome spectralSelCmd (Context& ctx)
 
 juce::var markerVar (const Marker& m, int index)
 {
-    auto v = obj ({ { "index", index }, { "id", m.id }, { "name", m.name }, { "start", m.start },
+    // A marker has a title (issue #262: "title"; "name" kept for older clients).
+    auto v = obj ({ { "index", index }, { "id", m.id }, { "title", m.name }, { "name", m.name }, { "start", m.start },
                     { "end", m.end < 0 ? m.start : m.end }, { "region", m.end >= 0 } });
     if (m.comment.isNotEmpty()) set (v, "comment", m.comment);
     return v;
@@ -83,7 +84,7 @@ Outcome markersAddCmd (Context& ctx)
     if (s > dur)
         return Outcome::failure (err::invalidParams, "start is beyond the end of the file",
                                  obj ({ { "path", "start" }, { "expected", "<= " + juce::String (dur) } }));
-    const juce::String name = ctx.str ("name", "Marker");
+    const juce::String name = ctx.has ("title") ? ctx.str ("title") : ctx.str ("name", "Marker");   // #262
     // The manager answers the new marker's id (stable); its index is its
     // place in markers.list, which is sorted by time (issue #207: both).
     int id = -1;
@@ -167,12 +168,13 @@ Outcome markersUpdateCmd (Context& ctx)
             return Outcome::failure (err::invalidParams, "end must be after start",
                                      obj ({ { "path", "end" }, { "expected", "> " + juce::String (start) } }));
     }
-    if (ctx.has ("name"))
+    if (ctx.has ("title") || ctx.has ("name"))   // "title" (issue #262), or the older "name"
     {
-        const auto n = ctx.str ("name").trim();
+        const char* key = ctx.has ("title") ? "title" : "name";
+        const auto n = ctx.str (key).trim();
         if (n.isEmpty())
             return Outcome::failure (err::invalidParams, "a marker keeps a title",
-                                     obj ({ { "path", "name" }, { "expected", "a non-empty title" } }));
+                                     obj ({ { "path", key }, { "expected", "a non-empty title" } }));
         mm.renameMarker (id, n);
     }
     if (ctx.has ("comment")) mm.setComment (id, ctx.str ("comment"));
@@ -233,14 +235,17 @@ void registerTransportCommands (CommandRegistry& r)
 
     r.add ({ "markers.list", "Markers of a document", "markers", {}, {}, NeedsDoc | Query, {}, markersListCmd });
     r.add ({ "markers.add", "Add a point marker, or a region when end > start", "markers",
-             { P ("name", PType::String).describe ("Marker title"),
+             { P ("title", PType::String).describe ("Marker title"),
+               P ("name", PType::String).describe ("The same as title (older name of the parameter)"),
                P ("start", PType::Number).req().min (0), P ("end", PType::Number).min (0),
                P ("comment", PType::String) },
              {}, NeedsDoc, {}, markersAddCmd });
     r.add ({ "markers.update", "Change a marker's title, comment, start, end (a region) or make it a point marker", "markers",
              { P ("id", PType::Integer).describe ("The marker's id (markers.list)"),
                P ("index", PType::Integer).min (0).describe ("Or its index in markers.list"),
-               P ("name", PType::String).describe ("New title"), P ("comment", PType::String),
+               P ("title", PType::String).describe ("New title"),
+               P ("name", PType::String).describe ("The same as title (older name of the parameter)"),
+               P ("comment", PType::String),
                P ("start", PType::Number).min (0).describe ("New start (s); a region keeps its length unless end is given"),
                P ("end", PType::Number).describe ("New end (s): the marker becomes a region; < 0 makes it a point marker"),
                P ("region", PType::Boolean).describe ("false: a point marker at start") },

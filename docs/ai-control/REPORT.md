@@ -377,7 +377,7 @@ On a streamed file (`fullyInMemory:false`) the same request returns `{"job":"j-3
 {"id":"28","ok":true,"result":{"playing":false,"position":2.73}}
 {"id":"27","ok":false,"error":{"code":"failed","message":"No audio device (SC_NO_AUDIO_DEVICE or init timeout)","details":{"audioReady":false}}}
 
-{"id":"29","cmd":"markers.add","params":{"name":"door_slam","start":4.1,"end":4.35},"doc":8}
+{"id":"29","cmd":"markers.add","params":{"title":"door_slam","start":4.1,"end":4.35},"doc":8}
 {"id":"29","ok":true,"result":{"index":3,"count":4}}
 {"id":"30","cmd":"markers.list","params":{},"doc":8}
 {"id":"30","ok":true,"result":{"markers":[{"index":0,"name":"start","start":0.0,"end":0.0},{"index":3,"name":"door_slam","start":4.1,"end":4.35}]}}

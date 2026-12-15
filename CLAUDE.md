@@ -164,6 +164,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`include/ColumnWidths.h`; call `begin (saved)` after adding the columns, `layout()` from `resized()`, never set
   their widths by hand; settings keys `markers_column_widths` / `selections_column_widths`; issue #183, tests
   `tests/regression/columns_183.inc`).
+  The Markers and Selection panels end with one strip (issues #262, #264): Add Marker (F8) / Add Selection (Shift+F8,
+  also `MainWindow::storeSelection`) and an `sc::ui::ListSearchField` (`include/ListSearch.h`; the Media panel's query
+  rules through `sc::ui::listSearchMatches`), plus the Markers' fold chevron; `kListBottomStripH` / `kListBottomGap`
+  keep it off the list. A marker left out by the search takes no row (`LineRows::rebuild`'s `shown`), the Selection
+  list drops its rows (`SelectionPanel::rebuildRows`). Tests `tests/regression/list_search_262_264.inc`.
 - File > Open Favorite (issue #196; just under Open Recent): files, folders (their files listed again at start, in the
   background, and when a picked one has gone) and groups ("a/b" nests submenus). The model is `include/Favorites.h` +
   `src/Favorites.cpp` (`sc::fav`, no UI; `Application::favorites`, saved by `saveFavorites` under the store key

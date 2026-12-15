@@ -186,7 +186,11 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   `Title,Begin,End,Comment` table with times in seconds (`-` for point-marker
   ends; fields containing commas/quotes are quoted per RFC 4180; import appends
   the parsed markers and clamps them to the file duration).
-  The **Folder...** button opens the **Media** panel (it was *Markers - Folder*;
+  The search field after **Add Marker (F8)** (issues #262, #264; it replaced the
+  Delete and Folder... buttons) shows only the markers whose title or comment
+  holds its text, with the Media panel's operators (`&&`, `||`, `!`), case left
+  aside; Esc clears it.
+  Window > **Media** (Ctrl+Shift+F) opens the **Media** panel (it was *Markers - Folder*;
   issue #117), detached into its own floating window like any other panel group
   (it also appears in the Window menu right under Markers). It lists the WAV
   files of a folder (and of its subfolders, unless **Include Subfolders** is
@@ -673,7 +677,9 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     each line ends where the Title box ends. The Comments box is 4 lines tall
     by default and ends at the bottom of the panel; drag the bar between the
     buttons and Begin to make it taller (the list gets shorter) or shorter,
-    down to one line. Add Marker (F8); Delete Selected removes
+    down to one line. The strip under the list (folded or not) holds Add
+    Marker (F8), the search field and the fold chevron, with a gap above it
+    so it never covers the list's last row (issue #262). Delete Selected (right-click) removes
     every selected row at once, and so does DEL in the list (issue #53); with no
     row selected, DEL deletes the audio data of the active selection as on the
     tracks (zeros a spectral selection or trims out a time range, undoable);
@@ -2889,6 +2895,7 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Cancel a pending drawing creation (otherwise clears the active spectral selection) | Esc |
 | Zoom in / out (horizontal, both views) | Ctrl+= / Ctrl+- |
 | Zoom Out Full — reset the time window and both vertical ranges (Zoom Fit is menu-only now) | Ctrl+0 |
+| Store the selection, as the Selection panel's Add Selection (issue #264) | Shift+F8 |
 | Vertical zoom in / out (waveform amplitude + spectral frequency) | Ctrl+Shift+= / Ctrl+Shift+- |
 | Spectrogram FFT size one step up / down the 256..65536 ladder; from Auto, switches to manual one step away | Alt+Shift+= / Alt+Shift+- |
 | Toggle a channel's visibility (like the View menu items); show ONLY that channel with Shift held — pressing again while solo restores every channel | Ctrl+1..9 / Ctrl+Shift+1..9 |
@@ -3381,13 +3388,17 @@ harmonics of whatever is currently selected.
   wider than the list, and the widths are remembered). Right-clicking a row offers
   **Edit...** — a dialog to change name and comment at once; comments travel
   with the file via [per-file metadata](#per-file-metadata).
-- **Store / Recall / Delete** buttons below the table: Store saves the current
+- **Add Selection (Shift+F8)** and a search field below the table (issue #264, as
+  in the Markers panel; the search keeps the stored selections whose name or
+  comment holds its text, a group with them, all of a group whose name matches).
+  A click on a row recalls it; DEL or right-click > Delete Selected removes the
+  selected ones. Add Selection (or **Shift+F8** anywhere) saves the current
   selection under an auto name — "Selection 01", "Selection 02", ... skipping
   numbers already in use. In Time Range mode it stores the time range (as a
   full-height band) even when a recalled spectral selection is still live, so
   storing several different ranges keeps each one distinct; with a spectral
   tool active it stores the live spectral selection instead — falling back to
-  the time range as a full-height band when there is none. Recall replaces the current selection
+  the time range as a full-height band when there is none. Recalling replaces the current selection
   with the first selected saved one and makes sure both views show its time
   range — panning or zooming out when it is not fully inside the current window.
   The list belongs to each file and is persisted automatically, so it survives
