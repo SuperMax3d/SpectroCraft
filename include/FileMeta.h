@@ -144,7 +144,8 @@ struct MetaBundle
          haveScale = false, haveAltRef = false, haveFreqAnalysis = false,
          haveTranscription = false, haveTables = false, haveVideoTracks = false,
          haveAxes = false, haveSession = false, haveSoundModel = false, haveMusicSheet = false,
-         haveStoredPlots = false, haveSoundMapPoint = false, haveMicCompensation = false;
+         haveStoredPlots = false, haveSoundMapPoint = false, haveMicCompensation = false,
+         haveIssues = false;
 
     /** Session (issue #21): the referenced files with their lanes and
         offsets, as written by sc::session::toVar (kept as JSON here; the
@@ -170,6 +171,9 @@ struct MetaBundle
         Hz, correction in dB; an object, kept as JSON here). The mobile app's
         analysis applies it; the desktop carries it through its saves. */
     juce::var micCompensation;
+    /** Issues (issue #258, Window > Issues): the file's issues and their
+        discussions, as written by sc::issues::IssueList::toVar (kept as JSON). */
+    juce::var issues;
 
     /** True when the bundle holds anything worth persisting. */
     bool hasContent() const
@@ -180,7 +184,8 @@ struct MetaBundle
             || !videoTracks.empty() || !axes.empty() || session.isObject()
             || soundModel.isObject() || musicSheet.isObject()
             || (storedPlots.isArray() && storedPlots.size() > 0)
-            || soundMapPoint.isObject() || micCompensation.isObject();
+            || soundMapPoint.isObject() || micCompensation.isObject()
+            || (issues.isObject() && issues.getProperty ("items", {}).size() > 0);
     }
 };
 
@@ -206,6 +211,12 @@ juce::File fileMetaSidecarPath (const juce::File& audioFile);
     cue/adtl chunks. The audio data is never read (a WAV is streamed chunk by
     chunk); non-WAV files only get their sidecars. */
 std::vector<Marker> readFileMarkers (const juce::File& f);
+
+/** Reads a file's stored selections and issues as FileDoc::load does (issue
+    #258: the Media panel searches them): the unified .meta.json, else a WAV's
+    SCMD chunk (the selections: also the legacy .selections.json). `issues` is
+    the bundle's JSON (sc::issues::IssueList::fromVar reads it). */
+void readFileSelectionsAndIssues (const juce::File& f, std::vector<SavedSpectralSelection>& selections, juce::var& issues);
 
 /** Reads a file's transcription as FileDoc::load does: the unified
     .meta.json's transcription, else a WAV's SCTT chunk. Empty when there is

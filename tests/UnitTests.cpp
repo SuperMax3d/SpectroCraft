@@ -4307,7 +4307,7 @@ const int kNumPanels = 10;
         // +1 "Allow AI control (localhost)" when the control server is built
         // in (separators are not counted by getNumItems). The Diagnostic Log
         // toggle moved to the Help menu (issue #11).
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");   // + Configuration (#234)
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");   // + Configuration (#234), Issues (#258)
 
         // The toggle is checked by default; clicking it flips the setting and
         // persists it to the store file immediately.
@@ -4443,7 +4443,7 @@ const int kNumPanels = 10;
 
         const int wIdx = windowMenuIndex (*win);
         juce::PopupMenu wm = win->getMenuForIndex (wIdx, "Window");
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");   // + Music Sheet (#225), Configuration (#234)
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");   // + Music Sheet (#225), Configuration (#234), Issues (#258)
 
         // Reopening a closed panel from the Window menu works after restart too.
         win->menuItemSelected (MainWindow::MenuIDs::WindowPanelBase + 4, wIdx);   // tables
@@ -32085,6 +32085,7 @@ static void testWriteDataToNewChannels()
 #include "regression/directionality_185.inc" // Effects > Directionality Extractor: directions by the spectral stereo pan (#185)
 #include "regression/mcp_207.inc"          // AI control: selections, stored selections, markers, tables, analysis, export (#207)
 #include "regression/mcp_266.inc"          // AI control: export with a frequency window and bounds, selections.storeMany (#266)
+#include "regression/issues_258.inc"       // Window > Issues: the issue tracker, Create Issue (Ctrl+F8), issues.*, Media search (#258)
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 #include "regression/favorites_215.inc"     // File > Open Favorite > Add Open Files...: the open files in a group (#215)
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
@@ -32438,6 +32439,11 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("mcp #207: frequency analysis, export with overlays", testMcpAnalysisExport207);
     SC_RUN_TEST ("mcp #266: export with a frequency window, the bounds", testMcpFrequencyBoundedExport266);
     SC_RUN_TEST ("mcp #266: selections.storeMany", testMcpStoreMany266);
+    SC_RUN_TEST ("issues #258: the model, JSON, sort and filters", testIssuesModel258);
+    SC_RUN_TEST ("issues #258: create, focus, follow the edits, saved", testIssuesApplication258);
+    SC_RUN_TEST ("issues #258: the panel, Window menu, Ctrl+F8, Create Issue", testIssuesPanel258);
+    SC_RUN_TEST ("issues #258: AI control issues.*", testIssuesMcp258);
+    SC_RUN_TEST ("issues #258: the Media panel searches selections and issues", testIssuesMediaSearch258);
     SC_RUN_TEST ("favorites: model, groups, folders, saved (#196)", testFavoritesModel196);
     SC_RUN_TEST ("favorites: File > Open Favorite and its menus (#196)", testOpenFavoriteMenu196);
     SC_RUN_TEST ("favorites: Open All asks above 10 files (#196)", testOpenAllAsks196);

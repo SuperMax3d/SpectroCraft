@@ -7,6 +7,7 @@
 #include "FileDialogs.h"   // sc::files::revealInFileBrowser (Open Containing Folder)
 #include "ListSearch.h"    // the Markers / Selection lists' search (issues #262, #264)
 #include "Panels.h"        // formatTimeCode
+#include "IssueTracker.h"  // the files' issues (issue #258)
 #include <JuceHeader.h>
 #include <algorithm>
 #include <cmath>
@@ -215,11 +216,16 @@ MarkerFolderPanel::MarkerFolderPanel (Application& appIn)
     opts.searchTitles        = app.settings.mediaTitles;
     opts.searchComments      = app.settings.mediaComments;
     opts.searchTranscription = app.settings.mediaTranscriptions;
+    opts.searchSelectionNames    = app.settings.mediaSelectionNames;      // issue #258
+    opts.searchSelectionComments = app.settings.mediaSelectionComments;
+    opts.searchIssueDescriptions = app.settings.mediaIssueDescriptions;
+    opts.searchIssueDiscussions  = app.settings.mediaIssueDiscussions;
     opts.caseSensitive       = app.settings.mediaCaseSensitive;
     opts.wholeWord           = app.settings.mediaWholeWord;
     folderOptsBtn.setTooltip ("Folder options: Include Subfolders.");
     folderOptsBtn.onClick = [this] { showOptionsMenu (folderOptsBtn, buildFolderOptionsMenu ()); };
-    searchOptsBtn.setTooltip ("Search options: Marker Titles, Marker Comments, Transcriptions, Case Sensitive, "
+    searchOptsBtn.setTooltip ("Search options: Marker Titles, Marker Comments, Transcriptions, Selection Names, "
+                              "Selection Comments, Issue Descriptions, Issue Discussions, Case Sensitive, "
                               "Whole Word (these two apply to the File name field too).");
     searchOptsBtn.onClick = [this] { showOptionsMenu (searchOptsBtn, buildSearchOptionsMenu ()); };
 
@@ -417,6 +423,37 @@ int MarkerFolderPanel::scanWorker (const std::shared_ptr<bool>& alive)
                 m.end = std::max (seg.startSec, seg.endSec);
                 c.segments.push_back (std::move (m));
             }
+            // Issue #258: its stored selections and issues.
+            {
+                std::vector<SavedSpectralSelection> sels;
+                juce::var issuesVar;
+                sc::readFileSelectionsAndIssues (f, sels, issuesVar);
+                for (const auto& sel : sels)
+                {
+                    juce::Rectangle<double> b;
+                    for (const auto& sh : sel.data.shapes())
+                        b = b.isEmpty() ? sh.boundingBox() : b.getUnion (sh.boundingBox());
+                    Marker m;
+                    m.id = (int) c.selections.size ();
+                    m.name = sel.name;
+                    m.comment = sel.comment;
+                    m.start = b.getX();
+                    m.end = b.getRight();
+                    c.selections.push_back (std::move (m));
+                }
+                sc::issues::IssueList issues;
+                if (issuesVar.isObject () && sc::issues::IssueList::fromVar (issuesVar, issues))
+                    for (const auto& is : issues.items)
+                    {
+                        Marker m;
+                        m.id = is.id;
+                        m.name = is.description;
+                        m.comment = sc::issues::discussionText (is);
+                        m.start = is.start;
+                        m.end = is.isPoint () ? -1.0 : is.end;
+                        c.issues.push_back (std::move (m));
+                    }
+            }
             if (std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (f)); r != nullptr && r->sampleRate > 0.0)
                 c.duration = (double) r->lengthInSamples / r->sampleRate;
             ++readFromDisk;
@@ -526,6 +563,33 @@ void MarkerFolderPanel::refreshRows ()
                 for (size_t i = 0; i < c.segments.size (); ++i)
                     if (sc::markersfolder::textMatches (query, c.segments[i].name, opts))
                         newRows.push_back ({ juce::File (path), (int) i, c.segments[i], true });
+            // Issue #258: stored selections (name, comment) and issues
+            // (description, discussion), with the fields ticked.
+            auto hay = [] (bool a, const juce::String& x, bool b, const juce::String& y)
+            {
+                juce::String h;
+                if (a) h << x;
+                if (b) { if (h.isNotEmpty ()) h << '\n'; h << y; }
+                return h;
+            };
+            if (opts.searchSelectionNames || opts.searchSelectionComments)
+                for (size_t i = 0; i < c.selections.size (); ++i)
+                    if (sc::markersfolder::textMatches (query, hay (opts.searchSelectionNames, c.selections[i].name,
+                                                                    opts.searchSelectionComments, c.selections[i].comment), opts))
+                    {
+                        MarkerFolderRow r { juce::File (path), (int) i, c.selections[i] };
+                        r.selection = true;
+                        newRows.push_back (std::move (r));
+                    }
+            if (opts.searchIssueDescriptions || opts.searchIssueDiscussions)
+                for (size_t i = 0; i < c.issues.size (); ++i)
+                    if (sc::markersfolder::textMatches (query, hay (opts.searchIssueDescriptions, c.issues[i].name,
+                                                                    opts.searchIssueDiscussions, c.issues[i].comment), opts))
+                    {
+                        MarkerFolderRow r { juce::File (path), (int) i, c.issues[i] };
+                        r.issue = true;
+                        newRows.push_back (std::move (r));
+                    }
         }
     }
     std::sort (newRows.begin (), newRows.end (), [] (const MarkerFolderRow& a, const MarkerFolderRow& b) {
@@ -535,6 +599,8 @@ void MarkerFolderPanel::refreshRows ()
             return a.m.start < b.m.start;
         if (a.transcription != b.transcription)
             return ! a.transcription;   // markers first at the same time
+        if (a.selection != b.selection || a.issue != b.issue)
+            return (a.selection ? 1 : a.issue ? 2 : 0) < (b.selection ? 1 : b.issue ? 2 : 0);
         return a.markerIndex < b.markerIndex;
     });
     rows = std::move (newRows);
@@ -636,6 +702,10 @@ void MarkerFolderPanel::setOptions (const sc::markersfolder::Options& o)
     app.settings.mediaTitles         = opts.searchTitles;
     app.settings.mediaComments       = opts.searchComments;
     app.settings.mediaTranscriptions = opts.searchTranscription;
+    app.settings.mediaSelectionNames    = opts.searchSelectionNames;      // issue #258
+    app.settings.mediaSelectionComments = opts.searchSelectionComments;
+    app.settings.mediaIssueDescriptions = opts.searchIssueDescriptions;
+    app.settings.mediaIssueDiscussions  = opts.searchIssueDiscussions;
     app.settings.mediaCaseSensitive  = opts.caseSensitive;
     app.settings.mediaWholeWord      = opts.wholeWord;
     app.saveSettings ();
@@ -658,6 +728,11 @@ juce::PopupMenu MarkerFolderPanel::buildSearchOptionsMenu () const
     m.addItem (optTitles, "Marker Titles", true, opts.searchTitles);
     m.addItem (optComments, "Marker Comments", true, opts.searchComments);
     m.addItem (optTranscriptions, "Transcriptions", true, opts.searchTranscription);
+    // Issue #258: the files' stored selections and issues.
+    m.addItem (optSelectionNames, "Selection Names", true, opts.searchSelectionNames);
+    m.addItem (optSelectionComments, "Selection Comments", true, opts.searchSelectionComments);
+    m.addItem (optIssueDescriptions, "Issue Descriptions", true, opts.searchIssueDescriptions);
+    m.addItem (optIssueDiscussions, "Issue Discussions", true, opts.searchIssueDiscussions);
     m.addSeparator ();
     m.addItem (optCaseSensitive, "Case Sensitive", true, opts.caseSensitive);
     m.addItem (optWholeWord, "Whole Word", true, opts.wholeWord);
@@ -673,6 +748,10 @@ void MarkerFolderPanel::toggleOption (int itemId)
         case optTitles:         o.searchTitles        = ! o.searchTitles; break;
         case optComments:       o.searchComments      = ! o.searchComments; break;
         case optTranscriptions: o.searchTranscription = ! o.searchTranscription; break;
+        case optSelectionNames:    o.searchSelectionNames    = ! o.searchSelectionNames; break;      // issue #258
+        case optSelectionComments: o.searchSelectionComments = ! o.searchSelectionComments; break;
+        case optIssueDescriptions: o.searchIssueDescriptions = ! o.searchIssueDescriptions; break;
+        case optIssueDiscussions:  o.searchIssueDiscussions  = ! o.searchIssueDiscussions; break;
         case optCaseSensitive:  o.caseSensitive       = ! o.caseSensitive; break;
         case optWholeWord:      o.wholeWord           = ! o.wholeWord; break;
         default: return;
@@ -740,9 +819,9 @@ void MarkerFolderPanel::openRow (int rowNumber)
         if (onOpenFile) onOpenFile (r.file);
         else            app.openFile (r.file);
     }
-    else if (r.transcription && onOpenRange)
-        onOpenRange (r.file, r.m.start, r.m.end);
-    else if (! r.transcription && onOpenMarker)
+    else if ((r.transcription || r.selection || r.issue) && onOpenRange)
+        onOpenRange (r.file, r.m.start, std::max (r.m.start, r.m.end));   // issue #258: a selection's or an issue's place
+    else if (! r.transcription && ! r.selection && ! r.issue && onOpenMarker)
         onOpenMarker (r.file, r.m.id);
     else
         app.openFile (r.file);
@@ -1103,6 +1182,13 @@ void MarkerFolderPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int 
     {
         // A transcription segment (#108): its text is in the Title column.
         text = "Transcription";
+        g.setFont (juce::FontOptions (11.0f, juce::Font::italic));
+        g.setColour (juce::Colours::grey);
+    }
+    if (columnId == 3 && (r.selection || r.issue) && r.m.comment.isEmpty () && line == 0)
+    {
+        // Issue #258: what the row is, when it has no comment / discussion.
+        text = r.selection ? "Stored selection" : "Issue";
         g.setFont (juce::FontOptions (11.0f, juce::Font::italic));
         g.setColour (juce::Colours::grey);
     }

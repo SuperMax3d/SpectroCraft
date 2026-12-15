@@ -1,4 +1,4 @@
-// SpectroCraft - AI control: transport (transport.*) and markers (markers.add / list).
+// SpectroCraft - AI control: transport (transport.*), markers (markers.*) and issues (issues.*, issue #258).
 #include "control/CommandRegistry.h"
 #include "control/ControlState.h"
 #include "Application.h"
@@ -217,6 +217,240 @@ Outcome markersDeleteCmd (Context& ctx)
     return Outcome::success (obj ({ { "deleted", (int) ids.size() }, { "count", (int) ctx.app.markers().count() } }));
 }
 
+// ---------------------------------------------------------------- issues (issue #258)
+
+juce::var commentVar (const sc::issues::Comment& c)
+{
+    return obj ({ { "commentId", c.id }, { "text", c.text }, { "time", sc::issues::timeText (c.time) }, { "timeMs", c.time } });
+}
+
+juce::var issueVar (const sc::issues::Issue& i)
+{
+    juce::Array<juce::var> cs;
+    for (const auto& c : i.discussion) cs.add (commentVar (c));
+    auto v = obj ({ { "id", i.id }, { "description", i.description }, { "severity", sc::issues::severityName (i.severity) },
+                    { "status", sc::issues::statusName (i.status) }, { "time", sc::issues::timeText (i.time) },
+                    { "timeMs", i.time }, { "start", i.start }, { "end", i.isPoint() ? juce::var() : juce::var (i.end) },
+                    { "point", i.isPoint() }, { "discussion", cs } });
+    if (i.hasSpectral())
+        set (v, "spectral", obj ({ { "lowHz", i.lowHz }, { "highHz", i.highHz } }));
+    return v;
+}
+
+Outcome badParam (const char* path, const juce::String& expected, const juce::String& msg)
+{
+    return Outcome::failure (err::invalidParams, msg, obj ({ { "path", path }, { "expected", expected } }));
+}
+
+/** A time stamp: milliseconds since 1970 or "YYYY-MM-DD HH:MM:SS" (local). */
+bool timeParam (Context& ctx, const char* key, juce::int64& ms, Outcome& bad)
+{
+    const auto v = ctx.get (key);
+    if (v.isInt() || v.isInt64() || v.isDouble()) { ms = (juce::int64) (double) v; return true; }
+    if (sc::issues::parseTimeText (v.toString(), ms)) return true;
+    bad = badParam (key, "milliseconds since 1970 or \"YYYY-MM-DD HH:MM:SS\"", "not a time stamp");
+    return false;
+}
+
+sc::issues::Issue* issueOf (Context& ctx, Outcome& bad)
+{
+    auto* i = ctx.doc->issues.find (ctx.integer ("id", -1));
+    if (i == nullptr) bad = badParam ("id", "an issue id (issues.list)", "no issue with that id");
+    return i;
+}
+
+Outcome issuesListCmd (Context& ctx)
+{
+    sc::issues::Filter f;
+    if (ctx.has ("status"))
+    {
+        sc::issues::Status st;
+        if (!sc::issues::statusFromName (ctx.str ("status"), st)) return badParam ("status", "Open or Resolved", "unknown status");
+        f.showOpen = st == sc::issues::Status::Open;
+        f.showResolved = !f.showOpen;
+    }
+    if (ctx.has ("severity"))
+    {
+        sc::issues::Severity sv;
+        if (!sc::issues::severityFromName (ctx.str ("severity"), sv))
+            return badParam ("severity", "Low, Medium, High or Critical", "unknown severity");
+        for (int k = 0; k < 4; ++k) f.severities[k] = k == (int) sv;
+    }
+    f.newestFirst = ctx.str ("sort", "newest") != "oldest";
+    juce::Array<juce::var> a;
+    for (int i : sc::issues::shownOrder (ctx.doc->issues, f))
+        a.add (issueVar (ctx.doc->issues.items[(size_t) i]));
+    return Outcome::success (obj ({ { "doc", ctx.doc->id }, { "issues", a }, { "count", a.size() },
+                                    { "total", (int) ctx.doc->issues.items.size() } }));
+}
+
+Outcome issuesGetCmd (Context& ctx)
+{
+    Outcome bad;
+    const auto* i = issueOf (ctx, bad);
+    if (i == nullptr) return bad;
+    return Outcome::success (issueVar (*i));
+}
+
+Outcome issuesCreateCmd (Context& ctx)
+{
+    auto& app = ctx.app;
+    const auto text = ctx.str ("description").trim();
+    if (text.isEmpty()) return badParam ("description", "a text", "an issue needs a description");
+    sc::issues::Severity sv = sc::issues::Severity::Medium;
+    if (ctx.has ("severity") && !sc::issues::severityFromName (ctx.str ("severity"), sv))
+        return badParam ("severity", "Low, Medium, High or Critical", "unknown severity");
+    int id = -1;
+    if (ctx.has ("start"))
+    {
+        // A place of its own: a range, or a point without end.
+        const double dur = app.audioEngine().duration();
+        const double s = ctx.num ("start", 0.0);
+        const double e = ctx.has ("end") ? ctx.num ("end", s) : -1.0;
+        if (!(s >= 0.0 && s <= dur)) return badParam ("start", "0.." + juce::String (dur) + " s", "start is outside the file");
+        if (ctx.has ("end") && !(e > s && e <= dur)) return badParam ("end", "> start and <= " + juce::String (dur) + " s", "bad end");
+        sc::issues::Issue i;
+        i.description = text;
+        i.severity = sv;
+        i.time = juce::Time::currentTimeMillis();
+        i.start = s;
+        i.end = e;
+        id = ctx.doc->issues.add (std::move (i)).id;
+        app.issuesChanged();
+    }
+    else
+        id = app.createIssue (text, sv);   // the selection, or the playhead
+    auto* i = ctx.doc->issues.find (id);
+    if (i == nullptr) return Outcome::failure (err::failed, "the issue was not made");
+    if (ctx.has ("time"))
+    {
+        Outcome bad;
+        juce::int64 ms = 0;
+        if (!timeParam (ctx, "time", ms, bad)) { ctx.doc->issues.remove ({ id }); app.issuesChanged(); return bad; }
+        i->time = ms;
+        app.issuesChanged();
+    }
+    return Outcome::success (issueVar (*i));
+}
+
+Outcome issuesUpdateCmd (Context& ctx)
+{
+    Outcome bad;
+    auto* i = issueOf (ctx, bad);
+    if (i == nullptr) return bad;
+    auto copy = *i;   // checked as a whole first
+    if (ctx.has ("description"))
+    {
+        copy.description = ctx.str ("description").trim();
+        if (copy.description.isEmpty()) return badParam ("description", "a text", "an issue keeps a description");
+    }
+    if (ctx.has ("severity") && !sc::issues::severityFromName (ctx.str ("severity"), copy.severity))
+        return badParam ("severity", "Low, Medium, High or Critical", "unknown severity");
+    if (ctx.has ("status") && !sc::issues::statusFromName (ctx.str ("status"), copy.status))
+        return badParam ("status", "Open or Resolved", "unknown status");
+    if (ctx.has ("time") && !timeParam (ctx, "time", copy.time, bad)) return bad;
+    const double dur = ctx.app.audioEngine().duration();
+    if (ctx.has ("start")) copy.start = ctx.num ("start", copy.start);
+    if (ctx.has ("end")) copy.end = ctx.num ("end", copy.end);   // < start: a point
+    if (!(copy.start >= 0.0 && copy.start <= dur) || (!copy.isPoint() && copy.end > dur))
+        return badParam ("start", "a place inside the file (0.." + juce::String (dur) + " s)", "outside the file");
+    *i = copy;
+    ctx.app.issuesChanged();
+    return Outcome::success (issueVar (*i));
+}
+
+std::vector<int> idsOf (Context& ctx)
+{
+    std::vector<int> ids;
+    if (ctx.has ("ids"))
+    {
+        const auto a = ctx.get ("ids");
+        for (int k = 0; k < a.size(); ++k) ids.push_back ((int) a[k]);
+    }
+    else if (ctx.has ("id"))
+        ids.push_back (ctx.integer ("id", -1));
+    return ids;
+}
+
+Outcome issuesDeleteCmd (Context& ctx)
+{
+    const auto ids = idsOf (ctx);
+    for (int id : ids)
+        if (ctx.doc->issues.find (id) == nullptr) return badParam ("ids", "issue ids (issues.list)", "no issue " + juce::String (id));
+    if (ids.empty()) return badParam ("ids", "id or ids", "which issues?");
+    const int n = ctx.doc->issues.remove (ids);
+    ctx.app.issuesChanged();
+    return Outcome::success (obj ({ { "deleted", n }, { "count", (int) ctx.doc->issues.items.size() } }));
+}
+
+Outcome issuesSetStatusCmd (Context& ctx)
+{
+    sc::issues::Status st;
+    if (!sc::issues::statusFromName (ctx.str ("status"), st)) return badParam ("status", "Open or Resolved", "unknown status");
+    const auto ids = idsOf (ctx);
+    if (ids.empty()) return badParam ("ids", "id or ids", "which issues?");
+    for (int id : ids)
+        if (ctx.doc->issues.find (id) == nullptr) return badParam ("ids", "issue ids (issues.list)", "no issue " + juce::String (id));
+    for (int id : ids) ctx.doc->issues.find (id)->status = st;
+    ctx.app.issuesChanged();
+    return Outcome::success (obj ({ { "changed", (int) ids.size() }, { "status", sc::issues::statusName (st) } }));
+}
+
+Outcome issuesAddCommentCmd (Context& ctx)
+{
+    Outcome bad;
+    auto* i = issueOf (ctx, bad);
+    if (i == nullptr) return bad;
+    const auto text = ctx.str ("text").trim();
+    if (text.isEmpty()) return badParam ("text", "a text", "a comment needs a text");
+    juce::int64 ms = juce::Time::currentTimeMillis();
+    if (ctx.has ("time") && !timeParam (ctx, "time", ms, bad)) return bad;
+    auto* c = ctx.doc->issues.addComment (i->id, text, ms);
+    ctx.app.issuesChanged();
+    return Outcome::success (obj ({ { "id", i->id }, { "comment", commentVar (*c) } }));
+}
+
+Outcome issuesUpdateCommentCmd (Context& ctx)
+{
+    Outcome bad;
+    auto* i = issueOf (ctx, bad);
+    if (i == nullptr) return bad;
+    auto* c = ctx.doc->issues.findComment (i->id, ctx.integer ("commentId", -1));
+    if (c == nullptr) return badParam ("commentId", "a comment id (issues.get)", "no such comment");
+    auto copy = *c;
+    if (ctx.has ("text"))
+    {
+        copy.text = ctx.str ("text").trim();
+        if (copy.text.isEmpty()) return badParam ("text", "a text", "a comment keeps a text (issues.deleteComment removes it)");
+    }
+    if (ctx.has ("time") && !timeParam (ctx, "time", copy.time, bad)) return bad;
+    *c = copy;
+    ctx.app.issuesChanged();
+    return Outcome::success (obj ({ { "id", i->id }, { "comment", commentVar (*c) } }));
+}
+
+Outcome issuesDeleteCommentCmd (Context& ctx)
+{
+    Outcome bad;
+    auto* i = issueOf (ctx, bad);
+    if (i == nullptr) return bad;
+    if (!ctx.doc->issues.removeComment (i->id, ctx.integer ("commentId", -1)))
+        return badParam ("commentId", "a comment id (issues.get)", "no such comment");
+    ctx.app.issuesChanged();
+    return Outcome::success (issueVar (*i));
+}
+
+Outcome issuesFocusCmd (Context& ctx)
+{
+    Outcome bad;
+    const auto* i = issueOf (ctx, bad);
+    if (i == nullptr) return bad;
+    ctx.app.focusIssue (i->id);
+    return Outcome::success (obj ({ { "id", i->id }, { "selection", obj ({ { "start", ctx.app.selection.getStart() },
+                                                                        { "end", ctx.app.selection.getEnd() } }) },
+                                    { "playhead", ctx.app.playhead } }));
+}
+
 } // namespace
 
 void registerTransportCommands (CommandRegistry& r)
@@ -254,6 +488,42 @@ void registerTransportCommands (CommandRegistry& r)
              { P ("id", PType::Integer), P ("index", PType::Integer).min (0),
                P ("ids", PType::Array).items (PType::Integer) },
              {}, NeedsDoc, {}, markersDeleteCmd });
+
+    // Issue #258: the Issues panel's list (Window > Issues).
+    const auto sev = P ("severity", PType::String).oneOf ({ "Low", "Medium", "High", "Critical" });
+    const auto when = P ("time", PType::Any).describe ("Milliseconds since 1970, or \"YYYY-MM-DD HH:MM:SS\" (local time)");
+    r.add ({ "issues.list", "Issues of a document (Issues panel), newest first; filter by status / severity", "issues",
+             { P ("status", PType::String).oneOf ({ "Open", "Resolved" }), sev,
+               P ("sort", PType::String).oneOf ({ "newest", "oldest" }).def ("newest") },
+             {}, NeedsDoc | Query, {}, issuesListCmd });
+    r.add ({ "issues.get", "One issue with its discussion", "issues",
+             { P ("id", PType::Integer).req() }, {}, NeedsDoc | Query, {}, issuesGetCmd });
+    r.add ({ "issues.create", "Make an issue on the selection (or the playhead), or on a given start / end", "issues",
+             { P ("description", PType::String).req(),
+               P ("severity", PType::String).oneOf ({ "Low", "Medium", "High", "Critical" }).def ("Medium"),
+               P ("start", PType::Number).min (0).describe ("Its own place instead of the selection (s)"),
+               P ("end", PType::Number).min (0).describe ("With start: a range; without: a point"), when },
+             {}, NeedsDoc, {}, issuesCreateCmd });
+    r.add ({ "issues.update", "Change an issue's description, severity, status, time stamp or place", "issues",
+             { P ("id", PType::Integer).req(), P ("description", PType::String), sev,
+               P ("status", PType::String).oneOf ({ "Open", "Resolved" }), when,
+               P ("start", PType::Number).min (0), P ("end", PType::Number).describe ("< start: a point") },
+             {}, NeedsDoc, {}, issuesUpdateCmd });
+    r.add ({ "issues.delete", "Delete issues (id or ids)", "issues",
+             { P ("id", PType::Integer), P ("ids", PType::Array).items (PType::Integer) }, {}, NeedsDoc, {}, issuesDeleteCmd });
+    r.add ({ "issues.setStatus", "Set issues Open or Resolved (id or ids)", "issues",
+             { P ("status", PType::String).req().oneOf ({ "Open", "Resolved" }), P ("id", PType::Integer),
+               P ("ids", PType::Array).items (PType::Integer) },
+             {}, NeedsDoc, {}, issuesSetStatusCmd });
+    r.add ({ "issues.addComment", "Add a comment to an issue's discussion", "issues",
+             { P ("id", PType::Integer).req(), P ("text", PType::String).req(), when }, {}, NeedsDoc, {}, issuesAddCommentCmd });
+    r.add ({ "issues.updateComment", "Change a comment's text or time stamp", "issues",
+             { P ("id", PType::Integer).req(), P ("commentId", PType::Integer).req(), P ("text", PType::String), when },
+             {}, NeedsDoc, {}, issuesUpdateCommentCmd });
+    r.add ({ "issues.deleteComment", "Delete a comment of an issue's discussion", "issues",
+             { P ("id", PType::Integer).req(), P ("commentId", PType::Integer).req() }, {}, NeedsDoc, {}, issuesDeleteCommentCmd });
+    r.add ({ "issues.focus", "Select an issue's place and zoom the views around it (as a click in the panel)", "issues",
+             { P ("id", PType::Integer).req() }, {}, NeedsDoc, {}, issuesFocusCmd });
 }
 
 } // namespace sc::control

@@ -281,6 +281,10 @@ void Application::loadSettings ()
     settings.mediaTitles         = recentStore->getBoolValue ("media_titles", true);
     settings.mediaComments       = recentStore->getBoolValue ("media_comments", true);
     settings.mediaTranscriptions = recentStore->getBoolValue ("media_transcriptions", true);
+    settings.mediaSelectionNames    = recentStore->getBoolValue ("media_selection_names", true);      // issue #258
+    settings.mediaSelectionComments = recentStore->getBoolValue ("media_selection_comments", true);
+    settings.mediaIssueDescriptions = recentStore->getBoolValue ("media_issue_descriptions", true);
+    settings.mediaIssueDiscussions  = recentStore->getBoolValue ("media_issue_discussions", true);
     settings.mediaCaseSensitive  = recentStore->getBoolValue ("media_case_sensitive", false);
     settings.mediaWholeWord      = recentStore->getBoolValue ("media_whole_word", false);
     // Issue #161: every line of the entries, on for a new user.
@@ -434,6 +438,10 @@ void Application::saveSettings ()
     recentStore->setValue ("media_titles", settings.mediaTitles);
     recentStore->setValue ("media_comments", settings.mediaComments);
     recentStore->setValue ("media_transcriptions", settings.mediaTranscriptions);
+    recentStore->setValue ("media_selection_names", settings.mediaSelectionNames);      // issue #258
+    recentStore->setValue ("media_selection_comments", settings.mediaSelectionComments);
+    recentStore->setValue ("media_issue_descriptions", settings.mediaIssueDescriptions);
+    recentStore->setValue ("media_issue_discussions", settings.mediaIssueDiscussions);
     recentStore->setValue ("media_case_sensitive", settings.mediaCaseSensitive);
     recentStore->setValue ("media_whole_word", settings.mediaWholeWord);
     recentStore->setValue ("markers_multiline", settings.markersMultiLine);
@@ -1949,6 +1957,101 @@ bool Application::isSelectionHidden() const
     if (selectionFingerprint() == hiddenFingerprint_) return true;
     selectionHidden_ = false;   // another selection was made: it shows, and stays shown
     return false;
+}
+
+// ------------------------------------------------- Issues (issue #258)
+
+int Application::createIssue (const juce::String& description, sc::issues::Severity severity)
+{
+    auto* d = doc();
+    if (d == nullptr) return -1;
+    sc::issues::Issue i;
+    i.description = description;
+    i.severity = severity;
+    i.time = juce::Time::currentTimeMillis();
+    if (!selection.isEmpty())
+    {
+        i.start = selection.getStart();
+        i.end = selection.getEnd();
+    }
+    else
+    {
+        i.start = playhead;
+        i.end = -1.0;   // a point
+    }
+    if (!d->spectralSel.empty())
+    {
+        juce::Rectangle<double> b;
+        for (const auto& sh : d->spectralSel.shapes())
+            if (!sh.subtract)
+                b = b.isEmpty() ? sh.boundingBox() : b.getUnion (sh.boundingBox());
+        SavedSpectralSelection keep;
+        keep.name = "issue";
+        keep.data = d->spectralSel;
+        i.spectral = serialiseSavedSelections ({ keep });
+        i.lowHz = b.getY();
+        i.highHz = b.getBottom();
+        if (i.isPoint() && b.getWidth() > 0.0)
+        {
+            i.start = b.getX();
+            i.end = b.getRight();
+        }
+    }
+    const int id = d->issues.add (std::move (i)).id;
+    issuesChanged();
+    return id;
+}
+
+void Application::issuesChanged()
+{
+    if (auto* d = doc()) d->metaDirty = true;   // saved with the file's metadata
+    if (onIssuesChanged) onIssuesChanged();
+}
+
+bool Application::focusIssue (int id)
+{
+    auto* d = doc();
+    const auto* i = d != nullptr ? d->issues.find (id) : nullptr;
+    if (i == nullptr) return false;
+    const double dur = audioEngine().duration();
+    std::vector<SavedSpectralSelection> kept;
+    if (i->spectral.isNotEmpty() && deserialiseSavedSelections (i->spectral, kept) && !kept.empty())
+        setSpectralSelectionFrom (kept.front().data);
+    else if (!d->spectralSel.empty())
+        clearSpectralSelection();
+    if (i->isPoint())
+    {
+        setSelection ({});
+        setPlayhead (i->start);
+    }
+    else
+    {
+        setSelection ({ i->start, i->end });
+        setPlayhead (i->start);
+    }
+    // Zoom around it: the range with 10 % on each side; a point keeps the
+    // span and comes to the middle.
+    if (onSetTimeWindow && dur > 0.0)
+    {
+        double t0, t1;
+        if (i->isPoint())
+        {
+            const double span = std::max (1e-3, viewEnd - viewStart);
+            t0 = i->start - 0.5 * span;
+            t1 = i->start + 0.5 * span;
+        }
+        else
+        {
+            const double m = std::max (0.1 * (i->end - i->start), 0.01);
+            t0 = i->start - m;
+            t1 = i->end + m;
+        }
+        if (t0 < 0.0) { t1 -= t0; t0 = 0.0; }
+        if (t1 > dur) { t0 = std::max (0.0, t0 - (t1 - dur)); t1 = dur; }
+        onSetTimeWindow (t0, t1);
+    }
+    if (onStateChange) onStateChange();
+    return true;
 }
 
 // ------------------------------------------------- spectral selection tools
@@ -5995,6 +6098,9 @@ void Application::restorePatchSideState (FileDoc* d, const Patch& p, bool isRedo
         d->musicSheet.tempo = m.tempo;
         d->musicSheet.nextId = std::max (d->musicSheet.nextId, m.nextId);
         if (onMusicSheetChanged) onMusicSheetChanged ();
+        // The issues' places (issue #258).
+        sc::issues::restorePlaces (d->issues, isRedo ? p.newIssuePlaces : p.oldIssuePlaces);
+        if (onIssuesChanged) onIssuesChanged ();
     }
 
     // The table rows moved back with the audio: refresh the Tables panel and
@@ -6022,6 +6128,7 @@ Application::TimeAnchoredState Application::captureTimeAnchored () const
         t.scttSegments  = d->sctt.segments;
         t.tables        = d->tables;   // warped by the same timeline edits
         t.music         = d->musicSheet;   // issue #225
+        t.issuePlaces   = sc::issues::placesOf (d->issues);   // issue #258
         t.session       = d->session;  // file offsets warp too (issue #21)
     }
     return t;
@@ -6040,6 +6147,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
 
     p.oldTables    = before.tables;
     p.oldMusic     = before.music;
+    p.oldIssuePlaces = before.issuePlaces;
     p.newPlayhead  = playhead;
     p.newSel       = selection;
     if (d != nullptr)
@@ -6049,6 +6157,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
         p.newScttSegs  = d->sctt.segments;
         p.newTables    = d->tables;   // warped by the edit that just ran
         p.newMusic     = d->musicSheet;
+        p.newIssuePlaces = sc::issues::placesOf (d->issues);
         if (before.session != d->session)
         {
             p.hasSessionState = true;

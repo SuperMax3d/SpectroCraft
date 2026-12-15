@@ -87,7 +87,7 @@ static void testMediaPanelOptions142()
         CHECK (media142::menuItems (panel.buildFolderOptionsMenu ()) == "Include Subfolders*",
                "#142: the folder chevron's menu: " + media142::menuItems (panel.buildFolderOptionsMenu ()));
         CHECK (media142::menuItems (panel.buildSearchOptionsMenu ())
-                   == "Marker Titles*|Marker Comments*|Transcriptions*|Case Sensitive|Whole Word",
+                   == "Marker Titles*|Marker Comments*|Transcriptions*|Selection Names*|Selection Comments*|Issue Descriptions*|Issue Discussions*|Case Sensitive|Whole Word",
                "#142: the search chevron's menu: " + media142::menuItems (panel.buildSearchOptionsMenu ()));
 
         // Subfolders are scanned by default.
@@ -104,7 +104,7 @@ static void testMediaPanelOptions142()
         panel.toggleOption (MarkerFolderPanel::optComments);
         CHECK (panel.options ().caseSensitive && ! panel.options ().searchComments
                    && media142::menuItems (panel.buildSearchOptionsMenu ())
-                          == "Marker Titles*|Marker Comments|Transcriptions*|Case Sensitive*|Whole Word",
+                          == "Marker Titles*|Marker Comments|Transcriptions*|Selection Names*|Selection Comments*|Issue Descriptions*|Issue Discussions*|Case Sensitive*|Whole Word",
                "#142: the menu shows the ticks: " + media142::menuItems (panel.buildSearchOptionsMenu ()));
         CHECK (! app.settings.mediaSubfolders && app.settings.mediaCaseSensitive && ! app.settings.mediaComments,
                "#142: the options are in the settings");
