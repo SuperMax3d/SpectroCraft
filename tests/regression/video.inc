@@ -646,14 +646,15 @@ static void testVideoWindowFollowsDocument()
         };
         {
             const auto items = windowItems ();
-            bool afterDrawing = false, dockItem = false;
+            // The panels are in alphabetical order (issue #261): Video is the
+            // section's last item, just above the separator.
+            bool lastPanel = false, dockItem = false;
             for (size_t i = 0; i + 1 < items.size (); ++i)
-                if (items[i].text == "Drawing")
-                    afterDrawing = items[i + 1].itemID == MainWindow::WindowVideo
-                                   && items[i + 1].text == "Video";
+                if (items[i].itemID == MainWindow::WindowVideo)
+                    lastPanel = items[i].text == "Video" && items[i + 1].isSeparator;
             for (const auto& it : items)
                 dockItem = dockItem || it.text.containsIgnoreCase ("Dock");
-            CHECK (afterDrawing, "video menu: Video follows Drawing in the panel list");
+            CHECK (lastPanel, "video menu: Video is the panel list's last item (alphabetical order)");
             CHECK (! dockItem, "video menu: no Dock / Undock Video Panel item");
         }
 

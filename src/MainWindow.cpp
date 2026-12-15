@@ -2035,7 +2035,7 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         { "selection",   "Selection",          false },
         { "drawing",     "Drawing",            false },
         { "video",       "Video",              true  },
-        // Last, so the Window menu keeps its order; closed in the built-in
+        // Last in the canonical list (the Window menu sorts by name, #261); closed in the built-in
         // workspaces (open it from Window > Model).
         { "model",       "Model",              true  },
         // File Info (issue #67): closed everywhere until opened from the
@@ -2054,6 +2054,18 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         // Window menu; floats the first time.
         { "config",      "Configuration",      true  },
     };
+}
+
+std::vector<size_t> MainWindow::panelMenuOrder (const std::vector<LeftPanelEntry>& entries)
+{
+    std::vector<size_t> order (entries.size ());
+    for (size_t i = 0; i < order.size (); ++i)
+        order[i] = i;
+    std::stable_sort (order.begin (), order.end (), [&entries] (size_t a, size_t b)
+    {
+        return entries[a].name.compareNatural (entries[b].name) < 0;
+    });
+    return order;
 }
 
 juce::Component* MainWindow::panelForId (const juce::String& id) const
@@ -12458,10 +12470,11 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addItem (WindowMaximizeGroup, "Maximize Panel Group\tBackquote", true, false);
         menu.addSeparator ();
 
-        // One entry per panel, in canonical order; a checkmark shows which
-        // panels are currently open (wherever they are docked or floating).
+        // One entry per panel, in alphabetical order (issue #261; the ids keep
+        // the canonical list's index); a checkmark shows which panels are
+        // currently open (wherever they are docked or floating).
         const auto entries = leftPanelEntries ();
-        for (size_t i = 0; i < entries.size (); ++i)
+        for (const size_t i : panelMenuOrder (entries))
         {
             // Video (the picture of a video document, following the playhead)
             // has its own handler: checked while the picture shows anywhere,

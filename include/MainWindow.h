@@ -1054,6 +1054,9 @@ public:
     const char* panelIdFor (juce::Component*) const;          // stable id for a panel component
     struct LeftPanelEntry { const char* id; juce::String name; bool defaultTop; };
     std::vector<LeftPanelEntry> leftPanelEntries() const;     // canonical order, AI-conditional
+    // Issue #261: the Window menu lists the panels by name; the indices into
+    // the canonical list (the menu ids) in that order.
+    static std::vector<size_t> panelMenuOrder (const std::vector<LeftPanelEntry>& entries);
     void syncSharedState();   // push app state into views + panels
     void updateAutoFftLabel();   // keep the "Auto (N)" FFT-size combo label in sync
 

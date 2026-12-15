@@ -188,7 +188,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   the parsed markers and clamps them to the file duration).
   The **Folder...** button opens the **Media** panel (it was *Markers - Folder*;
   issue #117), detached into its own floating window like any other panel group
-  (it also appears in the Window menu right under Markers). It lists the WAV
+  (it also appears in the Window menu, which lists the panels in alphabetical order). It lists the WAV
   files of a folder (and of its subfolders, unless **Include Subfolders** is
   unticked in the menu of the chevron between the folder path and
   **Browse...**; issue #142): the folder is scanned as soon as it is chosen -
@@ -2941,7 +2941,7 @@ view to return playhead control.
 
 Menus: **File, Edit, Selection, Transport, Effects, View, Window, Help** (the
 Window menu holds the **Workspaces** submenu and **Maximize Panel Group**,
-opens/closes the individual panels — **Video** included — and carries the **Allow multiple
+opens/closes the individual panels — **Video** included, listed in alphabetical order (issue #261) — and carries the **Allow multiple
 instances** toggle — see above; the **Help** menu holds **Show Tooltips** (on by default,
 remembered: off hides every hover tip in all windows; every button, list, slider and text field
 of the panels and tool windows has one, as do the panel tabs, the toolbar, the workspace bar and the channel
