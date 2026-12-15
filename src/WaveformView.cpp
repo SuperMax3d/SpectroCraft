@@ -414,6 +414,12 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
             dragMode = DragMode::VPan;
             panLastY = e.y;
         }
+        else if (app.moveTool)
+        {
+            // Issue #253: Move makes no selection. The press has moved the
+            // playhead (above); the selection stays as it was.
+            dragMode = DragMode::None;
+        }
         else
         {
             dragMode = DragMode::Select;

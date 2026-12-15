@@ -619,10 +619,11 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
     // Spectral selection tools (Selection menu): a left-drag on the plot draws
     // a shape in time-frequency space. Plain = replace, SHIFT = add,
     // CTRL = subtract. Tool drags never move the playhead; a Rectangle / Lasso
-    // click does, on release (issue #186).
+    // click does, on release (issue #186). Not with Move (issue #253): the
+    // selection tool chosen before it makes no selection.
     if (e.mods.isLeftButtonDown() && !e.mods.isRightButtonDown()
         && !e.mods.isMiddleButtonDown() && !onAxisX (e.x)
-        && !onRulerY (e.y)
+        && !onRulerY (e.y) && !app.moveTool
         && app.selMode != SpectralSelMode::TimeRange
         && app.selMode != SpectralSelMode::Line)
     {
@@ -708,6 +709,12 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
             // not move the playhead.
             dragMode = DragMode::VPan;
             panLastY = e.y;
+        }
+        else if (app.moveTool)
+        {
+            // Issue #253: Move makes no time selection either. The press has
+            // moved the playhead (above); the selection stays as it was.
+            dragMode = DragMode::None;
         }
         else
         {
