@@ -2031,11 +2031,12 @@ static void testMarkerPanelCompactDetails()
     panel.resetCommentHeight();
     CHECK (commentEd->getHeight() == panel.commentHeightForLines (4), "regr #42: reset restores 4 lines");
 
-    // F8 on the button; both buttons are inside the panel.
+    // F8 on the button; the search field (issues #262, #264, which replaced
+    // Delete and Folder...) beside it, inside the panel.
     CHECK (panel.addMarkerButton().getButtonText() == "Add Marker (F8)", "regr #42: Add Marker shows F8");
-    CHECK (panel.getLocalBounds().contains (panel.deleteMarkerButton().getBounds())
-           && panel.deleteMarkerButton().getX() > panel.addMarkerButton().getRight(),
-           "regr #42: the Delete button sits beside Add Marker, inside the panel");
+    CHECK (panel.getLocalBounds().contains (panel.searchField().getBounds())
+           && panel.searchField().getX() > panel.addMarkerButton().getRight(),
+           "regr #42: the search field sits beside Add Marker, inside the panel");
 
     wav.deleteFile();
     juce::File (wav.getFullPathName() + ".markers.json").deleteFile();
@@ -18360,16 +18361,20 @@ static void testPanelMultiSelection()
           && d->savedSelections [0].comment.isEmpty (),
           "empty name keeps the old one; empty comment is allowed");
 
-    // Layout: three buttons in one row pinned to the bottom, and exactly five
-    // children in total (label + table + 3 buttons).
+    // Layout (issue #264): Add Selection (Shift+F8) and the search field in
+    // one row pinned to the bottom, and exactly four children in total
+    // (label + table + button + field); Recall and Delete are gone.
     auto* store  = sp.findChildWithID ("sel-store-btn");
-    auto* recall = sp.findChildWithID ("sel-recall-btn");
-    auto* del    = sp.findChildWithID ("sel-delete-btn");
-    CHECK (store != nullptr && recall != nullptr && del != nullptr, "buttons exist");
-    if (store != nullptr)
-        CHECK (store->getY () > 0.8 * sp.getHeight (), "button row pinned to the bottom");
-    CHECK (sp.getNumChildComponents () == 5,
-          "panel has exactly label + table + 3 buttons");
+    auto* search = sp.findChildWithID ("sel-search");
+    CHECK (store != nullptr && search != nullptr, "the button and the search field exist");
+    if (store != nullptr && search != nullptr)
+        CHECK (store->getY () > 0.8 * sp.getHeight () && search->getY () == store->getY ()
+                   && search->getX () > store->getRight (),
+               "button row pinned to the bottom, the field after the button");
+    CHECK (sp.findChildWithID ("sel-recall-btn") == nullptr && sp.findChildWithID ("sel-delete-btn") == nullptr,
+           "no Recall, no Delete");
+    CHECK (sp.getNumChildComponents () == 4,
+          "panel has exactly label + table + button + search field");
 
     wav.deleteFile ();
 }
@@ -32051,6 +32056,7 @@ static void testWriteDataToNewChannels()
 #include "regression/media_142.inc"        // Media panel options chevrons, right-click menu (#142)
 #include "regression/media_164.inc"        // Media panel search chevron on the right, column titles' menu (#164)
 #include "regression/columns_183.inc"      // Markers and Selection lists: resizable columns, Comment fills the rest (#183)
+#include "regression/list_search_262_264.inc" // Markers / Selection: Add + search strip, no overlap, marker titles in AI control (#262, #264)
 #include "regression/views_89_97.inc"      // view separator snap, waveform outline (#89), stereo pan colours (#97)
 #include "regression/view_layout_173.inc"   // the views shown and their ratio survive a restart (#173)
 #include "regression/generate_181.inc"      // Generate Silence / Noise / Tone with no file open: a new file first (#181)
@@ -32352,6 +32358,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("media panel: search chevron on the right, column titles' menu alone (#164)", testMediaPanel164);
     SC_RUN_TEST ("lists: Markers columns resized by their titles' edges, Comment fills the rest (#183)", testMarkerColumns183);
     SC_RUN_TEST ("lists: Selection columns resized by their titles' edges (#183)", testSelectionColumns183);
+    SC_RUN_TEST ("lists: Markers strip, search, no overlap (#262, #264)", testMarkersStripAndSearch262);
+    SC_RUN_TEST ("lists: Selection strip, search, Shift+F8 (#264)", testSelectionStripAndSearch264);
+    SC_RUN_TEST ("lists: marker titles in the AI control (#262)", testMarkerTitleInAiControl262);
     SC_RUN_TEST ("lists: right-click on the column titles is left to the header (#164)", testListHeadersRightClick164);
     SC_RUN_TEST ("view separator snaps a view shut and back (#89)", testViewSeparatorSnap);
     SC_RUN_TEST ("view layout and split ratio remembered after a restart (#173)", testViewLayoutRemembered173);

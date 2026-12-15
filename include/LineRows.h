@@ -34,14 +34,16 @@ namespace sc::ui
     class LineRows
     {
     public:
-        /** Item i takes max (1, linesOf (i)) rows. */
-        void rebuild (int numItems, const std::function<int (int)>& linesOf)
+        /** Item i takes max (1, linesOf (i)) rows; none when `shown` says it
+            is left out (a list's search, issues #262, #264). */
+        void rebuild (int numItems, const std::function<int (int)>& linesOf,
+                      const std::function<bool (int)>& shown = {})
         {
             first_.assign ((size_t) std::max (0, numItems) + 1, 0);
             itemOfRow_.clear();
             for (int i = 0; i < numItems; ++i)
             {
-                const int n = std::max (1, linesOf ? linesOf (i) : 1);
+                const int n = (shown && ! shown (i)) ? 0 : std::max (1, linesOf ? linesOf (i) : 1);
                 first_[(size_t) i] = (int) itemOfRow_.size();
                 for (int k = 0; k < n; ++k) itemOfRow_.push_back (i);
             }
@@ -62,10 +64,11 @@ namespace sc::ui
             const int i = itemOfRow (row);
             return i < 0 ? 0 : row - first_[(size_t) i];
         }
-        /** The first row of an item (-1 when there is no such item). */
+        /** The first row of an item (-1 when there is no such item, or it is
+            left out). */
         int firstRow (int item) const
         {
-            return item >= 0 && item < numItems() ? first_[(size_t) item] : -1;
+            return numLines (item) > 0 ? first_[(size_t) item] : -1;
         }
         int numLines (int item) const
         {

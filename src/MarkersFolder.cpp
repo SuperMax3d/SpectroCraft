@@ -5,6 +5,7 @@
 #include "AlertGate.h"     // sc::alert (headless-safe message boxes)
 #include "CellEditor.h"    // sc::ui::isOnTableHeader (issue #164)
 #include "FileDialogs.h"   // sc::files::revealInFileBrowser (Open Containing Folder)
+#include "ListSearch.h"    // the Markers / Selection lists' search (issues #262, #264)
 #include "Panels.h"        // formatTimeCode
 #include <JuceHeader.h>
 #include <algorithm>
@@ -1124,4 +1125,21 @@ void MarkerFolderPanel::Model::cellDoubleClicked (int rowNumber, int, const juce
     const int item = owner->lines_.itemOfRow (rowNumber);
     if (item >= 0 && item < owner->numResultRows ())
         owner->openRow (item);
+}
+
+// The Markers and Selection lists' search field (issues #262, #264): the
+// Media panel's query rules on the entry's texts together.
+bool sc::ui::listSearchMatches (const juce::String& query, std::initializer_list<juce::String> texts)
+{
+    const auto q = sc::markersfolder::parseQuery (query);
+    if (q.empty ())
+        return true;
+    juce::String hay;
+    for (const auto& t : texts)
+    {
+        if (hay.isNotEmpty ())
+            hay << '\n';
+        hay << t;
+    }
+    return sc::markersfolder::textMatches (q, hay, {});
 }

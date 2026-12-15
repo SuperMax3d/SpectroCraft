@@ -6375,7 +6375,40 @@ void MarkerListPanel::rebuildLines()
         if (! multi) return 1;
         const auto& m = ms[(size_t) i];
         return std::max (sc::ui::textLines (m.name).size(), sc::ui::textLines (m.comment).size());
-    });
+    },
+    [this] (int i) { return isMarkerShown (i); });   // the search field (issues #262, #264)
+}
+
+bool MarkerListPanel::isMarkerShown (int marker) const
+{
+    const auto& ms = app.markers().markers();
+    if (marker < 0 || marker >= (int) ms.size()) return false;
+    const auto q = searchEdit_.getText();
+    return q.trim().isEmpty() || sc::ui::listSearchMatches (q, { ms[(size_t) marker].name, ms[(size_t) marker].comment });
+}
+
+void MarkerListPanel::setSearchText (const juce::String& text)
+{
+    searchEdit_.setText (text, false);
+    applySearch();
+}
+
+void MarkerListPanel::applySearch()
+{
+    // The markers selected before stay selected while they are shown; the
+    // details follow the first of them (none left: empty fields).
+    commitPendingEdits (false);
+    const auto before = lines_.itemsOf (table.getSelectedRows());
+    rebuildLines();
+    table.updateContent();
+    std::vector<int> kept;
+    for (int i : before)
+        if (isMarkerShown (i)) kept.push_back (i);
+    table.setSelectedRows (lines_.rowsOf (kept), juce::dontSendNotification);
+    selectedRow = primaryRow();
+    if (anchorRow >= 0 && ! isMarkerShown (anchorRow)) anchorRow = selectedRow;
+    updateDetails();
+    table.repaint();
 }
 
 juce::SparseSet<int> MarkerListPanel::rowsOfMarkers (int first, int last) const
@@ -6481,7 +6514,7 @@ void MarkerListPanel::deleteAudioData ()
 }
 
 MarkerListPanel::MarkerListPanel (Application& appIn)
-    : app (appIn), addBtn ("Add Marker (F8)"), deleteBtn ("Delete"), folderBtn ("Folder...")
+    : app (appIn), addBtn ("Add Marker (F8)")
 {
     auto& header = table.getHeader();
     // JUCE TableHeaderComponent column IDs must be non-zero. Every column is
@@ -6510,8 +6543,11 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
 
     addAndMakeVisible (&table);
     addAndMakeVisible (&addBtn);
-    addAndMakeVisible (&deleteBtn);
-    addAndMakeVisible (&folderBtn);
+    // Issue #262 / #264: the search field replaced Delete (DEL and the
+    // right-click menu delete) and Folder... (Window > Media, Ctrl+Shift+F).
+    addAndMakeVisible (&searchEdit_);
+    searchEdit_.setComponentID ("markers-search");
+    searchEdit_.onTextChange = [this] { applySearch(); };
     addAndMakeVisible (&beginEdit);
     addAndMakeVisible (&endEdit);
     addAndMakeVisible (&lengthEdit);
@@ -6607,20 +6643,16 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     addBtn.onClick = [this] {
         // Region marker spanning the current selection if there is one,
         // otherwise a point marker at the cursor.
-        app.addMarkerAtCursor();
+        const int id = app.addMarkerAtCursor();
+        // A new marker the search would hide clears the search (#262).
+        const auto& ms = app.markers().markers();
+        for (int i = 0; i < (int) ms.size(); ++i)
+            if (ms[(size_t) i].id == id && ! isMarkerShown (i))
+                searchEdit_.setText ({}, false);
         refresh();
         if (app.onStateChange) app.onStateChange();
     };
 
-    deleteBtn.onClick = [this] { deleteSelected (); };
-
-    // Folder-wide marker search (#93): a dockable panel that scans the markers
-    // of every WAV in a folder. It is registered like every other panel but
-    // starts closed; this button detaches it into a floating window (or brings
-    // an existing one to the front).
-    folderBtn.setTooltip ("Open the Media panel: the files of a folder, found by name, and their markers "
-                          "and transcriptions (Ctrl+Shift+F).");
-    folderBtn.onClick = [this] { if (app.onShowMarkersFolder) app.onShowMarkersFolder (); };
 
     // The detail editors commit on Return / focus loss (and before the row
     // selection moves), not on every keystroke: per-keystroke commits re-sorted
@@ -6647,7 +6679,6 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
 
     addBtn.setTooltip ("Add a marker at the playhead (F8). With an active selection it "
                        "creates a region marker spanning the selection; otherwise a point marker.");
-    deleteBtn.setTooltip ("Delete every selected marker from the list and from both views.");
     table.setTooltip ("Double-click a row to edit its details in the fields below. "
                       "Ctrl+click toggles rows, Shift+click range-selects from the last plain click "
                       "and fits all of it in view; DEL deletes the AUDIO of the selected markers' "
@@ -7213,8 +7244,9 @@ bool MarkerListPanel::findInDirection (int dir)
     return findRowInDirection ((int) ms.size(), searchAnchorRow, dir,
         [this, &ms] (int row) {
             const Marker& m = ms [(size_t) row];
-            return m.name.containsIgnoreCase (searchNeedle)
-                || m.comment.containsIgnoreCase (searchNeedle);
+            return isMarkerShown (row)   // the list's search field hides the others (#262)
+                && (m.name.containsIgnoreCase (searchNeedle)
+                    || m.comment.containsIgnoreCase (searchNeedle));
         },
         [this] (int row) {
             rebuildLines();
@@ -7328,7 +7360,7 @@ namespace
 {
     constexpr int kMarkerRowH      = 24;   // one Begin / End / Length / Title row
     constexpr int kMarkerLabelCol  = 60;   // first label column; the editors start here
-    constexpr int kMarkerButtonsH  = 26;
+    constexpr int kMarkerButtonsH  = sc::ui::kListBottomStripH + sc::ui::kListBottomGap;   // the strip and its gap (#262)
     constexpr int kMarkerFieldGap  = 8;    // between a box and the next label on a line
     constexpr int kMarkerMinListH  = 40;   // the list keeps at least this when the comment grows
     constexpr float kMarkerLabelFont = 12.0f;
@@ -7417,27 +7449,25 @@ void MarkerListPanel::resized()
     auto timeArea   = detailsCollapsed_ ? juce::Rectangle<int>() : b.removeFromBottom (timeRows_ * kMarkerRowH);
     if (! detailsCollapsed_)
         splitter_.setBounds (b.removeFromBottom (sc::ui::kSplitterH));
-    auto buttons    = b.removeFromBottom (kMarkerButtonsH);
+    // Issue #262: the strip sits below the list with a gap, folded or not,
+    // so the buttons never cover its last row.
+    auto buttons    = b.removeFromBottom (sc::ui::kListBottomStripH);
+    b.removeFromBottom (sc::ui::kListBottomGap);
     table.setBounds (b);
 
     // The last column (Comment) fills whatever width the others leave (#183).
     columns_.layout();
 
-    const juce::Font btnFont = getLookAndFeel().getTextButtonFont (addBtn, kMarkerButtonsH);
-    // The fold chevron (#94) keeps its room even in a narrow panel: the
-    // buttons share what is left, and it sits right after Folder....
+    // Issues #262 / #264: Add Marker (F8), the search field filling the rest,
+    // then the fold chevron (#94), which keeps its room in a narrow panel.
+    const juce::Font btnFont = getLookAndFeel().getTextButtonFont (addBtn, sc::ui::kListBottomStripH);
     constexpr int kChevronW = 18, kChevronGap = 8;
-    const int chevronRight = buttons.getRight();
-    buttons.removeFromRight (kChevronW + kChevronGap);
+    detailsBtn_.setBounds (buttons.removeFromRight (kChevronW).withSizeKeepingCentre (kChevronW, kChevronW));
+    buttons.removeFromRight (kChevronGap);
     const int addW = juce::GlyphArrangement::getStringWidthInt (btnFont, addBtn.getButtonText()) + 24;
     addBtn.setBounds (buttons.removeFromLeft (std::min (addW, buttons.getWidth())));
-    buttons.removeFromLeft (8);
-    deleteBtn.setBounds (buttons.removeFromLeft (std::min (70, buttons.getWidth())));
-    const int folderW = juce::GlyphArrangement::getStringWidthInt (btnFont, folderBtn.getButtonText()) + 24;
-    buttons.removeFromLeft (8);
-    folderBtn.setBounds (buttons.removeFromLeft (std::min (folderW, buttons.getWidth())));
-    const int chevronX = std::min (folderBtn.getRight() + kChevronGap, chevronRight - kChevronW);
-    detailsBtn_.setBounds (chevronX, buttons.getCentreY() - kChevronW / 2, kChevronW, kChevronW);
+    buttons.removeFromLeft (std::min (8, buttons.getWidth()));
+    searchEdit_.setBounds (buttons);
 
     if (detailsCollapsed_)
         return;
@@ -8789,8 +8819,62 @@ void SelectionPanel::rebuildRows () const
     rows_.clear ();
     rowsDoc_ = app.doc ();
     rowsKey_ = currentRowsKey ();
+    const auto* d = app.doc ();
+    if (d == nullptr)
+        return;
+    rows_ = sc::groups::buildRows (d->selectionGroupIds (), d->selectionGroups);
+    // The search field (issue #264): a stored selection shows when its name
+    // or comment matches, a group's row when its name or one of its members
+    // does (a group whose name matches shows all its members).
+    const auto q = searchEdit_.getText ();
+    if (q.trim ().isEmpty ())
+        return;
+    auto groupMatches = [&] (int g) { return sc::ui::listSearchMatches (q, { d->selectionGroups.nameOf (g) }); };
+    std::vector<Row> kept;
+    for (const auto& r : rows_)
+    {
+        if (r.item < 0)
+        {
+            bool any = groupMatches (r.group);
+            for (int m : sc::groups::membersOf (d->selectionGroupIds (), r.group))
+                any = any || isItemShown (m);
+            if (any) kept.push_back (r);
+        }
+        else if (isItemShown (r.item) || (r.group != 0 && groupMatches (r.group)))
+            kept.push_back (r);
+    }
+    rows_ = std::move (kept);
+}
+
+bool SelectionPanel::isItemShown (int item) const
+{
+    const auto* d = app.doc ();
+    if (d == nullptr || item < 0 || item >= (int) d->savedSelections.size ()) return false;
+    const auto& sel = d->savedSelections[(size_t) item];
+    return sc::ui::listSearchMatches (searchEdit_.getText (), { sel.name, sel.comment });
+}
+
+void SelectionPanel::setSearchText (const juce::String& text)
+{
+    if (searchEdit_.getText () != text)
+        searchEdit_.setText (text, false);
+    // The stored selections selected before stay selected while they show.
+    std::vector<int> items;
+    if (const auto* d = app.doc (); d != nullptr && d == selListDoc)
+        items = sc::groups::itemsOfRows (rows_, d->selectionGroupIds (), selectedRowIndices ());
+    rebuildRows ();
+    table.updateContent ();
     if (const auto* d = app.doc ())
-        rows_ = sc::groups::buildRows (d->selectionGroupIds (), d->selectionGroups);
+    {
+        std::vector<int> kept;
+        for (int i : items)
+            if (std::any_of (rows_.begin (), rows_.end (), [i] (const Row& r) { return r.item == i; }))
+                kept.push_back (i);
+        table.setSelectedRows (sc::groups::rowsForItems (rows_, d->selectionGroupIds (), kept),
+                               juce::dontSendNotification);
+    }
+    anchorRow = -1;
+    table.repaint ();
 }
 
 void SelectionPanel::syncRows () const
@@ -8957,13 +9041,12 @@ void SelectionPanel::Model::deleteKeyPressed (int)
 SelectionPanel::SelectionPanel (Application& appIn)
     : app (appIn),
       selListDoc (appIn.doc()),   // rows belong to the doc open at construction
-      saveBtn ("Store"), recallBtn ("Recall"), deleteBtn ("Delete")
+      saveBtn ("Add Selection (Shift+F8)")   // issue #264 (was Store)
 {
-    // Names let headless unit tests locate the buttons by name.
+    // Names let headless unit tests locate the button and the field.
     // setComponentID (not setName): findChildWithID matches the component ID.
     saveBtn.setComponentID ("sel-store-btn");
-    recallBtn.setComponentID ("sel-recall-btn");
-    deleteBtn.setComponentID ("sel-delete-btn");
+    searchEdit_.setComponentID ("sel-search");
     auto& header = table.getHeader();
     // JUCE TableHeaderComponent column IDs must be non-zero. Both columns are
     // resized by dragging the edges of their titles (issue #183); the last one
@@ -9024,8 +9107,8 @@ SelectionPanel::SelectionPanel (Application& appIn)
     addAndMakeVisible (&savedLab);
     addAndMakeVisible (&table);
     addAndMakeVisible (&saveBtn);
-    addAndMakeVisible (&recallBtn);
-    addAndMakeVisible (&deleteBtn);
+    addAndMakeVisible (&searchEdit_);
+    searchEdit_.onTextChange = [this] { setSearchText (searchEdit_.getText ()); };
 
     // Excel-style multi-selection: Ctrl/Cmd+click toggles rows, Shift+click
     // range-selects from the anchor row and fits all of it in view, DEL
@@ -9034,16 +9117,12 @@ SelectionPanel::SelectionPanel (Application& appIn)
     table.setSuppressShiftRangeSelection (true);   // we do the exact-range shift select ourselves
 
     saveBtn.onClick = [this] { doSave (); };
-    recallBtn.onClick = [this] { doRecall (primaryRow()); };
-    deleteBtn.onClick = [this] { deleteSelected (); };
 
-    saveBtn.setTooltip ("In Time Range mode this stores the current time range; otherwise it "
-                        "stores the live spectral selection - or, with none active, the time-range "
-                        "selection as a full-height band - under an auto-assigned name like 'Selection 01'.");
-    recallBtn.setTooltip ("Replace the current spectral selection with the first selected saved one. "
-                          "Clicking or double-clicking its row does the same.");
-    deleteBtn.setTooltip ("Remove every selected saved selection from this file's list. DEL instead "
-                          "deletes the audio data of the active selection.");
+    saveBtn.setTooltip ("Store the selection (Shift+F8). In Time Range mode this stores the current time "
+                        "range; otherwise it stores the live spectral selection - or, with none active, the "
+                        "time-range selection as a full-height band - under an auto-assigned name like "
+                        "'Selection 01'. A click on a row recalls it; DEL or right-click > Delete removes "
+                        "the selected ones.");
 
     // Right-clicking a row in the table shows the panel context menu (Load
     // from disk / Close Panel). Deep registration is required: clicks on rows
@@ -9090,10 +9169,6 @@ void SelectionPanel::refresh()
     // (the latter is stored as a full-height band).
     saveBtn.setEnabled (app.hasSpectralSelection () || app.selection.getLength () > 0.0);
 
-    const int nRows = (int) rows_.size ();
-    const bool haveRow = table.getNumSelectedRows () > 0 && primaryRow () < nRows;
-    recallBtn.setEnabled (haveRow);
-    deleteBtn.setEnabled (haveRow);
 }
 
 void SelectionPanel::paint (juce::Graphics& g)
@@ -9112,24 +9187,25 @@ void SelectionPanel::resized()
 {
     auto b = getLocalBounds ().reduced (4, 4);
 
-    // The button strip is pinned to the bottom; the saved-selections list
-    // takes all of the space above it (the old Clone & Multiply section was
-    // moved into the right-click menu so the list gets more room).
-    const int rowH = 28;
-    auto btnRow = b.removeFromBottom (rowH + 8);
+    // The strip is pinned to the bottom, as in the Markers panel (issues
+    // #262, #264): Add Selection (Shift+F8), then the search field filling
+    // the rest; the saved-selections list takes the space above it, with a
+    // gap (the old Clone & Multiply section is in the right-click menu).
+    auto btnRow = b.removeFromBottom (sc::ui::kListBottomStripH);
+    b.removeFromBottom (sc::ui::kListBottomGap);
 
     savedLab.setBounds (b.getX (), b.getY () + 2, b.getWidth (), 16);
     table.setBounds (b.getX (), savedLab.getBottom () + 4,
-                    b.getWidth (), std::max (60, btnRow.getY () - savedLab.getBottom () - 8));
+                    b.getWidth (), std::max (40, b.getBottom () - savedLab.getBottom () - 4));
 
     // The last column (Comment) fills whatever width Name leaves (#183).
     columns_.layout();
 
-    const int gap = 8;
-    const int bw = std::max (52, (btnRow.getWidth () - gap * 2) / 3);
-    saveBtn.setBounds (btnRow.getX (), btnRow.getY () + 2, bw, rowH);
-    recallBtn.setBounds (saveBtn.getRight () + gap, btnRow.getY () + 2, bw, rowH);
-    deleteBtn.setBounds (recallBtn.getRight () + gap, btnRow.getY () + 2, bw, rowH);
+    const juce::Font btnFont = getLookAndFeel ().getTextButtonFont (saveBtn, sc::ui::kListBottomStripH);
+    const int addW = juce::GlyphArrangement::getStringWidthInt (btnFont, saveBtn.getButtonText ()) + 24;
+    saveBtn.setBounds (btnRow.removeFromLeft (std::min (addW, btnRow.getWidth ())));
+    btnRow.removeFromLeft (std::min (8, btnRow.getWidth ()));
+    searchEdit_.setBounds (btnRow);
 }
 
 void SelectionPanel::doSave()
@@ -9165,6 +9241,9 @@ void SelectionPanel::doSave()
     s.name = nextSelectionName ();   // "Selection 01", "Selection 02", ...
     s.data = std::move (toSave);
     d->addSavedSelection (std::move (s));
+    // A new selection the search would hide clears the search (#264).
+    if (! isItemShown ((int) d->savedSelections.size () - 1))
+        searchEdit_.setText ({}, false);
 
     // The list persists with the file's unified metadata on Save.
     refresh();

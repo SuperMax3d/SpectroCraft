@@ -5726,6 +5726,15 @@ void MainWindow::refreshSpectrogram()
 
 // Spectral Controls > "Show harmonics" (also Ctrl+H): toggle the spectrogram's
 // harmonic markers. syncSharedState repaints both views and persists the flag.
+// Shift+F8 (issue #264): stores the selection under the next free name, as
+// the Selection panel's Add Selection (Shift+F8) button does.
+void MainWindow::storeSelection()
+{
+    if (selectionPanel == nullptr) return;
+    selectionPanel->doSave ();
+    if (app.onStateChange) app.onStateChange ();
+}
+
 void MainWindow::toggleHarmonicMarkers()
 {
     app.settings.specHarmVisible = !app.settings.specHarmVisible;
@@ -13123,6 +13132,13 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
         handleFindPrevious ();
         return true;
     }
+    // Shift+F8 stores the selection, as the Selection panel's Add Selection
+    // (Shift+F8) button (issue #264, asked in #258 too).
+    if (key == juce::KeyPress (juce::KeyPress::F8Key, juce::ModifierKeys::shiftModifier, 0))
+    {
+        storeSelection ();
+        return true;
+    }
     if (key == juce::KeyPress ('l', juce::ModifierKeys::commandModifier, 0))
     {
         app.toggleLoop();
@@ -13787,7 +13803,7 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "cmd+shift+g", "Change Gain" }, { "cmd+shift+n", "Normalize" }, { "cmd+shift+i", "Fade In" },
             { "cmd+shift+o", "Fade Out" }, { "cmd+shift+e", "Filter EQ" }, { "cmd+shift+t", "Time Stretch" },
             { "cmd+shift+r", "Repeat the last effect" }, { "cmd+shift+p", "Run the selected action" },
-            { "cmd+shift+f", "Media" }, { "cmd+shift+c", "Copy to New File" },
+            { "cmd+shift+f", "Media" }, { "cmd+shift+c", "Copy to New File" }, { "shift+f8", "Add Selection" },
             { "alt+shift+=", "FFT size up" }, { "alt+shift++", "FFT size up" }, { "alt+shift+-", "FFT size down" },
             { "=", "Raise the selection by 6 dB" }, { "+", "Raise the selection by 6 dB" },
             { "-", "Lower the selection by 6 dB" }, { "shift+=", "Raise the selection by 1 dB" },
