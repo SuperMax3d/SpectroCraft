@@ -6531,6 +6531,18 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
         detailsCollapsed_ = app.recentStore->getBoolValue ("markers_details_collapsed", false);
     detailsBtn_.setCollapsed (detailsCollapsed_);
     // The editor's rows are the table's: a marker may take several (#161).
+    // Its rows together are the selection, so its slow second click and F2
+    // (issue #257) edit it as they edit a marker on one row.
+    cellEdit_.rowIsTheSelection = [this] (int row)
+    {
+        const int item = lines_.itemOfRow (row);
+        return item >= 0 && table.isRowSelected (row)
+               && lines_.itemsOf (table.getSelectedRows()) == std::vector<int> { item };
+    };
+    // Issue #263: the field covers all the marker's rows and shows all its
+    // lines; Shift+Enter adds a line to a Title or a Comment.
+    cellEdit_.rowSpanOf = [this] (int row) { return lines_.groupOf (row); };
+    cellEdit_.allowsLineBreaks = [] (int, int col) { return col == 1 || col == 4; };
     cellEdit_.canEdit = [this] (int row, int col)
     {
         row = lines_.itemOfRow (row);
@@ -6556,6 +6568,8 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
         if (row != selectedRow || row < 0 || row >= (int) app.markers().count())
             return false;
         juce::TextEditor& field = col == 1 ? titleEdit : col == 2 ? beginEdit : col == 3 ? endEdit : commentEdit;
+        if (&field == &titleEdit)
+            fitTitleFieldTo (text);   // a title on several lines (issue #263)
         field.setText (text, false);
         pendingEdits |= col == 1 ? kPendingTitle : col == 2 ? kPendingBegin : col == 3 ? kPendingEnd : kPendingComment;
         commitPendingEdits();
@@ -6631,14 +6645,14 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     // component, not to the TableListBox itself.
     table.addMouseListener (this, true);
 
-    addBtn.setTooltip ("Add a marker at the playhead (F8 or F2). With an active selection it "
+    addBtn.setTooltip ("Add a marker at the playhead (F8). With an active selection it "
                        "creates a region marker spanning the selection; otherwise a point marker.");
     deleteBtn.setTooltip ("Delete every selected marker from the list and from both views.");
     table.setTooltip ("Double-click a row to edit its details in the fields below. "
                       "Ctrl+click toggles rows, Shift+click range-selects from the last plain click "
                       "and fits all of it in view; DEL deletes the AUDIO of the selected markers' "
                       "time range (undoable) - right-click > Delete Selected removes the markers. "
-                      "Right-click for copy/paste.");
+                      "F2 edits the selected marker in place (its first column). Right-click for copy/paste.");
     beginEdit.setTooltip ("Begin time of the selected marker, in seconds. Press Return or leave "
                           "the field to apply, Esc to revert.");
     endEdit.setTooltip ("End time of the selected marker, in seconds (leave empty for a point marker). "
@@ -6809,6 +6823,16 @@ double MarkerListPanel::parseMarkerTime (const juce::String& s, bool duration, b
     return v;
 }
 
+// The Title field is one line; a title that holds line breaks (typed with
+// Shift+Enter in the list, issue #263, or imported) needs a multi-line
+// editor, or JUCE asserts. Enter still commits it.
+void MarkerListPanel::fitTitleFieldTo (const juce::String& text)
+{
+    const bool multi = text.containsAnyOf ("\r\n");
+    if (multi != titleEdit.isMultiLine())
+        titleEdit.setMultiLine (multi, false);
+}
+
 void MarkerListPanel::updateDetails()
 {
     if (selectedRow < 0 || selectedRow >= (int) app.markers().count())
@@ -6827,7 +6851,10 @@ void MarkerListPanel::updateDetails()
     // from elsewhere must not wipe what the user is typing.
     auto put = [this] (juce::TextEditor& ed, int bit, const juce::String& t)
     {
-        if ((pendingEdits & bit) == 0) ed.setText (t, juce::dontSendNotification);
+        if ((pendingEdits & bit) != 0) return;
+        if (&ed == &titleEdit)
+            fitTitleFieldTo (t);   // a title on several lines (issue #263)
+        ed.setText (t, juce::dontSendNotification);
     };
     editing = true;
     put (beginEdit, kPendingBegin, markerTimeText (m.start, false));

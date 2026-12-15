@@ -12608,6 +12608,26 @@ void MainWindow::handleFindPrevious ()
 #endif
 }
 
+// F2 (issue #257): the list holding `focus` (the keyboard focus) edits its
+// selected item in place, in the first column that can be edited, as a slow
+// second click does. The lists that edit in place are the ones of issue #94.
+bool MainWindow::editListSelection (const juce::Component* focus)
+{
+    if (focus == nullptr) return false;
+    std::vector<sc::ui::TableCellEditor*> editors;
+    if (markersPanel != nullptr)   editors.push_back (&markersPanel->cellEditor ());
+#if defined(SC_ENABLE_AI) && SC_ENABLE_AI
+    if (transcriptionPanel != nullptr) editors.push_back (&transcriptionPanel->cellEditor ());
+#endif
+    if (selectionPanel != nullptr) editors.push_back (&selectionPanel->cellEditor ());
+    if (drawingPanel != nullptr)   editors.push_back (&drawingPanel->cellEditor ());
+    if (tablesPanel != nullptr)    editors.push_back (&tablesPanel->cellEditor ());
+    for (auto* ed : editors)
+        if (ed->isPartOfList (focus))
+            return ed->editSelection ();
+    return false;
+}
+
 bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
 {
     // The custom toolbar shortcuts' own keys (issue #43) come first: they
@@ -13009,7 +13029,7 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     // Selection tools: S = Time Range, M = Marquee, L = Lasso, P = Paintbrush,
     // G = Line (issue #201; it was Shift+L).
     // (M and L were reassigned from "add marker" / "loop", which moved to
-    // F2/F8 and Ctrl+L respectively.)
+    // F8 and Ctrl+L respectively.)
     if (!mods.isCommandDown() && !mods.isAltDown())
     {
         // Windows reports letter key codes in uppercase; normalise for the
@@ -13077,8 +13097,11 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
         app.toggleLoop();
         return true;
     }
-    if (key == juce::KeyPress (juce::KeyPress::F2Key, juce::ModifierKeys::noModifiers, 0)
-        || key == juce::KeyPress (juce::KeyPress::F8Key, juce::ModifierKeys::noModifiers, 0))
+    // F2 edits the selected item of the list that has the keyboard focus, as
+    // a slow second click does (issue #257); it no longer adds a marker.
+    if (key == juce::KeyPress (juce::KeyPress::F2Key, juce::ModifierKeys::noModifiers, 0))
+        return editListSelection (juce::Component::getCurrentlyFocusedComponent ());
+    if (key == juce::KeyPress (juce::KeyPress::F8Key, juce::ModifierKeys::noModifiers, 0))
     {
         // Region marker spanning the selection if there is one,
         // otherwise a point marker at the cursor. (Markers persist with the
@@ -13750,7 +13773,7 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "s", "Time Range" }, { "m", "Marquee" }, { "l", "Lasso" }, { "p", "Paintbrush" }, { "g", "Line" },
             { "v", "Move" },
             { "[", "Brush Smaller" }, { "]", "Brush Larger" }, { "f3", "Find Next" }, { "cmd+f3", "Find Previous" },
-            { "cmd+l", "Loop" }, { "f2", "Add Marker" }, { "f8", "Add Marker" }, { "f9", "Waveform / Spectrogram" },
+            { "cmd+l", "Loop" }, { "f2", "Edit the list's selected item" }, { "f8", "Add Marker" }, { "f9", "Waveform / Spectrogram" },
             { "shift+f9", "Waveform / Spectrogram" } };
         for (int c = 1; c <= 9; ++c)
         {

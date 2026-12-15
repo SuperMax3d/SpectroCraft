@@ -163,7 +163,7 @@ Command commandForKey (const juce::KeyPress& key)
         if (code == juce::KeyPress::endKey)       return Command::GoToEnd;
         if (code == juce::KeyPress::escapeKey)    return Command::ClearSelection;
         if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) return Command::Delete;
-        if (code == juce::KeyPress::F2Key || code == juce::KeyPress::F8Key) return Command::Marker;
+        if (code == juce::KeyPress::F8Key) return Command::Marker;   // not F2 (issue #257)
     }
     if (mods == shift && code == juce::KeyPress::F10Key) return Command::Record;
     if (mods == cmd)

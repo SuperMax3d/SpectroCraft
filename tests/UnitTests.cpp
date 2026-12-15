@@ -32043,6 +32043,8 @@ static void testWriteDataToNewChannels()
 #include "regression/markers_folder.inc"  // Markers panel folder-wide search (issue #93)
 #include "regression/desktop_103_110.inc" // desktop issues #103-#110 (presets, unsaved question, footer, Markers - Folder)
 #include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
+#include "regression/lists_257.inc"        // F2 edits the focused list's selected item in place, F8 alone adds a marker (#257)
+#include "regression/lists_263.inc"        // a marker on several lines edited in the list: the field covers its rows, Shift+Enter (#263)
 #include "regression/lists_161.inc"        // Markers and Media lists: Show multiple lines (issue #161)
 #include "regression/media_117.inc"        // Media panel (#117), document tab header menu (#109, #117)
 #include "regression/workspace_bar_140.inc" // the workspace bar's separator (#140)
@@ -32340,6 +32342,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("media panel: options chevrons, defaults, settings (#142)", testMediaPanelOptions142);
     SC_RUN_TEST ("media panel: Close, Open Containing Folder, Run Action (#142)", testMediaPanelContextMenu142);
     SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);
+    SC_RUN_TEST ("lists: F2 edits the selected item in place, F8 adds a marker (#257)", testListsF2Edit257);
+    SC_RUN_TEST ("lists: a marker on several lines edited in the list (#263)", testListsMultiLineEdit263);
     SC_RUN_TEST ("lists: entries on several rows, the JUCE row groups (#161)", testLineRows161);
     SC_RUN_TEST ("lists: Markers, Show multiple lines (#161)", testMarkersMultiLine161);
     SC_RUN_TEST ("lists: Media, Show multiple lines (#161)", testMediaMultiLine161);

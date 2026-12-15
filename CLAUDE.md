@@ -152,7 +152,12 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
 - Lists (issue #94): a cell is edited in place by a slow second click through `sc::ui::TableCellEditor`
   (`include/CellEditor.h`): the model forwards `cellClicked` (first, before the panel changes the selection),
   `cellDoubleClicked` and `selectedRowsChanged`; the panel gives `canEdit` / `textFor` / `onCommit`. Every list
-  handles DEL (`deleteKeyPressed`) on its selected items. The fold chevron is `sc::ui::CollapseChevron`
+  handles DEL (`deleteKeyPressed`) on its selected items; F2 opens the field on the focused list's selected item, in
+  its first column that can be edited (issue #257: `TableCellEditor::editSelection`, routed by
+  `MainWindow::editListSelection`; F8 alone adds a marker; tests `tests/regression/lists_257.inc`). Issue #263: the
+  panel's `rowSpanOf` gives an entry's rows (the field covers them and grows to show every line) and `allowsLineBreaks`
+  the cells where Shift+Enter starts a new line (the field is `TableCellEditor::Field`; tests
+  `tests/regression/lists_263.inc`). The fold chevron is `sc::ui::CollapseChevron`
   (`include/SplitterStyle.h`). Tests `tests/regression/lists_94.inc`. An entry shown on several lines (Markers and
   Media lists, "Show multiple lines", issue #161) takes one table row per line: `sc::ui::LineRows`
   (`include/LineRows.h`) maps rows to entries, and the vendored JUCE's `ListBox::rowGroupOf` (a SPECTROCRAFT PATCH)

@@ -107,7 +107,7 @@ enum class Command
 {
     None, PlayPause, Stop, Record, GoToStart, GoToEnd, SelectAll, ClearSelection,
     Delete, Undo, Redo, Save, ZoomIn, ZoomOut, ZoomAll, TogglePanels,
-    Marker   // F2 / F8 as on the desktop: Add Marker, or Start / Stop Marker while recording (issue #174)
+    Marker   // F8 as on the desktop: Add Marker, or Start / Stop Marker while recording (issue #174; F2 is no longer one, #257)
 };
 Command commandForKey (const juce::KeyPress&);
 } // namespace scm::screen
