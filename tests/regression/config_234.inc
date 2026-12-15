@@ -1,6 +1,7 @@
 // Issue #234 (Max): Window > Configuration, a panel closed for a new user that
 // floats the first time it is opened, with the waveform's colour, the
-// selection's transparency, the spectral selection's time band transparency
+// selection's opacity, the spectral selection's time band opacity (both
+// transparencies before #246)
 // and other colours (include/Appearance.h, include/ConfigurationPanel.h).
 // Included by tests/UnitTests.cpp.
 
@@ -18,11 +19,11 @@ static void testConfiguration234()
                "#234: the default selection fill, time band fill and edge");
         sc::look::Appearance b;
         b.waveform = juce::Colours::orange;
-        b.selectionTransparency = 0.25f;
+        b.selectionOpacity = 0.75f;
         CHECK (sc::look::fromJson (sc::look::toJson (b)) == b && sc::look::fromJson ("broken") == a
                    && sc::look::fromJson ("{\"waveform\": \"zz\"}") == a,
                "#234: saved as JSON and read back; broken text gives the defaults");
-        CHECK (sc::look::options().size() >= 9, "#234: the options");
+        CHECK (sc::look::options().size() >= 10, "#234: the options");
     }
 
     const juce::File store = makeTempFile ("config234.recent");
@@ -84,28 +85,28 @@ static void testConfiguration234()
                 }
             CHECK (pink > 100 && teal == 0, "#234: the waveform is drawn in the new colour: " + juce::String (pink) + " / " + juce::String (teal));
 
-            // Selection Transparency: 0 % = opaque.
+            // Selection Opacity (a transparency before #246): 100 % = opaque.
             panel->setColour ("waveform", sc::look::Appearance().waveform);
             panel->setColour ("trackBackground", juce::Colours::black);
-            CHECK (panel->setTransparency ("selectionTransparency", 0.0f) && sc::look::get().selectionFill().getAlpha() == 255,
-                   "#234: Selection Transparency 0 %");
+            CHECK (panel->setOpacity ("selectionOpacity", 1.0f) && sc::look::get().selectionFill().getAlpha() == 255,
+                   "#234: Selection Opacity 100 %");
             app.setSelection ({ 0.5, 1.5 });
             const auto pr = wv->plotRect();
             const int sx = (int) std::lround (wv->timeToX (1.0));
             const auto img2 = wv->createComponentSnapshot (wv->getLocalBounds(), true, 1.0f);
             CHECK (img2.getPixelAt (sx, pr.getY() + 2) == juce::Colour (70, 130, 255), "#234: an opaque selection shows its own colour");
-            panel->setTransparency ("selectionTransparency", 1.0f);
+            panel->setOpacity ("selectionOpacity", 0.0f);
             const auto img3 = wv->createComponentSnapshot (wv->getLocalBounds(), true, 1.0f);
             CHECK (img3.getPixelAt (sx, pr.getY() + 2) == juce::Colours::black, "#234: an invisible one lets the background through");
             app.setSelection ({});
         }
-        // The spectral selection's time band has its own transparency.
-        CHECK (panel->setTransparency ("spectralBandTransparency", 0.5f)
+        // The spectral selection's time band has its own opacity.
+        CHECK (panel->setOpacity ("spectralBandOpacity", 0.5f)
                    && std::abs (sc::look::get().spectralBandFill().getFloatAlpha() - 0.5f) < 0.01f,
-               "#234: Spectral Band Transparency");
+               "#234: Spectral Band Opacity");
         // Reset one, then all.
-        panel->resetOption ("spectralBandTransparency");
-        CHECK (std::abs (sc::look::get().spectralBandTransparency - sc::look::Appearance().spectralBandTransparency) < 1e-6f,
+        panel->resetOption ("spectralBandOpacity");
+        CHECK (std::abs (sc::look::get().spectralBandOpacity - sc::look::Appearance().spectralBandOpacity) < 1e-6f,
                "#234: Reset puts one option back");
         panel->setColour ("playhead", juce::Colours::yellow);
         CHECK (sc::look::get().playhead == juce::Colours::yellow, "#234: Playhead Color");

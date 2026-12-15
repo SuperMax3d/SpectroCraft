@@ -1,10 +1,11 @@
 #pragma once
-// SpectroCraft - the Configuration panel (issue #234; Window > Configuration,
+// SpectroCraft - the Configuration panel (issues #234, #246; Window > Configuration,
 // dock panel "config"): closed for a new user, floating the first time it is
 // opened (no group of its own), then wherever the user leaves it. One row per
-// option of sc::look::options() (include/Appearance.h): a colour (a swatch
-// that opens a colour picker) or a transparency (0 .. 100 %), each with its
-// own Reset, and Reset All. Every change goes through onChange at once
+// option of sc::look::options() (include/Appearance.h): an opacity (a slider,
+// 0 % invisible .. 100 % opaque; the sliders come first, issue #246) or a
+// colour (a swatch that opens a colour picker), each with its own Reset, and
+// Reset All. Every change goes through onChange at once
 // (MainWindow sets it, saves it and repaints): the views only read the
 // colours while they paint, so nothing is recomputed.
 #include <JuceHeader.h>
@@ -27,9 +28,9 @@ public:
     /** What the rows show. */
     const sc::look::Appearance& appearance() const noexcept { return look_; }
 
-    /** As the user would (tests): a colour or a transparency (0..1) by option id. */
+    /** As the user would (tests): a colour or an opacity (0..1) by option id. */
     bool setColour (const juce::String& id, juce::Colour c);
-    bool setTransparency (const juce::String& id, float amount);
+    bool setOpacity (const juce::String& id, float amount);
     void resetOption (const juce::String& id);
     void resetAll();
     int numRows() const noexcept { return (int) rows_.size(); }

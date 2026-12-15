@@ -222,7 +222,9 @@ public:
     }
     bool isStored() const { return stored; }
 
-    // Right-click on the button: context menu (Convert to marker / Clear).
+    // Right-click on the button (Ctrl+click on macOS too): its context menu
+    // (Re-store from Current Analysis / Select Data / Convert to Marker /
+    // Clear / Clear All; issue #246).
     std::function<void()> onRightClick;
 
     void paintButton (juce::Graphics& g, bool shouldDrawButtonAsHighlighted,
@@ -268,19 +270,33 @@ public:
     void resyncFromSettings();
 
     // Snapshot button semantics (also used by unit tests):
-    //   - empty slot:  plain click stores the currently analysed time segment
+    //   - empty slot:  a click stores the currently analysed time segment
     //                  into slot i and shows its curve;
-    //   - stored slot: plain click only toggles the overlay on/off (the stored
-    //                  value is NOT updated); Ctrl+click re-stores it from the
-    //                  current selection/cursor; Shift+click clears the slot.
-    // The modifier keys default to whatever is physically held, so tests can
-    // pass explicit ones.
-    void handleSnapshotClick (int i,
-                              juce::ModifierKeys mods =
-                                  juce::ModifierKeys::getCurrentModifiers());
+    //   - stored slot: a click only toggles the overlay on/off (the stored
+    //                  value is NOT updated).
+    // Issue #246: no modifier changes a click any more (Ctrl+click used to
+    // re-store, Shift+click to clear); those are in the button's right-click
+    // menu (snapshotMenuFor / runSnapshotMenuItem).
+    void handleSnapshotClick (int i);
     // Curve-mode variant: the same semantics applied to curveSnaps[i] in
     // axis modes 3..5.
-    void handleCurveSnapshotClick (int i, juce::ModifierKeys mods);
+    void handleCurveSnapshotClick (int i);
+    // Stores the current analysis into slot i of the current mode's store
+    // (an empty slot's click, the menu's "Re-store from Current Analysis")
+    // and shows it. False when nothing is analysed yet.
+    bool storeSnapshot (int i);
+    // Clears slot i of the current mode's store (the menu's "Clear").
+    void clearSnapshot (int i);
+    // The menu's "Select Data" (issue #246): makes slot i's source file active
+    // and selects the time segment its curve was stored from again (the
+    // playhead alone when it was stored from the cursor); a curve slot (modes
+    // 3..5) also puts back the spectral selection that masked it (none when
+    // there was none). False when the slot is empty or its file was closed.
+    bool selectSnapshotData (int i);
+    // The button's right-click menu (ids SnapMenu*) and what an item does.
+    enum SnapMenuIds { SnapMenuRestore = 1, SnapMenuSelectData, SnapMenuMarker, SnapMenuClear, SnapMenuClearAll };
+    juce::PopupMenu snapshotMenuFor (int i) const;
+    void runSnapshotMenuItem (int i, int itemId);
     // True when slot i holds data for the CURRENT mode (classic store or
     // matching curve store).
     bool slotHasData (int i) const;
@@ -742,6 +758,9 @@ private:
         std::vector<CurveData> data;   // per visible channel (same order)
         FileDoc* source = nullptr;
         std::vector<int> chans;
+        // The source file's spectral selection at store time (it masked the
+        // curves; empty = none): "Select Data" puts it back (issue #246).
+        SpectralSelection mask;
     };
     CurveSnapshot curveSnaps[8];
 
@@ -849,7 +868,7 @@ private:
     // Rebuild curve slot i from its source file using the parameters stored
     // in the slot itself. Clears the slot when the source is gone.
     void recomputeCurveSlot (int i);
-    // Clear curve slot i (Shift+click on a curve-mode button).
+    // Clear curve slot i (its button's menu, "Clear", in a curve mode).
     void clearCurveSlot (int i);
     // Live-analysis convenience wrapper: uses the active document.
     void computeRegion (double t0, double t1, int n,
@@ -862,7 +881,7 @@ private:
     void recomputeSnapshots();
     // Rebuild one slot's curve from its source file at the current FFT size.
     void recomputeSnapshotSlot (int i);
-    // Right-click context menu on snapshot button i (Convert to marker / Clear).
+    // Right-click context menu on snapshot button i (snapshotMenuFor).
     void showSnapshotMenu (int i);
     // Re-derive the 1/3-octave band values of every snapshot (cheap: no FFT).
     void refreshSnapshotBands();

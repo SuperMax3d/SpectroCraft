@@ -1085,9 +1085,11 @@ void WaveformView::paint (juce::Graphics& g)
     // (identical behaviour to the spectral view).
 
     // Issue #171: the time segments of the Frequency Analysis curves shown
-    // from this file, in their buttons' colours, under the time selection.
+    // from this file, in their buttons' colours, under the time selection
+    // (Window > Configuration's opacity, issue #246).
     sc::ind::drawStoredRanges (g, sc::ind::storedRangesForView (app), pr,
-                               [this] (double t) { return timeToX (t); });
+                               [this] (double t) { return timeToX (t); },
+                               sc::look::get().storedRangeOpacity, sc::look::get().storedRangeEdgeAlpha());
 
     // Time selection highlight — blue fill with solid edge lines so it stays
     // clearly visible even over the teal waveform. Clipped to the plot so an

@@ -3515,15 +3515,15 @@ static void testSnapshotStoreAndRecompute()
     CHECK (std::abs (view.snapshotT0 (1) - 2.5) < 1e-9 && std::abs (view.snapshotT1 (1) - 3.5) < 1e-9,
           "plain click did not update the stored segment");
 
-    // Ctrl+click re-stores from the current live region ([0.5, 1.5]).
-    view.handleSnapshotClick (1, juce::ModifierKeys (juce::ModifierKeys::commandModifier));
-    CHECK (view.snapshotShown (1), "Ctrl+click shows the updated curve");
+    // The menu's Re-store (Ctrl+click before #246) re-stores from the current live region ([0.5, 1.5]).
+    view.runSnapshotMenuItem (1, FFTAnalysisView::SnapMenuRestore);
+    CHECK (view.snapshotShown (1), "Re-store shows the updated curve");
     CHECK (std::abs (view.snapshotT0 (1) - 0.5) < 1e-9 && std::abs (view.snapshotT1 (1) - 1.5) < 1e-9,
-          "Ctrl+click updated the stored segment to the live region");
+          "Re-store updated the stored segment to the live region");
 
-    // Shift+click clears the slot.
-    view.handleSnapshotClick (1, juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
-    CHECK (view.snapshotN (1) == 0 && !view.snapshotShown (1), "Shift+click cleared the snapshot slot");
+    // The menu's Clear (Shift+click before #246) clears the slot.
+    view.runSnapshotMenuItem (1, FFTAnalysisView::SnapMenuClear);
+    CHECK (view.snapshotN (1) == 0 && !view.snapshotShown (1), "Clear cleared the snapshot slot");
 
     // Multi-file: opening another file does NOT clear stored snapshots - they
     // are shared across all open files and each one remembers its source doc.
@@ -15339,10 +15339,10 @@ static void testCurveAnalysisModes()
         CHECK (view.curveSnapMode (1) == 4 && view.slotHasData (1),
               "mode-4 click stored a mode-4 curve snapshot in its own slot");
 
-        // Shift+click clears the active-mode slot.
-        view.handleSnapshotClick (1, juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
+        // The menu's Clear empties the active-mode slot.
+        view.clearSnapshot (1);
         CHECK (!view.slotHasData (1) && view.curveSnapMode (1) < 0,
-              "shift+click cleared the curve slot");
+              "Clear cleared the curve slot");
 
         // Classic store still works in classic modes.
         view.setAxisMode (0);
@@ -32084,7 +32084,8 @@ static void testWriteDataToNewChannels()
 #include "NoteSynth.h"                          // Play Notes (#227c)
 #include "regression/music_227c.inc"        // Max's third round on #227: Configure Sheet, texts in place, engines, Play Notes
 #include "regression/music_227d.inc"        // Max's fourth round on #227: the track zoomed out, greyed fields' hints
-#include "regression/config_234.inc"        // Window > Configuration: the tracks' colours and transparencies (#234)
+#include "regression/config_234.inc"        // Window > Configuration: the tracks' colours and opacities (#234, #246)
+#include "regression/stored_menu_246.inc"   // Frequency Analysis stored curves' right-click menu, opacity sliders (#246)
 #include "regression/coherence_236.inc"     // Effects > Coherence Extractor: coherent / incoherent parts (#236)
 #include "regression/record_237.inc"        // Record into the open file from the playhead, one undo step (#237)
 #include "regression/music_233.inc"         // Music Sheet: no track without notes, play button on the left, Alt = pitch only (#233)
@@ -32379,7 +32380,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("keyboard shortcuts: set, refused, run, shown in the menus, saved (#189)", testUserShortcutsInApp189);
     SC_RUN_TEST ("keyboard shortcuts: the editor (#189)", testShortcutsEditor189);
     SC_RUN_TEST ("keyboard shortcuts: Shift+Home / Shift+End select to the start / end (#231)", testShiftHomeEnd231);
-    SC_RUN_TEST ("configuration panel: colours and transparencies (#234)", testConfiguration234);
+    SC_RUN_TEST ("configuration panel: colours and opacities (#234)", testConfiguration234);
+    SC_RUN_TEST ("frequency analysis: the stored curves' right-click menu, Select Data (#246)", testStoredCurveMenu246);
+    SC_RUN_TEST ("configuration panel: opacity sliders first, stored analysis range opacity (#246)", testOpacitySliders246);
     SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);
     SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);
     SC_RUN_TEST ("recording: take helpers, channels and rate (#237)", testRecordTakeHelpers237);

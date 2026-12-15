@@ -113,7 +113,10 @@ constexpr float kStoredEdgeAlpha = 0.6f;
 std::vector<StoredRange> storedRangesForView (const Application& app);
 
 // Draws each range over `area`'s full height, clipped to `area` (slot order:
-// a later slot covers an earlier one where they overlap).
+// a later slot covers an earlier one where they overlap). The desktop passes
+// Window > Configuration's Stored Analysis Range Opacity (issue #246) as the
+// fill and its end lines' alphas.
 void drawStoredRanges (juce::Graphics& g, const std::vector<StoredRange>& ranges, juce::Rectangle<int> area,
-                       const std::function<double (double)>& timeToX);
+                       const std::function<double (double)>& timeToX,
+                       float fillAlpha = kStoredFillAlpha, float edgeAlpha = kStoredEdgeAlpha);
 } // namespace sc::ind

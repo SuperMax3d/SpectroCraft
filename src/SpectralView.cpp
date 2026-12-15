@@ -3027,7 +3027,7 @@ void SpectralView::drawTimeSelectionOverlay (juce::Graphics& g)
     // (issue #199): the shapes' own mask is what is selected.
     const FileDoc* d = app.doc();
     const bool ofSpectral = (d != nullptr && !d->spectralSel.empty()) || selectionGestureLive();
-    // Window > Configuration (issue #234): the colour and both transparencies.
+    // Window > Configuration (issues #234, #246): the colour and both opacities.
     const auto& look = sc::look::get();
     g.setColour (ofSpectral ? look.spectralBandFill() : look.selectionFill());
     g.fillRect ((float) x1, (float) selTop, (float) std::max (0.0, x2 - x1), (float) (selBot - selTop));
@@ -3097,7 +3097,7 @@ void SpectralView::drawSpectralShapesOverlay (juce::Graphics& g, bool includeLiv
     const auto& shown = hideCommitted ? emptyShapes : committed;
 
     // Same blue family as the time selection; previews are brighter.
-    // Window > Configuration (issue #234): the selection's colour and transparency.
+    // Window > Configuration (issue #234): the selection's colour and opacity.
     const auto& look = sc::look::get();
     const juce::Colour fillCol = haveLive ? look.selection.withAlpha (std::min (1.0f, look.selectionFill().getFloatAlpha() * 1.2f))
                                           : look.selectionFill();
@@ -3317,7 +3317,8 @@ void SpectralView::drawOverlays (juce::Graphics& g)
     // from this file, in their buttons' colours, under the time selection
     // (live view only; an export never carries them).
     sc::ind::drawStoredRanges (g, sc::ind::storedRangesForView (app), pr,
-                               [this] (double t) { return timeToX (t); });
+                               [this] (double t) { return timeToX (t); },
+                               sc::look::get().storedRangeOpacity, sc::look::get().storedRangeEdgeAlpha());
     drawTimeSelectionOverlay (g);
     drawSpectralShapesOverlay (g, true);
     drawMarkersOverlay (g, showMarkerTitles, false);

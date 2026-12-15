@@ -520,7 +520,9 @@ void SnapshotButton::paintButton (juce::Graphics& g, bool shouldDrawButtonAsHigh
 
 void SnapshotButton::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.mods.isRightButtonDown() && onRightClick)
+    // isPopupMenu: the right button, or Ctrl+click on macOS (issue #246: a
+    // modified left click no longer has its own meaning on these buttons).
+    if (e.mods.isPopupMenu() && onRightClick)
     { onRightClick (); return; }
     juce::Button::mouseDown (e);
 }
@@ -3228,28 +3230,58 @@ void FFTAnalysisView::refreshSnapshotButtonStates()
     storedCurvesChanged();   // the buttons now address the other store
 }
 
-void FFTAnalysisView::handleCurveSnapshotClick (int i, juce::ModifierKeys mods)
+void FFTAnalysisView::handleCurveSnapshotClick (int i)
 {
     auto& cs = curveSnaps[i];
     const bool stored = (cs.mode == axisMode_ && !cs.data.empty());
-
-    if (mods.isShiftDown())
+    if (!stored)
     {
-        clearCurveSlot (i);
-        repaint();
+        storeSnapshot (i);   // empty slot: store the current live curve
         return;
     }
+    // A click on a stored slot only toggles the overlay, never updates it.
+    cs.shown = !cs.shown;
+    invalidateHarmonicCache();
+    snapBtns[i].setToggleState (cs.shown, juce::dontSendNotification);
+    snapBtns[i].setStored (true);
+    updateSnapshotTooltip (i);
+    storedCurvesChanged();
+    repaint();
+}
 
-    if (!stored || mods.isCommandDown())
+void FFTAnalysisView::handleSnapshotClick (int i)
+{
+    if (axisMode_ >= 3)
+        return handleCurveSnapshotClick (i);
+
+    auto& s = snapshots[i];
+    if (!(s.n > 0))
     {
-        // Empty slot: store the current live curve. Stored slot + Ctrl+click:
-        // re-store it from the region currently being analysed.
+        storeSnapshot (i);   // empty slot: store the analysed time segment
+        return;
+    }
+    // A click on a stored slot only toggles the overlay, never updates it.
+    s.shown = !s.shown;
+    snapBtns[i].setToggleState (s.shown, juce::dontSendNotification);
+    snapBtns[i].setStored (true);
+    updateSnapshotTooltip (i);
+    storedCurvesChanged();
+    repaint();
+}
+
+bool FFTAnalysisView::storeSnapshot (int i)
+{
+    if (i < 0 || i >= 8)
+        return false;
+    if (axisMode_ >= 3)
+    {
         if (liveCurves.empty() || liveCurves[0].x.empty())
         {
-            snapBtns[i].setToggleState (false, juce::dontSendNotification); // nothing to store yet
-            return;
+            // Nothing to store yet: an empty slot stays empty, a stored one keeps its state.
+            snapBtns[i].setToggleState (slotHasData (i) && curveSnaps[i].shown, juce::dontSendNotification);
+            return false;
         }
-
+        auto& cs = curveSnaps[i];
         cs.mode = axisMode_;
         cs.t0 = cachedT0;
         cs.t1 = cachedT1;
@@ -3259,77 +3291,97 @@ void FFTAnalysisView::handleCurveSnapshotClick (int i, juce::ModifierKeys mods)
         cs.data = liveCurves;   // copy of the current live curves (already tracked/smoothed)
         cs.source = app.doc();  // remember which file this came from
         cs.chans = cachedCurveChans_;   // the channels behind liveCurves
+        // The spectral selection that masked them, for "Select Data".
+        cs.mask = (cs.source != nullptr) ? cs.source->spectralSel : SpectralSelection{};
         cs.shown = true;        // newly captured data is shown
+        invalidateHarmonicCache();
+        snapBtns[i].setToggleState (true, juce::dontSendNotification);
+        snapBtns[i].setStored (true);
+        updateSnapshotTooltip (i);
+        storedCurvesChanged();
+        repaint();
+        return true;
     }
-    else
-    {
-        // Plain click on a stored slot: only toggle the overlay, never update.
-        cs.shown = !cs.shown;
-    }
-    invalidateHarmonicCache();
 
-    snapBtns[i].setToggleState (cs.shown, juce::dontSendNotification);
+    // The live cache is exactly the analysed region at the current settings,
+    // so a copy suffices; later changes of FFT size / window type recompute it
+    // from t0..t1 (from its source file's engine - snapshots are shared across
+    // all open files). In the dB-SPL pipeline the live cache holds band values
+    // only (mags is empty); that is still storable - snapshots rebuild their
+    // bands from the source engine.
+    auto& s = snapshots[i];
+    const bool pascalStore = pascalThirdOct() && !thirdOctMags.empty();
+    if (!pascalStore && (!(cachedN > 1) || mags.empty()))
+    {
+        snapBtns[i].setToggleState (s.n > 0 && s.shown, juce::dontSendNotification); // nothing to store yet
+        return false;
+    }
+
+    s.t0 = cachedT0;
+    s.t1 = cachedT1;
+    s.n  = pascalStore ? 65536 : cachedN;   // the dB-SPL pipeline's fixed frame size
+    s.gen = settingsGen;
+    s.mags = mags;
+    s.dbSpl = pascalStore;
+    s.source = app.doc();           // remember which file this came from
+    s.chans = cachedChans_;  // channels behind the copied live cache
+    refreshSnapshotBands();
+    s.shown = true;   // newly captured data is shown
+
+    snapBtns[i].setToggleState (true, juce::dontSendNotification);
     snapBtns[i].setStored (true);
     updateSnapshotTooltip (i);
     storedCurvesChanged();
+    repaint();
+    return true;
+}
+
+void FFTAnalysisView::clearSnapshot (int i)
+{
+    if (i < 0 || i >= 8)
+        return;
+    if (axisMode_ >= 3) clearCurveSlot (i);
+    else                clearSnapshotSlot (i);
     repaint();
 }
 
-void FFTAnalysisView::handleSnapshotClick (int i, juce::ModifierKeys mods)
+bool FFTAnalysisView::selectSnapshotData (int i)
 {
-    if (axisMode_ >= 3)
-        return handleCurveSnapshotClick (i, mods);
+    if (i < 0 || i >= 8 || !slotHasData (i))
+        return false;
+    const bool curve = axisMode_ >= 3;
+    FileDoc* src = curve ? curveSnaps[i].source : snapshots[i].source;
+    if (src == nullptr || !app.isDocLoaded (src))
+        return false;
+    // Copies first: activating another file may recompute this panel.
+    double t0 = curve ? curveSnaps[i].t0 : snapshots[i].t0;
+    double t1 = curve ? curveSnaps[i].t1 : snapshots[i].t1;
+    const SpectralSelection mask = curve ? curveSnaps[i].mask : SpectralSelection{};
 
-    auto& s = snapshots[i];
-    const bool stored = (s.n > 0);
+    if (app.doc() != src)
+        for (int k = 0; k < (int) app.docs.size(); ++k)
+            if (app.docs[(size_t) k].get() == src) { app.activate (k); break; }
+    if (app.doc() != src)
+        return false;
 
-    if (mods.isShiftDown())
-    {
-        // Shift+click clears the slot.
-        clearSnapshotSlot (i);
-        repaint();
-        return;
-    }
-
-    if (!stored || mods.isCommandDown())
-    {
-        // Empty slot: store it. Stored slot + Ctrl+click: re-store the time
-        // segment currently being analysed. The live cache is exactly this
-        // region at the current settings, so a copy suffices; later changes
-        // of FFT size / window type recompute it from t0..t1 (from its source
-        // file's engine - snapshots are shared across all open files).
-        // In the dB-SPL pipeline the live cache holds band values only (mags is
-        // empty); that is still storable - snapshots rebuild their bands from
-        // the source engine.
-        const bool pascalStore = pascalThirdOct() && !thirdOctMags.empty();
-        if (!pascalStore && (!(cachedN > 1) || mags.empty()))
-        {
-            snapBtns[i].setToggleState (false, juce::dontSendNotification); // nothing to store yet
-            return;
-        }
-
-        s.t0 = cachedT0;
-        s.t1 = cachedT1;
-        s.n  = pascalStore ? 65536 : cachedN;   // the dB-SPL pipeline's fixed frame size
-        s.gen = settingsGen;
-        s.mags = mags;
-        s.dbSpl = pascalStore;
-        s.source = app.doc();           // remember which file this came from
-        s.chans = cachedChans_;  // channels behind the copied live cache
-        refreshSnapshotBands();
-        s.shown = true;   // newly captured data is shown
-    }
+    const double dur = src->engine.duration();
+    t0 = std::clamp (t0, 0.0, dur);
+    t1 = std::clamp (t1, t0, dur);
+    if (curve)
+        app.setSpectralSelectionFrom (mask);   // the mask the curve was stored with (or none)
+    if (t1 > t0)
+        app.setSelection ({ t0, t1 });
     else
     {
-        // Plain click on a stored slot: only toggle the overlay, never update.
-        s.shown = !s.shown;
+        // Stored from the cursor: no selection, the playhead where it was.
+        app.setSelection ({});
+        app.setPlayhead (t0);
     }
-
-    snapBtns[i].setToggleState (s.shown, juce::dontSendNotification);
-    snapBtns[i].setStored (true);
-    updateSnapshotTooltip (i);
-    storedCurvesChanged();
+    if (app.onStateChange)
+        app.onStateChange();
+    recomputeIfNeeded();
     repaint();
+    return true;
 }
 
 void FFTAnalysisView::updateSnapshotTooltip (int i)
@@ -3345,7 +3397,7 @@ void FFTAnalysisView::updateSnapshotTooltip (int i)
                                                              : juce::String();
             snapBtns[i].setTooltip ("Snapshot " + num + ": stores " + formatTimeCode (cs.t0)
                                     + " - " + formatTimeCode (cs.t1) + from
-                                    + ". Click shows/hides the stored curve. Ctrl+Click re-stores it from the current selection/cursor. Shift+Click clears it. Right-click: convert to marker / clear.");
+                                    + ". Click shows/hides the stored curve. Right-click: re-store it from the current analysis, select its data, convert it to a marker, clear it.");
         }
         else
             snapBtns[i].setTooltip ("Snapshot " + num + " is empty in this mode. Click stores the currently analysed curve here and shows it. Snapshots are shared across all open files.");
@@ -3359,7 +3411,7 @@ void FFTAnalysisView::updateSnapshotTooltip (int i)
                                                          : juce::String();
         snapBtns[i].setTooltip ("Snapshot " + num + ": stores " + formatTimeCode (s.t0)
                                 + " - " + formatTimeCode (s.t1) + from
-                                + ". Click shows/hides the stored curve. Ctrl+Click re-stores it from the current selection/cursor. Shift+Click clears it. Right-click: convert to marker / clear.");
+                                + ". Click shows/hides the stored curve. Right-click: re-store it from the current analysis, select its data, convert it to a marker, clear it.");
     }
     else
         snapBtns[i].setTooltip ("Snapshot " + num + " is empty. Click stores the currently analysed time segment here and shows its curve. Snapshots are shared across all open files.");
@@ -3794,41 +3846,57 @@ bool FFTAnalysisView::convertSnapshotToMarker (int i)
     return true;
 }
 
-void FFTAnalysisView::showSnapshotMenu (int i)
+juce::PopupMenu FFTAnalysisView::snapshotMenuFor (int i) const
 {
     juce::PopupMenu m;
-    const bool hasData = slotHasData (i) && (axisMode_ >= 3
-        ? !curveSnaps[i].data.empty()
-        : snapshots[i].n > 1);
-    m.addItem (1, "Convert to marker", hasData, false);
-    m.addItem (2, "Clear",
-               axisMode_ >= 3 ? curveSnaps[i].mode >= 0
-                              : (snapshots[i].n > 0 || snapshots[i].shown),
-               false);
+    if (i < 0 || i >= 8)
+        return m;
+    const bool curve = axisMode_ >= 3;
+    const bool stored = slotHasData (i);
+    const bool hasData = stored && (curve ? !curveSnaps[i].data.empty() : snapshots[i].n > 1);
+    const FileDoc* src = curve ? curveSnaps[i].source : snapshots[i].source;
+    const bool canAnalyse = curve ? (!liveCurves.empty() && !liveCurves[0].x.empty())
+                                  : ((pascalThirdOct() && !thirdOctMags.empty()) || (cachedN > 1 && !mags.empty()));
+    // Issue #246: what Ctrl+click (re-store) and Shift+click (clear) did.
+    m.addItem (SnapMenuRestore, stored ? "Re-store from Current Analysis" : "Store Current Analysis", canAnalyse, false);
+    m.addItem (SnapMenuSelectData, "Select Data", hasData && src != nullptr && app.isDocLoaded (src), false);
+    m.addSeparator();
+    m.addItem (SnapMenuMarker, "Convert to Marker", hasData, false);
+    m.addItem (SnapMenuClear, "Clear",
+               curve ? curveSnaps[i].mode >= 0 : (snapshots[i].n > 0 || snapshots[i].shown), false);
 
     // "Clear All": wipe every stored curve of the active store type at once.
     bool anyStored = false;
-    if (axisMode_ >= 3)
-        for (int s = 0; s < 8 && !anyStored; ++s)
-            if (curveSnaps[s].mode >= 0) { anyStored = true; break; }
-    else
-        for (int s = 0; s < 8 && !anyStored; ++s)
-            if (snapshots[s].n > 0 || snapshots[s].shown) { anyStored = true; break; }
-    m.addItem (3, "Clear All", anyStored, false);
+    for (int s = 0; s < 8 && !anyStored; ++s)
+        anyStored = curve ? curveSnaps[s].mode >= 0 : (snapshots[s].n > 0 || snapshots[s].shown);
+    m.addItem (SnapMenuClearAll, "Clear All", anyStored, false);
+    return m;
+}
 
-    const int r = m.showMenu (juce::PopupMenu::Options().withMousePosition());
-    if (r == 1) convertSnapshotToMarker (i);
-    else if (r == 2)
+void FFTAnalysisView::runSnapshotMenuItem (int i, int itemId)
+{
+    if (i < 0 || i >= 8)
+        return;
+    switch (itemId)
     {
-        if (axisMode_ >= 3) clearCurveSlot (i);
-        else                clearSnapshotSlot (i);
-        repaint();
+        case SnapMenuRestore:    storeSnapshot (i); break;
+        case SnapMenuSelectData: selectSnapshotData (i); break;
+        case SnapMenuMarker:     convertSnapshotToMarker (i); break;
+        case SnapMenuClear:      clearSnapshot (i); break;
+        case SnapMenuClearAll:   clearAllStoredCurves(); repaint(); break;
+        default: break;
     }
-    else if (r == 3)
-    {
-        clearAllStoredCurves();
-        repaint();
-    }
+}
+
+void FFTAnalysisView::showSnapshotMenu (int i)
+{
+    juce::Component::SafePointer<FFTAnalysisView> safe (this);
+    snapshotMenuFor (i).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&snapBtns[i]),
+                                       [safe, i] (int r)
+                                       {
+                                           if (safe != nullptr && r != 0)
+                                               safe->runSnapshotMenuItem (i, r);
+                                       });
 }
 
 // Right-click context menu. When the click landed on an axis, "Zoom Out
