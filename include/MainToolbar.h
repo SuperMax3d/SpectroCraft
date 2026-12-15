@@ -50,6 +50,9 @@ enum class Icon
 
 /** Draws `icon` inside `area` with strokes / fills of colour `c`. */
 void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::Colour c);
+/** Two small arrows going round a circle (issue #251): drawn over the Play
+    button's corner while Loop is on, on a dark disc so they read over it. */
+void drawLoopBadge (juce::Graphics& g, juce::Point<float> centre, float radius, juce::Colour c);
 /** Stable name of an icon ("star"), saved in the settings; "" for none. */
 juce::String iconId (Icon icon);
 Icon iconFromId (const juce::String& id);
@@ -118,6 +121,7 @@ public:
     juce::String label;          // drawn when icon == none
     bool on = false;             // the tool it stands for is on
     bool placeholder = false;    // an empty custom slot: its number, dimmed
+    bool loopBadge = false;      // two small round arrows in a corner: Loop is on (Play, issue #251)
     /** Right-click (the custom slots' menu). */
     std::function<void()> onRightClick;
 
@@ -348,6 +352,9 @@ public:
         keyboard shortcut does the same ("" = none). */
     std::function<bool (const juce::String& id)> isOn, isEnabled;
     std::function<juce::String (const juce::String& id)> shortcutFor;
+    /** Asked by refresh(): does the button show the loop badge (Play while
+        Loop is on, issue #251)? */
+    std::function<bool (const juce::String& id)> isLooped;
 
     void setCustom (const CustomSet& set);
     const CustomSet& custom() const noexcept { return custom_; }

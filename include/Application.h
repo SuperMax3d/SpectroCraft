@@ -126,6 +126,7 @@ public:
         so the change shows at once. */
     void setSmoothLine (bool on);
     bool playSpectralSel = false;
+    bool playToSelectionEnd_ = true;   // the last play() was a selection playback (issue #251)
 
     // Clone & Multiply interactive picking (Selection panel): the first click
     // sets the reference frequency, every following click adds clones at
@@ -1450,7 +1451,21 @@ public:
     static juce::String resolvePlaybackDevice (const juce::String& preferred,
                                                const juce::StringArray& available);
 
-    void play(); void stop(); void pause();
+    /** Starts playback from the playhead. Issue #251: with a time selection
+        (also a spectral selection's time range) and Loop off, Play plays the
+        selection: from the playhead when it is inside it, otherwise from its
+        start, and it stops at its end. `selectionPlayback` false (AI control's
+        transport.play {from}, Play Notes) plays from the playhead to the end
+        of the file. */
+    void play (bool selectionPlayback = true);
+    void stop(); void pause();
+    /** Issue #251: tells the engine where playback stops on its own: the end
+        of the time selection when the playhead is inside it, Loop is off and
+        the last play() was a selection playback; else nowhere. Called by
+        play(), setSelection() and toggleLoop(), and while playing by
+        MainWindow's timer (the selection also changes through undo, edits and
+        other documents). */
+    void syncPlayEnd();
     // Toggle looping. When enabling, the loop range is taken from the current
     // selection (or the whole file if there is no selection).
     void toggleLoop();

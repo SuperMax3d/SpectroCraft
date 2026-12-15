@@ -280,6 +280,12 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (issue #206: `Calculator::history`, `calc::remember`, settings key `calculator_history` saved by MainWindow through
   `onHistoryChanged`), its ranges (`2:5`, `Parser::range`) and its one-value-per-line Copy are tested in
   `tests/regression/calculator_206.inc`.
+  Playing a selection (issue #251): with a time selection and Loop off, `Application::play` starts inside it (or at
+  its start) and the engine stops at its end: `AudioEngine::setPlayEnd` / `playEnd` (silent after it in the last
+  block), kept on the selection by `Application::syncPlayEnd` (play, setSelection, toggleLoop, and MainWindow's timer
+  while playing); `play (false)` plays to the file's end (AI control's `transport.play {from}`, Play Notes). Play's loop
+  badge is `IconButton::loopBadge` (`Toolbar::isLooped`, `sc::toolbar::drawLoopBadge`), its right-click items
+  `MainWindow::TbLoop` / `TbPlaySpectralSel`. Tests `tests/regression/playback_251.inc` (`SC_PLAY251_SNAPSHOT=<folder>`).
 - Drawing tools (issue #202): a tool armed by `SpectralView::startPendingDraw` stays for the next drawings until another
   tool is chosen - `Application::toolChoices` counts `setSelectionTool` / `setMoveTool` calls and `isPendingDraw()` compares
   it - or Esc; the toolbar and the Selection menu light it instead of the selection tool or Move. An arrow's tip is its

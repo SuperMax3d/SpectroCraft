@@ -895,6 +895,11 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         }
         return false;
     };
+    // Issue #251: Play carries two small round arrows while Loop is on.
+    toolbar_->isLooped = [this] (const juce::String& id)
+    {
+        return id == "transport.play" && app.audioEngine ().isLooping ();
+    };
     toolbar_->isEnabled = [this] (const juce::String& id)
     {
         const bool hasFile = app.audioEngine ().isFileLoaded ();
@@ -2729,8 +2734,19 @@ void MainWindow::timerCallback()
     // The Music Sheet's notes played: over when the transport stopped or passed them.
     app.updateMusicPlayback();
 
+    // Issue #251: playback that ended on its own (the end of the selection or
+    // of the file) leaves the cursor where it stopped, not a tick before.
+    const bool playingNow = app.audioEngine().isPlaying();
+    if (timerSawPlaying_ && !playingNow && !app.audioEngine().isPaused() && app.audioEngine().isFileLoaded()
+        && std::abs (app.playhead - app.audioEngine().position()) > 1e-9)
+        app.setPlayhead (app.audioEngine().position());
+    timerSawPlaying_ = playingNow;
+
     if (!app.audioEngine().isPlaying() || !waveformView || !spectralView)
         return;
+    // The selection also changes through undo, edits and the panels: the
+    // engine's stop point follows it (issue #251).
+    app.syncPlayEnd();
     const double pos = app.audioEngine().position();
     app.playhead = pos; // the UI cursor follows playback
     app.syncActiveDoc ();   // remember it in the active document
@@ -13938,6 +13954,14 @@ bool MainWindow::runCustomShortcut (int slot)
 void MainWindow::fillToolbarMenu (const juce::String& id, juce::PopupMenu& m)
 {
     if (toolbar_ == nullptr) return;
+    if (id == "transport.play")
+    {
+        // Issue #251: the Transport menu's two switches, under the button.
+        m.addItem (TbLoop, "Loop (Selection/All)\tCtrl+L", true, app.audioEngine ().isLooping ());
+        m.addItem (TbPlaySpectralSel, "Play Spectral Selection", app.hasSpectralSelection (),
+                   app.playSpectralSel && app.hasSpectralSelection ());
+        m.addSeparator ();
+    }
     if (id.startsWith ("custom."))
     {
         const juce::String n = id.fromFirstOccurrenceOf (".", false, false);
@@ -13978,6 +14002,8 @@ void MainWindow::runToolbarMenuItem (const juce::String& id, int item)
         case TbManage:       showManageButtonsDialog (); break;
         case TbHideButton:   setToolbarButtonShown (id, false); break;
         case TbHideToolbar:  setToolbarVisible (false); break;
+        case TbLoop:            menuItemSelected (TransportLoop, 0); refreshToolbar (); break;              // issue #251
+        case TbPlaySpectralSel: menuItemSelected (TransportPlaySpectralSel, 0); refreshToolbar (); break;
         default:
         {
             auto p = toolbarPlacement_;

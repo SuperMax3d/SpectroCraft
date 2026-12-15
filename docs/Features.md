@@ -783,6 +783,15 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       down, they keep going, faster after a few seconds. While playing,
       playback goes on from the new place; when the playhead leaves the
       screen, the view turns a page at the same zoom.
+    - **Playing a selection** (issue #251): with a time selection (or a
+      spectral selection's time range) and Loop off, Play (the button, Space,
+      Transport > Play) plays the selection: from the playhead when it is
+      inside it, otherwise from its start (after a play that stopped at its
+      end, or after Stop), and it stops at its end. With Loop on it loops as
+      before. While **Loop** is on, the Play button carries two small round
+      arrows in its corner; a **right-click** on Play offers **Loop
+      (Selection/All)** and **Play Spectral Selection** (the Transport menu's
+      switches) above the toolbar's own items.
     - **Moving the toolbar** (issue #65): drag the grip (the dots at its
       start). A blue outline shows where it goes: on the **menu bar row**, its
       left, centre or right third aligns it after the menus, centred on the

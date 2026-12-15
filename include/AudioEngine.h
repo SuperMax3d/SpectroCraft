@@ -117,6 +117,13 @@ public:
     double position() const { return playheadFrac.load() / rate; }
     void setPosition (double secs);
     void setLooping (bool); bool isLooping() const { return looping.load(); }
+    /** Issue #251: where a playback that does not loop stops on its own, in
+        seconds (Application sets the end of the time selection); < 0 = none,
+        it plays to the end of the file. Ignored while looping and when the
+        playhead is already at or past it. What the last block would play
+        past it is silent. */
+    void setPlayEnd (double secs);
+    double playEnd() const noexcept;
     void setLoopRange (juce::Range<double>); juce::Range<double> loopRange() const { return loopRange_; }
     void setGain (float); float gain() const { return gain_.load(); }
 
@@ -522,6 +529,7 @@ private:
     std::atomic<bool> playing{ false };
     std::atomic<bool> paused{ false };
     std::atomic<bool> looping{ false };
+    std::atomic<double> playEndFrac_{ -1.0 };   // file samples, < 0 = none (issue #251)
     std::atomic<double> playheadFrac{ 0 }; // fractional position in file samples
     std::atomic<int> audioInBufferSection{ 0 }; // >0 while the audio thread is reading `buffer`
     double playbackRate = 0.0;             // device rate set by prepareToPlay()

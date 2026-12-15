@@ -200,6 +200,7 @@ void AudioEngine::closeFile()
     hasFile = false; unsaved = false;
     bumpRewrite();   // the content is gone
     playing = false; paused = false; looping = false;
+    playEndFrac_ = -1.0;
     playheadFrac = 0.0;
     playbackRate = 0.0;
 }
@@ -493,6 +494,17 @@ void AudioEngine::setPosition (double secs)
 
 void AudioEngine::setLooping (bool shouldLoop) { looping = shouldLoop; }
 
+void AudioEngine::setPlayEnd (double secs)
+{
+    playEndFrac_ = secs >= 0.0 ? std::min (secs, durationSecs) * rate : -1.0;
+}
+
+double AudioEngine::playEnd() const noexcept
+{
+    const double f = playEndFrac_.load();
+    return f < 0.0 || rate <= 0.0 ? -1.0 : f / rate;
+}
+
 void AudioEngine::setLoopRange (juce::Range<double> r)
 {
     r = r.getIntersectionWith ({ 0, durationSecs });
@@ -618,7 +630,18 @@ void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& bufferT
     // Advance the playhead for this block up front: both fill paths below only
     // read it, and a seek that lands while the block renders must win either way.
     double newPos = pos + (double) n * step;
-    if (newPos >= (double) totalSamples)
+    // Issue #251: a playback that does not loop stops at the end of the time
+    // selection (setPlayEnd); what this block would play past it is silent.
+    int audible = n;
+    bool stopAtEnd = false;
+    const double endAt = looping ? -1.0 : playEndFrac_.load();
+    if (endAt >= 0.0 && pos < endAt && newPos >= endAt && endAt < (double) totalSamples)
+    {
+        audible = std::clamp ((int) std::ceil ((endAt - pos) / step), 0, n);
+        newPos = endAt;
+        stopAtEnd = true;
+    }
+    else if (newPos >= (double) totalSamples)
     {
         if (looping && loopRange_.getLength() > 0)
             newPos = loopRange_.getStart() * rate;
@@ -628,7 +651,21 @@ void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& bufferT
             playing.store (false); // auto-stop at end of file
         }
     }
-    playheadFrac.compare_exchange_strong (posAtStart, newPos);
+    if (playheadFrac.compare_exchange_strong (posAtStart, newPos) && stopAtEnd)
+        playing.store (false);   // a seek during the block keeps it playing
+    // The samples after the stop point: cleared whichever fill path below
+    // returns.
+    struct TailSilence
+    {
+        juce::AudioBuffer<float>* buffer;
+        int start, from, count;
+        ~TailSilence()
+        {
+            if (from < count)
+                for (int o = 0; o < buffer->getNumChannels(); ++o)
+                    buffer->clear (o, start + from, count - from);
+        }
+    } tailSilence { dst, bufferToFill.startSample, audible, n };
 
     // "Solo": a video track's own audio replaces the document content while
     // transport runs; the document clock still drives the position.

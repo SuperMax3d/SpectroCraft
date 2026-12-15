@@ -328,6 +328,30 @@ juce::String iconId (Icon icon)
     return {};
 }
 
+void drawLoopBadge (juce::Graphics& g, juce::Point<float> c, float r, juce::Colour ink)
+{
+    if (r <= 0.0f) return;
+    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.fillEllipse (c.x - r - 1.6f, c.y - r - 1.6f, 2.0f * (r + 1.6f), 2.0f * (r + 1.6f));
+    const float pi = juce::MathConstants<float>::pi;
+    juce::Path arcs, heads;
+    for (int k = 0; k < 2; ++k)
+    {
+        // Two arcs with a gap between them, both going clockwise.
+        const float a0 = pi * (float) k + 0.12f * pi, a1 = a0 + 0.68f * pi;
+        arcs.addCentredArc (c.x, c.y, r, r, 0.0f, a0, a1, true);
+        // The head at the arc's end, pointing on: JUCE's angles go clockwise
+        // from 12 o'clock, so the way on there is (cos a, sin a).
+        const float ex = c.x + r * std::sin (a1), ey = c.y - r * std::cos (a1);
+        const float dx = std::cos (a1), dy = std::sin (a1), len = r * 0.95f;
+        arrowHead (heads, ex + dx * len * 0.6f, ey + dy * len * 0.6f, ex - dx * len * 0.4f, ey - dy * len * 0.4f,
+                   len, len * 0.55f);
+    }
+    g.setColour (ink);
+    g.strokePath (arcs, juce::PathStrokeType (std::max (1.0f, r * 0.32f)));
+    g.fillPath (heads);
+}
+
 Icon iconFromId (const juce::String& id)
 {
     for (const auto& [i, n] : iconNames())
@@ -600,6 +624,13 @@ void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
         g.setFont (juce::FontOptions (label.length() > 2 ? 9.5f : 11.5f, placeholder ? juce::Font::plain : juce::Font::bold));
         g.drawFittedText (label, r.toNearestInt(), juce::Justification::centred, 1, 0.7f);
     }
+    // Loop is on (Play, issue #251): two round arrows in the lower right corner.
+    if (loopBadge)
+    {
+        const float rad = 3.8f;
+        drawLoopBadge (g, { r.getRight() - rad - 1.0f, r.getBottom() - rad - 0.5f }, rad,
+                       juce::Colour (0xff7fd4ff).withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
+    }
 }
 
 void IconButton::mouseDown (const juce::MouseEvent& e)
@@ -826,7 +857,9 @@ void Toolbar::refresh()
         }
         const bool on = isOn ? isOn (id) : false;
         const bool enabled = isEnabled ? isEnabled (id) : true;
+        const bool looped = isLooped ? isLooped (id) : false;
         if (on != b->on) { b->on = on; b->repaint(); }
+        if (looped != b->loopBadge) { b->loopBadge = looped; b->repaint(); }
         if (enabled != b->isEnabled()) b->setEnabled (enabled);
         juce::String name;
         bool repeats = false;
@@ -834,8 +867,10 @@ void Toolbar::refresh()
             for (const auto& spec : g)
                 if (spec.id == id) { name = spec.name; repeats = spec.repeats; }
         const auto key = shortcutFor ? shortcutFor (id) : juce::String();
-        const auto tip = name + (key.isNotEmpty() ? " (" + key + ")" : juce::String())
-                         + (repeats ? ": hold it down to keep going" : "");
+        auto tip = name + (key.isNotEmpty() ? " (" + key + ")" : juce::String())
+                   + (repeats ? ": hold it down to keep going" : "");
+        if (id == "transport.play")   // issue #251
+            tip += juce::String (looped ? ", Loop on" : "") + ". Right-click: Loop, Play Spectral Selection";
         if (b->getTooltip() != tip) b->setTooltip (tip);
     }
 }
