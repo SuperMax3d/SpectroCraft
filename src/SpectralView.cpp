@@ -1971,7 +1971,8 @@ bool SpectralView::saveAsPng (const juce::File& file,
 }
 
 SpectralView::PngExportJob SpectralView::preparePngExport (const juce::File& file,
-                                                           const SpectralExportOptions& opts)
+                                                           const SpectralExportOptions& opts,
+                                                           SpectralExportLayout* layout)
 {
     // Everything that reads the component happens HERE, on the message
     // thread; the returned job only uses the values captured below.
@@ -1979,12 +1980,30 @@ SpectralView::PngExportJob SpectralView::preparePngExport (const juce::File& fil
              || juce::MessageManager::existsAndIsCurrentThread());
     if (!app.audioEngine().isFileLoaded() || channels.empty()) return {};
     const auto pr = plotRect();
-    const int pw = pr.getWidth(), ph = pr.getHeight();
+    // Issue #266: a size and a frequency window / scale of its own; the view
+    // is left as it is (its window is put back once the overlays are drawn).
+    const int pw = opts.plotWidth > 0 ? opts.plotWidth : pr.getWidth();
+    const int ph = opts.plotHeight > 0 ? opts.plotHeight : pr.getHeight();
     if (pw <= 0 || ph <= 0) return {};
+    const double nyq = app.audioEngine().sampleRate() * 0.5;
+    const double viewFreqMin = freqMin, viewFreqMax = freqMax;
+    const bool viewLog = settings_.logFrequency;
+    struct Restore
+    {
+        SpectralView& v; double lo, hi; bool log;
+        ~Restore() { v.freqMin = lo; v.freqMax = hi; v.settings_.logFrequency = log; }
+    } restore { *this, viewFreqMin, viewFreqMax, viewLog };
+    if (opts.lowHz >= 0.0 && opts.highHz > opts.lowHz)
+    {
+        freqMin = std::max (1.0, opts.lowHz);
+        freqMax = std::min (nyq, opts.highHz);
+    }
+    if (opts.logScale >= 0)
+        settings_.logFrequency = opts.logScale != 0;
 
     Settings rs = settings_;
     rs.minFrequency = (float) std::max (1.0, freqMin);
-    rs.maxFrequency = (float) std::min (app.audioEngine().sampleRate() * 0.5, freqMax);
+    rs.maxFrequency = (float) std::min (nyq, freqMax);
     const RenderSnapshot snap = makeRenderSnapshot();
 
     // The export canvas follows the current axis/ruler placement (View
@@ -2012,6 +2031,20 @@ SpectralView::PngExportJob SpectralView::preparePngExport (const juce::File& fil
     const int ox = frameL + ox0, oy = headerH + oy0;   // the plot in the final canvas
     const int W = W0 + frameL + frameR;
     const int H = H0 + headerH + frameB;
+    if (layout != nullptr)
+    {
+        layout->imageWidth = W;
+        layout->imageHeight = H;
+        layout->plotX = ox;
+        layout->plotY = oy;
+        layout->plotWidth = pw;
+        layout->plotHeight = ph;
+        layout->start = viewStart;
+        layout->end = viewEnd;
+        layout->lowHz = rs.minFrequency;
+        layout->highHz = rs.maxFrequency;
+        layout->logFrequency = rs.logFrequency;
+    }
     juce::String headerText;
     if (header)
     {

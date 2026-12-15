@@ -120,7 +120,7 @@ bool pointOf (const juce::var& p, double& t, double& f)
     | lowHz + highHz, halfWidthSec}. A point without a size takes the brush's
     (Selection > brush size, selection.brush). */
 bool lineBarsOf (Application& app, const juce::var& pts, const juce::String& path,
-                 std::vector<SpectralShape::LineBar>& out, Outcome& bad)
+                 std::vector<SpectralShape::LineBar>& out, Outcome& bad, double defaultHalfHz = -1.0)
 {
     out.clear();
     const double dur = app.audioEngine().duration();
@@ -178,6 +178,11 @@ bool lineBarsOf (Application& app, const juce::var& pts, const juce::String& pat
                 bar.w = w;
             }
         }
+        // Issue #266: a line's own half-height for its points given without
+        // a size (instead of the brush's, which may follow the frequency).
+        const bool sized = half >= 0.0 || (p.isArray() && p.size() >= 3)
+                           || (isObj (p) && (p.hasProperty ("lowHz") || p.hasProperty ("highHz")));
+        if (! sized && defaultHalfHz >= 0.0) half = defaultHalfHz;
         if (half >= 0.0 || (p.isArray() && p.size() >= 3))
         {
             if (!inRange (half, 0.0, nyq))
@@ -401,7 +406,9 @@ Outcome storeCmd (Context& ctx)
         {
             std::vector<SpectralShape::LineBar> bars;
             Outcome bad;
-            if (!lineBarsOf (ctx.app, lines[i], "lines[" + juce::String (i) + "]", bars, bad)) return bad;
+            if (!lineBarsOf (ctx.app, lines[i], "lines[" + juce::String (i) + "]", bars, bad,
+                             ctx.num ("halfHeightHz", -1.0)))
+                return bad;
             data.addLine (std::move (bars), false, false, ctx.flag ("smooth", ctx.app.smoothLine()));
         }
         if (data.empty()) return invalid ("lines", "one line or rectangle at least", "nothing to store");
@@ -423,6 +430,72 @@ Outcome storeCmd (Context& ctx)
     ctx.doc->addSavedSelection (std::move (s));
     storedChanged (ctx);
     return Outcome::success (storedVar (*ctx.doc, (int) ctx.doc->savedSelections.size() - 1, false));
+}
+
+// Issue #266: several stored selections in one call, each its own entry
+// (selections.store's geometry: lines and / or rects, name, comment, smooth,
+// halfHeightHz). The whole batch is checked first: one bad entry stores none.
+Outcome storeManyCmd (Context& ctx)
+{
+    const auto list = ctx.get ("selections");
+    if (!list.isArray() || list.size() == 0)
+        return invalid ("selections", "an array of one entry or more", "nothing to store");
+    if (list.size() > 1000)
+        return invalid ("selections", "at most 1000 entries", "too many entries");
+    const bool smoothDefault = ctx.flag ("smooth", ctx.app.smoothLine());
+    const double halfDefault = ctx.num ("halfHeightHz", -1.0);
+    std::vector<SavedSpectralSelection> made;
+    juce::StringArray names;
+    for (const auto& s : ctx.doc->savedSelections) names.add (s.name);
+    for (int k = 0; k < list.size(); ++k)
+    {
+        const auto& e = list[k];
+        const juce::String path = "selections[" + juce::String (k) + "]";
+        if (!isObj (e))
+            return invalid (path, "{name?, comment?, lines?, rects?, smooth?, halfHeightHz?}", "not an entry");
+        const auto lines = e.getProperty ("lines", {}), rects = e.getProperty ("rects", {});
+        if (!lines.isArray() && !rects.isArray())
+            return invalid (path, "lines and / or rects", "an entry needs its geometry");
+        const bool smooth = e.hasProperty ("smooth") ? (bool) e.getProperty ("smooth", false) : smoothDefault;
+        const double half = e.hasProperty ("halfHeightHz") ? (double) e.getProperty ("halfHeightHz", -1.0) : halfDefault;
+        SpectralSelection data;
+        for (int i = 0; i < rects.size(); ++i)
+        {
+            double t0, t1, f0, f1;
+            Outcome bad;
+            if (!rectOf (ctx.app, rects[i], path + ".rects[" + juce::String (i) + "]", t0, t1, f0, f1, bad)) return bad;
+            data.addRect (t0, t1, f0, f1, false, false);
+        }
+        for (int i = 0; i < lines.size(); ++i)
+        {
+            std::vector<SpectralShape::LineBar> bars;
+            Outcome bad;
+            if (!lineBarsOf (ctx.app, lines[i], path + ".lines[" + juce::String (i) + "]", bars, bad, half)) return bad;
+            data.addLine (std::move (bars), false, false, smooth);
+        }
+        if (data.empty()) return invalid (path, "one line or rectangle at least", "nothing to store");
+        SavedSpectralSelection sel;
+        sel.name = e.getProperty ("name", juce::String()).toString().trim();
+        if (sel.name.isEmpty())
+            for (int n = 1;; ++n)   // the next free "Selection NN", the batch's own names counted
+            {
+                const juce::String cand = "Selection " + juce::String (n).paddedLeft ('0', 2);
+                if (!names.contains (cand)) { sel.name = cand; break; }
+            }
+        names.add (sel.name);
+        sel.comment = e.getProperty ("comment", juce::String()).toString();
+        sel.data = std::move (data);
+        made.push_back (std::move (sel));
+    }
+    juce::Array<juce::var> out;
+    for (auto& sel : made)
+    {
+        ctx.doc->addSavedSelection (std::move (sel));
+        out.add (storedVar (*ctx.doc, (int) ctx.doc->savedSelections.size() - 1, false));
+    }
+    storedChanged (ctx);
+    return Outcome::success (obj ({ { "doc", ctx.doc->id }, { "stored", out }, { "count", (int) made.size() },
+                                    { "total", (int) ctx.doc->savedSelections.size() } }));
 }
 
 Outcome storedDuplicateCmd (Context& ctx)
@@ -615,8 +688,18 @@ void registerSelectionCommands (CommandRegistry& r)
     r.add ({ "selections.store", "Store a selection: the current one, or one made of the given lines / rectangles", "selections",
              { P ("name", PType::String).describe ("Default: Selection NN"), P ("comment", PType::String),
                P ("lines", PType::Array).describe ("Lines, each an array of points as selection.addLine"), smooth,
-               P ("rects", PType::Array).describe ("Rectangles {start, end, lowHz, highHz}") },
+               P ("rects", PType::Array).describe ("Rectangles {start, end, lowHz, highHz}"),
+               P ("halfHeightHz", PType::Number).min (0)
+                   .describe ("Half-height (Hz) of the points given without a size (default: the brush's; issue #266)") },
              {}, NeedsDoc, {}, storeCmd });
+    r.add ({ "selections.storeMany", "Store several selections, each its own stored selection (as selections.store); "
+                                     "the batch is checked first: one bad entry stores none", "selections",
+             { P ("selections", PType::Array).req()
+                   .describe ("Entries {name?, comment?, lines?, rects?, smooth?, halfHeightHz?}: lines / rects as selections.store"),
+               P ("smooth", PType::Boolean).describe ("Default for the entries without their own (default: Selection > Smooth Line)"),
+               P ("halfHeightHz", PType::Number).min (0)
+                   .describe ("Default half-height (Hz) of the points given without a size (default: the brush's)") },
+             {}, NeedsDoc, {}, storeManyCmd });
     r.add ({ "selections.duplicate", "Copy a stored selection (placed after it)", "selections",
              plus (whichStored(), { P ("newName", PType::String).describe ("Default: \"<name> copy\"") }),
              {}, NeedsDoc, {}, storedDuplicateCmd });

@@ -542,6 +542,56 @@ class ControlClient:
         return reply
 
 
+    def wait_idle(self, timeout: float = 30.0, poll_interval: float = 0.25) -> bool:
+        """Block until the app is idle: no modal or progress dialog, no modifying job
+        (``app.state`` ``busy`` false; issue #266). A job's progress dialog may still
+        be closing when the job's result arrives, and a command sent then meets a
+        busy app. True when idle, False when ``timeout`` elapsed first."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            try:
+                st = self.result("app.state")
+            except ControlError as e:
+                if e.code not in ("timeout", "busy"):
+                    raise
+                st = {"busy": True}
+            if not (isinstance(st, dict) and st.get("busy")):
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(poll_interval)
+
+
+def file_ready(path: str, timeout: float = 10.0, poll_interval: float = 0.1) -> dict[str, Any]:
+    """Wait until a written file is there and complete (issue #266): its size stays the
+    same between two reads and, for a PNG, it ends with the IEND chunk. Returns
+    ``{"file": bool, "bytes": int}``."""
+    import os
+
+    deadline = time.monotonic() + max(0.0, timeout)
+    last = -1
+    while True:
+        size = -1
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            pass
+        complete = size > 0 and size == last
+        if complete and path.lower().endswith(".png"):
+            try:
+                with open(path, "rb") as f:
+                    f.seek(max(0, size - 12))
+                    complete = b"IEND" in f.read()
+            except OSError:
+                complete = False
+        if complete:
+            return {"file": True, "bytes": size}
+        if time.monotonic() >= deadline:
+            return {"file": False, "bytes": max(size, 0)}
+        last = size
+        time.sleep(poll_interval)
+
+
 def _identity(inst: Instance) -> tuple[int, Any, int]:
     return (inst.pid, inst.raw.get("startedAt"), inst.port)
 

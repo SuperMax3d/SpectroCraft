@@ -13337,6 +13337,36 @@ std::function<bool (const std::atomic<bool>*)> MainWindow::spectralExportJob (co
     return spectralView->preparePngExport (png, o);
 }
 
+// Issue #266: export.spectrogram with its own plot size and frequency window.
+std::function<bool (const std::atomic<bool>*)> MainWindow::spectralExportJobFor (const juce::File& png, const ExportRequest& r,
+                                                                                ExportLayout* layout)
+{
+    if (spectralView == nullptr) return {};
+    SpectralView::SpectralExportOptions o;
+    o.axes = r.axes;
+    o.markers = r.markers;
+    o.selections = r.selections;
+    o.drawings = r.drawings;
+    o.filenameHeader = r.filenameHeader;
+    o.plotWidth = r.plotWidth;
+    o.plotHeight = r.plotHeight;
+    o.lowHz = r.lowHz;
+    o.highHz = r.highHz;
+    o.logScale = r.logScale;
+    SpectralExportLayout l;
+    auto job = spectralView->preparePngExport (png, o, &l);
+    if (layout != nullptr)
+    {
+        layout->imageWidth = l.imageWidth;   layout->imageHeight = l.imageHeight;
+        layout->plotX = l.plotX;             layout->plotY = l.plotY;
+        layout->plotWidth = l.plotWidth;     layout->plotHeight = l.plotHeight;
+        layout->start = l.start;             layout->end = l.end;
+        layout->lowHz = l.lowHz;             layout->highHz = l.highHz;
+        layout->logFrequency = l.logFrequency;
+    }
+    return job;
+}
+
 void MainWindow::frequencyAnalysisChanged()
 {
     if (fftPanel != nullptr)

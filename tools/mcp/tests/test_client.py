@@ -6,7 +6,7 @@ import time
 import pytest
 
 from fake_server import FakeServer
-from spectrocraft_mcp.client import ControlClient
+from spectrocraft_mcp.client import ControlClient, file_ready
 from spectrocraft_mcp.protocol import MAX_LINE_BYTES, MAX_REPLY_BYTES, ControlError
 
 
@@ -260,3 +260,29 @@ def test_reply_bigger_than_a_request(client):
 def test_large_but_legal_reply(client):
     blob = client.result("test.big", {"size": MAX_LINE_BYTES - 200})["blob"]
     assert len(blob) == MAX_LINE_BYTES - 200
+
+
+def test_wait_idle_until_the_app_is_not_busy(fake, client):
+    # Issue #266: a job's progress dialog may still be closing after its result.
+    client.connect()
+    assert client.wait_idle(timeout=1.0) is True
+    left = {"n": 3}
+
+    def state(_req):
+        left["n"] -= 1
+        return {"busy": left["n"] > 0}
+
+    fake.extra_handlers["app.state"] = state
+    assert client.wait_idle(timeout=5.0, poll_interval=0.01) is True and left["n"] <= 0
+    fake.extra_handlers["app.state"] = lambda _req: {"busy": True}
+    assert client.wait_idle(timeout=0.1, poll_interval=0.02) is False
+
+
+def test_file_ready_waits_for_a_complete_png(tmp_path):
+    png = tmp_path / "done.png"
+    png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16 + b"\x00\x00\x00\x00IEND\xaeB`\x82")
+    assert file_ready(str(png), timeout=2.0) == {"file": True, "bytes": png.stat().st_size}
+    part = tmp_path / "part.png"
+    part.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+    assert file_ready(str(part), timeout=0.3, poll_interval=0.05)["file"] is False
+    assert file_ready(str(tmp_path / "none.png"), timeout=0.2, poll_interval=0.05) == {"file": False, "bytes": 0}

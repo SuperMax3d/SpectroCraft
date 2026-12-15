@@ -26,6 +26,21 @@ struct SpectralExportOptions
     bool selections = false;  // draw time selection band + spectral selection shapes
     bool drawings = false;    // draw user drawings (text / arrows / rectangles / freehand)
     bool filenameHeader = false;  // the file name on top + a frame on the sides without an axis
+    // export.spectrogram (issue #266): the plot's size in pixels and its
+    // frequency window / scale instead of the view's (0 / negative: the view's).
+    int plotWidth = 0, plotHeight = 0;
+    double lowHz = -1.0, highHz = -1.0;
+    int logScale = -1;            // -1: as the view; 0: linear; 1: logarithmic
+};
+
+// What an export drew (issue #266): the image, the plot inside it and the
+// time / frequency window the plot spans, to map pixels to seconds and Hz.
+struct SpectralExportLayout
+{
+    int imageWidth = 0, imageHeight = 0;
+    int plotX = 0, plotY = 0, plotWidth = 0, plotHeight = 0;
+    double start = 0.0, end = 0.0, lowHz = 0.0, highHz = 0.0;
+    bool logFrequency = false;
 };
 
 class SpectralView : public juce::Component,
@@ -341,7 +356,8 @@ public:
         nothing to export. */
     using PngExportJob = std::function<bool (const std::atomic<bool>* cancel)>;
     PngExportJob preparePngExport (const juce::File& file,
-                                   const SpectralExportOptions& opts = {});
+                                   const SpectralExportOptions& opts = {},
+                                   SpectralExportLayout* layout = nullptr);
 
     // Notify MainWindow that the time window changed: (newStart, newEnd).
     // MainWindow applies it to BOTH views so they always show the same range.

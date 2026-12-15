@@ -32084,6 +32084,7 @@ static void testWriteDataToNewChannels()
 #include "regression/shortcuts_231.inc"     // Shift+Home / Shift+End select to the file's start / end (#231)
 #include "regression/directionality_185.inc" // Effects > Directionality Extractor: directions by the spectral stereo pan (#185)
 #include "regression/mcp_207.inc"          // AI control: selections, stored selections, markers, tables, analysis, export (#207)
+#include "regression/mcp_266.inc"          // AI control: export with a frequency window and bounds, selections.storeMany (#266)
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 #include "regression/favorites_215.inc"     // File > Open Favorite > Add Open Files...: the open files in a group (#215)
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
@@ -32435,6 +32436,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("mcp #207: spectral and stored selections", testMcpSelections207);
     SC_RUN_TEST ("mcp #207: markers and tables", testMcpMarkersTables207);
     SC_RUN_TEST ("mcp #207: frequency analysis, export with overlays", testMcpAnalysisExport207);
+    SC_RUN_TEST ("mcp #266: export with a frequency window, the bounds", testMcpFrequencyBoundedExport266);
+    SC_RUN_TEST ("mcp #266: selections.storeMany", testMcpStoreMany266);
     SC_RUN_TEST ("favorites: model, groups, folders, saved (#196)", testFavoritesModel196);
     SC_RUN_TEST ("favorites: File > Open Favorite and its menus (#196)", testOpenFavoriteMenu196);
     SC_RUN_TEST ("favorites: Open All asks above 10 files (#196)", testOpenAllAsks196);

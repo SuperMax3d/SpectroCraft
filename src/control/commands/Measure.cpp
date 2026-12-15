@@ -522,6 +522,47 @@ Outcome spectrogramDataCmd (Context& ctx)
 
 // ---------------------------------------------------------------- export / markers CSV
 
+double r6 (double v) { return std::isfinite (v) ? std::round (v * 1.0e6) / 1.0e6 : 0.0; }
+
+// Issue #266: what the picture spans, so its pixels map to seconds and Hz:
+// the plot's place in the image (x to the right, y down), its time window
+// (left edge .. right edge) and its frequency window (bottom edge .. top
+// edge, linear or logarithmic in between).
+juce::var exportBoundsVar (int imageW, int imageH, int plotX, int plotY, int plotW, int plotH,
+                           double t0, double t1, double lowHz, double highHz, bool logFrequency)
+{
+    return obj ({ { "image", obj ({ { "width", imageW }, { "height", imageH } }) },
+                  { "plot", obj ({ { "x", plotX }, { "y", plotY }, { "width", plotW }, { "height", plotH } }) },
+                  { "time", obj ({ { "start", r6 (t0) }, { "end", r6 (t1) } }) },
+                  { "frequency", obj ({ { "lowHz", r6 (lowHz) }, { "highHz", r6 (highHz) },
+                                        { "scale", logFrequency ? "log" : "linear" } }) },
+                  { "mapping", juce::String ("seconds = time.start + (x - plot.x) / plot.width * (time.end - time.start); ")
+                                   + (logFrequency
+                                          ? "Hz = lowHz * (highHz / lowHz) ^ ((plot.y + plot.height - y) / plot.height)"
+                                          : "Hz = lowHz + (plot.y + plot.height - y) / plot.height * (highHz - lowHz)")
+                                   + " (x, y: pixel edges from the image's top-left corner)" } });
+}
+
+/** minFreqHz / maxFreqHz / frequencyScale (issue #266): false with `bad` set
+    when they make no window. lo / hi < 0 and scale -1: not given. */
+bool frequencyWindowOf (Context& ctx, double nyq, double& lo, double& hi, int& scale, Outcome& bad)
+{
+    lo = ctx.has ("minFreqHz") ? ctx.num ("minFreqHz", 0.0) : -1.0;
+    hi = ctx.has ("maxFreqHz") ? ctx.num ("maxFreqHz", 0.0) : -1.0;
+    scale = ctx.has ("frequencyScale") ? (ctx.str ("frequencyScale") == "log" ? 1 : 0) : -1;
+    if (lo < 0.0 && hi < 0.0) return true;
+    if (lo < 0.0) lo = 0.0;
+    if (hi < 0.0) hi = nyq;
+    hi = std::min (hi, nyq);
+    if (!(hi > lo))
+    {
+        bad = invalid ("maxFreqHz", "> minFreqHz and <= " + juce::String (nyq) + " Hz (Nyquist)",
+                       "the frequency window is empty");
+        return false;
+    }
+    return true;
+}
+
 Outcome exportSpectrogramCmd (Context& ctx)
 {
     const juce::String p = ctx.str ("path");
@@ -534,6 +575,13 @@ Outcome exportSpectrogramCmd (Context& ctx)
     if (png.existsAsFile() && !ctx.confirmed())
         return Outcome::failure (err::confirmRequired, "Target exists; resend with params.confirm=true",
                                  obj ({ { "path", png.getFullPathName() }, { "hint", "pass confirm:true" } }));
+    const double nyq = 0.5 * ctx.doc->engine.sampleRate();
+    double lowHz = -1.0, highHz = -1.0;
+    int scale = -1;
+    {
+        Outcome bad;
+        if (!frequencyWindowOf (ctx, nyq, lowHz, highHz, scale, bad)) return bad;
+    }
     const auto ov = ctx.get ("overlays");
     bool anyOverlay = false;
     if (isObj (ov))
@@ -543,6 +591,8 @@ Outcome exportSpectrogramCmd (Context& ctx)
     {
         // Issue #207: the window's renderer (File > Export Spectral Image):
         // the spectrogram as the view shows it, with the overlays asked for.
+        // Issue #266: width / height (the plot's) and the frequency window
+        // apply too; the view itself is left as it is.
         if (ctx.ui == nullptr)
             return Outcome::failure (err::needsUi,
                                      "overlays need the open app's window (File > Export Spectral Image)",
@@ -556,15 +606,27 @@ Outcome exportSpectrogramCmd (Context& ctx)
             if (!regionOf (ctx, r, bad)) return bad;
             ctx.ui->applyTimeWindow (r.t0, r.t1);   // the view shows that region first
         }
-        auto job = ctx.ui->spectralExportJob (png, (bool) ov.getProperty ("axes", false), (bool) ov.getProperty ("markers", false),
-                                              (bool) ov.getProperty ("selections", false), (bool) ov.getProperty ("drawings", false),
-                                              (bool) ov.getProperty ("filenameHeader", false));
+        UiBridge::ExportRequest req;
+        req.axes = (bool) ov.getProperty ("axes", false);
+        req.markers = (bool) ov.getProperty ("markers", false);
+        req.selections = (bool) ov.getProperty ("selections", false);
+        req.drawings = (bool) ov.getProperty ("drawings", false);
+        req.filenameHeader = (bool) ov.getProperty ("filenameHeader", false);
+        req.plotWidth = ctx.has ("width") ? ctx.integer ("width", 0) : 0;
+        req.plotHeight = ctx.has ("height") ? ctx.integer ("height", 0) : 0;
+        req.lowHz = lowHz;
+        req.highHz = highHz;
+        req.logScale = scale;
+        UiBridge::ExportLayout lay;
+        auto job = ctx.ui->spectralExportJobFor (png, req, &lay);
         if (!job)
             return Outcome::failure (err::failed, "nothing to export: the spectrogram is not shown",
                                      obj ({ { "hint", "show the spectrogram (view.show)" } }));
         const auto ovCopy = ov;
+        const auto bounds = exportBoundsVar (lay.imageWidth, lay.imageHeight, lay.plotX, lay.plotY, lay.plotWidth, lay.plotHeight,
+                                             lay.start, lay.end, lay.lowHz, lay.highHz, lay.logFrequency);
         return runMeasure (ctx, "Exporting the spectrogram", true,
-            [job, png, ovCopy] (const ms::ProgressFn& prog) {
+            [job, png, ovCopy, bounds] (const ms::ProgressFn& prog) {
                 std::atomic<bool> cancel { false };
                 if (prog && !prog (0.0)) return Outcome::failure (err::cancelled, "cancelled");
                 if (!job (&cancel) || !png.existsAsFile())
@@ -572,26 +634,38 @@ Outcome exportSpectrogramCmd (Context& ctx)
                 juce::Image img = juce::ImageFileFormat::loadFrom (png);
                 return Outcome::success (obj ({ { "path", png.getFullPathName() }, { "width", img.getWidth() },
                                                 { "height", img.getHeight() }, { "bytes", (juce::int64) png.getSize() },
-                                                { "overlays", ovCopy }, { "asShown", true } }));
+                                                { "fileReady", img.isValid() },
+                                                { "overlays", ovCopy }, { "asShown", true }, { "bounds", bounds } }));
             });
     }
     Region r; Outcome bad;
     if (!regionOf (ctx, r, bad)) return bad;
     const int w = ctx.integer ("width", 1920), h = ctx.integer ("height", 600);
     const AudioEngine* eng = &ctx.doc->engine;
-    const Settings s = ctx.app.settings;   // copy (colour map, FFT, dB range)
+    Settings s = ctx.app.settings;   // copy (colour map, FFT, dB range)
+    if (scale >= 0) s.logFrequency = scale != 0;
+    if (lowHz >= 0.0)
+    {
+        s.minFrequency = (float) lowHz;
+        s.maxFrequency = (float) highHz;
+    }
+    // What renderToPixels spans (rowFrequency): the log scale starts at 1 Hz
+    // at least, both end at Nyquist at most.
+    const double drawnLow = s.logFrequency ? std::max (1.0, (double) s.minFrequency) : (double) s.minFrequency;
+    const double drawnHigh = s.logFrequency ? std::min (nyq, (double) s.maxFrequency) : (double) s.maxFrequency;
+    const auto bounds = exportBoundsVar (w, h, 0, 0, w, h, r.t0, r.t1, drawnLow, drawnHigh, s.logFrequency);
     const juce::File src = ctx.doc->file;
     return runMeasure (ctx, "Exporting the spectrogram", true,
-        [eng, s, src, png, w, h, r] (const ms::ProgressFn& prog) {
+        [eng, s, src, png, w, h, r, bounds] (const ms::ProgressFn& prog) {
             SpectralEngine local;
             std::atomic<bool> cancel { false };
             if (prog && !prog (0.0)) return Outcome::failure (err::cancelled, "cancelled");
             if (!local.renderToPng (*eng, s, src, png, w, h, r.t0, r.t1, &cancel))
                 return Outcome::failure (err::failed, "could not render / write " + png.getFullPathName());
             return Outcome::success (obj ({ { "path", png.getFullPathName() }, { "width", w }, { "height", h },
-                                            { "bytes", (juce::int64) png.getSize() },
+                                            { "bytes", (juce::int64) png.getSize() }, { "fileReady", png.getSize() > 0 },
                                             { "region", obj ({ { "start", r.t0 }, { "end", r.t1 } }) },
-                                            { "overlays", false } }));
+                                            { "overlays", false }, { "bounds", bounds } }));
         });
 }
 
@@ -818,12 +892,20 @@ void registerMeasureCommands (CommandRegistry& r)
     r.add ({ "export.spectrogram", "Render the spectrogram of a region to a PNG; with overlays (open app): as the view shows it", "export",
              { P ("path", PType::String).req().describe ("Absolute .png path"),
                P ("start", PType::Number).min (0), P ("end", PType::Number).min (0),
-               P ("width", PType::Integer).range (16, 16384).def (1920), P ("height", PType::Integer).range (16, 16384).def (600),
+               P ("width", PType::Integer).range (16, 16384).def (1920)
+                   .describe ("Image width (with overlays: the plot's width; default the view's)"),
+               P ("height", PType::Integer).range (16, 16384).def (600)
+                   .describe ("Image height (with overlays: the plot's height; default the view's)"),
+               P ("minFreqHz", PType::Number).min (0).describe ("Bottom of the frequency window (Hz; default as the view / settings)"),
+               P ("maxFreqHz", PType::Number).min (0).describe ("Top of the frequency window (Hz, at most Nyquist)"),
+               P ("frequencyScale", PType::String).oneOf ({ "linear", "log" })
+                   .describe ("The frequency axis (default as the view / settings); log starts at 1 Hz at least"),
                P ("overlays", PType::Object).props ({ P ("axes", PType::Boolean), P ("markers", PType::Boolean),
                                                       P ("selections", PType::Boolean), P ("drawings", PType::Boolean),
                                                       P ("filenameHeader", PType::Boolean) })
                    .describe ("Overlays (open app only): the spectrogram as the window shows it, with them; start/end set "
-                              "the view's time window first; width/height do not apply"),
+                              "the view's time window first; width/height size the plot and minFreqHz/maxFreqHz set its "
+                              "frequency window (the view is left as it is)"),
                P ("confirm", PType::Boolean).describe ("Overwrite / outside the allowed folders") },
              {}, NeedsDoc | LongRunning, {}, exportSpectrogramCmd });
     r.add ({ "analysis.settings", "Read or change the Frequency Analysis panel's settings (graph, FFT size, 1/3-octave order, "
