@@ -41,6 +41,10 @@ public:
         (Shift+Enter starts a new line in the field; Enter still finishes the
         edit). Unset: no cell may. */
     std::function<bool (int row, int columnId)> allowsLineBreaks;
+    /** The column F2 and Ctrl+F2 use on `row` (a PR #259 answer: a
+        transcription segment's Text). Unset, or a column that cannot be
+        edited: the first one that can, in the order shown. */
+    std::function<int (int row)> preferredColumn;
 
     /** From the model's cellClicked, before the panel handles the click. A
         plain single click on the row that was already the only one selected
@@ -58,6 +62,14 @@ public:
         that can be edited: a name rather than a check box or a colour. True
         when the field is open (already open: kept as it is). */
     bool editSelection();
+    /** The column F2 opens on `row`: preferredColumn, else the first one
+        that can be edited in the order shown; 0 when none. */
+    int editColumnFor (int row) const;
+    /** Ctrl+F2 (issue #267): the text F2 would edit, passed through `fn`, on
+        every selected entry (a group's row or an entry on several rows
+        counts once). With the field open, its text is changed instead (the
+        edit goes on). Returns how many texts changed. */
+    int applyToSelection (const std::function<juce::String (const juce::String&)>& fn);
     /** Whether `c` is this editor's list or one of its parts (where the
         keyboard focus is when the list is the one picked). */
     bool isPartOfList (const juce::Component* c) const;

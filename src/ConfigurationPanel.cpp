@@ -174,6 +174,86 @@ struct ConfigurationPanel::ViewChoiceRow : public juce::Component
     juce::ComboBox combo;
 };
 
+// Issue #267: a text of the View tab on several lines (the Ctrl+F2 macro).
+struct ConfigurationPanel::ViewTextRow : public juce::Component
+{
+    explicit ViewTextRow (ViewText t) : text (std::move (t))
+    {
+        setComponentID ("config-view-" + text.id);
+        label.setText (text.label, juce::dontSendNotification);
+        label.setColour (juce::Label::textColourId, kInk);
+        label.setFont (13.0f);
+        label.setTooltip (text.tooltip);
+        addAndMakeVisible (label);
+        field.setMultiLine (true, false);
+        field.setReturnKeyStartsNewLine (true);
+        field.setScrollbarsShown (true);
+        field.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain));
+        field.setTooltip (text.tooltip);
+        field.setTextToShowWhenEmpty (text.placeholder, kFaint);
+        field.onTextChange = [this]
+        {
+            if (text.set) text.set (field.getText());
+            showStatus();
+        };
+        addAndMakeVisible (field);
+        if (! text.examples.empty())
+        {
+            examples.setTooltip ("Fill the field with a ready-made macro (it replaces the text)");
+            examples.onClick = [this]
+            {
+                juce::PopupMenu m;
+                for (size_t i = 0; i < text.examples.size(); ++i)
+                    m.addItem ((int) i + 1, text.examples[i].first);
+                juce::Component::SafePointer<ViewTextRow> safe (this);
+                m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&examples),
+                                 [safe] (int id) { if (safe != nullptr && id > 0) safe->pick (id - 1); });
+            };
+            addAndMakeVisible (examples);
+        }
+        status.setFont (12.0f);
+        addAndMakeVisible (status);
+        show();
+    }
+    void show()
+    {
+        const auto t = text.get ? text.get() : juce::String();
+        if (field.getText() != t) field.setText (t, false);
+        showStatus();
+    }
+    void showStatus()
+    {
+        const auto r = text.check ? text.check (field.getText()) : std::pair<juce::String, bool> {};
+        status.setText (r.first, juce::dontSendNotification);
+        status.setColour (juce::Label::textColourId, r.second ? juce::Colour (235, 90, 80) : kFaint);
+        status.setTooltip (r.first);
+    }
+    bool pick (int index)
+    {
+        if (index < 0 || index >= (int) text.examples.size()) return false;
+        field.setText (text.examples[(size_t) index].second, false);
+        if (text.set) text.set (field.getText());
+        showStatus();
+        return true;
+    }
+    int preferredHeight() const { return 22 + text.lines * 17 + 10 + 22; }
+    void resized() override
+    {
+        auto b = getLocalBounds();
+        auto top = b.removeFromTop (22);
+        if (examples.isVisible()) examples.setBounds (top.removeFromRight (std::min (96, top.getWidth() / 3)).reduced (0, 1));
+        label.setBounds (top);
+        status.setBounds (b.removeFromBottom (20));
+        b.removeFromBottom (2);
+        field.setBounds (b.reduced (0, 2));
+    }
+
+    ViewText text;
+    juce::Label label, status;
+    juce::TextEditor field;
+    juce::TextButton examples { "Examples" };
+};
+
 ConfigurationPanel::ConfigurationPanel()
 {
     setComponentID ("config-panel");
@@ -212,10 +292,17 @@ ConfigurationPanel::ConfigurationPanel()
     setSize (420, 420);
 }
 
-void ConfigurationPanel::setViewOptions (std::vector<ViewToggle> toggles, std::vector<ViewChoice> choices)
+void ConfigurationPanel::setViewOptions (std::vector<ViewToggle> toggles, std::vector<ViewChoice> choices,
+                                         std::vector<ViewText> texts)
 {
     viewToggles_.clear();
     viewChoices_.clear();
+    viewTexts_.clear();
+    for (auto& t : texts)
+    {
+        viewTexts_.push_back (std::make_unique<ViewTextRow> (std::move (t)));
+        viewContent_.addAndMakeVisible (*viewTexts_.back());
+    }
     for (auto& t : toggles)
     {
         viewToggles_.push_back (std::make_unique<ViewToggleRow> (std::move (t)));
@@ -233,6 +320,41 @@ void ConfigurationPanel::refreshView()
 {
     for (auto& t : viewToggles_) t->show();
     for (auto& c : viewChoices_) c->show();
+    for (auto& t : viewTexts_) t->show();
+}
+
+bool ConfigurationPanel::setViewText (const juce::String& id, const juce::String& text)
+{
+    for (auto& t : viewTexts_)
+        if (t->text.id == id)
+        {
+            t->field.setText (text, false);
+            if (t->text.set) t->text.set (text);
+            t->showStatus();
+            return true;
+        }
+    return false;
+}
+
+bool ConfigurationPanel::pickViewTextExample (const juce::String& id, int index)
+{
+    for (auto& t : viewTexts_)
+        if (t->text.id == id) return t->pick (index);
+    return false;
+}
+
+juce::TextEditor* ConfigurationPanel::viewTextFor (const juce::String& id) const
+{
+    for (auto& t : viewTexts_)
+        if (t->text.id == id) return &t->field;
+    return nullptr;
+}
+
+juce::String ConfigurationPanel::viewTextStatus (const juce::String& id) const
+{
+    for (auto& t : viewTexts_)
+        if (t->text.id == id) return t->status.getText();
+    return {};
 }
 
 bool ConfigurationPanel::setViewToggle (const juce::String& id, bool on)
@@ -306,6 +428,12 @@ void ConfigurationPanel::layoutView()
     {
         c->setBounds (10, y, w - 20, 28);
         y += 32;
+    }
+    for (auto& t : viewTexts_)
+    {
+        y += 6;
+        t->setBounds (10, y, w - 20, t->preferredHeight());
+        y += t->preferredHeight() + 4;
     }
     viewContent_.setSize (w, y + 8);
 }

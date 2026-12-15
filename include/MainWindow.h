@@ -470,6 +470,7 @@ public:
     void handleFind (bool openDialog);     // Ctrl+F / F3 in the active list panel
     void handleFindPrevious ();            // Ctrl+F3 in the active list panel
     void storeSelection ();                // Shift+F8: the Selection panel's Add Selection (issue #264)
+    bool macroListSelection (const juce::Component* focus);   // Ctrl+F2: the text macro (issue #267)
     void handleContextMenuAction (int id);  // right-click menu actions from either view
     /** Arms the spectrogram's reference-click flow for a scale calibration
         (Scale > Custom / Alternative Scale menu items). */

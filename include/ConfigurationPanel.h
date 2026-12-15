@@ -56,12 +56,31 @@ public:
         std::function<int()> get;
         std::function<void (int)> set;
     };
-    void setViewOptions (std::vector<ViewToggle> toggles, std::vector<ViewChoice> choices);
+    /** Issue #267: a text of the View tab on several lines (the Ctrl+F2
+        macro): its label, the field, an Examples menu that fills it, and a
+        line under it saying what `check` makes of the text (an error in red). */
+    struct ViewText
+    {
+        juce::String id, label, tooltip, placeholder;
+        std::function<juce::String()> get;
+        std::function<void (const juce::String&)> set;
+        /** What the text gives ("3 rules"), or an error; second: it is one. */
+        std::function<std::pair<juce::String, bool> (const juce::String&)> check;
+        std::vector<std::pair<juce::String, juce::String>> examples;   // menu name, text
+        int lines = 6;
+    };
+    void setViewOptions (std::vector<ViewToggle> toggles, std::vector<ViewChoice> choices,
+                         std::vector<ViewText> texts = {});
     /** The View tab re-reads every state (after a change made elsewhere). */
     void refreshView();
     /** As the user would (tests): tick / untick a check box, pick a choice. */
     bool setViewToggle (const juce::String& id, bool on);
     bool setViewChoice (const juce::String& id, int index);
+    /** As the user would (tests): type a text, pick an example (its index). */
+    bool setViewText (const juce::String& id, const juce::String& text);
+    bool pickViewTextExample (const juce::String& id, int index);
+    juce::TextEditor* viewTextFor (const juce::String& id) const;
+    juce::String viewTextStatus (const juce::String& id) const;
     juce::ToggleButton* viewToggleFor (const juce::String& id) const;
     juce::ComboBox* viewChoiceFor (const juce::String& id) const;
     juce::StringArray viewToggleLabels() const;
@@ -77,12 +96,14 @@ private:
     struct Row;
     struct ViewToggleRow;
     struct ViewChoiceRow;
+    struct ViewTextRow;
     juce::TabbedComponent tabs_ { juce::TabbedButtonBar::TabsAtTop };
     juce::Viewport viewViewport_;
     juce::Component viewContent_;
     juce::Label viewTitle_;
     std::vector<std::unique_ptr<ViewToggleRow>> viewToggles_;
     std::vector<std::unique_ptr<ViewChoiceRow>> viewChoices_;
+    std::vector<std::unique_ptr<ViewTextRow>> viewTexts_;
     void layoutView();
     sc::look::Appearance look_;
     juce::Viewport viewport_;

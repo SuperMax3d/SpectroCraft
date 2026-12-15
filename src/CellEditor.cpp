@@ -1,6 +1,8 @@
 // SpectroCraft - edit a list's cell in place (issue #94); see include/CellEditor.h
 #include "CellEditor.h"
 #include "LineBreakEditor.h"
+#include <algorithm>
+#include <vector>
 
 namespace sc::ui
 {
@@ -159,11 +161,72 @@ bool TableCellEditor::editSelection()
     const int row = table_.getSelectedRow (0);
     if (row < 0 || ! isTheSelection (row))
         return false;
+    const int col = editColumnFor (row);
+    return col != 0 && beginEdit (row, col);
+}
+
+int TableCellEditor::editColumnFor (int row) const
+{
+    if (! canEdit)
+        return 0;
+    if (preferredColumn)
+        if (const int col = preferredColumn (row); col != 0 && canEdit (row, col))
+            return col;
     auto& header = table_.getHeader();
     for (int i = 0, n = header.getNumColumns (true); i < n; ++i)
         if (const int col = header.getColumnIdOfIndex (i, true); canEdit (row, col))
-            return beginEdit (row, col);
-    return false;
+            return col;
+    return 0;
+}
+
+int TableCellEditor::applyToSelection (const std::function<juce::String (const juce::String&)>& fn)
+{
+    if (! fn)
+        return 0;
+    if (isEditing())
+    {
+        const auto before = field_.getText();
+        const auto after = fn (before);
+        if (after == before) return 0;
+        field_.setText (after, false);
+        return 1;
+    }
+    stopTimer();
+    pendingRow_ = pendingCol_ = -1;
+    if (! canEdit || ! textFor || ! onCommit)
+        return 0;
+    // One row per entry: the first of its rows. From the last to the first,
+    // so a text that gains or loses a line (an entry on several rows) does
+    // not move the rows still to do.
+    std::vector<int> rows;
+    const auto sel = table_.getSelectedRows();
+    // One item (a group's row brings its members' rows along): that item
+    // alone, as F2 would edit it.
+    if (const int first = table_.getSelectedRow (0); first >= 0 && isTheSelection (first))
+        rows.push_back (first);
+    else
+    for (int k = 0; k < sel.size(); ++k)
+    {
+        int r = sel[k];
+        if (rowSpanOf)
+            if (const auto span = rowSpanOf (r); span.contains (r))
+                r = span.getStart();
+        if (std::find (rows.begin(), rows.end(), r) == rows.end())
+            rows.push_back (r);
+    }
+    std::sort (rows.rbegin(), rows.rend());
+    int changed = 0;
+    for (int r : rows)
+    {
+        const int col = editColumnFor (r);
+        if (col == 0) continue;
+        const auto before = textFor (r, col);
+        const auto after = fn (before);
+        if (after != before && onCommit (r, col, after))
+            ++changed;
+    }
+    table_.repaint();
+    return changed;
 }
 
 bool TableCellEditor::isPartOfList (const juce::Component* c) const

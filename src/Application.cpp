@@ -241,6 +241,7 @@ void Application::loadSettings ()
     settings.showTranscriptIndicators = recentStore->getIntValue ("show_transcript_indicators", 1) != 0;
     // Configuration > View > F9 toggles (issue #260): Both -> Waveform -> Spectrogram for a new user.
     settings.f9WaveformSpectrogramOnly = recentStore->getIntValue ("f9_two_views", 0) != 0;
+    settings.textMacro = recentStore->getValue ("text_macro", {});   // issue #267
     // Selection > Size in Percentage (PR #203): off for a new user.
     settings.brushSizeInPercent = recentStore->getIntValue ("brush_size_percent", 0) != 0;
     // Selection > Smooth Line (issue #226): on for a new user.
@@ -407,6 +408,7 @@ void Application::saveSettings ()
     recentStore->setValue ("show_marker_indicators", settings.showMarkerIndicators ? 1 : 0);
     recentStore->setValue ("show_transcript_indicators", settings.showTranscriptIndicators ? 1 : 0);
     recentStore->setValue ("f9_two_views", settings.f9WaveformSpectrogramOnly ? 1 : 0);
+    recentStore->setValue ("text_macro", settings.textMacro);   // issue #267
     recentStore->setValue ("brush_size_percent", settings.brushSizeInPercent ? 1 : 0);
     recentStore->setValue ("smooth_line", settings.smoothLine ? 1 : 0);
     recentStore->setValue ("spec_harm_visible", settings.specHarmVisible ? 1 : 0);
