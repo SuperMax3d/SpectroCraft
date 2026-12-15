@@ -335,7 +335,8 @@ private:
 
     Application& app;   // audio data read live via app.audioEngine() (active doc)
     sc::session::MoveGesture sessionMove_;   // Selection > Move drag
-    sc::session::TrimGesture sessionTrim_;   // ... or an edge of a file: trims it
+    sc::session::TrimGesture sessionTrim_;   // ... or an edge of a file: trims it (Shift: repeats it, #273)
+    sc::session::LoopGesture sessionLoop_;   // ... or a repeated file's indicator: its repeated length (#273)
     bool showTimeRuler = true;   // stacked dual view: only one view draws it
     bool showMarkerTitles = true;   // suppressed while the spectrogram is stacked below
     double viewStart = 0, viewEnd = 10, vZoom = 1;

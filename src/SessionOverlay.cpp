@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace sc::session
 {
@@ -199,7 +200,7 @@ int TrimGesture::edgeAt (const Session& s, const ViewGeometry& g, juce::Point<in
     if (!s.active()) return -1;
     for (const auto& b : clipBoxes (s, g))
     {
-        if (b.clip < 1 || p.y < b.box.getY() || p.y >= b.box.getBottom()) continue;
+        if (b.clip < 0 || p.y < b.box.getY() || p.y >= b.box.getBottom()) continue;   // the main file too (#273)
         const auto& c = s.clips[(size_t) b.clip];
         // Only an edge that is really the file's edge (not the view's border).
         const bool leftVisible = g.timeToX != nullptr && std::abs (g.timeToX ((double) c.offset / g.rate) - b.box.getX()) < 1.5;
@@ -216,7 +217,7 @@ bool TrimGesture::begin (const Session& s, const ViewGeometry& g, juce::Point<in
     if (g.xToTime == nullptr || g.rate <= 0.0) return false;
     bool left = false;
     const int c = edgeAt (s, g, p, &left);
-    if (c < 1) return false;
+    if (c < 0) return false;
     clip_ = c;
     left_ = left;
     cur_ = { c, s.clips[(size_t) c].offset, s.clips[(size_t) c].length, true };
@@ -224,7 +225,8 @@ bool TrimGesture::begin (const Session& s, const ViewGeometry& g, juce::Point<in
     return true;
 }
 
-void TrimGesture::drag (const Session& s, const ViewGeometry& g, juce::Point<int> p, bool snap, double playheadSecs)
+void TrimGesture::drag (const Session& s, const ViewGeometry& g, juce::Point<int> p, bool snap, double playheadSecs,
+                        bool repeat)
 {
     if (!active() || clip_ >= (int) s.clips.size()) return;
     const auto& c = s.clips[(size_t) clip_];
@@ -243,8 +245,10 @@ void TrimGesture::drag (const Session& s, const ViewGeometry& g, juce::Point<int
         snapped_ = best != e;
         e = best;
     }
-    // Inside the whole file, and not over a neighbour of the same track.
-    int64_t lo = c.fileStart(), hi = c.fileEnd();
+    // Inside the whole file (repeating: anywhere), and not over a neighbour
+    // of the same track.
+    repeat = repeat || c.repeats();
+    int64_t lo = repeat ? 0 : c.fileStart(), hi = repeat ? std::numeric_limits<int64_t>::max() / 4 : c.fileEnd();
     for (size_t j = 0; j < s.clips.size(); ++j)
     {
         const auto& o = s.clips[j];
@@ -254,13 +258,16 @@ void TrimGesture::drag (const Session& s, const ViewGeometry& g, juce::Point<int
     }
     if (left_)
     {
-        const int64_t start = std::clamp<int64_t> (e, std::max<int64_t> (0, lo), c.end() - 1);
-        cur_ = { clip_, start, c.end() - start, true };
+        // Repeating: one whole copy stays before the right edge.
+        const int64_t most = repeat ? repeatLeftLimit (c, c.end()) : c.end() - 1;
+        const int64_t start = std::clamp<int64_t> (e, std::max<int64_t> (0, lo), std::max<int64_t> (std::max<int64_t> (0, lo), most));
+        cur_ = { clip_, start, c.end() - start, true, repeat };
     }
     else
     {
-        const int64_t end = std::clamp<int64_t> (e, c.offset + 1, hi);
-        cur_ = { clip_, c.offset, end - c.offset, true };
+        const int64_t least = repeat ? repeatRightLimit (c, c.offset) : c.offset + 1;
+        const int64_t end = std::clamp<int64_t> (e, least, std::max (least, hi));
+        cur_ = { clip_, c.offset, end - c.offset, true, repeat };
     }
 }
 
@@ -276,6 +283,29 @@ void TrimGesture::paint (juce::Graphics& gr, const Session& s, const ViewGeometr
 {
     if (!active() || clip_ >= (int) s.clips.size()) return;
     const auto& c = s.clips[(size_t) clip_];
+    if (cur_.repeat)
+    {
+        // Repeating (#273): the range it will cover, and its copies' starts.
+        Session kept = s;
+        auto& k = kept.clips[(size_t) clip_];
+        k.loopPhase = phaseFor (c, cur_.offset);
+        k.loopLength = c.unitLength();
+        k.offset = cur_.offset;
+        k.length = cur_.length;
+        const auto box = boxFor (kept, g, clip_, c.lane, cur_.offset);
+        gr.setColour (juce::Colour (0xffffb050).withAlpha (0.16f));
+        gr.fillRect (box);
+        gr.setColour (juce::Colour (0xffffb050));
+        gr.drawRect (box, 2);
+        for (int64_t t : repeatStarts (k))
+        {
+            const int x = (int) std::lround (g.timeToX ((double) t / g.rate));
+            if (x > box.getX() && x < box.getRight())
+                for (int y = box.getY(); y < box.getBottom(); y += 6)
+                    gr.drawVerticalLine (x, (float) y, (float) std::min (y + 3, box.getBottom()));
+        }
+        return;
+    }
     // The whole file faintly, the part kept clearly.
     Session whole = s;
     whole.clips[(size_t) clip_].offset = c.fileStart();
@@ -296,6 +326,95 @@ void TrimGesture::paint (juce::Graphics& gr, const Session& s, const ViewGeometr
         const int x = left_ ? box.getX() : box.getRight() - 1;
         gr.drawVerticalLine (x, (float) g.plot.getY(), (float) g.plot.getBottom());
     }
+}
+
+void paintRepeats (juce::Graphics& gr, const Session& s, const ViewGeometry& g)
+{
+    if (g.timeToX == nullptr || g.rate <= 0.0) return;
+    for (const auto& b : clipBoxes (s, g))
+    {
+        const auto& c = s.clips[(size_t) b.clip];
+        if (!c.repeats()) continue;
+        const int64_t indicator = c.unitStart() + c.unitLength();
+        for (int64_t t : repeatStarts (c))
+        {
+            if (t <= c.offset || t >= c.end()) continue;
+            const int x = (int) std::lround (g.timeToX ((double) t / g.rate));
+            if (x < b.box.getX() || x >= b.box.getRight()) continue;
+            if (t == indicator)
+            {
+                // The indicator: solid, with a handle to drag.
+                gr.setColour (juce::Colour (0xffffb050));
+                gr.drawVerticalLine (x, (float) b.box.getY(), (float) b.box.getBottom());
+                juce::Path tri;
+                tri.addTriangle ((float) x - 5.0f, (float) b.box.getY(), (float) x + 5.0f, (float) b.box.getY(),
+                                 (float) x, (float) b.box.getY() + 7.0f);
+                gr.fillPath (tri);
+            }
+            else
+            {
+                gr.setColour (juce::Colour (0xffffb050).withAlpha (0.7f));
+                for (int y = b.box.getY(); y < b.box.getBottom(); y += 6)
+                    gr.drawVerticalLine (x, (float) y, (float) std::min (y + 3, b.box.getBottom()));
+            }
+        }
+    }
+}
+
+int LoopGesture::indicatorAt (const Session& s, const ViewGeometry& g, juce::Point<int> p)
+{
+    if (!s.active() || g.timeToX == nullptr || g.rate <= 0.0) return -1;
+    for (const auto& b : clipBoxes (s, g))
+    {
+        const auto& c = s.clips[(size_t) b.clip];
+        if (!c.repeats() || p.y < b.box.getY() || p.y >= b.box.getBottom()) continue;
+        const int64_t t = c.unitStart() + c.unitLength();
+        if (t >= c.end()) continue;
+        const double x = g.timeToX ((double) t / g.rate);
+        if (x >= b.box.getX() && x < b.box.getRight() && std::abs (p.x - x) <= 4.0)
+            return b.clip;
+    }
+    return -1;
+}
+
+bool LoopGesture::begin (const Session& s, const ViewGeometry& g, juce::Point<int> p)
+{
+    clip_ = indicatorAt (s, g, p);
+    if (clip_ < 0) return false;
+    cur_ = { clip_, s.clips[(size_t) clip_].loopLength };
+    return true;
+}
+
+void LoopGesture::drag (const Session& s, const ViewGeometry& g, juce::Point<int> p)
+{
+    if (!active() || clip_ >= (int) s.clips.size() || g.xToTime == nullptr) return;
+    const auto& c = s.clips[(size_t) clip_];
+    const int64_t t = (int64_t) std::llround (g.xToTime (p.x) * g.rate);
+    // From the file's visible start, at most to its end, and the copy in
+    // place stays whole inside the clip.
+    const int64_t most = std::min (c.loopLength + c.tailLength, c.length - c.loopPhase);
+    cur_.loopLength = std::clamp<int64_t> (t - c.unitStart(), 1, std::max<int64_t> (1, most));
+}
+
+LoopGesture::Target LoopGesture::end()
+{
+    Target t = cur_;
+    if (!active()) t.clip = -1;
+    clip_ = -1;
+    return t;
+}
+
+void LoopGesture::paint (juce::Graphics& gr, const Session& s, const ViewGeometry& g) const
+{
+    if (!active() || clip_ >= (int) s.clips.size()) return;
+    Session next = s;
+    auto& c = next.clips[(size_t) clip_];
+    c.loopLength = cur_.loopLength;
+    c.loopPhase %= c.loopLength;
+    const auto box = boxFor (next, g, clip_, c.lane, c.offset);
+    gr.setColour (juce::Colour (0xffffb050).withAlpha (0.12f));
+    gr.fillRect (box);
+    paintRepeats (gr, next, g);
 }
 
 } // namespace sc::session

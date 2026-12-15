@@ -6332,10 +6332,12 @@ namespace
             const auto& c = s.clips[i];
             const int first = s.laneFirstChannel (c.lane);
             const int nch = first < 0 ? 0 : s.laneChannels[(size_t) c.lane];
-            out[i].assign ((size_t) nch, std::vector<float> ((size_t) std::max<int64_t> (0, c.length), 0.0f));
+            // A repeated file: its copy on the grid that is its own audio (#273).
+            const int64_t at = c.unitStart (), len = std::max<int64_t> (0, c.unitLength ());
+            out[i].assign ((size_t) nch, std::vector<float> ((size_t) len, 0.0f));
             for (int ch = 0; ch < nch; ++ch)
-                if (c.length > 0)
-                    d.engine.readSamples (first + ch, c.offset, c.length, out[i][(size_t) ch].data());
+                if (len > 0)
+                    d.engine.readSamples (first + ch, at, len, out[i][(size_t) ch].data());
         }
         return out;
     }
@@ -6382,6 +6384,79 @@ namespace
     {
         return sc::session::regionHash (d.session, index,
             [&d] (int ch, int64_t start, int64_t n, float* dst) { return d.engine.readSamples (ch, start, n, dst); });
+    }
+
+    /** Issue #273: the copies of repeated clip `index` of `s` made identical
+        again after an edit. An edit in place of another copy goes to the
+        unit; an edit of the file's own copy wins; after a cut or an insertion
+        (`structural`) the copies are laid again from a whole copy that is
+        still the file's audio. Sets data[index] (the unit) and the clip's
+        phase; true when the composite has to be rebuilt. */
+    bool syncRepeat (const FileDoc& d, sc::session::Session& s, int index, bool structural,
+                     std::vector<std::vector<std::vector<float>>>& data)
+    {
+        auto& c = s.clips[(size_t) index];
+        const int first = s.laneFirstChannel (c.lane);
+        const int nch = first < 0 ? 0 : s.laneChannels[(size_t) c.lane];
+        const int64_t L = c.loopLength, n = c.length;
+        if (nch <= 0 || L <= 0 || n <= 0)
+            return false;
+        std::vector<std::vector<float>> region ((size_t) nch, std::vector<float> ((size_t) n, 0.0f));
+        for (int ch = 0; ch < nch; ++ch)
+            d.engine.readSamples (first + ch, c.offset, n, region[(size_t) ch].data ());
+        std::vector<int64_t> starts;   // the whole copies, from the clip's start
+        for (int64_t p = c.loopPhase % L; p + L <= n; p += L)
+            starts.push_back (p);
+        if (starts.empty ())
+        {
+            // An edit left no whole copy: what is left stays, not repeated.
+            c.loopLength = c.loopPhase = 0;
+            data[(size_t) index] = std::move (region);
+            return true;
+        }
+        auto read = [&d] (int ch, int64_t start, int64_t cnt, float* dst) { return d.engine.readSamples (ch, start, cnt, dst); };
+        auto hashAt = [&] (int64_t p)
+        {
+            auto t = s;
+            t.clips[(size_t) index].loopPhase = p;
+            return sc::session::regionHash (t, index, read);
+        };
+        int64_t anchor = starts.front ();
+        const bool ownEdited = hashAt (anchor) != c.linkHash;
+        if (ownEdited && structural)
+            for (int64_t p : starts)   // a cut through it: another copy still whole
+                if (p != anchor && hashAt (p) == c.linkHash) { anchor = p; break; }
+        std::vector<std::vector<float>> unit ((size_t) nch);
+        for (int ch = 0; ch < nch; ++ch)
+            unit[(size_t) ch].assign (region[(size_t) ch].begin () + (std::ptrdiff_t) anchor,
+                                      region[(size_t) ch].begin () + (std::ptrdiff_t) (anchor + L));
+        auto unitAt = [&] (int64_t p) { return ((p - anchor) % L + L) % L; };
+        if (! ownEdited && ! structural)
+        {
+            // Another copy edited in place: its changed samples go to the
+            // unit (the first copy that changed a sample wins).
+            std::vector<char> taken ((size_t) (L * nch), 0);
+            for (int ch = 0; ch < nch; ++ch)
+                for (int64_t p = 0; p < n; ++p)
+                {
+                    if (p >= anchor && p < anchor + L) continue;
+                    const int64_t u = unitAt (p);
+                    const float v = region[(size_t) ch][(size_t) p];
+                    if (v != region[(size_t) ch][(size_t) (anchor + u)] && ! taken[(size_t) (ch * L + u)])
+                    {
+                        unit[(size_t) ch][(size_t) u] = v;
+                        taken[(size_t) (ch * L + u)] = 1;
+                    }
+                }
+        }
+        const int64_t phase = anchor % L;
+        bool same = phase == c.loopPhase;
+        for (int ch = 0; ch < nch && same; ++ch)
+            for (int64_t p = 0; p < n; ++p)
+                if (region[(size_t) ch][(size_t) p] != unit[(size_t) ch][(size_t) unitAt (p)]) { same = false; break; }
+        c.loopPhase = phase;
+        data[(size_t) index] = std::move (unit);
+        return ! same;
     }
 }
 
@@ -6890,6 +6965,7 @@ bool Application::moveSessionFile (int index, int lane, int64_t offset, std::str
     syncVisibleChannelsToEngine (chBefore);
     syncActiveDoc ();
     if (onStateChange) onStateChange ();
+    if (onSessionLayoutChanged) onSessionLayoutChanged ();   // issue #273: the window follows the session's length
     return true;
 }
 
@@ -6900,10 +6976,12 @@ bool Application::trimSessionFile (int index, int64_t offset, int64_t length, st
     if (d == nullptr || !d->session.active ())
         return fail ("There is no session.");
     auto& s = d->session;
-    if (index <= 0 || index >= (int) s.clips.size ())
-        return fail ("Only the other files of the session can be trimmed.");
+    if (index < 0 || index >= (int) s.clips.size ())
+        return fail ("No such file.");
     const auto c = s.clips[(size_t) index];
-    if (length < 1 || offset < c.fileStart () || offset + length > c.fileEnd ())
+    if (c.repeats ())
+        return fail ("A repeated file: drag its edge to change how far it repeats.");
+    if (length < 1 || offset < std::max<int64_t> (0, c.fileStart ()) || offset + length > c.fileEnd ())
         return fail ("A trim stays inside the file.");
     if (offset == c.offset && length == c.length)
         return true;
@@ -6932,6 +7010,96 @@ bool Application::trimSessionFile (int index, int64_t offset, int64_t length, st
     syncVisibleChannelsToEngine (chBefore);
     syncActiveDoc ();
     if (onStateChange) onStateChange ();
+    if (onSessionLayoutChanged) onSessionLayoutChanged ();
+    return true;
+}
+
+bool Application::repeatSessionFile (int index, int64_t offset, int64_t length, std::string* errOut)
+{
+    auto fail = [errOut] (const juce::String& m) { if (errOut != nullptr) *errOut = m.toStdString (); return false; };
+    FileDoc* d = doc ();
+    if (d == nullptr || !d->session.active ())
+        return fail ("There is no session.");
+    auto& s = d->session;
+    if (index < 0 || index >= (int) s.clips.size ())
+        return fail ("No such file.");
+    const auto c = s.clips[(size_t) index];
+    const int64_t L = c.unitLength ();
+    if (L <= 0 || offset < 0 || length < 1)
+        return fail ("Nothing to repeat there.");
+    // At least one whole copy of the visible part on the file's grid.
+    if (offset > sc::session::repeatLeftLimit (c, offset + length)
+        || offset + length < sc::session::repeatRightLimit (c, offset))
+        return fail ("A repeated file keeps one whole copy of itself.");
+    auto next = s;
+    auto& n = next.clips[(size_t) index];
+    n.loopPhase = sc::session::phaseFor (c, offset);
+    n.loopLength = L;
+    n.offset = offset;
+    n.length = length;
+    if (n.loopPhase == 0 && n.length == L)
+        n.loopLength = 0;   // one copy in place: no longer repeated
+    if (next == s)
+        return true;
+    if (!sc::session::fits (next, index, c.lane, offset))
+        return fail ("Another file is already there.");
+
+    const int chBefore = d->engine.numChannels ();
+    if (!applySessionLayout (*d, next, extractSessionClips (*d),
+                             (n.repeats () ? "Repeat " : "Stop Repeating ") + c.file.getFileName (), errOut))
+        return false;
+    d->session.clips[(size_t) index].linkHash = clipHash (*d, index);   // what its copies are made of now
+    d->undo.lastRecorded ().newSession = d->session;
+    d->linkCheckVersion = d->engine.contentVersion ();   // the copies are identical: nothing to sync
+    d->linkCheckSamples = d->engine.numSamples ();
+    syncVisibleChannelsToEngine (chBefore);
+    syncActiveDoc ();
+    if (onStateChange) onStateChange ();
+    if (onSessionLayoutChanged) onSessionLayoutChanged ();
+    return true;
+}
+
+bool Application::setSessionLoopLength (int index, int64_t unitLength, std::string* errOut)
+{
+    auto fail = [errOut] (const juce::String& m) { if (errOut != nullptr) *errOut = m.toStdString (); return false; };
+    FileDoc* d = doc ();
+    if (d == nullptr || !d->session.active ())
+        return fail ("There is no session.");
+    auto& s = d->session;
+    if (index < 0 || index >= (int) s.clips.size () || !s.clips[(size_t) index].repeats ())
+        return fail ("That file does not repeat.");
+    const auto c = s.clips[(size_t) index];
+    auto data = extractSessionClips (*d);
+    const auto whole = sc::session::joinTrimmed (c, data[(size_t) index]);
+    const int64_t total = whole.empty () ? 0 : (int64_t) whole[0].size ();
+    // The file from its visible start, at most to its end, and the copy in
+    // place stays whole inside the clip.
+    const int64_t L = std::clamp<int64_t> (unitLength, 1, std::min (total - c.headLength, c.length - c.loopPhase));
+    if (L == c.loopLength)
+        return true;
+    auto next = s;
+    auto& n = next.clips[(size_t) index];
+    std::vector<std::vector<float>> unit;
+    if (!sc::session::splitTrimmed (whole, c.headLength, total - c.headLength - L, unit, n.head, n.tail))
+        return fail ("That length does not fit the file.");
+    n.tailLength = total - c.headLength - L;
+    n.loopLength = L;
+    n.loopPhase = c.loopPhase % L;
+    if (n.loopPhase == 0 && n.length == L)
+        n.loopLength = 0;   // one copy: no longer repeated
+    data[(size_t) index] = std::move (unit);
+
+    const int chBefore = d->engine.numChannels ();
+    if (!applySessionLayout (*d, next, data, "Repeat Length " + c.file.getFileName (), errOut))
+        return false;
+    d->session.clips[(size_t) index].linkHash = clipHash (*d, index);
+    d->undo.lastRecorded ().newSession = d->session;
+    d->linkCheckVersion = d->engine.contentVersion ();
+    d->linkCheckSamples = d->engine.numSamples ();
+    syncVisibleChannelsToEngine (chBefore);
+    syncActiveDoc ();
+    if (onStateChange) onStateChange ();
+    if (onSessionLayoutChanged) onSessionLayoutChanged ();
     return true;
 }
 
@@ -7074,6 +7242,29 @@ bool Application::openSessionOf (FileDoc& d, juce::StringArray* warnings)
         data[0].assign ((size_t) eng.numChannels (), std::vector<float> ((size_t) len, 0.0f));
         for (int ch = 0; ch < eng.numChannels (); ++ch)
             if (len > 0) eng.readSamples (ch, 0, len, data[0][(size_t) ch].data ());
+        // Trimmed (issue #273): its hidden start and end stay in memory.
+        auto& m = kept.clips[0];
+        if (m.headLength > 0 || m.tailLength > 0)
+        {
+            std::vector<std::vector<float>> visible;
+            if (sc::session::splitTrimmed (data[0], m.headLength, m.tailLength, visible, m.head, m.tail))
+                data[0] = std::move (visible);
+            else
+            {
+                m.headLength = m.tailLength = 0;
+                m.head.reset ();
+                m.tail.reset ();
+            }
+        }
+        const int64_t visibleLen = data[0].empty () ? 0 : (int64_t) data[0][0].size ();
+        if (m.repeats ())
+        {
+            m.loopLength = visibleLen;
+            m.loopPhase %= std::max<int64_t> (1, visibleLen);
+            m.length = std::max (m.length, m.loopPhase + m.loopLength);
+        }
+        else
+            m.length = visibleLen;
     }
     for (size_t i = 1; i < stored.clips.size (); ++i)
     {
@@ -7118,7 +7309,15 @@ bool Application::openSessionOf (FileDoc& d, juce::StringArray* warnings)
                 c.tail.reset ();
             }
         }
-        c.length = (int64_t) fileData[0].size ();
+        if (c.repeats ())
+        {
+            // Repeated (issue #273): its visible part as the file is now.
+            c.loopLength = (int64_t) fileData[0].size ();
+            c.loopPhase %= c.loopLength;
+            c.length = std::max (c.length, c.loopPhase + c.loopLength);
+        }
+        else
+            c.length = (int64_t) fileData[0].size ();
         kept.clips.push_back (c);
         convertedKept.push_back (resampled || padded);
         if (!sc::session::fits (kept, (int) kept.clips.size () - 1, c.lane, c.offset))
@@ -7166,13 +7365,20 @@ bool Application::openSessionOf (FileDoc& d, juce::StringArray* warnings)
 bool Application::syncLinkedSessionFiles ()
 {
     FileDoc* d = doc ();
-    if (d == nullptr || !d->session.active () || d->session.clips.size () < 3)
+    if (d == nullptr || !d->session.active ())
+        return false;
+    const bool anyRepeat = std::any_of (d->session.clips.begin (), d->session.clips.end (),
+                                        [] (const sc::session::Clip& c) { return c.repeats (); });
+    if (d->session.clips.size () < 3 && !anyRepeat)
         return false;
     // Only after the content changed (an edit), never twice for one change.
     const int64_t ver = d->engine.contentVersion ();
     if (ver == d->linkCheckVersion)
         return false;
     d->linkCheckVersion = ver;
+    // A change of length: a cut or an insertion (repeated files, issue #273).
+    const bool structural = d->linkCheckSamples >= 0 && d->engine.numSamples () != d->linkCheckSamples;
+    d->linkCheckSamples = d->engine.numSamples ();
     if (d->engine.numChannels () != d->session.totalChannels ())
         return false;
 
@@ -7184,8 +7390,10 @@ bool Application::syncLinkedSessionFiles ()
     {
         std::vector<int> group;
         bool seenBefore = false;
+        if (next.clips[(size_t) i].repeats ())
+            continue;   // its copies are its own (below)
         for (int j = 1; j < (int) next.clips.size (); ++j)
-            if (next.clips[(size_t) j].file == next.clips[(size_t) i].file)
+            if (next.clips[(size_t) j].file == next.clips[(size_t) i].file && !next.clips[(size_t) j].repeats ())
             {
                 if (j < i) seenBefore = true;
                 group.push_back (j);
@@ -7222,6 +7430,18 @@ bool Application::syncLinkedSessionFiles ()
         touched.insert (touched.end (), group.begin (), group.end ());
         name = next.clips[(size_t) src].file.getFileName ();
     }
+    // Issue #273: the copies of a repeated file follow an edit of one of them.
+    for (int i = 0; i < (int) next.clips.size (); ++i)
+        if (next.clips[(size_t) i].repeats ())
+        {
+            if (data.empty ())
+                data = extractSessionClips (*d);
+            if (syncRepeat (*d, next, i, structural, data))
+            {
+                touched.push_back (i);
+                name = next.clips[(size_t) i].file.getFileName ();
+            }
+        }
     if (touched.empty ())
         return false;
 
@@ -7235,6 +7455,7 @@ bool Application::syncLinkedSessionFiles ()
         d->session.clips[(size_t) j].linkHash = clipHash (*d, j);
     d->undo.lastRecorded ().newSession = d->session;
     d->linkCheckVersion = d->engine.contentVersion ();
+    d->linkCheckSamples = d->engine.numSamples ();
     syncVisibleChannelsToEngine (chBefore);
     syncActiveDoc ();
     return true;

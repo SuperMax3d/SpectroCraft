@@ -218,8 +218,10 @@ void WaveformView::paintOverChildren (juce::Graphics& g)
     const auto geo = sessionGeometry ();
     if (app.sessionBordersShown ())
         sc::session::paintBorders (g, d->session, geo);
+    sc::session::paintRepeats (g, d->session, geo);   // issue #273: where files repeat
     sessionMove_.paint (g, d->session, geo);
     sessionTrim_.paint (g, d->session, geo);
+    sessionLoop_.paint (g, d->session, geo);
 }
 
 void WaveformView::mouseDown (const juce::MouseEvent& e)
@@ -248,6 +250,12 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
             const auto geo = sessionGeometry();
             const bool onTag = app.sessionBordersShown()
                                && sc::session::clipAtNameTag (d->session, geo, e.getPosition()) >= 0;
+            if (app.moveTool && sessionLoop_.begin (d->session, geo, e.getPosition()))   // issue #273
+            {
+                dragMode = DragMode::None;
+                repaint();
+                return;
+            }
             if (app.moveTool && sessionTrim_.begin (d->session, geo, e.getPosition()))
             {
                 dragMode = DragMode::None;
@@ -455,11 +463,19 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
         return;
     }
     reportHoverTime (e, true);
-    if (sessionTrim_.active())
+    if (sessionLoop_.active())   // issue #273: a repeated file's indicator
     {
         if (const FileDoc* d = app.doc())
+            sessionLoop_.drag (d->session, sessionGeometry(), e.getPosition());
+        repaint();
+        return;
+    }
+    if (sessionTrim_.active())
+    {
+        // Snaps unless Alt; Shift repeats the file past its ends (#273).
+        if (const FileDoc* d = app.doc())
             sessionTrim_.drag (d->session, sessionGeometry(), e.getPosition(),
-                               !e.mods.isShiftDown(), app.playhead);   // snaps unless Shift
+                               !e.mods.isAltDown(), app.playhead, e.mods.isShiftDown());
         repaint();
         return;
     }
@@ -569,12 +585,23 @@ void WaveformView::mouseUp (const juce::MouseEvent&)
         if (db != 0.0 && onSelectionGain) onSelectionGain (db);
         return;
     }
+    if (sessionLoop_.active())   // issue #273
+    {
+        const auto t = sessionLoop_.end();
+        repaint();
+        if (t.clip >= 0)
+            app.setSessionLoopLength (t.clip, t.loopLength);
+        return;
+    }
     if (sessionTrim_.active())
     {
         const auto t = sessionTrim_.end();
         repaint();
-        if (t.clip >= 1 && t.valid)
-            app.trimSessionFile (t.clip, t.offset, t.length);
+        if (t.clip >= 0 && t.valid)
+        {
+            if (t.repeat) app.repeatSessionFile (t.clip, t.offset, t.length);   // issue #273
+            else          app.trimSessionFile (t.clip, t.offset, t.length);
+        }
         return;
     }
     if (sessionMove_.active())
@@ -727,7 +754,8 @@ void WaveformView::mouseMove (const juce::MouseEvent& e)
     {
         const FileDoc* d = app.doc();
         const bool onEdge = app.moveTool && d != nullptr && d->session.active()
-                            && sc::session::TrimGesture::edgeAt (d->session, sessionGeometry(), e.getPosition()) >= 1;
+                            && (sc::session::TrimGesture::edgeAt (d->session, sessionGeometry(), e.getPosition()) >= 0
+                                || sc::session::LoopGesture::indicatorAt (d->session, sessionGeometry(), e.getPosition()) >= 0);
         setMouseCursor (onEdge ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
     }
     updateHoverSample (e.x, e.y);

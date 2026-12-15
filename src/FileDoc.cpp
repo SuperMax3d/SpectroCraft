@@ -491,7 +491,10 @@ void FileDoc::applySessionSaveRegion ()
     std::vector<AudioEngine::ChannelRoute> routes;
     if (session.active () && !session.laneChannels.empty ())
     {
-        engine.setSaveRegion (session.laneChannels[0], session.clips[0].offset, session.clips[0].length);
+        // The main file's own audio (its copy at unitStart() when it repeats)
+        // with its hidden start and end (issue #273).
+        const auto& m = session.clips[0];
+        engine.setSaveRegion (session.laneChannels[0], m.unitStart (), m.unitLength (), m.head, m.tail);
         // Playback by track (issue #21): two stereo tracks play L, R, L, R.
         for (int lane = 0; lane < session.numLanes (); ++lane)
             for (int i = 0; i < session.laneChannels[(size_t) lane]; ++i)
