@@ -17,6 +17,7 @@
 #include "HarmonicSelect.h"    // Select Harmonics (issue #219)
 #include "PitchCorrect.h"      // the Music Sheet's Autotune (the #227 review)
 #include "RecordTake.h"        // recording into the open file (issue #237)
+#include "PanControl.h"        // Effects > Stereo Pan Control (issue #247)
 #include <vector>
 #include <memory>
 #include <functional>
@@ -385,6 +386,15 @@ public:
     bool applyStemSeparationResult (sc::MergeResult& r, int outputMode, double extStartSecs,
                                     const juce::String& suggestedName, std::string* errOut,
                                     const juce::String& undoLabel = "Stem separation");
+
+    /** Effects > Stereo Pan Control (issue #247): the range it looks at and
+        moves - the time selection (a spectral selection's time span), or the
+        whole file without one. */
+    sc::panctl::Range panControlRange() const;
+    /** Moves the active stereo file's sound over panControlRange() to the
+        keyframes' places (sc::panctl::process; only the spectral selection's
+        cells when there is one): one undo step "Stereo Pan Control". */
+    bool applyStereoPanControl (const std::vector<sc::panctl::Keyframe>& keys, int fftSize, std::string* errOut);
 
     /** Message-thread only. Applies a super-resolution result to the active
         document according to outputMode: 1 = create a new document from it,

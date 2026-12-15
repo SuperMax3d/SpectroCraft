@@ -16510,9 +16510,9 @@ static void testSplitSpectralSelectionApp()
         // Menu bar order: File Edit Selection Transport Effects View Window Help.
         const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-        CHECK (fxMenu.getNumItems() == 25, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238)
+        CHECK (fxMenu.getNumItems() == 26, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Stereo Pan Control (#247)
 #else
-        CHECK (fxMenu.getNumItems() == 24, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238)
+        CHECK (fxMenu.getNumItems() == 25, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Stereo Pan Control (#247)
 #endif
     }
     app.settings.splitConfig = { { 0, 1 } };   // ch1 -> new ch2 (the old F12 behaviour)
@@ -26161,9 +26161,9 @@ static void testTrackAxisPlacement()
     CHECK (editMenu.getNumItems() == 13, "Edit menu includes the Resample item");
     const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-    CHECK (fxMenu.getNumItems() == 25, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238)
+    CHECK (fxMenu.getNumItems() == 26, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Stereo Pan Control (#247)
 #else
-    CHECK (fxMenu.getNumItems() == 24, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238)
+    CHECK (fxMenu.getNumItems() == 25, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Stereo Pan Control (#247)
 #endif
 
     app.settings.trackAxisOnRight = false;
@@ -32089,6 +32089,7 @@ static void testWriteDataToNewChannels()
 #include "regression/coherence_236.inc"     // Effects > Coherence Extractor: coherent / incoherent parts (#236)
 #include "regression/record_237.inc"        // Record into the open file from the playhead, one undo step (#237)
 #include "regression/music_233.inc"         // Music Sheet: no track without notes, play button on the left, Alt = pitch only (#233)
+#include "regression/stereo_pan_247.inc"    // Effects > Stereo Pan Control: the map, keyframes, moving the sound (#247)
 #include "regression/view_menu_235.inc"     // View > Show All Channels just above Channel 1, 2, ... (#235)
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
 #include "regression/move_selection_245.inc" // Move tool: drag the spectral selection to move it, its edges to stretch it (#245)
@@ -32388,6 +32389,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);
     SC_RUN_TEST ("recording: take helpers, channels and rate (#237)", testRecordTakeHelpers237);
     SC_RUN_TEST ("recording: into the open file from the playhead, one undo step (#237)", testRecordIntoFile237);
+    SC_RUN_TEST ("stereo pan control: the model, locating, moving (#247)", testStereoPanModel247);
+    SC_RUN_TEST ("stereo pan control: the window, keyframes, Apply, undo (#247)", testStereoPanWindow247);
     SC_RUN_TEST ("music sheet: no track without notes, play button left, Alt drags the pitch only (#233)", testMusicSheet233);
     SC_RUN_TEST ("view menu: Show All Channels just above Channel 1 (#235)", testViewMenuShowAllChannels235);
     SC_RUN_TEST ("help: topics, tutorials, timing (#238)", testHelpContent238);

@@ -221,8 +221,11 @@ static void testDirectionalityWindow185()
             for (juce::PopupMenu::MenuItemIterator it (m, false); it.next();)
                 texts.add (it.getItem().isSeparator ? juce::String ("---") : it.getItem().text.upToFirstOccurrenceOf ("\t", false, false));
             const int at = texts.indexOf ("Directionality Extractor...");
-            // Issue #236: Coherence Extractor... comes just under it, in the same group.
-            const int end = texts[at + 1] == "Coherence Extractor..." ? at + 1 : at;
+            // Issue #236: Coherence Extractor... comes just under it, in the same group,
+            // then Stereo Pan Control... (issue #247).
+            int end = at;
+            while (texts[end + 1] == "Coherence Extractor..." || texts[end + 1] == "Stereo Pan Control...")
+                ++end;
             CHECK (at > texts.indexOf ("Stem Separation...") && texts[end + 1] == "---"
                        && texts.indexOf ("Generate Silence...") > at,
                    "#185: at the end of the stem separation group: " + texts.joinIntoString (" | "));

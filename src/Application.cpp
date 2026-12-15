@@ -3581,6 +3581,58 @@ bool Application::createDocFromMerged (sc::MergeResult& r, std::string* errOut,
 // step; markers inside the extracted range keep their relative position,
 // everything else is dropped with the old timeline), 3 = append its tracks
 // after the existing channels (one undoable step).
+// ---------------------------------------------------------------------------
+// Effects > Stereo Pan Control (issue #247): the range and the edit.
+// ---------------------------------------------------------------------------
+
+sc::panctl::Range Application::panControlRange() const
+{
+    const FileDoc* d = doc();
+    if (d == nullptr || ! d->engine.isFileLoaded())
+        return {};
+    const double dur = d->engine.duration();
+    if (selection.getLength() > 1e-6)
+        return { std::clamp (selection.getStart(), 0.0, dur), std::clamp (selection.getEnd(), 0.0, dur) };
+    return { 0.0, dur };
+}
+
+bool Application::applyStereoPanControl (const std::vector<sc::panctl::Keyframe>& keys, int fftSize, std::string* errOut)
+{
+    auto fail = [errOut] (const std::string& why) { if (errOut != nullptr) *errOut = why; return false; };
+    FileDoc* d = doc();
+    if (d == nullptr || ! d->engine.isFileLoaded() || d->engine.numChannels() != 2)
+        return fail ("Stereo Pan Control needs a stereo file (two channels).");
+    if (keys.empty())
+        return fail ("Place a keyframe first.");
+    AudioEngine& eng = d->engine;
+    const double rate = eng.sampleRate();
+    const auto range = panControlRange();
+    if (! (range.end > range.start))
+        return fail ("The range is empty.");
+    // The frames around the range's ends reach half a window past them: the
+    // edit covers one window more on each side (unchanged where nothing moved).
+    const int64_t total = eng.numSamples();
+    const int64_t a = std::clamp<int64_t> ((int64_t) std::floor (range.start * rate) - fftSize, 0, total);
+    const int64_t b = std::clamp<int64_t> ((int64_t) std::ceil (range.end * rate) + fftSize, a, total);
+    if (b - a < 16)
+        return fail ("The range is too short.");
+    std::vector<std::vector<float>> in (2, std::vector<float> ((size_t) (b - a))), out;
+    for (int ch = 0; ch < 2; ++ch)
+        if (! eng.readSamples (ch, a, b - a, in[(size_t) ch].data()))
+            return fail ("Could not read the audio.");
+    sc::panctl::ProcessParams p;
+    p.keys = keys;
+    p.fftSize = fftSize;
+    std::string err;
+    const SpectralSelection* mask = d->spectralSel.empty() ? nullptr : &d->spectralSel;
+    if (! sc::panctl::process (in, rate, (double) a / rate, range, mask, p, out, &err))
+        return fail (err);
+    if (! eng.replaceSamples ({ a, b }, out, "Stereo Pan Control", errOut))
+        return false;
+    eng.rebuildMipmaps();
+    return true;
+}
+
 bool Application::applyStemSeparationResult (sc::MergeResult& r, int outputMode,
                                              double extStartSecs,
                                              const juce::String& suggestedName,
