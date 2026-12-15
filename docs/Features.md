@@ -244,7 +244,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   and the Tables list (Name, Comment). **F2** with a list focused does the
   same on its selected item, in the first of its columns that can be edited
   (the Title of a marker, the Name of a stored selection or a table, a
-  drawing's Comment, a group's name; issue #257). **DEL** with a list focused removes its
+  drawing's Comment, a group's name; issue #257). A marker on several lines
+  (issue #263) is edited the same way: the field covers all its rows and shows
+  every line, **Shift+Enter** adds a line to a Title or a Comment, Enter keeps
+  the text. **DEL** with a list focused removes its
   selected items in every list: markers, transcription segments, stored
   selections, drawings, tables and parameters, actions, model components and
   their time ranges.

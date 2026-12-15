@@ -1,10 +1,28 @@
 // SpectroCraft - edit a list's cell in place (issue #94); see include/CellEditor.h
 #include "CellEditor.h"
+#include "LineBreakEditor.h"
 
 namespace sc::ui
 {
+bool TableCellEditor::Field::keyPressed (const juce::KeyPress& key)
+{
+    if (isLineBreakKey (key))
+    {
+        if (lineBreaks)
+        {
+            newTransaction();
+            insertTextAtCaret ("\n");
+        }
+        else if (onShiftReturn)
+            onShiftReturn();   // a one-line cell: as Enter
+        return true;
+    }
+    return juce::TextEditor::keyPressed (key);
+}
+
 TableCellEditor::TableCellEditor (juce::TableListBox& table) : table_ (table)
 {
+    field_.onShiftReturn = [this] { textEditorReturnKeyPressed (field_); };
     field_.setMultiLine (false);
     field_.setFont (juce::FontOptions (12.0f));
     field_.setColour (juce::TextEditor::backgroundColourId, juce::Colour::fromRGB (30, 30, 34));
@@ -86,19 +104,39 @@ bool TableCellEditor::beginEdit (int row, int columnId)
     auto* model = table_.getTableListBoxModel();
     if (model == nullptr || row < 0 || row >= model->getNumRows() || ! canEdit || ! canEdit (row, columnId))
         return false;
-    auto cell = table_.getCellPosition (columnId, row, true);
+    // The entry's rows (issue #263: a marker on several rows, #161): the
+    // field starts on its first one and covers them all.
+    juce::Range<int> span (row, row + 1);
+    if (rowSpanOf)
+        if (const auto r = rowSpanOf (row); r.contains (row))
+            span = r;
+    auto cell = table_.getCellPosition (columnId, span.getStart(), true);
     if (cell.isEmpty())
         return false;
-    table_.scrollToEnsureRowIsOnscreen (row);
-    cell = table_.getCellPosition (columnId, row, true);
+    table_.scrollToEnsureRowIsOnscreen (span.getStart());
+    cell = table_.getCellPosition (columnId, span.getStart(), true);
+    const auto last = table_.getCellPosition (columnId, span.getEnd() - 1, true);
     row_ = row;
     col_ = columnId;
     const juce::String text = textFor ? textFor (row, columnId) : juce::String();
-    // A comment with line breaks keeps them (Enter still finishes the edit).
-    field_.setMultiLine (text.containsAnyOf ("\r\n"), false);
+    // A text with line breaks keeps them (Enter still finishes the edit);
+    // where the cell allows them, Shift+Enter adds one (issue #263).
+    field_.lineBreaks = allowsLineBreaks && allowsLineBreaks (row, columnId);
+    const bool multi = field_.lineBreaks || text.containsAnyOf ("\r\n");
+    field_.setMultiLine (multi, false);
     field_.setReturnKeyStartsNewLine (false);
     field_.setText (text, false);
-    field_.setBounds (cell.expanded (0, 1).withHeight (std::max (cell.getHeight() + 2, 20)));
+    // Tall enough for every line (as far as the list shows), never shorter
+    // than the entry's rows.
+    int h = std::max (last.getBottom() - cell.getY() + 2, 20);
+    if (multi)
+    {
+        juce::StringArray lines;
+        lines.addLines (text);
+        const int textH = std::max (1, lines.size()) * (int) std::ceil (field_.getFont().getHeight()) + 8;
+        h = std::max (h, std::min (textH, table_.getHeight() - cell.getY()));
+    }
+    field_.setBounds (cell.getX(), cell.getY() - 1, cell.getWidth(), h);
     field_.setVisible (true);
     field_.toFront (false);
     if (field_.isShowing())

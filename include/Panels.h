@@ -1473,6 +1473,8 @@ private:
     sc::ui::LineRows lines_;                       // table rows <-> markers (issue #161)
     /** Rebuilds lines_ from the markers (Model::getNumRows does it). */
     void rebuildLines();
+    /** The Title field is multi-line while its text has line breaks (#263). */
+    void fitTitleFieldTo (const juce::String& text);
     /** The table's rows of these markers. */
     juce::SparseSet<int> rowsOfMarkers (int first, int last) const;
 

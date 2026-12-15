@@ -33,6 +33,14 @@ public:
         selected row. A group's row that brings its members' rows along sets
         its own rule. */
     std::function<bool (int row)> rowIsTheSelection;
+    /** Issue #263: the rows the entry shown on `row` takes (a marker on
+        several rows, #161). The field covers them all, and grows to show
+        every line of a text with line breaks. Unset: just that row. */
+    std::function<juce::Range<int> (int row)> rowSpanOf;
+    /** Issue #263: whether the text of a cell may hold line breaks
+        (Shift+Enter starts a new line in the field; Enter still finishes the
+        edit). Unset: no cell may. */
+    std::function<bool (int row, int columnId)> allowsLineBreaks;
 
     /** From the model's cellClicked, before the panel handles the click. A
         plain single click on the row that was already the only one selected
@@ -61,6 +69,8 @@ public:
     int editingRow() const { return row_; }
     int editingColumn() const { return col_; }
     juce::TextEditor& field() { return field_; }
+    /** Tests: the key the field gets (Shift+Enter, Enter...). */
+    bool pressKeyInField (const juce::KeyPress& key) { return field_.keyPressed (key); }
     /** Tests: end the delay at once. */
     void firePending() { if (isTimerRunning()) timerCallback(); }
 
@@ -74,8 +84,18 @@ private:
     void textEditorEscapeKeyPressed (juce::TextEditor&) override;
     void textEditorFocusLost (juce::TextEditor&) override;
 
+    /** The field: Shift+Enter starts a new line where the cell allows line
+        breaks (issue #263), else finishes the edit like Enter. */
+    class Field : public juce::TextEditor
+    {
+    public:
+        bool lineBreaks = false;
+        std::function<void()> onShiftReturn;
+        bool keyPressed (const juce::KeyPress& key) override;
+    };
+
     juce::TableListBox& table_;
-    juce::TextEditor field_;
+    Field field_;
     int row_ = -1, col_ = -1;                  // the cell being edited
     int pendingRow_ = -1, pendingCol_ = -1;    // waiting for the delay
     juce::Time lastSelectionChange_;

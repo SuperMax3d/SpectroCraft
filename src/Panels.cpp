@@ -6539,6 +6539,10 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
         return item >= 0 && table.isRowSelected (row)
                && lines_.itemsOf (table.getSelectedRows()) == std::vector<int> { item };
     };
+    // Issue #263: the field covers all the marker's rows and shows all its
+    // lines; Shift+Enter adds a line to a Title or a Comment.
+    cellEdit_.rowSpanOf = [this] (int row) { return lines_.groupOf (row); };
+    cellEdit_.allowsLineBreaks = [] (int, int col) { return col == 1 || col == 4; };
     cellEdit_.canEdit = [this] (int row, int col)
     {
         row = lines_.itemOfRow (row);
@@ -6564,6 +6568,8 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
         if (row != selectedRow || row < 0 || row >= (int) app.markers().count())
             return false;
         juce::TextEditor& field = col == 1 ? titleEdit : col == 2 ? beginEdit : col == 3 ? endEdit : commentEdit;
+        if (&field == &titleEdit)
+            fitTitleFieldTo (text);   // a title on several lines (issue #263)
         field.setText (text, false);
         pendingEdits |= col == 1 ? kPendingTitle : col == 2 ? kPendingBegin : col == 3 ? kPendingEnd : kPendingComment;
         commitPendingEdits();
@@ -6817,6 +6823,16 @@ double MarkerListPanel::parseMarkerTime (const juce::String& s, bool duration, b
     return v;
 }
 
+// The Title field is one line; a title that holds line breaks (typed with
+// Shift+Enter in the list, issue #263, or imported) needs a multi-line
+// editor, or JUCE asserts. Enter still commits it.
+void MarkerListPanel::fitTitleFieldTo (const juce::String& text)
+{
+    const bool multi = text.containsAnyOf ("\r\n");
+    if (multi != titleEdit.isMultiLine())
+        titleEdit.setMultiLine (multi, false);
+}
+
 void MarkerListPanel::updateDetails()
 {
     if (selectedRow < 0 || selectedRow >= (int) app.markers().count())
@@ -6835,7 +6851,10 @@ void MarkerListPanel::updateDetails()
     // from elsewhere must not wipe what the user is typing.
     auto put = [this] (juce::TextEditor& ed, int bit, const juce::String& t)
     {
-        if ((pendingEdits & bit) == 0) ed.setText (t, juce::dontSendNotification);
+        if ((pendingEdits & bit) != 0) return;
+        if (&ed == &titleEdit)
+            fitTitleFieldTo (t);   // a title on several lines (issue #263)
+        ed.setText (t, juce::dontSendNotification);
     };
     editing = true;
     put (beginEdit, kPendingBegin, markerTimeText (m.start, false));
