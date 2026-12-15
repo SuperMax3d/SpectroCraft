@@ -54,6 +54,27 @@ juce::File fileMetaSidecarPath (const juce::File& audioFile)
     return juce::File (audioFile.getFullPathName() + ".meta.json");
 }
 
+void readFileSelectionsAndIssues (const juce::File& f, std::vector<SavedSpectralSelection>& selections, juce::var& issues)
+{
+    selections.clear();
+    issues = juce::var();
+    if (!f.existsAsFile ())
+        return;
+    MetaBundle unifiedB, scmdB;
+    const juce::File unified = fileMetaSidecarPath (f);
+    if (unified.existsAsFile ())
+        parseBundle (unified.loadFileAsString (), unifiedB);
+    std::string scmdJson;
+    if (f.getFileExtension().equalsIgnoreCase (".wav") && readRiffChunkPayload (f, "SCMD", scmdJson))
+        parseBundle (juce::String::fromUTF8 (scmdJson.c_str ()), scmdB);
+    const juce::File legacyS = savedSelectionsSidecarPath (f);
+    if (unifiedB.haveSelections)
+        selections = unifiedB.selections;
+    else if (! (legacyS.existsAsFile () && deserialiseSavedSelections (legacyS.loadFileAsString (), selections)))
+        selections = scmdB.selections;
+    issues = unifiedB.haveIssues ? unifiedB.issues : scmdB.issues;
+}
+
 std::vector<Marker> readFileMarkers (const juce::File& f)
 {
     std::vector<Marker> out;
@@ -564,6 +585,8 @@ std::string serialiseBundle (const MetaBundle& b, bool includeTranscription)
         root->setProperty ("soundModel", b.soundModel);
     if (b.musicSheet.isObject())
         root->setProperty ("musicSheet", b.musicSheet);
+    if (b.issues.isObject() && b.issues.getProperty ("items", {}).size() > 0)
+        root->setProperty ("issues", b.issues);   // issue #258
     if (b.storedPlots.isArray() && b.storedPlots.size() > 0)
         root->setProperty ("storedPlots", b.storedPlots);
     if (b.soundMapPoint.isObject())
@@ -795,6 +818,10 @@ bool parseBundle (const juce::String& json, MetaBundle& out, std::string* errOut
     if (out.haveMusicSheet)
         out.musicSheet = p.getWithDefault ("musicSheet", juce::var());
 
+    out.haveIssues = p.contains ("issues");   // issue #258
+    if (out.haveIssues)
+        out.issues = p.getWithDefault ("issues", juce::var());
+
     out.haveStoredPlots = p.contains ("storedPlots");
     if (out.haveStoredPlots)
         out.storedPlots = p.getWithDefault ("storedPlots", juce::var());
@@ -994,6 +1021,7 @@ bool migrateFileMetadata (const juce::File& wav, MetaSaveTarget target,
     b.tablesMode   = unifiedB.haveTables       ? unifiedB.tablesMode   : scmdB.tablesMode;
     b.soundModel   = unifiedB.haveSoundModel   ? unifiedB.soundModel   : scmdB.soundModel;
     b.musicSheet   = unifiedB.haveMusicSheet   ? unifiedB.musicSheet   : scmdB.musicSheet;
+    b.issues       = unifiedB.haveIssues       ? unifiedB.issues       : scmdB.issues;   // issue #258
     b.storedPlots  = unifiedB.haveStoredPlots  ? unifiedB.storedPlots  : scmdB.storedPlots;
     b.soundMapPoint = unifiedB.haveSoundMapPoint ? unifiedB.soundMapPoint : scmdB.soundMapPoint;
     b.micCompensation = unifiedB.haveMicCompensation ? unifiedB.micCompensation : scmdB.micCompensation;

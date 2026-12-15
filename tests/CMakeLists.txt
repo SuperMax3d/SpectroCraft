@@ -99,6 +99,7 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/DirectionalityWindow.cpp   # ... and its window
         ${CMAKE_SOURCE_DIR}/src/Appearance.cpp             # Window > Configuration: the colours (issue #234)
         ${CMAKE_SOURCE_DIR}/src/ConfigurationPanel.cpp     # ... and the panel
+        ${CMAKE_SOURCE_DIR}/src/IssuesPanel.cpp            # Window > Issues (issue #258)
         ${CMAKE_SOURCE_DIR}/src/CoherenceExtract.cpp       # Effects > Coherence Extractor: the DSP (issue #236)
         ${CMAKE_SOURCE_DIR}/src/CoherenceWindow.cpp        # ... and its window
         ${CMAKE_SOURCE_DIR}/src/PanControl.cpp             # Effects > Stereo Pan Control: the DSP (issue #247)

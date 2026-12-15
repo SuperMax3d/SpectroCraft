@@ -96,6 +96,13 @@ static void showViewContextMenu (Application& app, int sessionClip, int sessionL
 
     juce::PopupMenu m;
     using enum ContextMenuIDs;
+    // Issue #258: while Window > Issues is open, an issue on the selection
+    // (or the playhead) first.
+    if (app.issuesPanelShown && app.issuesPanelShown() && app.audioEngine().isFileLoaded())
+    {
+        m.addItem (CtxCreateIssue, "Create Issue\tCtrl+F8", true, false);
+        m.addSeparator();
+    }
     app.addSessionContextItems (m, sessionClip, sessionLane);   // Add Track, Remove File / Track
     const bool hasSel = !app.selection.isEmpty();
     m.addItem (CtxZoomToSelection, "Zoom to Selection", hasSel, false);

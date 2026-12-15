@@ -186,6 +186,14 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
             sc::music::Sheet::fromVar (mv, musicSheet);
     }
 
+    // Issues (issue #258): unified > SCMD.
+    issues = {};
+    {
+        const juce::var& iv = unifiedB.haveIssues ? unifiedB.issues : scmdB.issues;
+        if (iv.isObject())
+            sc::issues::IssueList::fromVar (iv, issues);
+    }
+
     // Video tracks: unified > SCMD. A document opened from a video file has
     // no explicit list and falls back to its implicit `videoFile` track.
     if (unifiedB.haveVideoTracks)
@@ -314,6 +322,8 @@ std::string FileDoc::buildScmdJson () const
         b.soundModel = soundModel.toVar ();
     if (!musicSheet.isDefault ())
         b.musicSheet = musicSheet.toVar ();
+    if (!issues.empty ())
+        b.issues = issues.toVar ();   // issue #258
     b.storedPlots = storedPlots;
     b.soundMapPoint = soundMapPoint;
     b.micCompensation = micCompensation;
@@ -349,6 +359,8 @@ std::string FileDoc::buildMetaJson () const
         b.soundModel = soundModel.toVar ();
     if (!musicSheet.isDefault ())
         b.musicSheet = musicSheet.toVar ();
+    if (!issues.empty ())
+        b.issues = issues.toVar ();   // issue #258
     b.storedPlots = storedPlots;
     b.soundMapPoint = soundMapPoint;
     b.micCompensation = micCompensation;
@@ -371,6 +383,8 @@ void FileDoc::applyBundle (const sc::MetaBundle& b)
     if (b.soundModel.isObject ()) sc::model::Model::fromVar (b.soundModel, soundModel);
     musicSheet = {};
     if (b.musicSheet.isObject ()) sc::music::Sheet::fromVar (b.musicSheet, musicSheet);
+    issues = {};
+    if (b.issues.isObject ()) sc::issues::IssueList::fromVar (b.issues, issues);   // issue #258
     if (b.haveStoredPlots) storedPlots = b.storedPlots;
     if (b.haveSoundMapPoint) soundMapPoint = b.soundMapPoint;
     if (b.haveMicCompensation) micCompensation = b.micCompensation;
@@ -449,6 +463,19 @@ namespace
                 segs[i].endSec = W (e);
                 ++i;
             }
+        }
+    }
+
+    // Issues (issue #258) follow an edit of the audio like the markers: a
+    // range keeps its place (a deleted one shrinks to a point where it was).
+    template <typename WarpFn>
+    void warpIssues (sc::issues::IssueList& list, WarpFn&& W)
+    {
+        for (auto& i : list.items)
+        {
+            const bool point = i.isPoint();
+            i.start = W (i.start);
+            i.end = point ? -1.0 : std::max (i.start, W (i.end));
         }
     }
 
@@ -570,6 +597,7 @@ void FileDoc::remapForDeletion (double a, double b)
     remapSpectralState (*this, [&] (auto& sel) { sel.adjustForDeletion (a, b); });
     warpDrawings (drawings, [&](double t) { return warpDeletion (t, a, b); });
     warpMusicSheet (musicSheet, [&](double t) { return warpDeletion (t, a, b); });
+    warpIssues (issues, [&](double t) { return warpDeletion (t, a, b); });   // issue #258
     for (auto& tb : tables)
         sc::tables::warpTableForDeletion (tb, a, b);   // table curves follow the timeline
 
@@ -607,6 +635,7 @@ void FileDoc::remapForInsertion (double a, double lenSecs)
     remapSpectralState (*this, [&] (auto& sel) { sel.adjustForInsertion (a, lenSecs); });
     warpDrawings (drawings, [&](double t) { return warpInsertion (t, a, lenSecs); });
     warpMusicSheet (musicSheet, [&](double t) { return warpInsertion (t, a, lenSecs); });
+    warpIssues (issues, [&](double t) { return warpInsertion (t, a, lenSecs); });   // issue #258
     for (auto& tb : tables)
         sc::tables::warpTableForInsertion (tb, a, lenSecs);   // table curves follow the timeline
     warpScttSegments (sctt.segments, [&](double t) { return warpInsertion (t, a, lenSecs); });
@@ -630,6 +659,7 @@ void FileDoc::remapForStretch (double a, double bOld, double bNew)
     remapSpectralState (*this, [&] (auto& sel) { sel.adjustForStretch (a, bOld, bNew); });
     warpDrawings (drawings, [&](double t) { return warpStretch (t, a, bOld, bNew); });
     warpMusicSheet (musicSheet, [&](double t) { return warpStretch (t, a, bOld, bNew); });
+    warpIssues (issues, [&](double t) { return warpStretch (t, a, bOld, bNew); });   // issue #258
     for (auto& tb : tables)
         sc::tables::warpTableForStretch (tb, a, bOld, bNew);   // table curves follow the timeline
     warpScttSegments (sctt.segments, [&](double t) { return warpStretch (t, a, bOld, bNew); });

@@ -60,6 +60,9 @@ struct Options
     bool searchTitles      = true;    // match marker titles
     bool searchComments    = true;    // match marker comments
     bool searchTranscription = true;  // also list matching transcription segments (#108)
+    // Issue #258: the files' stored selections and issues too.
+    bool searchSelectionNames = true, searchSelectionComments = true;
+    bool searchIssueDescriptions = true, searchIssueDiscussions = true;
     bool caseSensitive     = false;
     bool wholeWord         = false;   // terms must sit on word boundaries
 
@@ -96,6 +99,11 @@ struct MarkerFolderRow
     /** A transcription segment (#108): m.name is its text, m.start / m.end its
         times, m.comment is empty. */
     bool transcription = false;
+    /** Issue #258: a stored selection (m.name its name, m.comment its comment,
+        m.start / m.end its time range) or an issue (m.name its description,
+        m.comment its discussion, one comment per line; m.end < 0: a point). */
+    bool selection = false;
+    bool issue = false;
     /** A whole file (issue #117: the Titles / Comments / Transcriptions field
         is empty): m.start is 0, m.end the file's duration (-1 unknown). */
     bool fileOnly = false;
@@ -180,7 +188,8 @@ public:
     /** The chevrons' menus (issue #142) and their item ids. */
     enum OptionItem
     {
-        optSubfolders = 101, optTitles, optComments, optTranscriptions, optCaseSensitive, optWholeWord
+        optSubfolders = 101, optTitles, optComments, optTranscriptions, optCaseSensitive, optWholeWord,
+        optSelectionNames, optSelectionComments, optIssueDescriptions, optIssueDiscussions   // issue #258
     };
     /** Include Subfolders (the chevron between the path and Browse...). */
     juce::PopupMenu buildFolderOptionsMenu() const;
@@ -340,6 +349,8 @@ private:
         int64_t mtime = 0;
         std::vector<Marker> markers;
         std::vector<Marker> segments;
+        std::vector<Marker> selections;   // issue #258: name, comment, time range
+        std::vector<Marker> issues;       // issue #258: description, discussion, place
         double duration = -1.0;   // seconds; -1 = unreadable
     };
     juce::CriticalSection cs;

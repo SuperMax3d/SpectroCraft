@@ -136,6 +136,13 @@ const std::vector<Topic>& topics()
           "The tracks' opacities and colours: the selection, the stored analysis ranges, the waveform, the "
           "playhead, the notes. "
           "Changes show and are saved at once; Reset All brings back the defaults.", {} },
+        { "p-issues", "panels", "Issues",
+          "A list of the file's issues (Window > Issues; closed until you open it). **Ctrl+F8**, or a right-click on "
+          "the waveform or the spectrogram > Create Issue while the panel is open, keeps the selection (or the "
+          "playhead) with a description and a severity. Click an issue to select its place; its arrow shows its "
+          "discussion. Add Comment adds a stamped comment; a slow second click (or F2) edits a time, a description "
+          "or a comment. Right-click to Resolve / Reopen, change the Severity or Delete (also DEL); Sort and Show "
+          "choose what is listed. The issues are saved with the file.", {} },
         { "p-help", "panels", "Help and tutorials",
           "This panel (F1). **Topics** explain each part; **All Tutorials** play short guided tours that drive the "
           "application while subtitles say what is done. Click the orange play mark of a tutorial or of a topic to "
