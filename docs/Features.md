@@ -2918,6 +2918,7 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Split Spectral Selection Execute — runs the configured split (needs an active spectral selection); first time per file open opens the configuration instead | F12 |
 | Refresh spectrogram (Spectral Controls > Refresh: discard every cached tile and re-render all tracks) | F5 |
 | Toggle spectrogram harmonic markers (Spectral Controls > "Show harmonics") | Ctrl+H |
+| View > Hide Selection: hide the time and spectral selections (they stay in use) until another selection is made; again shows them (issue #265) | Ctrl+Shift+H |
 | Show / hide the panels around the Editor (View > Side Panels Visible: maximises the Editor's group) | Ctrl+Shift+Enter |
 | Maximise / restore the panel group under the mouse (also: double-click a tab) | ` (backtick) |
 | While dragging a panel: cancel the drag / undock instead of docking | Esc / hold Ctrl (Cmd on macOS) |
@@ -3006,7 +3007,9 @@ selection the gain fades in and out across 10% of its length (5 .. 100 ms)
 centred on each edge; on a spectral selection the selection's mask is blurred
 across 10% of its length in time (10 .. 200 ms) and 10% of its height in
 frequency (two FFT bins .. 300 Hz), so each bin gets the gain times its weight
-(`SpectralMask::SoftMask`, `Application::applySoftSelectionGain`). The View menu has **Zoom to Selection** / **Zoom Out Full**, checkable
+(`SpectralMask::SoftMask`, `Application::applySoftSelectionGain`). The View menu has **Zoom to Selection** / **Zoom Out Full**, **Hide Selection** (Ctrl+Shift+H, issue #265: the
+selection is not drawn in any track, though edits and Play still use it, until another selection is made or the
+item is chosen again), checkable
 **Waveform View / Spectrogram View** items (at least one always stays visible)
 and one checkable item per channel with its keyboard shortcut shown as a hint
 (**Ctrl+(Shift)+1..9**: Ctrl+N toggles the channel, Ctrl+Shift+N shows only it);

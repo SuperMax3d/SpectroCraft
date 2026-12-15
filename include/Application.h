@@ -1160,6 +1160,13 @@ public:
     // of the first visible channel when settings.snapToZeroCrossings is ON.
     // Used by the views' drag-to-select so cuts land on silent points.
     void setSelection (juce::Range<double> s, bool snapEdges = false);
+    // View > Hide Selection (issue #265): the time and spectral selections
+    // stay (edits and Play still use them) but the views do not draw them
+    // until another selection is made: any change of either selection, or
+    // of the active document, shows them again.
+    void setSelectionHidden (bool hidden);
+    bool isSelectionHidden() const;
+    bool hasAnySelection() const;   // a time range or a spectral selection
     // Destructive operations return false and fill errOut when they cannot be
     // performed (e.g. a streamed file could not be loaded into memory).
     bool cut(std::string* errOut = nullptr);
@@ -1567,6 +1574,12 @@ public:
     std::function<void()> onBeforeActiveDocChange;
 
 private:
+    // View > Hide Selection (issue #265): what the selection was when it was
+    // hidden (document, time range, shapes); a different one shows again.
+    std::vector<double> selectionFingerprint() const;
+    mutable bool selectionHidden_ = false;
+    std::vector<double> hiddenFingerprint_;
+
     // The notes' playback (Max's comment on PR #227).
     struct MusicPlayback
     {

@@ -188,6 +188,7 @@ public:
     void takeSpectrogramSnapshot();                         // File > Spectrogram > Take snapshot
     void refreshSpectrogram();                              // Spectral Controls > Refresh / F5: clear the tile cache and force a full re-render
     void toggleHarmonicMarkers();                           // Spectral Controls > "Show harmonics" / Ctrl+H
+    void toggleHideSelection();                             // View > Hide Selection / Ctrl+Shift+H (issue #265)
     /** Timestamped snapshot path next to the WAV: <name>_snapshot_<yyyy-mm-dd>_<hh-mm-ss>.png,
         with a numeric suffix if that exact file already exists. `when` is
         injectable for unit tests (defaults to now). */
@@ -1082,6 +1083,7 @@ public:
         ViewHideTitleBar = 2111,  // View > Hide Title Bar (issue #52, Windows)
         ViewMarkerIndicators = 2112,      // View > Marker Indicators (issue #154)
         ViewTranscriptIndicators = 2113,  // View > Transcription Indicators (issue #154)
+        ViewHideSelection = 2120,         // View > Hide Selection (issue #265)
         ViewZoomIn = 3000, ViewZoomOut, ViewZoomFit, ViewZoomToSelection, ViewZoomOutFull,
         ViewVerticalZoomIn,
         ViewVerticalZoomOut, ViewShowWaveform, ViewShowSpectral, ViewShowAllChannels,

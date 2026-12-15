@@ -3505,9 +3505,12 @@ void MainWindow::syncSharedState()
     if (tablesPanel)
     {
         tablesPanel->plotView().setPlayhead (app.playhead);
-        tablesPanel->plotView().setSelection (app.selection);   // blue band in the preview plot
+        // Blue band in the preview plot; none while View > Hide Selection
+        // hides it (issue #265).
+        tablesPanel->plotView().setSelection (app.isSelectionHidden() ? juce::Range<double> {} : app.selection);
     }
-    if (videoWindow) videoWindow->getTracksPanel().setSelection (app.selection);
+    if (videoWindow)
+        videoWindow->getTracksPanel().setSelection (app.isSelectionHidden() ? juce::Range<double> {} : app.selection);
     if (musicTrack)
     {
         musicTrack->setPlayhead (app.playhead);
@@ -5718,6 +5721,15 @@ void MainWindow::toggleHarmonicMarkers()
     if (app.onStateChange) app.onStateChange ();
 }
 
+// View > Hide Selection / Ctrl+Shift+H (issue #265): hides the selection, or
+// shows it again; making another selection shows it too (Application).
+void MainWindow::toggleHideSelection()
+{
+    app.setSelectionHidden (!app.isSelectionHidden());
+    if (tablesTrack) tablesTrack->repaint();
+    if (app.onStateChange) app.onStateChange ();   // syncSharedState repaints the views
+}
+
 // Ctrl+Shift+R: re-dispatch the previously run effect. Dialog-based effects
 // reopen their dialog (pre-filled with the last-used values where supported);
 // immediate effects are applied directly.
@@ -6255,6 +6267,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         if (app.onStateChange) app.onStateChange ();
         return;
     }
+    if (menuItemID == ViewHideSelection) { toggleHideSelection(); return; }   // issue #265
     if (menuItemID == ViewShowDedTrackGrid)
     {
         app.settings.showDedicatedTrackGrid = !app.settings.showDedicatedTrackGrid;
@@ -12260,6 +12273,9 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addItem (ViewZoomFit, "Zoom Fit", app.audioEngine().isFileLoaded(), false);
         menu.addItem (ViewZoomToSelection, "Zoom to Selection", !app.selection.isEmpty(), false);
         menu.addItem (ViewZoomOutFull, "Zoom Out Full\tCtrl+0", app.audioEngine().isFileLoaded(), false);
+        // Issue #265: the selection stays but is not drawn until another one
+        // is made (checked while hidden; again shows it).
+        menu.addItem (ViewHideSelection, "Hide Selection\tCtrl+Shift+H", app.hasAnySelection(), app.isSelectionHidden());
         menu.addSeparator();
         menu.addItem (ViewVerticalZoomIn, "Vertical Zoom In\tCtrl+Shift+=", true, false);
         menu.addItem (ViewVerticalZoomOut, "Vertical Zoom Out\tCtrl+Shift+-", true, false);
@@ -12786,6 +12802,8 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     // Ctrl+H toggles the spectrogram's harmonic markers (Spectral Controls >
     // "Show harmonics CTRL+H"). Global, like the other shortcuts.
     if (key == juce::KeyPress ('h', juce::ModifierKeys::commandModifier, 0)) { toggleHarmonicMarkers (); return true; }
+    // Ctrl+Shift+H: View > Hide Selection (issue #265).
+    if (key == juce::KeyPress ('h', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { toggleHideSelection (); return true; }
     // Ctrl+Shift+Enter toggles the left panel column.
     if (key == juce::KeyPress (juce::KeyPress::returnKey, juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) { setLeftPanelsVisible (!areLeftPanelsVisible ()); return true; }
     if (key == juce::KeyPress ('w', juce::ModifierKeys::commandModifier, 0)) { handleCloseFile(); return true; }
@@ -13762,7 +13780,7 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "-", "Lower the selection by 6 dB" }, { "shift+=", "Raise the selection by 1 dB" },
             { "shift++", "Raise the selection by 1 dB" }, { "shift+-", "Lower the selection by 1 dB" },
             { "shift+f10", "Record" }, { "f11", "Resample" }, { "shift+f12", "Split configuration" },
-            { "f12", "Split" }, { "f5", "Refresh the spectrogram" }, { "cmd+h", "Show harmonics" },
+            { "f12", "Split" }, { "f5", "Refresh the spectrogram" }, { "cmd+h", "Show harmonics" }, { "cmd+shift+h", "Hide Selection" },
             { "cmd+shift+return", "Side Panels Visible" }, { "cmd+w", "Close the file" }, { "cmd+q", "Quit" },
             { "cmd+.", "Stop" }, { "cmd+f4", "Close the file" }, { "cmd+z", "Undo" }, { "cmd+y", "Redo" },
             { "cmd+x", "Cut" }, { "cmd+t", "Trim" }, { "cmd+c", "Copy" }, { "cmd+v", "Paste" },

@@ -3113,6 +3113,7 @@ juce::Rectangle<int> SpectralView::selectionGainHandle() const
     // Issue #162: on the spectral selection, or on the time selection when
     // there is none - in the top channel row.
     if (onSelectionGain == nullptr || !app.audioEngine().isFileLoaded()) return {};
+    if (app.isSelectionHidden()) return {};   // View > Hide Selection (issue #265)
     // Not while a selection is being drawn (issue #199): it is about to
     // change, and the clicks belong to the tool.
     if (selectionGestureLive()) return {};
@@ -3185,7 +3186,7 @@ void SpectralView::drawTimeSelectionOverlay (juce::Graphics& g)
 // the live preview while a tool drag is in progress. They are evaluated
 // TOGETHER so a Ctrl-drag shows its hole in the existing selection
 // immediately.
-void SpectralView::drawSpectralShapesOverlay (juce::Graphics& g, bool includeLivePreview)
+void SpectralView::drawSpectralShapesOverlay (juce::Graphics& g, bool includeLivePreview, bool hideCommittedShapes)
 {
     static const std::vector<SpectralShape> emptyShapes;
     auto* d = app.doc();
@@ -3238,7 +3239,7 @@ void SpectralView::drawSpectralShapesOverlay (juce::Graphics& g, bool includeLiv
 
     // Issue #199: a new selection that will replace this one hides it as
     // soon as it starts, not when it ends.
-    const bool hideCommitted = includeLivePreview && selectionGestureReplaces();
+    const bool hideCommitted = hideCommittedShapes || (includeLivePreview && selectionGestureReplaces());
     const auto& shown = hideCommitted ? emptyShapes : committed;
 
     // Same blue family as the time selection; previews are brighter.
@@ -3464,8 +3465,12 @@ void SpectralView::drawOverlays (juce::Graphics& g)
     sc::ind::drawStoredRanges (g, sc::ind::storedRangesForView (app), pr,
                                [this] (double t) { return timeToX (t); },
                                sc::look::get().storedRangeOpacity, sc::look::get().storedRangeEdgeAlpha());
-    drawTimeSelectionOverlay (g);
-    drawSpectralShapesOverlay (g, true);
+    // View > Hide Selection (issue #265): the selection is not drawn, a new
+    // one being drawn is (its gesture changes the selection, which shows it).
+    const bool selectionHidden = app.isSelectionHidden();
+    if (!selectionHidden)
+        drawTimeSelectionOverlay (g);
+    drawSpectralShapesOverlay (g, true, selectionHidden);
     drawMarkersOverlay (g, showMarkerTitles, false);
     // Issue #225: the Music Sheet's notes and bar lines, while its panel or
     // its track is shown.
@@ -5374,6 +5379,7 @@ void SpectralView::drawLineBars (juce::Graphics& g)
     const bool haveCursor = lineEdit_.part == LinePart::none && lineHover_.part == LinePart::none
                             && lineCursorBar (cursor);
     const auto& shapes = d->spectralSel.shapes();
+    const bool selectionHidden = app.isSelectionHidden();   // View > Hide Selection (issue #265)
 
     for (int ri = 0; ri < (int) rows.size(); ++ri)
     {
@@ -5462,7 +5468,8 @@ void SpectralView::drawLineBars (juce::Graphics& g)
 
         // A new line that will replace the selection hides the old ones at
         // once (issue #199); one that adds or subtracts shows them faded.
-        if (lineDraft_.empty() || !selectionGestureReplaces())
+        // View > Hide Selection (issue #265) leaves them out.
+        if ((lineDraft_.empty() || !selectionGestureReplaces()) && !selectionHidden)
             for (int si = 0; si < (int) shapes.size(); ++si)
                 if (shapes[(size_t) si].kind == SpectralShape::Kind::Line)
                     drawBars (shapes[(size_t) si].bars, si, lineDraft_.empty() ? 1.0f : 0.5f,
