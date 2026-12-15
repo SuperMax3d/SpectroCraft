@@ -32359,6 +32359,11 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);
     SC_RUN_TEST ("lists: F2 edits the selected item in place, F8 adds a marker (#257)", testListsF2Edit257);
     SC_RUN_TEST ("lists: a marker on several lines edited in the list (#263)", testListsMultiLineEdit263);
+    SC_RUN_TEST ("text macro #267: the rules", testTextMacroRules267);
+    SC_RUN_TEST ("text macro #267: Ctrl+F2 on the lists, the Configuration field", testTextMacroLists267);
+#if defined(SC_ENABLE_AI) && SC_ENABLE_AI
+    SC_RUN_TEST ("text macro #267: a transcription segment's Text", testTextMacroTranscription267);
+#endif
     SC_RUN_TEST ("lists: entries on several rows, the JUCE row groups (#161)", testLineRows161);
     SC_RUN_TEST ("lists: Markers, Show multiple lines (#161)", testMarkersMultiLine161);
     SC_RUN_TEST ("lists: Media, Show multiple lines (#161)", testMediaMultiLine161);
@@ -32440,11 +32445,6 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("mcp #207: frequency analysis, export with overlays", testMcpAnalysisExport207);
     SC_RUN_TEST ("mcp #266: export with a frequency window, the bounds", testMcpFrequencyBoundedExport266);
     SC_RUN_TEST ("mcp #266: selections.storeMany", testMcpStoreMany266);
-    SC_RUN_TEST ("text macro #267: the rules", testTextMacroRules267);
-    SC_RUN_TEST ("text macro #267: Ctrl+F2 on the lists, the Configuration field", testTextMacroLists267);
-#if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-    SC_RUN_TEST ("text macro #267: a transcription segment's Text", testTextMacroTranscription267);
-#endif
     SC_RUN_TEST ("favorites: model, groups, folders, saved (#196)", testFavoritesModel196);
     SC_RUN_TEST ("favorites: File > Open Favorite and its menus (#196)", testOpenFavoriteMenu196);
     SC_RUN_TEST ("favorites: Open All asks above 10 files (#196)", testOpenAllAsks196);
