@@ -2814,6 +2814,15 @@ What the commands reach beyond the steps (issue #207; the full list: [docs/comma
 - **Spectrogram pictures with overlays**: `export.spectrogram` with `overlays` (axes, markers, selections,
   drawings, file name) renders the spectrogram as the open window shows it (File > Export Spectral Image's
   renderer; `start` / `end` set the view's time window first); without the window, overlays answer `needs_ui`.
+- **A frequency window, bounds and batches** (issue #266): `export.spectrogram` takes `minFreqHz` / `maxFreqHz`
+  and `frequencyScale` (`linear` / `log`), with or without overlays (with overlays, `width` / `height` size the plot
+  and the view itself is left as it is), and its result has `bounds`: the image, the plot's place in it, its time
+  and frequency window and the formulas that map a pixel to seconds and Hz; `fileReady` says the PNG is written.
+  `selections.storeMany` stores several selections in one call, each its own stored selection with its own name,
+  lines / rectangles and `halfHeightHz` (the points' size when they carry none, so a line's width does not follow
+  the harmonic's frequency); the batch is checked first, one bad entry stores none. The MCP adapter's
+  `sc_export_spectrogram` waits for the job, checks the PNG is complete and waits until the app is idle (no
+  progress dialog) before it answers (`ready` in its result), so the next command never meets a busy app.
 
 Details: [docs/ai-control/mcp.md](docs/ai-control/mcp.md) (macOS/Windows/Linux installation,
 troubleshooting); protocol: [docs/ai-control/REPORT.md](docs/ai-control/REPORT.md) §6; progress:

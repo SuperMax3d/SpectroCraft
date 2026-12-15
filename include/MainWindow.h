@@ -384,6 +384,8 @@ public:
     std::function<bool (const std::atomic<bool>*)> spectralExportJob (const juce::File& png, bool axes, bool markers,
                                                                       bool selections, bool drawings,
                                                                       bool filenameHeader) override;
+    std::function<bool (const std::atomic<bool>*)> spectralExportJobFor (const juce::File& png, const ExportRequest& r,
+                                                                         ExportLayout* layout) override;   // issue #266
     void frequencyAnalysisChanged() override;
     /** Window > Allow AI control toggled: Main.cpp starts/stops the server. */
     std::function<void (bool)> onControlToggled;

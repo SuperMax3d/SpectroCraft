@@ -36,7 +36,7 @@ from mcp.server.lowlevel.helper_types import ReadResourceContents
 from pydantic import Field
 
 from . import discovery, dynamic, launcher, pipe_probe
-from .client import ControlClient
+from .client import ControlClient, file_ready
 from .protocol import CLIENT_NAME, ControlError
 
 log = logging.getLogger("spectrocraft_mcp")
@@ -669,6 +669,9 @@ def create_server(bridge: Bridge | None = None) -> SpectroCraftMCP:
         end: float | None = None,
         width: int | None = None,
         height: int | None = None,
+        min_freq_hz: Annotated[float | None, Field(description="Bottom of the frequency window (Hz)")] = None,
+        max_freq_hz: Annotated[float | None, Field(description="Top of the frequency window (Hz)")] = None,
+        frequency_scale: Annotated[str | None, Field(description="linear or log (default: as the app shows it)")] = None,
         axes: bool | None = None,
         markers: bool | None = None,
         selections: bool | None = None,
@@ -677,10 +680,27 @@ def create_server(bridge: Bridge | None = None) -> SpectroCraftMCP:
         doc: Doc = None,
         wait: Wait = True,
     ) -> str:
-        """Render the spectrogram to PNG (job). Overlays need the open app window."""
+        """Render the spectrogram of a time / frequency region to PNG (job). Overlays need the open app window
+        (then width / height size the plot). The result's `bounds` map pixels to seconds and Hz. With wait, it
+        answers once the PNG is complete and the app is idle (`ready`), so the next command can follow at once."""
         overlays = _clean(axes=axes, markers=markers, selections=selections, drawings=drawings) or None
-        p = _clean(path=path, start=start, end=end, width=width, height=height, overlays=overlays, confirm=confirm or None)
-        return await run(ctx, "export.spectrogram", p, doc, None, wait)
+        p = _clean(path=path, start=start, end=end, width=width, height=height, minFreqHz=min_freq_hz,
+                   maxFreqHz=max_freq_hz, frequencyScale=frequency_scale, overlays=overlays, confirm=confirm or None)
+        if not wait:
+            return await run(ctx, "export.spectrogram", p, doc, None, wait)
+
+        def work(relay: _Relay) -> str:
+            c = bridge.client_for()
+            reply = c.run("export.spectrogram", p, doc, None, wait=True, on_progress=relay, job_timeout=JOB_WAIT_S)
+            res = reply.get("result")
+            if isinstance(res, dict) and res.get("path"):
+                # Issue #266: a reliable end: the file complete, the app idle.
+                ready = file_ready(str(res["path"]))
+                ready["appIdle"] = c.wait_idle()
+                res["ready"] = ready
+            return _envelope_text(reply, c)
+
+        return await in_thread(ctx, work)
 
     # ------------------------------------------------------------------ jobs
 
