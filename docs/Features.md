@@ -864,7 +864,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     - **View > Side Panels Visible** (Ctrl+Shift+Enter; was *Panels*)
       maximises the Editor's group to hide every other panel, and brings them
       back.
-    - **View > Hide Title Bar** (Windows; issue #52) removes the window's
+    - **Hide Title Bar** (Window > Configuration > View since issue #260; Windows; issue #52) removes the window's
       title bar and merges it with the menu bar row, in this order: the app
       icon, the menus, the toolbar, the workspaces, then the minimise /
       maximise / close buttons. Any empty part of the row works like a title
@@ -914,6 +914,16 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   - The View menu also has **Waveform View / Spectrogram View** visibility
     toggles; at least one view is always kept visible — hiding the last one is
     refused and the remaining view takes the whole main area.
+  - **Window > Configuration** has two tabs (issue #260): **Colors** (the
+    tracks' colours and opacities) and **View**, which holds, as check boxes,
+    the settings that were in the View menu: **Toolbar**, **Hide Title Bar**
+    (Windows), **Vertical Axis on Right**, **Time Ruler at Bottom**, the four
+    grids, **Marker Indicators**, **Transcription Indicators** and **Show File
+    Borders**, plus **F9 toggles:** - *Both->Waveform->Spectrogram* (the
+    default: F9 cycles the three layouts, Shift+F9 backwards) or
+    *Waveform->Spectrogram* (F9 toggles between Waveform only and Spectrogram
+    only; with both views shown, through the separator at the top, F9 goes to
+    Waveform only). Every change is saved at once.
   - Track axis placement (both views at once, remembered between sessions):
     **Vertical Axis on Right** moves the amplitude/frequency axis strip from
     the left edge to the right edge of both track views (the data stops at its
@@ -1432,7 +1442,7 @@ Drop other WAV files on the tracks of the open file to put them on its
 timeline, where they were dropped; right-click **Add Track** gives them tracks
 of their own. They are referenced from the open file's metadata, can be moved
 (**Selection > Move**, V, or by dragging their name; they snap unless
-Shift is held), outlined (**View > Show File Borders**) and removed
+Shift is held), outlined (**Window > Configuration > View > Show File Borders**) and removed
 (right-click **Remove File**), and are saved back to their own files when the
 open file is saved. Channels are named and played by track (two stereo tracks:
 L, R, L, R). See [sessions.md](sessions.md) for the details and the limits of
@@ -2906,7 +2916,7 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Vertical zoom in / out (waveform amplitude + spectral frequency) | Ctrl+Shift+= / Ctrl+Shift+- |
 | Spectrogram FFT size one step up / down the 256..65536 ladder; from Auto, switches to manual one step away | Alt+Shift+= / Alt+Shift+- |
 | Toggle a channel's visibility (like the View menu items); show ONLY that channel with Shift held — pressing again while solo restores every channel | Ctrl+1..9 / Ctrl+Shift+1..9 |
-| Cycle view layout: both → waveform only → spectrogram only (reverse direction with Shift) | F9 / Shift+F9 |
+| Cycle view layout: both → waveform only → spectrogram only (reverse direction with Shift); with Configuration > View > F9 toggles: Waveform->Spectrogram, waveform only ↔ spectrogram only (issue #260) | F9 / Shift+F9 |
 | Hide a view by dragging the separator: past the 15 % minimum, 80 % of the remaining way to the edge snaps the waveform (top) or the spectrogram (bottom) shut; the separator then waits at that edge, and dragging it back shows the view again | drag the separator |
 | Start/stop recording (Transport > Record; mode via Transport > Recording Options) | Shift+F10 |
 | Change Gain... (dB dialog on the selection or whole file) | Ctrl+Shift+G |

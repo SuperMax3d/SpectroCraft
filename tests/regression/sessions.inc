@@ -345,12 +345,25 @@ static void regrSessions_window()
                 if (it.getItem ().text == text) return &it.getItem ();
             return nullptr;
         };
+        // Show File Borders: Window > Configuration > View since issue #260.
+        struct Borders { bool isEnabled = false, isTicked = false; };
+        std::optional<Borders> bordersBox;
+        auto findBorders = [&] () -> const Borders*
+        {
+            auto* cfg = win->configurationPanel ();
+            auto* box = cfg != nullptr ? cfg->viewToggleFor ("fileBorders") : nullptr;
+            if (box == nullptr) return nullptr;
+            cfg->refreshView ();
+            bordersBox = Borders { box->isEnabled (), box->getToggleState () };
+            return &*bordersBox;
+        };
         {
             const auto em = win->getMenuForIndex (eIdx, "Edit");
             const auto sm = win->getMenuForIndex (sIdx, "Selection");
             const auto vm = win->getMenuForIndex (vIdx, "View");
             const auto* mv = findItem (sm, "Move\tV");
-            const auto* borders = findItem (vm, "Show File Borders");
+            const auto* borders = findBorders ();
+            CHECK (findItem (vm, "Show File Borders") == nullptr, "sessions ui: not in the View menu (#260)");
             CHECK (findItem (em, "Session (experimental)") == nullptr && findItem (em, "Add File in Parallel...") == nullptr,
                    "sessions ui: no Edit > Session menu any more (PR #24 review)");
             CHECK (findItem (sm, "Move Files\tV") == nullptr, "sessions ui: Move Files is called Move now (issue #41)");
@@ -368,7 +381,8 @@ static void regrSessions_window()
             const auto sm = win->getMenuForIndex (sIdx, "Selection");
             const auto vm = win->getMenuForIndex (vIdx, "View");
             const auto* mv = findItem (sm, "Move\tV");
-            const auto* borders = findItem (vm, "Show File Borders");
+            const auto* borders = findBorders ();
+            CHECK (findItem (vm, "Show File Borders") == nullptr, "sessions ui: not in the View menu (#260)");
             CHECK (mv != nullptr && mv->isEnabled && ! mv->isTicked && borders != nullptr && borders->isEnabled
                        && borders->isTicked && app.sessionBordersShown (),
                    "sessions ui: with a session, Move and the borders (on)");

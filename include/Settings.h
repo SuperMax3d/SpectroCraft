@@ -195,6 +195,10 @@ struct Settings
     // the markers (yellow) and the transcription segments (green).
     bool showMarkerIndicators = true;      // "Marker Indicators"
     bool showTranscriptIndicators = true;  // "Transcription Indicators"
+    // Window > Configuration > View > "F9 toggles:" (issue #260), persisted:
+    // false (the default) cycles Both -> Waveform -> Spectrogram; true toggles
+    // Waveform only <-> Spectrogram only (from Both, F9 goes to Waveform).
+    bool f9WaveformSpectrogramOnly = false;
     // Selection > Size in Percentage (PR #203), persisted: on, the Paintbrush
     // and the Line bars are sized as a percentage of the frequency under the
     // cursor; off (the default), as a fixed height in Hz.
@@ -328,6 +332,7 @@ struct Settings
             && showDedicatedTrackGrid == o.showDedicatedTrackGrid
             && showMarkerIndicators == o.showMarkerIndicators
             && showTranscriptIndicators == o.showTranscriptIndicators
+            && f9WaveformSpectrogramOnly == o.f9WaveformSpectrogramOnly
             && brushSizeInPercent == o.brushSizeInPercent
             && smoothLine == o.smoothLine
             && specHarmVisible == o.specHarmVisible

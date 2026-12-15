@@ -117,6 +117,63 @@ struct ConfigurationPanel::Row : public juce::Component
     juce::TextButton reset;
 };
 
+// Issue #260: one check box of the View tab.
+struct ConfigurationPanel::ViewToggleRow : public juce::Component
+{
+    explicit ViewToggleRow (ViewToggle t) : toggle (std::move (t))
+    {
+        setComponentID ("config-view-" + toggle.id);
+        box.setButtonText (toggle.label);
+        box.setTooltip (toggle.tooltip);
+        box.setColour (juce::ToggleButton::textColourId, kInk);
+        box.setColour (juce::ToggleButton::tickColourId, kInk);
+        box.setColour (juce::ToggleButton::tickDisabledColourId, kFaint);
+        box.onClick = [this] { if (toggle.set) toggle.set (box.getToggleState()); };
+        addAndMakeVisible (box);
+        show();
+    }
+    void show()
+    {
+        box.setToggleState (toggle.isOn && toggle.isOn(), juce::dontSendNotification);
+        box.setEnabled (! toggle.isEnabled || toggle.isEnabled());
+    }
+    void resized() override { box.setBounds (getLocalBounds()); }
+
+    ViewToggle toggle;
+    juce::ToggleButton box;
+};
+
+// Issue #260: a choice of the View tab (its label, then the list).
+struct ConfigurationPanel::ViewChoiceRow : public juce::Component
+{
+    explicit ViewChoiceRow (ViewChoice c) : choice (std::move (c))
+    {
+        setComponentID ("config-view-" + choice.id);
+        label.setText (choice.label, juce::dontSendNotification);
+        label.setColour (juce::Label::textColourId, kInk);
+        label.setFont (13.0f);
+        label.setTooltip (choice.tooltip);
+        addAndMakeVisible (label);
+        for (int i = 0; i < choice.items.size(); ++i)
+            combo.addItem (choice.items[i], i + 1);
+        combo.setTooltip (choice.tooltip);
+        combo.onChange = [this] { if (choice.set && combo.getSelectedId() > 0) choice.set (combo.getSelectedId() - 1); };
+        addAndMakeVisible (combo);
+        show();
+    }
+    void show() { combo.setSelectedId (choice.get ? choice.get() + 1 : 1, juce::dontSendNotification); }
+    void resized() override
+    {
+        auto b = getLocalBounds();
+        label.setBounds (b.removeFromLeft (std::min (120, b.getWidth() / 3)));
+        combo.setBounds (b.removeFromLeft (std::min (b.getWidth(), 260)).reduced (0, 2));
+    }
+
+    ViewChoice choice;
+    juce::Label label;
+    juce::ComboBox combo;
+};
+
 ConfigurationPanel::ConfigurationPanel()
 {
     setComponentID ("config-panel");
@@ -134,9 +191,123 @@ ConfigurationPanel::ConfigurationPanel()
     content_.addAndMakeVisible (resetAll_);
     viewport_.setViewedComponent (&content_, false);
     viewport_.setScrollBarsShown (true, false);
-    addAndMakeVisible (viewport_);
+
+    // Issue #260: the View tab (its rows come from setViewOptions).
+    viewTitle_.setText ("What the tracks and the window show (saved at once):", juce::dontSendNotification);
+    viewTitle_.setColour (juce::Label::textColourId, kFaint);
+    viewTitle_.setFont (12.0f);
+    viewContent_.addAndMakeVisible (viewTitle_);
+    viewViewport_.setViewedComponent (&viewContent_, false);
+    viewViewport_.setScrollBarsShown (true, false);
+
+    tabs_.setTabBarDepth (26);
+    tabs_.setOutline (0);
+    tabs_.addTab ("Colors", kBg, &viewport_, false);
+    tabs_.addTab ("View", kBg, &viewViewport_, false);
+    if (auto* b = tabs_.getTabbedButtonBar().getTabButton (0)) b->setTooltip ("The tracks' colors and opacities");
+    if (auto* b = tabs_.getTabbedButtonBar().getTabButton (1)) b->setTooltip ("What the tracks and the window show (was in the View menu)");
+    tabs_.setComponentID ("config-tabs");
+    addAndMakeVisible (tabs_);
     refresh();
     setSize (420, 420);
+}
+
+void ConfigurationPanel::setViewOptions (std::vector<ViewToggle> toggles, std::vector<ViewChoice> choices)
+{
+    viewToggles_.clear();
+    viewChoices_.clear();
+    for (auto& t : toggles)
+    {
+        viewToggles_.push_back (std::make_unique<ViewToggleRow> (std::move (t)));
+        viewContent_.addAndMakeVisible (*viewToggles_.back());
+    }
+    for (auto& c : choices)
+    {
+        viewChoices_.push_back (std::make_unique<ViewChoiceRow> (std::move (c)));
+        viewContent_.addAndMakeVisible (*viewChoices_.back());
+    }
+    layoutView();
+}
+
+void ConfigurationPanel::refreshView()
+{
+    for (auto& t : viewToggles_) t->show();
+    for (auto& c : viewChoices_) c->show();
+}
+
+bool ConfigurationPanel::setViewToggle (const juce::String& id, bool on)
+{
+    for (auto& t : viewToggles_)
+        if (t->toggle.id == id)
+        {
+            if (! t->box.isEnabled()) return false;
+            if (t->box.getToggleState() != on)
+            {
+                t->box.setToggleState (on, juce::dontSendNotification);
+                if (t->toggle.set) t->toggle.set (on);
+            }
+            t->show();
+            return true;
+        }
+    return false;
+}
+
+bool ConfigurationPanel::setViewChoice (const juce::String& id, int index)
+{
+    for (auto& c : viewChoices_)
+        if (c->choice.id == id && index >= 0 && index < c->choice.items.size())
+        {
+            c->combo.setSelectedId (index + 1, juce::dontSendNotification);
+            if (c->choice.set) c->choice.set (index);
+            c->show();
+            return true;
+        }
+    return false;
+}
+
+juce::ToggleButton* ConfigurationPanel::viewToggleFor (const juce::String& id) const
+{
+    for (auto& t : viewToggles_)
+        if (t->toggle.id == id) return &t->box;
+    return nullptr;
+}
+
+juce::ComboBox* ConfigurationPanel::viewChoiceFor (const juce::String& id) const
+{
+    for (auto& c : viewChoices_)
+        if (c->choice.id == id) return &c->combo;
+    return nullptr;
+}
+
+juce::StringArray ConfigurationPanel::viewToggleLabels() const
+{
+    juce::StringArray out;
+    for (auto& t : viewToggles_) out.add (t->toggle.label);
+    return out;
+}
+
+juce::StringArray ConfigurationPanel::tabNames() const { return tabs_.getTabNames(); }
+void ConfigurationPanel::showTab (int index) { tabs_.setCurrentTabIndex (index); }
+int ConfigurationPanel::currentTab() const { return tabs_.getCurrentTabIndex(); }
+
+void ConfigurationPanel::layoutView()
+{
+    const int w = std::max (260, viewViewport_.getMaximumVisibleWidth());
+    int y = 8;
+    viewTitle_.setBounds (10, y, w - 20, 18);
+    y += 24;
+    for (auto& t : viewToggles_)
+    {
+        t->setBounds (10, y, w - 20, 24);
+        y += 26;
+    }
+    y += 6;
+    for (auto& c : viewChoices_)
+    {
+        c->setBounds (10, y, w - 20, 28);
+        y += 32;
+    }
+    viewContent_.setSize (w, y + 8);
 }
 
 ConfigurationPanel::~ConfigurationPanel() = default;
@@ -223,8 +394,9 @@ void ConfigurationPanel::layoutContent()
 
 void ConfigurationPanel::resized()
 {
-    viewport_.setBounds (getLocalBounds());
+    tabs_.setBounds (getLocalBounds());
     layoutContent();
+    layoutView();
 }
 
 void ConfigurationPanel::paint (juce::Graphics& g)

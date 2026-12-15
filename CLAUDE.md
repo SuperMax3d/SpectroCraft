@@ -276,7 +276,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `sc::look::options()` entry, the sliders first; MainWindow's `onChange` sets, saves and repaints). A new colour in a
   view: add an option there instead of a literal. Issue #246 turned the transparencies into opacities (0 = invisible;
   `Option::legacyTransparencyId` reads the #234 keys as 1 - x). Tests `tests/regression/config_234.inc`,
-  `stored_menu_246.inc`.
+  `stored_menu_246.inc`. Issue #260: the panel has two tabs, Colors and View; View holds the former View menu toggles
+  (Toolbar, Hide Title Bar, axes, grids, indicators, Show File Borders) given by `MainWindow::installConfigViewOptions`
+  (`ConfigurationPanel::ViewToggle` / `ViewChoice`, each running its old menu command id) and "F9 toggles:"
+  (`Settings::f9WaveformSpectrogramOnly`, key `f9_two_views`, used by `MainWindow::cycleViewVisibility`); tests
+  `tests/regression/config_view_260.inc`.
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

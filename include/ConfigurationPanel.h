@@ -8,6 +8,10 @@
 // Reset All. Every change goes through onChange at once
 // (MainWindow sets it, saves it and repaints): the views only read the
 // colours while they paint, so nothing is recomputed.
+// Issue #260: two tabs, "Colors" (the rows above) and "View": the settings
+// that were in the View menu (Toolbar, Hide Title Bar, the axes' places, the
+// grids, the indicators, Show File Borders) as check boxes, and "F9 toggles:".
+// MainWindow gives them (setViewOptions): each reads and sets its own state.
 #include <JuceHeader.h>
 #include "Appearance.h"
 #include <functional>
@@ -37,11 +41,49 @@ public:
     /** The row's component (tests: its place, its swatch / slider). */
     juce::Component* rowFor (const juce::String& id) const;
 
+    /** Issue #260: a check box of the View tab, and a choice (a list). */
+    struct ViewToggle
+    {
+        juce::String id, label, tooltip;
+        std::function<bool()> isOn;
+        std::function<void (bool)> set;
+        std::function<bool()> isEnabled;   // empty: always
+    };
+    struct ViewChoice
+    {
+        juce::String id, label, tooltip;
+        juce::StringArray items;
+        std::function<int()> get;
+        std::function<void (int)> set;
+    };
+    void setViewOptions (std::vector<ViewToggle> toggles, std::vector<ViewChoice> choices);
+    /** The View tab re-reads every state (after a change made elsewhere). */
+    void refreshView();
+    /** As the user would (tests): tick / untick a check box, pick a choice. */
+    bool setViewToggle (const juce::String& id, bool on);
+    bool setViewChoice (const juce::String& id, int index);
+    juce::ToggleButton* viewToggleFor (const juce::String& id) const;
+    juce::ComboBox* viewChoiceFor (const juce::String& id) const;
+    juce::StringArray viewToggleLabels() const;
+    /** The tabs: 0 = Colors, 1 = View. */
+    juce::StringArray tabNames() const;
+    void showTab (int index);
+    int currentTab() const;
+
     void resized() override;
     void paint (juce::Graphics& g) override;
 
 private:
     struct Row;
+    struct ViewToggleRow;
+    struct ViewChoiceRow;
+    juce::TabbedComponent tabs_ { juce::TabbedButtonBar::TabsAtTop };
+    juce::Viewport viewViewport_;
+    juce::Component viewContent_;
+    juce::Label viewTitle_;
+    std::vector<std::unique_ptr<ViewToggleRow>> viewToggles_;
+    std::vector<std::unique_ptr<ViewChoiceRow>> viewChoices_;
+    void layoutView();
     sc::look::Appearance look_;
     juce::Viewport viewport_;
     juce::Component content_;
