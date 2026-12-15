@@ -32097,6 +32097,7 @@ static void testWriteDataToNewChannels()
 #include "regression/music_233.inc"         // Music Sheet: no track without notes, play button on the left, Alt = pitch only (#233)
 #include "regression/stereo_pan_247.inc"    // Effects > Stereo Pan Control: the map, keyframes, moving the sound (#247)
 #include "regression/view_menu_235.inc"     // View > Show All Channels just above Channel 1, 2, ... (#235)
+#include "regression/window_menu_261.inc"   // Window menu: the panels in alphabetical order (#261)
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
 #include "regression/move_selection_245.inc" // Move tool: drag the spectral selection to move it, its edges to stretch it (#245)
 
@@ -32408,6 +32409,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("stereo pan control: the window, keyframes, Apply, undo (#247)", testStereoPanWindow247);
     SC_RUN_TEST ("music sheet: no track without notes, play button left, Alt drags the pitch only (#233)", testMusicSheet233);
     SC_RUN_TEST ("view menu: Show All Channels just above Channel 1 (#235)", testViewMenuShowAllChannels235);
+    SC_RUN_TEST ("window menu: the panels in alphabetical order (#261)", testWindowMenuAlphabetical261);
     SC_RUN_TEST ("help: topics, tutorials, timing (#238)", testHelpContent238);
     SC_RUN_TEST ("help: Generate Speech models and CLI (#238)", testHelpSpeech238);
     SC_RUN_TEST ("help: the Help panel, tutorials driving the app (#238)", testHelpPanel238);
