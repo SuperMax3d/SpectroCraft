@@ -261,7 +261,7 @@ void TablesTrackView::paint (juce::Graphics& g)
     // Blue time-selection band: the same translucent blue as the waveform and
     // spectral views, spanning the whole strip height, with light-blue edge
     // lines like those views.
-    if (!app.selection.isEmpty() && t1 > t0)
+    if (!app.selection.isEmpty() && t1 > t0 && !app.isSelectionHidden())   // View > Hide Selection (issue #265)
     {
         const double x1 = pr.getX() + (app.selection.getStart () - t0) / (t1 - t0) * pr.getWidth();
         const double x2 = pr.getX() + (app.selection.getEnd () - t0) / (t1 - t0) * pr.getWidth();

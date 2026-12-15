@@ -1893,6 +1893,7 @@ void Application::setSelection (juce::Range<double> s, bool snapEdges)
     const juce::Range<double> clamped = s.getIntersectionWith ({ 0, audioEngine().duration() });
     if (clamped == selection) return;
     selection = clamped;
+    isSelectionHidden ();   // a new selection shows again (issue #265)
     syncActiveDoc ();   // keep the active document's copy in step
     syncPlayEnd ();     // a playback inside it stops at its new end (issue #251)
 
@@ -1901,6 +1902,50 @@ void Application::setSelection (juce::Range<double> s, bool snapEdges)
     // live while dragging a selection in either view.
     if (onStateChange)
         onStateChange ();
+}
+
+// ------------------------------------------------- View > Hide Selection (issue #265)
+
+std::vector<double> Application::selectionFingerprint() const
+{
+    // Cheap enough to take on every paint while hidden: per shape its kind,
+    // box and the sums of its points and bars, so a move, a stretch, an
+    // added or removed point all change it.
+    std::vector<double> fp { (double) reinterpret_cast<std::uintptr_t> (doc()), selection.getStart(), selection.getEnd() };
+    if (const FileDoc* d = doc())
+    {
+        fp.push_back ((double) d->spectralSel.count());
+        for (const auto& sh : d->spectralSel.shapes())
+        {
+            double sumT = 0.0, sumF = 0.0;
+            for (const auto& [t, f] : sh.pts) { sumT += t; sumF += f; }
+            for (const auto& b : sh.bars) { sumT += b.t + b.w; sumF += b.f + b.lo + b.hi; }
+            fp.insert (fp.end(), { (double) sh.kind, sh.subtract ? 1.0 : 0.0, sh.t0, sh.t1, sh.f0, sh.f1,
+                                   (double) sh.pts.size(), (double) sh.bars.size(), sumT, sumF,
+                                   sh.smooth ? 1.0 : 0.0, sh.strokeRadiusPct, sh.strokeRadiusHz });
+        }
+    }
+    return fp;
+}
+
+bool Application::hasAnySelection() const
+{
+    const FileDoc* d = doc();
+    return !selection.isEmpty() || (d != nullptr && !d->spectralSel.empty());
+}
+
+void Application::setSelectionHidden (bool hidden)
+{
+    selectionHidden_ = hidden && hasAnySelection();
+    hiddenFingerprint_ = selectionHidden_ ? selectionFingerprint() : std::vector<double> {};
+}
+
+bool Application::isSelectionHidden() const
+{
+    if (!selectionHidden_) return false;
+    if (selectionFingerprint() == hiddenFingerprint_) return true;
+    selectionHidden_ = false;   // another selection was made: it shows, and stays shown
+    return false;
 }
 
 // ------------------------------------------------- spectral selection tools

@@ -26150,10 +26150,10 @@ static void testTrackAxisPlacement()
     // 23 items for a stereo file (the Colour Map submenu moved out of this
     // menu; the 1/3 octave grid item was added under the frequency grid;
     // Show File Borders for sessions, issue #21; Toolbar, issue #43; Marker
-    // Indicators and Transcription Indicators, issue #154; channel
-    // visibility is still listed per channel).
+    // Indicators and Transcription Indicators, issue #154; Hide Selection,
+    // issue #265; channel visibility is still listed per channel).
     // Hide Title Bar (issue #52) only where it is supported (Windows).
-    CHECK (viewMenu.getNumItems() == 23 + (MainWindow::titleBarHidingSupported() ? 1 : 0),
+    CHECK (viewMenu.getNumItems() == 24 + (MainWindow::titleBarHidingSupported() ? 1 : 0),
            "View menu item count with stereo file");
 
     // --- Resample lives in its own section of the Edit menu -----------------
@@ -32062,6 +32062,7 @@ static void testWriteDataToNewChannels()
 #include "regression/drawings_202.inc"      // drawings: Del with Move, arrow tip at release, tools that stay (#202)
 #include "regression/line_179.inc"          // Selection > Line: points with bars, handles, scaled heights (#179)
 #include "regression/line_axis_252.inc"     // a Line selection is not painted over the frequency axis (#252)
+#include "regression/hide_selection_265.inc" // View > Hide Selection (Ctrl+Shift+H) until another selection is made (#265)
 #include "regression/selection_199.inc"     // spectral selections: Line points, crossing lines, polygon, ellipse, cursors (#199)
 #include "regression/round_201.inc"         // round Paintbrush and Line points, G for Line (#201)
 #include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
@@ -32372,6 +32373,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("line selection: clicks, double-click, handles, Scale (#179)", testLineSelectionInView179);
     SC_RUN_TEST ("line selection: G (was Shift+L), toolbar, Esc / Enter (#179, #201)", testLineSelectionMenusAndKeys179);
     SC_RUN_TEST ("line selection: not painted over the frequency axis (#252)", testLineSelectionOverAxis252);
+    SC_RUN_TEST ("hide selection: not drawn until another selection (#265)", testHideSelectionViews265);
+    SC_RUN_TEST ("hide selection: View menu, Ctrl+Shift+H (#265)", testHideSelectionMenu265);
     SC_RUN_TEST ("spectral selection: crossing lines, inserted points, ellipse (#199)", testSpectralSelectionModel199);
     SC_RUN_TEST ("spectral selection: Line points, cursors, hidden old selection, polygon, ellipse (#199)", testSpectralSelectionInView199);
     SC_RUN_TEST ("spectral selection: polygon lasso Esc / Enter, status bar (#199)", testSpectralSelectionKeys199);

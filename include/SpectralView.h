@@ -512,7 +512,8 @@ public:
 
     // Overlay pieces, split so an export can bake in a subset of them.
     void drawTimeSelectionOverlay (juce::Graphics& g);
-    void drawSpectralShapesOverlay (juce::Graphics& g, bool includeLivePreview);
+    // hideCommittedShapes: View > Hide Selection (issue #265), the live preview only.
+    void drawSpectralShapesOverlay (juce::Graphics& g, bool includeLivePreview, bool hideCommittedShapes = false);
     // withTitles: the bracket line and titles too (a lone spectrogram, and
     // every export); false = delimiter lines only (stacked below the
     // waveform, which carries the titles).

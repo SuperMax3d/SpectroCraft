@@ -1100,7 +1100,8 @@ void WaveformView::paint (juce::Graphics& g)
     // Time selection highlight — blue fill with solid edge lines so it stays
     // clearly visible even over the teal waveform. Clipped to the plot so an
     // edge before the visible window never paints over the amplitude axis.
-    if (!selection.isEmpty())
+    // View > Hide Selection (issue #265) leaves it out.
+    if (!selection.isEmpty() && !app.isSelectionHidden())
     {
         const double x1 = timeToX (selection.getStart());
         const double x2 = timeToX (selection.getEnd());
@@ -1266,7 +1267,8 @@ juce::Rectangle<int> WaveformView::selectionGainHandle() const
     // Issue #162: on the time selection. With a spectral selection every
     // effect acts on it: its slider is in the spectrogram instead.
     if (onSelectionGain == nullptr || !app.audioEngine().isFileLoaded()
-        || app.hasSpectralSelection() || selection.isEmpty())
+        || app.hasSpectralSelection() || selection.isEmpty()
+        || app.isSelectionHidden())   // View > Hide Selection (issue #265)
         return {};
     const auto pr = plotRect();
     float top = (float) pr.getY(), bottom = (float) pr.getBottom();
