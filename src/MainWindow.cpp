@@ -568,6 +568,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         repaint();   // every view inside this window paints with the new colours
         if (musicTrack) musicTrack->repaint();
     };
+    installConfigViewOptions();   // its View tab (issue #260)
     fileInfoPanel  = std::make_unique<FileInfoPanel> (app);   // issue #67
     fileInfoPanel->onEdited = [this] { updateTitle (); };
     fileInfoPanel->onCloseRequested = [this] { setPanelVisible ("fileinfo", false); };
@@ -3471,6 +3472,8 @@ void MainWindow::syncSharedState()
     // act on the state they were built from. refreshFromApp() does nothing when
     // nothing changed, so typing in a field is never thrown away.
     if (scaleForm) scaleForm->refreshFromApp();
+    // Window > Configuration > View (issue #260) shows the current states.
+    if (configPanel_) configPanel_->refreshView();
 
     if (waveformView)
     {
@@ -5721,6 +5724,72 @@ void MainWindow::toggleHarmonicMarkers()
     if (app.onStateChange) app.onStateChange ();
 }
 
+// Window > Configuration > View (issue #260): the settings that were in the
+// View menu, as check boxes, each run through its old menu command (so the
+// behaviour, the saving and the repaints are the ones the menu had), and
+// "F9 toggles:".
+void MainWindow::installConfigViewOptions()
+{
+    if (configPanel_ == nullptr) return;
+    auto toggle = [this] (const char* id, const char* label, const char* tip, int command,
+                          std::function<bool()> isOn, std::function<bool()> isEnabled = {})
+    {
+        ConfigurationPanel::ViewToggle t;
+        t.id = id;
+        t.label = label;
+        t.tooltip = tip;
+        t.isOn = isOn;
+        t.isEnabled = std::move (isEnabled);
+        t.set = [this, command, isOn] (bool on)
+        {
+            if (isOn() != on)
+                menuItemSelected (command, std::max (0, getMenuBarNames().indexOf ("View")));
+            if (configPanel_) configPanel_->refreshView();
+        };
+        return t;
+    };
+    std::vector<ConfigurationPanel::ViewToggle> toggles;
+    toggles.push_back (toggle ("toolbar", "Toolbar", "Show the toolbar (tools, transport, custom buttons).",
+                               ViewShowToolbar, [this] { return toolbarVisible_; }));
+    if (titleBarHidingSupported())
+        toggles.push_back (toggle ("titleBar", "Hide Title Bar", "Hide the window's title bar (the menus take its place).",
+                                   ViewHideTitleBar, [this] { return titleBarHidden_; }));
+    toggles.push_back (toggle ("axisOnRight", "Vertical Axis on Right", "The amplitude / frequency axis on the right of the tracks.",
+                               ViewAxisOnRight, [this] { return app.settings.trackAxisOnRight; }));
+    toggles.push_back (toggle ("rulerAtBottom", "Time Ruler at Bottom", "The time ruler under the tracks.",
+                               ViewRulerAtBottom, [this] { return app.settings.trackRulerAtBottom; }));
+    toggles.push_back (toggle ("ampGrid", "Show Amplitude Grid", "Horizontal level lines in the waveform.",
+                               ViewShowAmpGrid, [this] { return app.settings.showAmpGrid; }));
+    toggles.push_back (toggle ("freqGrid", "Show Frequency Grid", "Horizontal frequency lines in the spectrogram.",
+                               ViewShowFreqGrid, [this] { return app.settings.showFreqGrid; }));
+    toggles.push_back (toggle ("thirdOctGrid", "Show 1/3 Octave Grid", "The 1/3 octave bands' borders and centres in the spectrogram.",
+                               ViewShowThirdOctGrid, [this] { return app.settings.showThirdOctaveGrid; }));
+    toggles.push_back (toggle ("dedTrackGrid", "Show Dedicated Track Grid", "Horizontal value lines in the dedicated tables track.",
+                               ViewShowDedTrackGrid, [this] { return app.settings.showDedicatedTrackGrid; }));
+    toggles.push_back (toggle ("markerIndicators", "Marker Indicators", "The markers' ranges over the tracks, in their colour.",
+                               ViewMarkerIndicators, [this] { return app.settings.showMarkerIndicators; }));
+    toggles.push_back (toggle ("transcriptIndicators", "Transcription Indicators", "The transcription segments over the tracks, in green.",
+                               ViewTranscriptIndicators, [this] { return app.settings.showTranscriptIndicators; }));
+    toggles.push_back (toggle ("fileBorders", "Show File Borders", "A session's files: their outlines and names (only while a session is open).",
+                               ViewShowFileBorders, [this] { return app.settings.sessionShowBorders; },
+                               [this] { const FileDoc* d = app.doc(); return d != nullptr && d->session.active(); }));
+
+    ConfigurationPanel::ViewChoice f9;
+    f9.id = "f9";
+    f9.label = "F9 toggles:";
+    f9.tooltip = "Both->Waveform->Spectrogram: F9 cycles the three layouts (Shift+F9 backwards). "
+                 "Waveform->Spectrogram: F9 toggles between Waveform only and Spectrogram only; "
+                 "from both views (the separator at the top), F9 goes to Waveform only.";
+    f9.items = { "Both->Waveform->Spectrogram", "Waveform->Spectrogram" };
+    f9.get = [this] { return app.settings.f9WaveformSpectrogramOnly ? 1 : 0; };
+    f9.set = [this] (int i)
+    {
+        app.settings.f9WaveformSpectrogramOnly = i == 1;
+        if (app.onStateChange) app.onStateChange();   // saved with the settings
+    };
+    configPanel_->setViewOptions (std::move (toggles), { f9 });
+}
+
 // View > Hide Selection / Ctrl+Shift+H (issue #265): hides the selection, or
 // shows it again; making another selection shows it too (Application).
 void MainWindow::toggleHideSelection()
@@ -7257,7 +7326,16 @@ void MainWindow::cycleViewVisibility (bool forward)
     else if (showWaveformView)                    state = 1;
     else                                          state = 2;
 
-    state = (state + (forward ? 1 : -1) + 3) % 3;
+    if (app.settings.f9WaveformSpectrogramOnly)
+    {
+        // Configuration > View > F9 toggles: Waveform -> Spectrogram (issue
+        // #260): only the two single views; Both (the separator) goes to the
+        // waveform (Shift+F9: to the spectrogram).
+        if (state == 0) state = forward ? 1 : 2;
+        else            state = state == 1 ? 2 : 1;
+    }
+    else
+        state = (state + (forward ? 1 : -1) + 3) % 3;
 
     showWaveformView = (state != 2);
     showSpectralView = (state != 1);
@@ -12283,40 +12361,9 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addItem (ViewShowWaveform, "Waveform View", true, showWaveformView);
         menu.addItem (ViewShowSpectral, "Spectrogram View", true, showSpectralView);
         menu.addItem (ViewShowLeftPanels, "Side Panels Visible\tCtrl+Shift+Enter", true, areLeftPanelsVisible ());
-        menu.addItem (ViewShowToolbar, "Toolbar", true, toolbarVisible_);
-        if (titleBarHidingSupported ())
-            menu.addItem (ViewHideTitleBar, "Hide Title Bar", true, titleBarHidden_);
-        menu.addSeparator();
-        // Track axis placement: the vertical axis can sit on the right and
-        // the time ruler at the bottom of both track views. The choices are
-        // remembered between sessions.
-        menu.addItem (ViewAxisOnRight, "Vertical Axis on Right", true,
-                      app.settings.trackAxisOnRight);
-        menu.addItem (ViewRulerAtBottom, "Time Ruler at Bottom", true,
-                      app.settings.trackRulerAtBottom);
-        // Horizontal grid lines inside the data tracks: amplitude levels in
-        // the waveform, frequency ticks in the spectrogram. Remembered.
-        menu.addItem (ViewShowAmpGrid, "Show Amplitude Grid", true,
-                      app.settings.showAmpGrid);
-        menu.addItem (ViewShowFreqGrid, "Show Frequency Grid", true,
-                      app.settings.showFreqGrid);
-        menu.addItem (ViewShowThirdOctGrid, "Show 1/3 Octave Grid", true,
-                      app.settings.showThirdOctaveGrid);
-        menu.addItem (ViewShowDedTrackGrid, "Show Dedicated Track Grid", true,
-                      app.settings.showDedicatedTrackGrid);
-        // Range indicators over the data tracks (issue #154): the markers in
-        // their colour, the transcription segments in green. Remembered.
-        menu.addItem (ViewMarkerIndicators, "Marker Indicators", true,
-                      app.settings.showMarkerIndicators);
-        menu.addItem (ViewTranscriptIndicators, "Transcription Indicators", true,
-                      app.settings.showTranscriptIndicators);
-        // Sessions (issue #21): outlines and names of the files. A plain file
-        // (no other file, no extra track) never shows them.
-        {
-            const FileDoc* sd = app.doc();
-            menu.addItem (ViewShowFileBorders, "Show File Borders", sd != nullptr && sd->session.active(),
-                          app.settings.sessionShowBorders);
-        }
+        // Toolbar, Hide Title Bar, the axes' places, the grids, the
+        // indicators and Show File Borders moved to Window > Configuration >
+        // View (issue #260: configViewToggles()).
 
         // Per-channel visibility toggles (applies to both views).
         // Ctrl/Shift+click shows only that channel; the same is available from

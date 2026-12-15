@@ -24659,8 +24659,12 @@ static void testHideTitleBar()
         const auto vm = win->getMenuForIndex (vIdx, "View");
         CHECK (findItem (vm, "Side Panels Visible") != nullptr && findItem (vm, "Panels") == nullptr,
                "#52: View > Panels is called Side Panels Visible");
-        CHECK ((findItem (vm, "Hide Title Bar") != nullptr) == MainWindow::titleBarHidingSupported (),
-               "#52: Hide Title Bar is offered where it is supported");
+        // Issue #260: Hide Title Bar moved to Window > Configuration > View.
+        CHECK (findItem (vm, "Hide Title Bar") == nullptr
+                   && (win->configurationPanel () != nullptr
+                       && (win->configurationPanel ()->viewToggleFor ("titleBar") != nullptr)
+                              == MainWindow::titleBarHidingSupported ()),
+               "#52: Hide Title Bar is offered where it is supported (Configuration > View, #260)");
         CHECK (! win->isTitleBarHidden () && win->isUsingNativeTitleBar () && win->captionPartBounds (0).isEmpty (),
                "#52: the title bar shows by default");
 
@@ -26147,13 +26151,12 @@ static void testTrackAxisPlacement()
     std::unique_ptr<MainWindow> win (new MainWindow (app, "track axis placement"));
     // Menu bar order: File Edit Selection Transport Effects View Window Help.
     const juce::PopupMenu viewMenu = win->getMenuForIndex (5, "View");
-    // 23 items for a stereo file (the Colour Map submenu moved out of this
-    // menu; the 1/3 octave grid item was added under the frequency grid;
-    // Show File Borders for sessions, issue #21; Toolbar, issue #43; Marker
-    // Indicators and Transcription Indicators, issue #154; Hide Selection,
-    // issue #265; channel visibility is still listed per channel).
-    // Hide Title Bar (issue #52) only where it is supported (Windows).
-    CHECK (viewMenu.getNumItems() == 24 + (MainWindow::titleBarHidingSupported() ? 1 : 0),
+    // 14 items for a stereo file: zooms (5), Hide Selection (issue #265),
+    // vertical zooms (2), Waveform / Spectrogram View (2), Side Panels
+    // Visible, Show All Channels and one item per channel (2). Toolbar, Hide
+    // Title Bar, the axes, the grids, the indicators and Show File Borders
+    // moved to Window > Configuration > View (issue #260).
+    CHECK (viewMenu.getNumItems() == 14,
            "View menu item count with stereo file");
 
     // --- Resample lives in its own section of the Edit menu -----------------
@@ -32089,6 +32092,7 @@ static void testWriteDataToNewChannels()
 #include "regression/music_227c.inc"        // Max's third round on #227: Configure Sheet, texts in place, engines, Play Notes
 #include "regression/music_227d.inc"        // Max's fourth round on #227: the track zoomed out, greyed fields' hints
 #include "regression/config_234.inc"        // Window > Configuration: the tracks' colours and opacities (#234, #246)
+#include "regression/config_view_260.inc"   // Window > Configuration: Colors / View tabs, the View menu toggles, F9 toggles (#260)
 #include "regression/stored_menu_246.inc"   // Frequency Analysis stored curves' right-click menu, opacity sliders (#246)
 #include "regression/coherence_236.inc"     // Effects > Coherence Extractor: coherent / incoherent parts (#236)
 #include "regression/record_237.inc"        // Record into the open file from the playhead, one undo step (#237)
@@ -32394,6 +32398,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("keyboard shortcuts: the editor (#189)", testShortcutsEditor189);
     SC_RUN_TEST ("keyboard shortcuts: Shift+Home / Shift+End select to the start / end (#231)", testShiftHomeEnd231);
     SC_RUN_TEST ("configuration panel: colours and opacities (#234)", testConfiguration234);
+    SC_RUN_TEST ("configuration panel: the View tab, F9 toggles (#260)", testConfigurationViewTab260);
     SC_RUN_TEST ("frequency analysis: the stored curves' right-click menu, Select Data (#246)", testStoredCurveMenu246);
     SC_RUN_TEST ("configuration panel: opacity sliders first, stored analysis range opacity (#246)", testOpacitySliders246);
     SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);

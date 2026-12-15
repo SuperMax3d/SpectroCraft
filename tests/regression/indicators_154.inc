@@ -249,14 +249,17 @@ static void testIndicatorsInViews154()
         const juce::StringArray names = win->getMenuBarNames ();
         const int iView = names.indexOf ("View");
         CHECK (iView >= 0, "#154: the View menu");
-        // The item's (id, ticked), or id 0 when the View menu does not have it.
+        // The check box's (command id, ticked), or id 0 when it is not there:
+        // Window > Configuration > View since issue #260 (was the View menu).
         auto menuItem = [&] (const juce::String& text) -> std::pair<int, bool>
         {
-            const auto vm = win->getMenuForIndex (iView, "View");
-            for (juce::PopupMenu::MenuItemIterator it (vm); it.next ();)
-                if (it.getItem ().text == text && it.getItem ().isEnabled)
-                    return { it.getItem ().itemID, it.getItem ().isTicked };
-            return { 0, false };
+            auto* cfg = win->configurationPanel ();
+            const juce::String id = text == "Marker Indicators" ? "markerIndicators" : "transcriptIndicators";
+            auto* box = cfg != nullptr ? cfg->viewToggleFor (id) : nullptr;
+            if (box == nullptr || ! box->isEnabled () || box->getButtonText () != text) return { 0, false };
+            cfg->refreshView ();
+            return { text == "Marker Indicators" ? (int) MainWindow::ViewMarkerIndicators
+                                                 : (int) MainWindow::ViewTranscriptIndicators, box->getToggleState () };
         };
         CHECK (menuItem ("Marker Indicators") == std::make_pair ((int) MainWindow::ViewMarkerIndicators, true),
                "#154: View > Marker Indicators, ticked");
