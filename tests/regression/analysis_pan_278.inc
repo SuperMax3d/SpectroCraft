@@ -32,7 +32,7 @@ namespace pan278
         return out;
     }
 
-    static bool near (double a, double b, double tol)
+    static bool approx (double a, double b, double tol)   // not "near": a macro on Windows
     {
         return std::abs (a - b) <= tol * std::max (1.0, std::max (std::abs (a), std::abs (b)));
     }
@@ -49,7 +49,7 @@ namespace pan278
         const double back = r[(size_t) steps + 1].first - r[(size_t) steps].first;
         CHECK (back * dir < 0.0,
                "#278: " + what + ": the first move back pans back at once (" + juce::String (back, 6) + ")");
-        CHECK (near (r.back().first, r.front().first, 1e-6) && near (r.back().second, r.front().second, 1e-6),
+        CHECK (approx (r.back().first, r.front().first, 1e-6) && approx (r.back().second, r.front().second, 1e-6),
                "#278: " + what + ": back at the press point, the range is where it started ("
                    + juce::String (r.back().first, 6) + " .. " + juce::String (r.back().second, 6) + ")");
     }
