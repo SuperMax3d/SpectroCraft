@@ -5,7 +5,8 @@
 // Application, no component): the panel is include/PanControlWindow.h.
 //
 // The model: the two channels are two cardioid microphones `spacing` apart
-// (20 cm, about a head's width), left at x = -spacing / 2 pointing left, right
+// (20 cm by default, about a head's width; Settings::micSpacingCm since PR
+// #290), left at x = -spacing / 2 pointing left, right
 // at +spacing / 2 pointing right, like a head's ears (issue #285: a sound on
 // the left is much louder in the left channel, so the Stereo Pan colour maps
 // show it on the left). A source at P = (x, y) metres reaches each microphone

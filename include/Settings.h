@@ -106,6 +106,17 @@ struct Settings
     // spread wider and quieter detail shows its pan (SpectralEngine::
     // renderPanToPixels). Persisted.
     float panSens = 1.0f;
+    // The two channels' microphones, centimetres apart (Max on PR #290): the
+    // Stereo Pan Control panel's model (sc::panctl::Geometry::spacing) and,
+    // with panTimeDiff, the Stereo Pan maps' reading of the time difference.
+    // 1..100, persisted (mic_spacing_cm).
+    float micSpacingCm = 20.0f;
+    // Stereo Pan maps only: also read the time difference between the
+    // channels (their phase difference, with micSpacingCm), not only their
+    // level difference, so a spaced pair of omnidirectional microphones shows
+    // where a sound is (SpectralEngine::timePan). It computes one more set of
+    // tiles, so it is off by default. Persisted (pan_time_diff).
+    bool panTimeDiff = false;
     // Coherence map only (issue #220), display-only: how strict the test of a
     // coherent signal is. The engine measures, per pixel, how far the
     // signal's frequency strays from a steady or smoothly gliding line
@@ -309,7 +320,8 @@ struct Settings
             && maxFrequency == o.maxFrequency
             && dbMinDb == o.dbMinDb && dbMaxDb == o.dbMaxDb
             && gain == o.gain && bias == o.bias && smoothing == o.smoothing
-            && panSens == o.panSens && cohSens == o.cohSens && cohFftSize == o.cohFftSize;
+            && panSens == o.panSens && cohSens == o.cohSens && cohFftSize == o.cohFftSize
+            && micSpacingCm == o.micSpacingCm && panTimeDiff == o.panTimeDiff;
     }
 
     // Compares exactly the fields that are persisted between sessions. Used by
@@ -324,6 +336,7 @@ struct Settings
             && fftRefTime == o.fftRefTime && fftSmooth == o.fftSmooth
             && fftTrack == o.fftTrack && fftLevelMode == o.fftLevelMode
             && panSens == o.panSens && cohSens == o.cohSens && cohFftSize == o.cohFftSize
+            && micSpacingCm == o.micSpacingCm && panTimeDiff == o.panTimeDiff
             && allowMultipleInstances == o.allowMultipleInstances
             && controlEnabled == o.controlEnabled
             && diagLogEnabled == o.diagLogEnabled

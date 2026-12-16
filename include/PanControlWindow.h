@@ -147,6 +147,12 @@ public:
     void setKeyframes (std::vector<Keyframe> keys);
     int fftSize() const;
     void setFftSize (int n);
+    /** The microphones' spacing, cm (Settings::micSpacingCm, shared with the
+        Stereo Pan maps; Max on PR #290): the map and the keyframes follow it,
+        the sound is located again. */
+    void setMicSpacing (double cm);
+    double micSpacingCm() const;
+    juce::Slider& spacingSlider() noexcept { return spacing_; }
 
     // ---- The map's right-click menu (issue #285) ----------------------------
     enum MapMenuItem { menuRemoveKeyframe = 1, menuCopyData, menuCopyKeyframes, menuPasteKeyframes, menuStorePreset,
@@ -189,14 +195,16 @@ private:
     Application& app;
     MapView map_;
     TimeBar bar_;
-    juce::Label help_, range_, status_, fftLabel_;
+    juce::Label help_, range_, status_, fftLabel_, spacingLabel_;
     juce::ComboBox fft_;
+    juce::Slider spacing_;
     juce::TextButton clear_ { "Clear Keyframes" }, apply_ { "Apply" };
     std::vector<Keyframe> keys_;
     std::vector<Preset> presets_;
     int selected_ = -1;
     double moment_ = 0.0;
     juce::String stateKey_;   // what the last analysis was made for
+    float seenSpacing_ = 0.0f;   // Settings::micSpacingCm as the panel last took it
     void timerCallback() override;
     juce::String currentStateKey() const;
     void keysChanged();

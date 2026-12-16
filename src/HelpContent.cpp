@@ -101,7 +101,9 @@ const std::vector<Topic>& topics()
           { "analysis" } },
         { "p-controls", "panels", "Spectral Controls",
           "How the spectrogram is drawn: the **colour map** (including Stereo Pan and Coherence), the **dB range**, "
-          "the **FFT size**, Readability (evens out levels), harmonics guides. Display only: the sound is not changed.",
+          "the **FFT size**, Readability (evens out levels), harmonics guides. With a Stereo Pan map, **Time Diff.** also "
+          "reads the time difference of two spaced microphones (**Mic Spacing** apart). Display only: the sound is not "
+          "changed.",
           {} },
         { "p-markers", "panels", "Markers",
           "Named points or ranges in the file, saved inside the WAV. Add one at the playhead or over the selection; "
@@ -171,7 +173,8 @@ const std::vector<Topic>& topics()
           "- **Directionality Extractor**: the sound from chosen directions of a stereo file.\n"
           "- **Coherence Extractor**: the steady tones (coherent) apart from the noise (incoherent).\n"
           "- **Stereo Pan Control** (Window menu): a map of where the selected sound is (blue at the start, red at "
-          "the end); keyframes move it, only the spectral selection's frequencies when there is one. Right-click the "
+          "the end), for two microphones **Mic spacing** apart; keyframes move it, only the spectral selection's "
+          "frequencies when there is one. Right-click the "
           "map to copy the data or the keyframes (they paste into a spreadsheet), paste keyframes or store presets.\n"
           "- **Blind Source Separation**: separates sources recorded by several microphones.", {} },
         { "e-generate", "effects", "Generate",

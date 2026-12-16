@@ -129,6 +129,20 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     Stereo Pan map the legend under **Color Map:** in Spectral Controls is two
     thinner bars: the level from black to white (the dB window) over the pan
     from left (L) to right (R) in the map's hues.
+    **Time Diff.** (Spectral Controls, under Pan Sens; off by default) also
+    reads the **time difference** between the channels (their phase
+    difference), with the microphones **Mic Spacing** apart (1 - 100 cm, the
+    same setting as Stereo Pan Control's Mic spacing): a sound at the angle a
+    reaches one microphone d sin (a) / c before the other, so the pan
+    -c tau / d is the sine of its angle. Two spaced omnidirectional
+    microphones barely differ in level, so their recordings otherwise stay
+    green. The phase says it without doubt only up to the frequency whose half
+    wavelength is the spacing (857 Hz at 20 cm, 1.7 kHz at 10 cm; faded out over
+    its last quarter): above it the level alone is used. Each pixel shows the
+    reading further from the centre, so a level pan (one microphone, a pan
+    pot, coincident cardioids) is kept. It computes one more set of tiles
+    (about as much again as the Stereo Pan picture), hence off by default
+    (settings keys `pan_time_diff`, `mic_spacing_cm`).
   - **Coherence (Classic hues)** and **Coherence (Blue Green Red hues)** colour
     maps (issue #220; any file, one row per channel): drawn as the Stereo Pan
     maps with the coherence in place of the pan. The brightness is the level
@@ -1600,12 +1614,16 @@ like the others; stereo files) shows where the selected sound is and moves it.
   are looked at and moved. The panel looks again by itself while it is shown.
 - **The map** is the half plane in front of the listener: left / right and
   distance, rings every half metre up to 2 m, rays every 30 degrees. The two
-  channels are taken as two cardioid microphones 20 cm apart pointing left and
-  right, like a head's ears (the dots at the bottom; issue #285). Each moment
+  channels are taken as two cardioid microphones pointing left and right, like
+  a head's ears (the dots at the bottom; issue #285), **Mic spacing** apart
+  (next to the FFT size: 20 cm by default, 1 - 100 cm; the same setting as the
+  Stereo Pan maps' Time Diff. spacing, settings key `mic_spacing_cm`; the map
+  and Apply use it). Each moment
   of the range is a point, coloured by time: **blue** at the start, **green**
   in the middle, **red** at the end (louder moments more opaque). The **angle**
   comes from the **phase difference** of the channels (the time one reaches
-  before the other, read by a phase-only cross-correlation within +-0.58 ms)
+  before the other, read by a phase-only cross-correlation within +-spacing / c,
+  0.58 ms at 20 cm)
   and from their **level difference** (a sound on the left is much louder in
   the left microphone); the **distance** from how much louder the nearer side
   is than the angle alone explains (a near sound is louder still in the nearer

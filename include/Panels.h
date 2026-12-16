@@ -1203,6 +1203,11 @@ public:
     juce::Slider& panSensSliderRef() { return panSensSlider; }
     juce::Label& panSensLabRef() { return panSensLab; }
     void syncPanSensControls();
+    // The Stereo Pan maps' time difference (Max on PR #290): the toggle
+    // (Settings::panTimeDiff) and the microphones' spacing
+    // (Settings::micSpacingCm, shared with Stereo Pan Control), same rows.
+    juce::TextButton& panTimeBtnRef() { return panTimeBtn; }
+    juce::Slider& micSpacingSliderRef() { return micSpacingSlider; }
 
     // Coherence sensitivity (issue #220; unit tests): the slider row is only
     // visible while the Coherence map is chosen. syncPanSensControls() syncs it.
@@ -1235,6 +1240,8 @@ private:
     juce::Label freqBalanceLab, timeBalanceLab;
     juce::Slider panSensSlider;                          // Stereo Pan sensitivity
     juce::Label panSensLab;
+    juce::TextButton panTimeBtn;                         // Stereo Pan: read the time difference too
+    juce::Slider micSpacingSlider;                       // ... with the microphones this far apart
     juce::Slider cohSensSlider;                          // Coherence sensitivity (issue #220)
     juce::Label cohSensLab;
     juce::ComboBox cohFftCombo;                          // the coherence's FFT size (issue #220)

@@ -24,7 +24,12 @@
     signal's reassigned frequency strays from a steady or smoothly gliding
     line, in squared bins (0 = perfectly coherent, capped at
     SpectralEngine::kMaxCoherenceError; see computeCoherenceFrames). */
-enum class TileKind : int { Magnitude = 0, Coherence = 1 };
+enum class TileKind : int { Magnitude = 0, Coherence = 1, PanDelay = 2 };
+// PanDelay tiles (Max on PR #290; the Stereo Pan maps with Settings::panTimeDiff)
+// hold, per frame and bin, the time difference of two channels from their phase
+// difference, in seconds (> 0: the sound reaches the left channel first), the
+// principal value (within half a period of the bin). They are cached under
+// SpectralEngine::panPairChannel (left, right).
 
 class SpectralTile
 {
@@ -250,6 +255,30 @@ public:
         `saturation` 0 (grey) .. 1. */
     static juce::Colour panColour (ColourMap map, float level, float pan, float saturation);
 
+    // ---- The Stereo Pan maps' time difference (Max on PR #290) ----
+    //
+    // Two spaced microphones hear a sound at an angle a from straight ahead
+    // with a time difference d sin (a) / c (d their spacing, c the speed of
+    // sound); omnidirectional ones barely differ in level, so the level's pan
+    // (R - L) / (R + L) stays near 0 for them. With Settings::panTimeDiff,
+    // renderPanToPixels() also reads each pixel's time difference (PanDelay
+    // tiles of both channels) as the pan -sin (a) = -c tau / d, as far as the
+    // phase says it without doubt: up to the frequency whose half wavelength
+    // is the spacing (c / 2d, 857 Hz at 20 cm), faded out over its last
+    // quarter. The pixel's pan is the larger of the two readings: a level
+    // pan (one microphone, a pan pot, coincident cardioids) is kept, a time
+    // difference with no level difference shows.
+
+    static constexpr double kSpeedOfSoundMs = 343.0;   // as sc::panctl::kSpeedOfSound
+    /** The channel key of a pair's PanDelay tiles. */
+    static constexpr int panPairChannel (int left, int right) noexcept { return (1 << 16) + left * 256 + right; }
+    /** The pan a time difference gives (pure; tests): -c tau / d, clamped to
+        [-1, 1], weighted down from 0.75 to 1 x c / 2d and 0 above. */
+    static float timePan (float delaySec, double freqHz, double spacingM);
+    /** The pixel's pan from its level's and its time difference's: the one
+        further from the centre. */
+    static float combinedPan (float levelPan, float timePanValue);
+
     // ---- Coherence maps (issue #220) ----
     //
     // A coherent signal - a whine, a hum, a voice's harmonics, any steady or
@@ -390,6 +419,14 @@ private:
                                  int channel, int64_t tileStartSample,
                                  int frameStart, int frameCount,
                                  int fftSize, int hopSize, int64_t windowOffset) const;
+    // computeFrames() of a PanDelay tile (PR #290): `pair` = panPairChannel;
+    // the same frames and window as the two channels' Magnitude tiles.
+    void computePanDelayFrames (SpectralTile& tile, const AudioEngine& engine,
+                                int pair, int64_t tileStartSample,
+                                int frameStart, int frameCount,
+                                int fftSize, int hopSize, int windowType, int64_t windowOffset) const;
+    // What a tile of this kind holds where there is nothing (no audio).
+    static float emptyValueOf (TileKind kind) noexcept;
     ColourMap colourMap_ = ColourMap::Classic;
     std::array<uint8_t, 256 * 4> lut_ = buildColourLUT (ColourMap::Classic);
 

@@ -32120,6 +32120,7 @@ static void testWriteDataToNewChannels()
 #include "regression/music_233.inc"         // Music Sheet: no track without notes, play button on the left, Alt = pitch only (#233)
 #include "regression/stereo_pan_247.inc"    // Effects > Stereo Pan Control: the map, keyframes, moving the sound (#247)
 #include "regression/stereo_pan_285.inc"   // Stereo Pan Control: a panel, the level follows the angle, the map's menu, presets (#285)
+#include "regression/stereo_pan_290.inc"   // Max on PR #290: the microphones' spacing, the Stereo Pan maps' time difference
 #include "regression/view_menu_235.inc"     // View > Show All Channels just above Channel 1, 2, ... (#235)
 #include "regression/window_menu_261.inc"   // Window menu: the panels in alphabetical order (#261)
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
@@ -32446,6 +32447,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("stereo pan control: the window, keyframes, Apply, undo (#247)", testStereoPanWindow247);
     SC_RUN_TEST ("stereo pan control: the level follows the angle, copy / paste, presets (#285)", testStereoPanModel285);
     SC_RUN_TEST ("stereo pan control: the panel and its map's menu (#285)", testStereoPanPanel285);
+    SC_RUN_TEST ("stereo pan: the maps' time difference (PR #290)", testStereoPanTime290);
+    SC_RUN_TEST ("stereo pan control: the microphones' spacing (PR #290)", testStereoPanSpacing290);
+    SC_RUN_TEST ("stereo pan: Spectral Controls' Time Diff. and Mic Spacing (PR #290)", testStereoPanControls290);
     SC_RUN_TEST ("music sheet: no track without notes, play button left, Alt drags the pitch only (#233)", testMusicSheet233);
     SC_RUN_TEST ("view menu: Show All Channels just above Channel 1 (#235)", testViewMenuShowAllChannels235);
     SC_RUN_TEST ("window menu: the panels in alphabetical order (#261)", testWindowMenuAlphabetical261);

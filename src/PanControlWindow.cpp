@@ -374,6 +374,25 @@ PanControlView::PanControlView (Application& a) : app (a)
     fft_.setTooltip ("Analysis window (samples). Longer: finer frequencies; shorter: follows fast movements better.");
     fft_.onChange = [this] { analyseNow(); };
     addAndMakeVisible (fft_);
+    // The microphones' spacing (Max on PR #290), shared with the Stereo Pan maps' time difference
+    label (spacingLabel_, "Mic spacing", 12.5f, kInk);
+    spacingLabel_.setJustificationType (juce::Justification::centredRight);
+    spacing_.setSliderStyle (juce::Slider::LinearBar);
+    spacing_.setRange (1.0, 100.0, 0.5);
+    spacing_.setTextValueSuffix (" cm");
+    spacing_.setValue ((double) app.settings.micSpacingCm, juce::dontSendNotification);
+    spacing_.setTooltip ("How far apart the two microphones that recorded the file were (cm). The map's angles and "
+                         "distances and Apply use it; so do the spectrogram's Stereo Pan colors when they read the "
+                         "time difference (Spectral Controls > Mic Spacing).");
+    spacing_.onValueChange = [this]
+    {
+        setMicSpacing (spacing_.getValue());
+        if (! spacing_.isMouseButtonDown()) app.saveSettings();   // typed or keyboard; a drag saves when it ends
+    };
+    spacing_.onDragEnd = [this] { app.saveSettings(); };
+    addAndMakeVisible (spacing_);
+    map_.setGeometry (app.panControlGeometry());
+    seenSpacing_ = app.settings.micSpacingCm;
 
     map_.onPlace = [this] (Point p) { placeAt (p); };
     map_.onDragKeyframe = [this] (int i, Point p) { moveKeyframe (i, p); };
@@ -435,7 +454,8 @@ juce::String PanControlView::currentStateKey() const
     return juce::String (d->id) + "|" + juce::String (d->engine.contentVersion()) + "|" + juce::String (r.start, 6) + "|"
            + juce::String (r.end, 6) + "|" + juce::String (d->spectralSel.count()) + "|" + juce::String (bb.getX(), 6) + "|"
            + juce::String (bb.getY(), 3) + "|" + juce::String (bb.getRight(), 6) + "|" + juce::String (bb.getBottom(), 3) + "|"
-           + juce::String (fftSize()) + "|" + juce::String (d->engine.numChannels());
+           + juce::String (fftSize()) + "|" + juce::String (d->engine.numChannels()) + "|"
+           + juce::String (map_.geometry().spacing, 4);
 }
 
 void PanControlView::analyseNow()
@@ -458,6 +478,7 @@ void PanControlView::analyseNow()
         };
         AnalyseParams p;
         p.fftSize = fftSize();
+        p.geo = map_.geometry();
         const auto r = range();
         if (r.end > r.start)
             analyse (read, eng.sampleRate(), r, d->spectralSel.empty() ? nullptr : &d->spectralSel, p, frames);
@@ -487,8 +508,30 @@ void PanControlView::refreshLabels()
     apply_.setEnabled (hasStereoFile() && ! keys_.empty() && range().end > range().start);
 }
 
+void PanControlView::setMicSpacing (double cm)
+{
+    cm = juce::jlimit (1.0, 100.0, cm);
+    spacing_.setValue (cm, juce::dontSendNotification);
+    if (app.settings.micSpacingCm != (float) cm)
+    {
+        app.settings.micSpacingCm = (float) cm;
+        if (app.onStateChange) app.onStateChange();   // the Stereo Pan maps' time difference uses it too
+    }
+    seenSpacing_ = app.settings.micSpacingCm;
+    map_.setGeometry (app.panControlGeometry());
+    // the keyframes stay on the map (2 cm from a microphone, within its reach)
+    for (auto& k : keys_) k.p = clampToMap (k.p, map_.geometry());
+    keysChanged();
+    if (isShowing()) analyseNow();
+}
+
+double PanControlView::micSpacingCm() const { return spacing_.getValue(); }
+
 void PanControlView::timerCallback()
 {
+    // the spacing set elsewhere (Spectral Controls): the same value here
+    if (app.settings.micSpacingCm != seenSpacing_)
+        setMicSpacing ((double) app.settings.micSpacingCm);
     if (isShowing() && currentStateKey() != stateKey_)
         analyseNow();
 }
@@ -780,6 +823,10 @@ void PanControlView::resized()
     fftLabel_.setBounds (buttons.removeFromLeft (64));
     buttons.removeFromLeft (6);
     fft_.setBounds (buttons.removeFromLeft (90).reduced (0, 2));
+    buttons.removeFromLeft (12);
+    spacingLabel_.setBounds (buttons.removeFromLeft (80));
+    buttons.removeFromLeft (6);
+    spacing_.setBounds (buttons.removeFromLeft (std::min (110, buttons.getWidth())).reduced (0, 3));
     b.removeFromBottom (6);
     status_.setBounds (b.removeFromBottom (20));
     b.removeFromBottom (4);
