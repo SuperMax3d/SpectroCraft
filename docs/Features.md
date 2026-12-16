@@ -3131,6 +3131,34 @@ views at once. A drag-selection remembers the channel row it started on and
 is drawn clipped to that row in both views; selections created elsewhere
 (Select All, marker double-clicks, footer fields, keyboard) span every row.
 
+### Collapsible sections on the time axis (issue #283)
+
+A time range can be folded away from the tracks while its audio stays in the file:
+
+- Select a time range, right-click the waveform or the spectrogram and choose
+  **New Collapsible Section**. The range gets a slightly dark grey band on the time
+  ruler with a small icon at its start (two triangles pointing in). A new section
+  that overlaps or touches existing ones is merged with them.
+- **Click the icon** to collapse the section: the waveform, the spectrogram, the
+  Tables track and the Music Sheet track skip its time (the ruler jumps from its
+  start to its end), a grey line marks where it was, and the icon stays there
+  (triangles pointing out) to expand it again. The time window keeps what was at
+  its left edge and its seconds per pixel: the time after the section slides in.
+  A section collapsed right at the left edge starts the window after it, and
+  expanding it from there shows it again.
+- **Right-click the icon** for Expand / Collapse, **Collapse All**, **Expand All**
+  and **Remove**.
+- The audio is still there: a selection made across a collapsed section takes its
+  data (a spectral shape drawn across it runs straight through the hidden time),
+  and the edits, the analyses and playback work on the whole file. Zooming and
+  panning go by the time shown.
+- The sections and their collapsed state are saved with the file's metadata (key
+  `collapsibleSections`, embedded in the WAV or in the `.meta.json`). Cutting,
+  inserting, trimming or stretching time moves them like markers (a section cut
+  away goes), and undoing the edit puts them back. Making, collapsing, expanding
+  and removing sections are not undo steps (like markers).
+- Window > Configuration > Collapsible Section Color sets the band's colour.
+
 ### How the waveform draws at each zoom
 
 The waveform picks between three drawing levels according to how many samples

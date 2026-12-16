@@ -197,6 +197,19 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   Issue #277: `focusIssue` brings the place into view through `ensureTimeRangeVisible` (zoom kept, out only to fit); the
   columns are Description (stretched: `FillLastColumn::setFillColumn`), Status, Severity, Time; F2 edits Description
   (`TableCellEditor::preferredColumn`). Tests `tests/regression/issues_277.inc`.
+- Collapsible sections on the time axis (issue #283): the model is the header-only `include/CollapsibleSections.h`
+  (`sc::csec`: `SectionList` with its JSON, `warp`; `Fold` maps real time to the shown time without the collapsed ranges:
+  `toShown` / `toReal` / `pieces`; `panWindow` / `zoomWindow`), kept in `FileDoc::sections` (metadata key
+  `collapsibleSections`, warped by `FileDoc::remapFor*`, restored by undo through `Patch::oldSections` / `newSections`;
+  `FileDoc::timeFold()` caches the fold). Actions `src/ApplicationSections.cpp` (`Application::timeFold`,
+  `addCollapsibleSection`, `setSectionCollapsed`, `setAllSectionsCollapsed`, `removeCollapsibleSection`: the window keeps
+  its left edge and shown length; `onSectionsChanged` makes MainWindow apply it). The views' `timeToX` / `xToTime`,
+  zoom and pan go through the fold (`sc::csec::view::foldFor`; `shownSpan()` is the window's shown length); the waveform
+  draws per visible piece (`WaveformView::samplePieces`), the spectrogram renders one piece per part
+  (`RenderSnapshot::pieces`, the image cache keyed by `imgGaps`), the rulers tick per part. Band, icons, cut lines, the
+  icon's menu: `include/CollapsibleSectionsView.h` (`sectionItems()` / `sectionStrip()` in both views); the right-click
+  item is `CtxNewCollapsibleSection`. The Tables and Music tracks map time the same way (`TablesTrackView::xOfTime`).
+  Behaviour: `docs/Features.md`; tests `tests/regression/sections_283.inc` (`SC_SEC283_SNAPSHOT=<folder>` writes pictures).
 - File > Open Favorite (issue #196; just under Open Recent): files, folders (their files listed again at start, in the
   background, and when a picked one has gone) and groups ("a/b" nests submenus). The model is `include/Favorites.h` +
   `src/Favorites.cpp` (`sc::fav`, no UI; `Application::favorites`, saved by `saveFavorites` under the store key

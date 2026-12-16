@@ -49,6 +49,9 @@ const std::vector<Option>& options()
         { "notes", "Notes Color", "The Music Sheet's notes over the spectrogram.", false, &Appearance::notes, nullptr },
         { "selectedNote", "Selected Notes Color", "The picked Music Sheet notes over the spectrogram.", false,
           &Appearance::selectedNote, nullptr },
+        { "collapsibleSection", "Collapsible Section Color",
+          "The background of a collapsible section on the time axis, and the line where a collapsed one was.", false,
+          &Appearance::collapsibleSection, nullptr },
     };
     return list;
 }

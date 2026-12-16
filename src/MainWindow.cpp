@@ -1202,6 +1202,17 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     {
         if (issuesPanel_) issuesPanel_->refresh();
     };
+    // Collapsible sections (issue #283): the time window Application kept
+    // (its start and shown length), then every track redraws with the
+    // collapsed time skipped.
+    app.onSectionsChanged = [this]
+    {
+        applyTimeWindow (app.viewStart, app.viewEnd);
+        if (waveformView) waveformView->repaint();
+        if (spectralView) spectralView->repaint();
+        if (tablesTrack)  tablesTrack->repaint();
+        if (musicTrack)   musicTrack->repaint();
+    };
     app.issuesPanelShown = [this] { return isPanelOpen ("issues"); };
     app.musicOverlayShown = [this]
     {
@@ -1499,6 +1510,7 @@ MainWindow::~MainWindow()
     app.onDrawingSelectionChanged = nullptr;
     app.onSavedSelectionsChanged = nullptr;
     app.onIssuesChanged = nullptr;
+    app.onSectionsChanged = nullptr;
     app.issuesPanelShown = nullptr;
     app.onSoundModelChanged = nullptr;
     app.onModelPickChanged = nullptr;
@@ -7517,6 +7529,7 @@ void MainWindow::handleContextMenuAction (int id)
         case CtxZoomToSelection: zoomToSelection(); break;
         case CtxZoomOutFull:     zoomOutFull(); break;
         case CtxCreateIssue:     createIssueFromUser(); break;   // issue #258
+        case CtxNewCollapsibleSection: app.addCollapsibleSection (app.selection); break;   // issue #283
         case CtxTableFromSpectralSel:
             // The same action as in the Tables panel; the panel opens so the
             // new table is in sight (issue #51).

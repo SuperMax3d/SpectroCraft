@@ -6094,6 +6094,9 @@ void Application::restorePatchSideState (FileDoc* d, const Patch& p, bool isRedo
         // The issues' places (issue #258).
         sc::issues::restorePlaces (d->issues, isRedo ? p.newIssuePlaces : p.oldIssuePlaces);
         if (onIssuesChanged) onIssuesChanged ();
+        // The collapsible sections (issue #283).
+        d->sections = isRedo ? p.newSections : p.oldSections;
+        if (onSectionsChanged) onSectionsChanged ();
     }
 
     // The table rows moved back with the audio: refresh the Tables panel and
@@ -6122,6 +6125,7 @@ Application::TimeAnchoredState Application::captureTimeAnchored () const
         t.tables        = d->tables;   // warped by the same timeline edits
         t.music         = d->musicSheet;   // issue #225
         t.issuePlaces   = sc::issues::placesOf (d->issues);   // issue #258
+        t.sections      = d->sections;                        // issue #283
         t.session       = d->session;  // file offsets warp too (issue #21)
     }
     return t;
@@ -6141,6 +6145,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
     p.oldTables    = before.tables;
     p.oldMusic     = before.music;
     p.oldIssuePlaces = before.issuePlaces;
+    p.oldSections  = before.sections;
     p.newPlayhead  = playhead;
     p.newSel       = selection;
     if (d != nullptr)
@@ -6151,6 +6156,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
         p.newTables    = d->tables;   // warped by the edit that just ran
         p.newMusic     = d->musicSheet;
         p.newIssuePlaces = sc::issues::placesOf (d->issues);
+        p.newSections  = d->sections;
         if (before.session != d->session)
         {
             p.hasSessionState = true;

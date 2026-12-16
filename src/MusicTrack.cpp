@@ -3,6 +3,7 @@
  * include/MusicTrack.h.
  */
 #include "MusicTrack.h"
+#include "CollapsibleSectionsView.h"   // collapsible sections skipped (issue #283)
 #include "Appearance.h"
 #include "AxisScale.h"
 #include "WheelGestures.h"
@@ -45,12 +46,17 @@ juce::Rectangle<int> MusicTrackView::plotRect() const
 double MusicTrackView::timeAtX (float x) const
 {
     const auto pr = plotRect();
-    return t0 + ((double) x - pr.getX()) / std::max (1, pr.getWidth()) * (t1 - t0);
+    const double f = ((double) x - pr.getX()) / std::max (1, pr.getWidth());
+    if (const auto* fold = sc::csec::view::foldFor (app, t0, t1))   // collapsed sections skipped (issue #283)
+        return fold->toReal (fold->toShown (t0) + f * fold->shownSpan (t0, t1));
+    return t0 + f * (t1 - t0);
 }
 
 float MusicTrackView::xOfTime (double t) const
 {
     const auto pr = plotRect();
+    if (const auto* fold = sc::csec::view::foldFor (app, t0, t1))   // collapsed sections skipped (issue #283)
+        return (float) (pr.getX() + (fold->toShown (t) - fold->toShown (t0)) / fold->shownSpan (t0, t1) * pr.getWidth());
     return (float) (pr.getX() + (t - t0) / std::max (1e-12, t1 - t0) * pr.getWidth());
 }
 

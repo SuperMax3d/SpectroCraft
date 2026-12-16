@@ -49,13 +49,18 @@ WaveformView::WaveformView (Application& appIn)
 
 WaveformView::~WaveformView() {}
 
+using sc::csec::view::foldFor;   // issue #283
+
 double WaveformView::xToTime (int x) const
 {
     const auto pr = plotRect();
     if (pr.getWidth() <= 0 || viewEnd <= viewStart) return viewStart;
-    const double t = ((double) std::clamp (x, pr.getX(), pr.getRight()) - (double) pr.getX())
-                     / (double) pr.getWidth() * (viewEnd - viewStart);
-    return viewStart + t;
+    const double f = ((double) std::clamp (x, pr.getX(), pr.getRight()) - (double) pr.getX())
+                     / (double) pr.getWidth();
+    if (const auto* fold = foldFor (app, viewStart, viewEnd))   // collapsed sections skipped (issue #283)
+        return std::clamp (fold->toReal (fold->toShown (viewStart) + f * fold->shownSpan (viewStart, viewEnd)),
+                           viewStart, viewEnd);
+    return viewStart + f * (viewEnd - viewStart);
 }
 
 double WaveformView::timeToX (double t) const
@@ -63,7 +68,63 @@ double WaveformView::timeToX (double t) const
     const auto pr = plotRect();
     const double w = viewEnd - viewStart;
     if (w <= 0 || pr.getWidth() <= 0) return (float) pr.getX();
+    if (const auto* fold = foldFor (app, viewStart, viewEnd))   // collapsed sections skipped (issue #283)
+        return (float) pr.getX() + (fold->toShown (t) - fold->toShown (viewStart))
+                                   / fold->shownSpan (viewStart, viewEnd) * (double) pr.getWidth();
     return (float) pr.getX() + (t - viewStart) / w * (double) pr.getWidth();
+}
+
+double WaveformView::shownSpan() const
+{
+    if (const auto* fold = foldFor (app, viewStart, viewEnd))
+        return fold->shownSpan (viewStart, viewEnd);
+    return viewEnd - viewStart;
+}
+
+std::vector<WaveformView::SamplePiece> WaveformView::samplePieces() const
+{
+    std::vector<SamplePiece> out;
+    const auto pr = plotRect();
+    const double rate = app.audioEngine().sampleRate();
+    const int64_t total = app.audioEngine().numSamples();
+    const auto* fold = foldFor (app, viewStart, viewEnd);
+    if (fold == nullptr)
+    {
+        SamplePiece p;
+        p.s0 = std::max ((int64_t) 0, (int64_t) (viewStart * rate));
+        p.s1 = std::min (total, (int64_t) (viewEnd * rate));
+        p.x = pr.getX();
+        p.w = std::max (1, pr.getWidth());
+        out.push_back (p);
+        return out;
+    }
+    for (const auto& [a, b] : fold->pieces (viewStart, viewEnd))
+    {
+        SamplePiece p;
+        p.x = (int) std::lround (timeToX (a));
+        p.w = (int) std::lround (timeToX (b)) - p.x;
+        p.s0 = std::max ((int64_t) 0, (int64_t) (a * rate));
+        p.s1 = std::min (total, (int64_t) (b * rate));
+        if (p.w > 0 && p.s1 > p.s0) out.push_back (p);
+    }
+    return out;
+}
+
+juce::Rectangle<int> WaveformView::sectionStrip() const
+{
+    if (! showTimeRuler) return {};
+    const auto pr = plotRect();
+    return sc::axes::timeStrip (0, pr.getX(), pr.getWidth(), pr.getY(), pr.getBottom(),
+                                app.rulerStackHeight(), rulerAtBottom());
+}
+
+std::vector<sc::csec::view::Item> WaveformView::sectionItems() const
+{
+    const FileDoc* d = app.doc();
+    if (d == nullptr || d->sections.empty()) return {};
+    const auto pr = plotRect();
+    return sc::csec::view::layout (d->sections, [this] (double t) { return timeToX (t); }, sectionStrip(),
+                                   pr.getX(), pr.getRight());
 }
 
 void WaveformView::setVisibleChannels (const std::vector<int>& chs)
@@ -110,6 +171,8 @@ static void showViewContextMenu (Application& app, int sessionClip, int sessionL
                app.audioEngine().isFileLoaded(), false);
     m.addItem (CtxSelectAll,       "Select All\tCtrl+A",
                app.audioEngine().isFileLoaded(), false);
+    // Issue #283: the time selection as a section that can be collapsed.
+    m.addItem (CtxNewCollapsibleSection, "New Collapsible Section", hasSel, false);
     m.addSeparator();
     m.addItem (CtxCut,   "Cut\tCtrl+X",   hasSel, false);
     m.addItem (CtxCopy,  "Copy\tCtrl+C",  hasSel, false);
@@ -239,6 +302,17 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
     if (gainDrag_.active)
     {
         if (e.mods.isRightButtonDown()) { gainDrag_ = {}; repaint(); }
+        return;
+    }
+    // Issue #283: a click on a collapsible section's icon collapses / expands
+    // it, a right-click shows its menu (Collapse All, Expand All, Remove).
+    if (const int sec = sc::csec::view::iconAt (sectionItems(), e.getPosition()); sec >= 0)
+    {
+        dragMode = DragMode::None;
+        if (e.mods.isPopupMenu() || e.mods.isRightButtonDown())
+            sc::csec::view::showMenu (app, sec);
+        else if (e.mods.isLeftButtonDown())
+            sc::csec::view::runMenuItem (app, sec, sc::csec::view::kMenuToggle);
         return;
     }
     if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu()
@@ -522,7 +596,7 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
             const auto pr = plotRect();
             if (pr.getWidth() > 0)
                 panByTime (-(e.x - panLastX) * kPanSpeedFactor
-                           * (viewEnd - viewStart) / (double) pr.getWidth());
+                           * shownSpan() / (double) pr.getWidth());
             panLastX = e.x;
             // A middle grab pans x and y together; a ruler drag is time-only.
             if (dragMode == DragMode::Pan) panAmplitudeByCursorY (e.y);
@@ -757,6 +831,17 @@ void WaveformView::mouseUp (const juce::MouseEvent&)
 void WaveformView::mouseMove (const juce::MouseEvent& e)
 {
     reportHoverTime (e, false);
+    // Issue #283: a collapsible section's icon lights up and says what it does.
+    {
+        const int sec = sc::csec::view::iconAt (sectionItems(), e.getPosition());
+        if (sec != sectionHover_)
+        {
+            sectionHover_ = sec;
+            const FileDoc* d = app.doc();
+            setTooltip (sec >= 0 && d != nullptr ? sc::csec::view::tooltipFor (d->sections, sec) : juce::String());
+            repaint();
+        }
+    }
     // Move (V): an edge of a file trims it - say so with the cursor.
     {
         const FileDoc* d = app.doc();
@@ -918,7 +1003,7 @@ void WaveformView::applyWheelAction (const sc::wheel::Action& a, const juce::Mou
     switch (a.gesture)
     {
         case Gesture::ZoomTime:     zoomAtX (e.x, a.amount); break;   // notifies via setWindow()
-        case Gesture::PanTime:      panByTime (a.amount * (viewEnd - viewStart)); break;
+        case Gesture::PanTime:      panByTime (a.amount * shownSpan()); break;
         case Gesture::ZoomVertical: zoomVerticalBy (a.amount); break;
         case Gesture::PanVertical:  panAmplitudeBy (a.amount); break;
         case Gesture::None:         return;
@@ -980,15 +1065,12 @@ void WaveformView::zoomAtX (int x, double factor)
     const auto pr = plotRect();
     if (pr.getWidth() <= 0 || viewEnd <= viewStart) return;
 
-    const double tCursor = xToTime (x);
-    const double newHalf = (viewEnd - viewStart) * 0.5 / factor;
+    // In shown time: the collapsed sections take no room (issue #283).
+    static const sc::csec::Fold noFold;
+    const auto* fold = foldFor (app, viewStart, viewEnd);
     const double ratio = std::clamp ((double) (x - pr.getX()) / (double) pr.getWidth(), 0.0, 1.0);
-
-    double ns = tCursor - newHalf * (2.0 * ratio);
-    double ne = tCursor + newHalf * (2.0 - 2.0 * ratio);
-    const double w = ne - ns;
-    if (ns < 0.0) { ns = 0.0; ne = std::min (w, app.audioEngine().duration()); }
-    if (ne > app.audioEngine().duration()) { ne = app.audioEngine().duration(); ns = std::max (0.0, ne - w); }
+    const auto [ns, ne] = sc::csec::zoomWindow (fold != nullptr ? *fold : noFold, viewStart, viewEnd, ratio, factor,
+                                                app.audioEngine().duration());
     if (ne <= ns) return; // zoomed past the limits
 
     setWindow (ns, ne);
@@ -1027,10 +1109,12 @@ void WaveformView::resetVerticalZoom()
 
 void WaveformView::panByTime (double dt)
 {
-    const double dur = app.audioEngine().duration();
-    const double w = viewEnd - viewStart;
-    const double ns = std::clamp (viewStart + dt, 0.0, std::max (0.0, dur - w));
-    setWindow (ns, ns + w);
+    // dt is shown time: the collapsed sections are skipped (issue #283).
+    static const sc::csec::Fold noFold;
+    const auto* fold = foldFor (app, viewStart, viewEnd);
+    const auto [ns, ne] = sc::csec::panWindow (fold != nullptr ? *fold : noFold, viewStart, viewEnd, dt,
+                                               app.audioEngine().duration());
+    setWindow (ns, ne);
 }
 
 void WaveformView::panAmplitudeByCursorY (int y)
@@ -1121,6 +1205,13 @@ void WaveformView::paint (juce::Graphics& g)
 
     drawAmplitudeAxis (g, rows, rowChans);
     drawRuler (g);
+    // Issue #283: a line down the tracks where a collapsed section was.
+    if (const FileDoc* d = app.doc(); d != nullptr && ! d->sections.empty())
+    {
+        const juce::Graphics::ScopedSaveState save (g);
+        g.reduceClipRegion (pr);
+        sc::csec::view::drawCuts (g, d->sections, [this] (double t) { return timeToX (t); }, pr);
+    }
 
     // Overlays are drawn ON TOP of the waveform so they stay visible
     // (identical behaviour to the spectral view).
@@ -1205,6 +1296,9 @@ void WaveformView::paint (juce::Graphics& g)
         g.setColour (sc::look::get().playhead);
         g.drawVerticalLine (pxI, 0.0f, (float) bounds.getHeight());
     }
+
+    // Issue #283: the collapsible sections' icons on the ruler, on top.
+    sc::csec::view::drawIcons (g, sectionItems(), sectionHover_);
 
     // Right-drag box-zoom rubber band: the same translucent blue as the
     // time selection in the tracks, so it reads as "this region" rather
@@ -1428,11 +1522,18 @@ static void fillEnvelope (juce::Graphics& g, const std::vector<float>& tops,
 void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH,
                                  float center, float amp)
 {
-    const auto pr = plotRect();
-    const int w = std::max (1, pr.getWidth());
-    const double rate = app.audioEngine().sampleRate();
-    const int64_t s0 = std::max ((int64_t) 0, (int64_t) (viewStart * rate));
-    const int64_t s1 = std::min (app.audioEngine().numSamples(), (int64_t) (viewEnd * rate));
+    // One piece per visible part of the window (issue #283: the collapsed
+    // sections take no columns).
+    for (const auto& piece : samplePieces())
+        paintChannelPiece (g, ch, chanY, chanH, center, amp, piece);
+}
+
+void WaveformView::paintChannelPiece (juce::Graphics& g, int ch, int chanY, int chanH,
+                                      float center, float amp, const SamplePiece& piece)
+{
+    const int w = std::max (1, piece.w);
+    const int64_t s0 = piece.s0;
+    const int64_t s1 = piece.s1;
     if (s1 <= s0)
         return;
 
@@ -1477,7 +1578,7 @@ void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH
             bool started = false;
             for (int64_t i = 0; i < n; ++i)
             {
-                const float x = (float) pr.getX() + ((float) (i + 0.5) / (float) n) * (float) w;
+                const float x = (float) piece.x + ((float) (i + 0.5) / (float) n) * (float) w;
                 const float y = std::clamp ((float) (center + (vOffset - buf[i]) * amp), rowTop, rowBottom);
                 if (!started) { path.startNewSubPath (x, y); started = true; }
                 else           path.lineTo (x, y);
@@ -1507,7 +1608,7 @@ void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH
 
         // Envelope x-coordinates are relative to the plot area: shift by kAxisW.
         g.saveState();
-        g.addTransform (juce::AffineTransform::translation ((float) pr.getX(), 0.0f));
+        g.addTransform (juce::AffineTransform::translation ((float) piece.x, 0.0f));
         fillEnvelope (g, tops, bots, rowTop, rowBottom);
         g.restoreState();
         return;
@@ -1535,7 +1636,7 @@ void WaveformView::paintChannel (juce::Graphics& g, int ch, int chanY, int chanH
 
     // Envelope x-coordinates are relative to the plot area: shift by kAxisW.
     g.saveState();
-    g.addTransform (juce::AffineTransform::translation ((float) pr.getX(), 0.0f));
+    g.addTransform (juce::AffineTransform::translation ((float) piece.x, 0.0f));
     fillEnvelope (g, tops, bots, rowTop, rowBottom);
     g.restoreState();
 }
@@ -1558,43 +1659,40 @@ bool WaveformView::sampleDotsVisible() const
 {
     if (!app.audioEngine().isFileLoaded() || getWidth() <= 0)
         return false;
-    const auto pr = plotRect();
-    const double rate = app.audioEngine().sampleRate();
-    const int64_t s0 = std::max ((int64_t) 0, (int64_t) (viewStart * rate));
-    const int64_t s1 = std::min (app.audioEngine().numSamples(), (int64_t) (viewEnd * rate));
-    const int64_t n = s1 - s0;
+    // Every visible piece counts (issue #283: around the collapsed sections).
+    int64_t n = 0;
+    int w = 0;
+    for (const auto& p : samplePieces()) { n += p.s1 - p.s0; w += p.w; }
     return n > 0 && n <= kSampleDotMaxSamples
-        && (double) n / (double) std::max (1, pr.getWidth()) <= kPolylineSamplesPerColumn;
+        && (double) n / (double) std::max (1, w) <= kPolylineSamplesPerColumn;
 }
 
 int64_t WaveformView::sampleIndexAtX (int x) const
 {
     if (!sampleDotsVisible()) return -1;
-    const auto pr = plotRect();
-    const int w = std::max (1, pr.getWidth());
-    if (x < pr.getX() || x >= pr.getRight()) return -1;
-    const double rate = app.audioEngine().sampleRate();
-    const int64_t s0 = std::max ((int64_t) 0, (int64_t) (viewStart * rate));
-    const int64_t s1 = std::min (app.audioEngine().numSamples(), (int64_t) (viewEnd * rate));
-    const int64_t n = s1 - s0;
-    if (n <= 0) return -1;
-    const double fx = ((double) x - (double) pr.getX() + 0.5) / (double) w;   // 0..1 across the plot
-    const int64_t i = (int64_t) std::llround (fx * (double) n - 0.5);
-    if (i < 0 || i >= n) return -1;
-    return s0 + i;
+    for (const auto& p : samplePieces())
+    {
+        if (x < p.x || x >= p.x + p.w) continue;
+        const int64_t n = p.s1 - p.s0;
+        if (n <= 0) return -1;
+        const double fx = ((double) x - (double) p.x + 0.5) / (double) p.w;   // 0..1 across the piece
+        const int64_t i = (int64_t) std::llround (fx * (double) n - 0.5);
+        if (i < 0 || i >= n) return -1;
+        return p.s0 + i;
+    }
+    return -1;
 }
 
 float WaveformView::sampleDotXFor (int64_t idx) const
 {
     if (!app.audioEngine().isFileLoaded()) return -1.0f;
-    const auto pr = plotRect();
-    const int w = std::max (1, pr.getWidth());
-    const double rate = app.audioEngine().sampleRate();
-    const int64_t s0 = std::max ((int64_t) 0, (int64_t) (viewStart * rate));
-    const int64_t s1 = std::min (app.audioEngine().numSamples(), (int64_t) (viewEnd * rate));
-    const int64_t n = s1 - s0;
-    if (n <= 0 || idx < s0 || idx >= s1) return -1.0f;
-    return (float) pr.getX() + ((float) (idx - s0) + 0.5f) / (float) n * (float) w;
+    for (const auto& p : samplePieces())
+    {
+        const int64_t n = p.s1 - p.s0;
+        if (n <= 0 || idx < p.s0 || idx >= p.s1) continue;
+        return (float) p.x + ((float) (idx - p.s0) + 0.5f) / (float) n * (float) p.w;
+    }
+    return -1.0f;
 }
 
 int WaveformView::channelAtRowY (int y) const
@@ -1905,7 +2003,7 @@ void WaveformView::drawRuler (juce::Graphics& g)
 {
     if (!showTimeRuler) return;   // stacked dual view: the other view draws it
     const auto pr = plotRect();
-    const double w = viewEnd - viewStart;
+    const double w = shownSpan();   // the collapsed sections take no room (issue #283)
     if (w <= 0 || pr.getWidth() <= 0)
         return;
 
@@ -1953,55 +2051,73 @@ void WaveformView::drawRuler (juce::Graphics& g)
     const float tickEnd   = rulerAtBottom() ? sepY + 7.0f : sepY - 7.0f;
     const float minorEnd  = rulerAtBottom() ? sepY + 3.0f : sepY - 3.0f;
 
+    // Issue #283: the expanded collapsible sections' grey bands, under the ticks.
+    sc::csec::view::drawBands (g, sectionItems(), mainStrip, pr.getX(), pr.getRight());
+
     g.setColour (sc::axes::axisGridColour());
     g.drawLine ((float) pr.getX(), sepY, (float) pr.getRight(), sepY, 1.0f);
 
-    const double first = std::ceil (dispStart / major) * major;
-    if (first > dispEnd + 1e-9)
-        return;   // the visible span is shorter than one tick step
+    // The ticks of each visible part of the window: a collapsed section's
+    // time is skipped (issue #283; one part without one).
+    std::vector<std::pair<double, double>> parts { { viewStart, viewEnd } };
+    if (const auto* fold = foldFor (app, viewStart, viewEnd))
+        parts = fold->pieces (viewStart, viewEnd);
+    bool anyTick = false;
 
     g.setFont (sc::axes::axisLabelFont());
     std::vector<std::pair<float, double>> ticks;   // x -> real seconds
-    const int nTicks = (int) std::floor ((dispEnd - first) / major + 1e-9) + 1;
-    for (int i = 0; i < nTicks; ++i)
+    for (const auto& [p0, p1] : parts)
     {
-        const double d = first + (double) i * major;
-        if (d > dispEnd + 1e-9) break;
-        const double t = dispToTime (d);
-        if (t < viewStart - 1e-9 || t > viewEnd + 1e-9) continue;
-        const float x = timeToX (t);
-        ticks.push_back ({ x, t });
+        const double pStart = parts.size() == 1 ? dispStart : timeToDisplayValue (p0, mode, off, rate, sc);
+        const double pEnd   = parts.size() == 1 ? dispEnd   : timeToDisplayValue (p1, mode, off, rate, sc);
+        const double first = std::ceil (pStart / major) * major;
+        if (first > pEnd + 1e-9)
+            continue;   // this part is shorter than one tick step
+        anyTick = true;
 
-        g.setColour (sc::axes::axisGridColour());
-        g.drawLine (x, std::min (sepY, tickEnd), x, std::max (sepY, tickEnd), 1.0f);
+        const int nTicks = (int) std::floor ((pEnd - first) / major + 1e-9) + 1;
+        for (int i = 0; i < nTicks; ++i)
+        {
+            const double d = first + (double) i * major;
+            if (d > pEnd + 1e-9) break;
+            const double t = dispToTime (d);
+            if (t < p0 - 1e-9 || t > p1 + 1e-9) continue;
+            const float x = timeToX (t);
+            ticks.push_back ({ x, t });
 
-        if (showMinors)
-            for (int j = 1; j < 5; ++j)
+            g.setColour (sc::axes::axisGridColour());
+            g.drawLine (x, std::min (sepY, tickEnd), x, std::max (sepY, tickEnd), 1.0f);
+
+            if (showMinors)
+                for (int j = 1; j < 5; ++j)
+                {
+                    const double dm = d + (double) j * major / 5.0;
+                    const double tm = dispToTime (dm);
+                    if (tm > p1 + 1e-9 || tm < p0 - 1e-9) break;
+                    g.drawLine (timeToX (tm), std::min (sepY, minorEnd),
+                                timeToX (tm), std::max (sepY, minorEnd), 1.0f);
+                }
+
+            juce::String label;
+            switch (mode)
             {
-                const double dm = d + (double) j * major / 5.0;
-                const double tm = dispToTime (dm);
-                if (tm > viewEnd + 1e-9 || tm < viewStart - 1e-9) break;
-                g.drawLine (timeToX (tm), std::min (sepY, minorEnd),
-                            timeToX (tm), std::max (sepY, minorEnd), 1.0f);
+                case TimeAxisMode::Sample:     label = juce::String ((int64_t) std::llround (d)); break;
+                case TimeAxisMode::Seconds:    label = juce::String (d, 4); break;
+                case TimeAxisMode::TimeOffset: label = formatClockTime (d, 4); break;
+                default:                       label = formatTimeTickLabel (d, major, w); break;
             }
 
-        juce::String label;
-        switch (mode)
-        {
-            case TimeAxisMode::Sample:     label = juce::String ((int64_t) std::llround (d)); break;
-            case TimeAxisMode::Seconds:    label = juce::String (d, 4); break;
-            case TimeAxisMode::TimeOffset: label = formatClockTime (d, 4); break;
-            default:                       label = formatTimeTickLabel (d, major, w); break;
+            g.setColour (sc::axes::axisLabelColour());
+            // Below the ticks when the ruler hangs under the plot (its ticks point
+            // down from the top edge); at the top of the strip otherwise.
+            const int labelY = rulerAtBottom() ? rulerTop + 9 : rulerTop + 2;
+            const int labelH = std::max (10, rulerHgt - (rulerAtBottom() ? 11 : 4));
+            g.drawText (label, (int) x + 3, labelY, 90, labelH,
+                        juce::Justification::centredLeft, false);
         }
-
-        g.setColour (sc::axes::axisLabelColour());
-        // Below the ticks when the ruler hangs under the plot (its ticks point
-        // down from the top edge); at the top of the strip otherwise.
-        const int labelY = rulerAtBottom() ? rulerTop + 9 : rulerTop + 2;
-        const int labelH = std::max (10, rulerHgt - (rulerAtBottom() ? 11 : 4));
-        g.drawText (label, (int) x + 3, labelY, 90, labelH,
-                    juce::Justification::centredLeft, false);
     }
+    if (! anyTick)
+        return;   // the visible span is shorter than one tick step
 
     int index = 1;
     for (const auto& e : sc::axes::extras (app.axisEntries, sc::axes::Kind::Time))

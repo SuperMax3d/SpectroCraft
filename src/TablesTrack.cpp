@@ -3,6 +3,7 @@
 // labels showing the unscaled values of curves near the cursor.
 #include <cstdlib>
 #include "TablesTrack.h"
+#include "CollapsibleSectionsView.h"   // collapsible sections skipped (issue #283)
 #include "Appearance.h"   // Window > Configuration (issue #234)
 #include "TrackIndicators.h"
 
@@ -34,7 +35,7 @@ void TablesTrackView::setPlayhead (double tSecs)
     auto repaintColumn = [this, &pr] (double t)
     {
         if (!(t1 > t0)) { repaint(); return; }
-        const double px = pr.getX() + (t - t0) / (t1 - t0) * pr.getWidth();
+        const double px = xOfTime (t);
         if (!std::isfinite (px)) { repaint(); return; }
         const int xi = (int) std::floor (std::clamp (px, -4.0, (double) getWidth() + 4.0));
         repaint (xi - 2, 0, 5, getHeight());
@@ -115,7 +116,19 @@ double TablesTrackView::timeAtX (int x) const
 {
     const auto pr = plotRect();
     if (t1 <= t0 || pr.getWidth () <= 0) return t0;
-    return t0 + ((double) x - (double) pr.getX ()) / (double) pr.getWidth () * (t1 - t0);
+    const double f = ((double) x - (double) pr.getX ()) / (double) pr.getWidth ();
+    if (const auto* fold = sc::csec::view::foldFor (app, t0, t1))   // issue #283
+        return fold->toReal (fold->toShown (t0) + f * fold->shownSpan (t0, t1));
+    return t0 + f * (t1 - t0);
+}
+
+double TablesTrackView::xOfTime (double t) const
+{
+    const auto pr = plotRect();
+    if (! (t1 > t0)) return pr.getX();
+    if (const auto* fold = sc::csec::view::foldFor (app, t0, t1))   // issue #283
+        return pr.getX() + (fold->toShown (t) - fold->toShown (t0)) / fold->shownSpan (t0, t1) * pr.getWidth();
+    return pr.getX() + (t - t0) / (t1 - t0) * pr.getWidth();
 }
 
 void TablesTrackView::refit()
@@ -230,7 +243,7 @@ void TablesTrackView::paint (juce::Graphics& g)
             bool started = false;
             for (int i = 0; i < pr.getWidth(); ++i)
             {
-                const double tDoc = t0 + ((double) i / (double) pr.getWidth()) * (t1 - t0);
+                const double tDoc = timeAtX (pr.getX() + i);
                 const double tTab = (tDoc - off) / sc;
                 if (tTab < 0.0 || tTab > p.duration (t.sampleRate)) { started = false; continue; }
                 const double v = sc::tables::dedicatedValue (
@@ -255,7 +268,7 @@ void TablesTrackView::paint (juce::Graphics& g)
     if (t1 > t0)
         sc::ind::drawStoredRanges (g, sc::ind::storedRangesForView (app),
                                    { pr.getX(), 0, pr.getWidth(), getHeight() },
-                                   [&] (double t) { return pr.getX() + (t - t0) / (t1 - t0) * pr.getWidth(); },
+                                   [&] (double t) { return xOfTime (t); },
                                    sc::look::get().storedRangeOpacity, sc::look::get().storedRangeEdgeAlpha());
 
     // Blue time-selection band: the same translucent blue as the waveform and
@@ -263,8 +276,8 @@ void TablesTrackView::paint (juce::Graphics& g)
     // lines like those views.
     if (!app.selection.isEmpty() && t1 > t0 && !app.isSelectionHidden())   // View > Hide Selection (issue #265)
     {
-        const double x1 = pr.getX() + (app.selection.getStart () - t0) / (t1 - t0) * pr.getWidth();
-        const double x2 = pr.getX() + (app.selection.getEnd () - t0) / (t1 - t0) * pr.getWidth();
+        const double x1 = xOfTime (app.selection.getStart ());
+        const double x2 = xOfTime (app.selection.getEnd ());
         const float lo = std::max ((float) pr.getX(), (float) x1);
         const float hi = std::min ((float) pr.getRight(), (float) x2);
         if (hi > lo)
@@ -286,13 +299,13 @@ void TablesTrackView::paint (juce::Graphics& g)
     // so a range before the visible window never paints over the value axis.
     if (t1 > t0)
         sc::ind::draw (g, sc::ind::forView (app, &app.markers().markers()), pr,
-                       [&] (double t) { return std::round (pr.getX() + (t - t0) / (t1 - t0) * pr.getWidth()); },
+                       [&] (double t) { return std::round (xOfTime (t)); },
                        { false, false });
 
     // Red playhead over the whole strip.
     if (t1 > t0)
     {
-        const double px = pr.getX() + (playheadT - t0) / (t1 - t0) * pr.getWidth();
+        const double px = xOfTime (playheadT);
         if (px >= pr.getX() && px <= pr.getRight())
         {
             g.setColour (sc::look::get().playhead);
@@ -401,10 +414,15 @@ void TablesTrackView::mouseDrag (const juce::MouseEvent& e)
             // instead of unwinding what a clamp swallowed.
             const auto pr = plotRect();
             if (onTimeWindow && t1 > t0 && pr.getWidth() > 0)
-                onTimeWindow (t0 - (e.x - panLastX) * kPanSpeedFactor
-                              * (t1 - t0) / (double) pr.getWidth(),
-                              t1 - (e.x - panLastX) * kPanSpeedFactor
-                              * (t1 - t0) / (double) pr.getWidth());
+            {
+                // In shown time: the collapsed sections are skipped (issue #283).
+                static const sc::csec::Fold noFold;
+                const auto* fold = sc::csec::view::foldFor (app, t0, t1);
+                const auto& f = fold != nullptr ? *fold : noFold;
+                const double dt = -(e.x - panLastX) * kPanSpeedFactor * f.shownSpan (t0, t1) / (double) pr.getWidth();
+                const double s0 = f.toShown (t0) + dt, s1 = f.toShown (t1) + dt;
+                onTimeWindow (f.toReal (s0, true), f.toReal (s1));
+            }
             panLastX = e.x;
             panValueByCursorY (e.y);
             break;
@@ -485,10 +503,8 @@ void TablesTrackView::mouseUp (const juce::MouseEvent& e)
             {
                 const auto pr = plotRect();
                 // Time part: the shared window, routed through MainWindow.
-                const double tA = t0 + ((double) rubberRect.getX() - (double) pr.getX())
-                                        / (double) pr.getWidth() * (t1 - t0);
-                const double tB = t0 + ((double) (rubberRect.getRight() - 1) - (double) pr.getX())
-                                        / (double) pr.getWidth() * (t1 - t0);
+                const double tA = timeAtX (rubberRect.getX());
+                const double tB = timeAtX (rubberRect.getRight() - 1);
                 if (onTimeWindow && std::abs (tB - tA) > 1e-9)
                     onTimeWindow (std::min (tA, tB), std::max (tA, tB));
                 // Value part: local to this strip.
@@ -618,26 +634,21 @@ void TablesTrackView::applyWheelAction (const sc::wheel::Action& a, const juce::
 
     if (!onTimeWindow || t1 <= t0) return;
     const double dur = app.audioEngine().duration();
+    // In shown time: the collapsed sections take no room (issue #283).
+    static const sc::csec::Fold noFold;
+    const auto* foldPtr = sc::csec::view::foldFor (app, t0, t1);
+    const auto& fold = foldPtr != nullptr ? *foldPtr : noFold;
     if (a.gesture == Gesture::PanTime)
     {
-        const double w = t1 - t0;
-        const double ns = std::clamp (t0 + a.amount * w, 0.0, std::max (0.0, dur - w));
-        if (ns != t0) onTimeWindow (ns, ns + w);
+        const auto [ns, ne] = sc::csec::panWindow (fold, t0, t1, a.amount * fold.shownSpan (t0, t1), dur);
+        if (ns != t0) onTimeWindow (ns, ne);
         return;
     }
     if (a.gesture != Gesture::ZoomTime) return;
 
     const auto pr = plotRect();
-    const double factor = a.amount;
-    const double tCur = t0 + ((double) e.x - (double) pr.getX()) / (double) pr.getWidth() * (t1 - t0);
-    const double newHalf = (t1 - t0) * 0.5 / factor;
     const double ratio = std::clamp (((double) e.x - (double) pr.getX()) / (double) pr.getWidth(), 0.0, 1.0);
-
-    double ns = tCur - newHalf * (2.0 * ratio);
-    double ne = tCur + newHalf * (2.0 - 2.0 * ratio);
-    const double w = ne - ns;
-    if (ns < 0.0) { ns = 0.0; ne = std::min (w, dur); }
-    if (ne > dur) { ne = dur; ns = std::max (0.0, ne - w); }
+    const auto [ns, ne] = sc::csec::zoomWindow (fold, t0, t1, ratio, a.amount, dur);
     if (ne <= ns) return;   // zoomed past the limits
     onTimeWindow (ns, ne);
 }
@@ -649,7 +660,7 @@ void TablesTrackView::collectHoverLabels (int mouseX, int mouseY)
 
     const auto pr = plotRect();
     if (mouseX < pr.getX() || mouseX >= pr.getRight()) return;
-    const double tDoc = t0 + ((double) (mouseX - pr.getX()) / (double) pr.getWidth()) * (t1 - t0);
+    const double tDoc = timeAtX (mouseX);
 
     struct Hit { float y; juce::String text; juce::Colour colour; };
     std::vector<Hit> hits;

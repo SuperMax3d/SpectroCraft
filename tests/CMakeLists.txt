@@ -70,6 +70,7 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/MusicSheetPanel.cpp
         ${CMAKE_SOURCE_DIR}/src/MusicTrack.cpp
         ${CMAKE_SOURCE_DIR}/src/ApplicationMusic.cpp
+        ${CMAKE_SOURCE_DIR}/src/ApplicationSections.cpp
         ${CMAKE_SOURCE_DIR}/src/PitchCorrect.cpp
         ${CMAKE_SOURCE_DIR}/src/NoteSynth.cpp
         ${CMAKE_SOURCE_DIR}/src/PrintImages.cpp
