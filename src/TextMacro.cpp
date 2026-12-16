@@ -1,4 +1,4 @@
-// SpectroCraft - the text macro of Ctrl+F2 (issue #267); see include/TextMacro.h
+// SpectroCraft - the text macro of Shift+F2 (issue #267); see include/TextMacro.h
 #include "TextMacro.h"
 #include <regex>
 #include <string>
@@ -147,7 +147,7 @@ juce::String apply (const Macro& m, const juce::String& text)
 juce::String describe (const Macro& m)
 {
     if (! m.errors.isEmpty()) return m.errors[0];
-    if (m.rules.empty()) return "No rule: Ctrl+F2 does nothing.";
+    if (m.rules.empty()) return "No rule: Shift+F2 does nothing.";
     return juce::String ((int) m.rules.size()) + (m.rules.size() == 1 ? " rule" : " rules")
            + ", applied together from the start of the text.";
 }

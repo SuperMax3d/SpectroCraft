@@ -6566,7 +6566,7 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
             return false;
         if (row != selectedRow)
         {
-            // Ctrl+F2 on several markers (issue #267): a title or a comment
+            // Shift+F2 on several markers (issue #267): a title or a comment
             // of a marker that is not the one shown below, set directly.
             if (col != 1 && col != 4) return false;
             const auto& m = app.markers().markers()[(size_t) row];
@@ -8632,7 +8632,7 @@ TranscriptionPanel::TranscriptionPanel (Application& appIn)
             return false;   // not a time: the segment keeps its value
         return applySegmentEdit (row, t0, t1, words);
     };
-    // F2 and Ctrl+F2 go to the segment's Text (Max's answer on PR #259).
+    // F2 and Shift+F2 go to the segment's Text (Max's answer on PR #259).
     cellEdit_.preferredColumn = [] (int) { return 4; };
 
     runBtn.setTooltip ("Run Whisper transcription on the whole file. The first use downloads "

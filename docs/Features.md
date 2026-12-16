@@ -254,7 +254,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   same on its selected item, in the first of its columns that can be edited
   (the Title of a marker, the Name of a stored selection or a table, a
   drawing's Comment, a group's name; a transcription segment's Text since the
-  answer on PR #259; issue #257). **Ctrl+F2** (issue #267) runs a short macro
+  answer on PR #259; issue #257). **Shift+F2** (issue #267; Ctrl+F2 until #279) runs a short macro
   on that same text of every selected item (one item: just it; with the field
   open, on the field's text): the macro is set in **Window > Configuration >
   View**, one `find => replace` rule per line - `find` a regular expression
@@ -971,7 +971,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     default: F9 cycles the three layouts, Shift+F9 backwards) or
     *Waveform->Spectrogram* (F9 toggles between Waveform only and Spectrogram
     only; with both views shown, through the separator at the top, F9 goes to
-    Waveform only), and the **Ctrl+F2 macro** (issue #267, see the lists'
+    Waveform only), and the **Shift+F2 macro** (issue #267, see the lists'
     editing). Every change is saved at once.
   - Track axis placement (both views at once, remembered between sessions):
     **Vertical Axis on Right** moves the amplitude/frequency axis strip from

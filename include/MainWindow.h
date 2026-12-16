@@ -471,7 +471,11 @@ public:
     void handleFind (bool openDialog);     // Ctrl+F / F3 in the active list panel
     void handleFindPrevious ();            // Ctrl+F3 in the active list panel
     void storeSelection ();                // Shift+F8: the Selection panel's Add Selection (issue #264)
-    bool macroListSelection (const juce::Component* focus);   // Ctrl+F2: the text macro (issue #267)
+    bool macroListSelection (const juce::Component* focus);   // Shift+F2: the text macro (issue #267)
+    /** What a key does to the focused list (issues #257, #267, #279): F2
+        edits its selected item, Shift+F2 runs the text macro on them. */
+    enum class ListKey { none, edit, macro };
+    static ListKey listKeyFor (const juce::KeyPress& key);
     /** Ctrl+F8 or the views' Create Issue (issue #258): a short popup asks
         the description and the severity (Medium by default); Submit makes
         the issue on the selection (or the playhead) and shows it in the

@@ -1,4 +1,4 @@
-// Issue #267 (Max): Ctrl+F2 runs a short macro on the text F2 would edit in
+// Issue #267 (Max): Shift+F2 (Ctrl+F2 until issue #279) runs a short macro on the text F2 would edit in
 // the focused list: several find / replace rules (regular expressions), one
 // per line, applied together so they can cycle words; set in Window >
 // Configuration > View, with examples. Also Max's answer on PR #259: F2 on a
@@ -84,7 +84,7 @@ static void testTextMacroLists267()
         auto& table = mp->listTable();
         CHECK (win->macroListSelection (&table) && app.markers().markers()[1].name == "step"
                    && win->lastNoticeForTests().contains ("Configuration"),
-               "#267: no macro: Ctrl+F2 says where to set one: " + win->lastNoticeForTests());
+               "#267: no macro: Shift+F2 says where to set one: " + win->lastNoticeForTests());
 
         CHECK (cfg->pickViewTextExample ("macro", 1) && app.settings.textMacro == sc::macro::examples()[1].text
                    && cfg->viewTextStatus ("macro").startsWith ("3 rules"),
@@ -94,11 +94,11 @@ static void testTextMacroLists267()
         CHECK (cfg->viewTextStatus ("macro").startsWith ("Line 1"), "#267: an error is shown: " + cfg->viewTextStatus ("macro"));
         cfg->pickViewTextExample ("macro", 1);
 
-        // Ctrl+F2 on the selected markers (their Title, what F2 edits).
+        // Shift+F2 on the selected markers (their Title, what F2 edits).
         juce::SparseSet<int> all;
         all.addRange ({ 0, table.getNumRows() });
         table.setSelectedRows (all, juce::sendNotificationSync);
-        CHECK (win->macroListSelection (table.getViewport()), "#267: Ctrl+F2 with the Markers list focused");
+        CHECK (win->macroListSelection (table.getViewport()), "#267: Shift+F2 with the Markers list focused");
         const auto& m = app.markers().markers();
         CHECK (m.size() == 3 && m[0].name == "<IN PROGRESS> door" && m[1].name == "step" && m[2].name == "<TODO> bell",
                "#267: every selected marker's title cycles: " + m[0].name + " | " + m[1].name + " | " + m[2].name);
@@ -108,7 +108,7 @@ static void testTextMacroLists267()
         CHECK (app.markers().markers()[0].name == "<DONE> door" && app.markers().markers()[2].name == "<TODO> bell",
                "#267: one selected: that one only");
 
-        // With the field open (F2), Ctrl+F2 changes the field's text.
+        // With the field open (F2), Shift+F2 changes the field's text.
         auto& ed = mp->cellEditor();
         CHECK (ed.editSelection() && ed.isEditing(), "#267: F2 opens the field");
         ed.field().setText ("<TODO> typed", false);
@@ -120,7 +120,14 @@ static void testTextMacroLists267()
         // Not in a list: nothing; the key is reserved.
         CHECK (! win->macroListSelection (win->spectralViewComp()) && ! win->macroListSelection (nullptr),
                "#267: the focus outside the lists: nothing");
-        CHECK (win->shortcutUsedBy ("cmd+f2").isNotEmpty(), "#267: Ctrl+F2 is the main window's key");
+        // Issue #279: Shift+F2 (Ctrl+F2 before) is the main window's key; Ctrl+F2 is free.
+        CHECK (win->shortcutUsedBy ("shift+f2").isNotEmpty() && win->shortcutUsedBy ("cmd+f2").isEmpty(),
+               "#279: Shift+F2 is the main window's key, Ctrl+F2 no longer");
+        using LK = MainWindow::ListKey;
+        CHECK (MainWindow::listKeyFor (juce::KeyPress (juce::KeyPress::F2Key, juce::ModifierKeys::shiftModifier, 0)) == LK::macro
+                   && MainWindow::listKeyFor (juce::KeyPress (juce::KeyPress::F2Key, juce::ModifierKeys::commandModifier, 0)) == LK::none
+                   && MainWindow::listKeyFor (juce::KeyPress (juce::KeyPress::F2Key, juce::ModifierKeys::noModifiers, 0)) == LK::edit,
+               "#279: Shift+F2 runs the macro, Ctrl+F2 does nothing, F2 edits");
 
         // The Selection list: a stored selection's Name.
         if (auto* sp = win->selectionPanelComp())
@@ -132,7 +139,7 @@ static void testTextMacroLists267()
             sp->refresh();
             sp->listTable().selectRow (0);
             CHECK (win->macroListSelection (&sp->listTable()) && app.doc()->savedSelections[0].name == "<IN PROGRESS> band",
-                   "#267: Ctrl+F2 on a stored selection's Name");
+                   "#267: Shift+F2 on a stored selection's Name");
         }
         win.reset();
     }
@@ -158,7 +165,7 @@ static void testTextMacroTranscription267()
         CHECK (ed.editColumnFor (0) == 4, "#259: F2 on a segment opens its Text");
         CHECK (ed.applyToSelection ([] (const juce::String& t) { return "<TODO> " + t; }) == 1
                    && app.doc()->sctt.segments[0].text == "<TODO> hello" && app.doc()->sctt.segments[1].text == "world",
-               "#267: Ctrl+F2 changes the segment's Text");
+               "#267: Shift+F2 changes the segment's Text");
     }
     wav.deleteFile();
 }

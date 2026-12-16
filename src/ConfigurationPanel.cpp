@@ -174,7 +174,7 @@ struct ConfigurationPanel::ViewChoiceRow : public juce::Component
     juce::ComboBox combo;
 };
 
-// Issue #267: a text of the View tab on several lines (the Ctrl+F2 macro).
+// Issue #267: a text of the View tab on several lines (the Shift+F2 macro).
 struct ConfigurationPanel::ViewTextRow : public juce::Component
 {
     explicit ViewTextRow (ViewText t) : text (std::move (t))
