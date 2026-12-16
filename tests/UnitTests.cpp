@@ -32124,6 +32124,7 @@ static void testWriteDataToNewChannels()
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
 #include "regression/move_selection_245.inc" // Move tool: drag the spectral selection to move it, its edges to stretch it (#245)
 #include "regression/analysis_pan_278.inc"  // Frequency Analysis: the axis drags pan step by step at half speed (#278)
+#include "regression/dblclick_284.inc"     // A double-click on the waveform / spectrogram selects all, the zoom stays (#284)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32435,6 +32436,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("frequency analysis: the stored curves' right-click menu, Select Data (#246)", testStoredCurveMenu246);
     SC_RUN_TEST ("configuration panel: opacity sliders first, stored analysis range opacity (#246)", testOpacitySliders246);
     SC_RUN_TEST ("frequency analysis: axis drags pan step by step at half speed (#278)", testAnalysisPan278);
+    SC_RUN_TEST ("double-click selects all and keeps the zoom (#284)", testDoubleClickKeepsZoom284);
     SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);
     SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);
     SC_RUN_TEST ("recording: take helpers, channels and rate (#237)", testRecordTakeHelpers237);
