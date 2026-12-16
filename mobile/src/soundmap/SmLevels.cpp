@@ -2,6 +2,7 @@
 #include "FileDoc.h"
 #include "Measures.h"
 #include "RoomAcoustics.h"
+#include <cstring>
 
 namespace scm::smap
 {
@@ -148,16 +149,61 @@ BandLevels analyseMotionTake (const FileDoc& doc, double headSeconds, double tai
 }
 } // namespace
 
+bool loadTake (FileDoc& doc, const juce::File& wav, juce::String& error, const std::atomic<bool>* cancel)
+{
+    const auto cancelled = [cancel] { return cancel != nullptr && cancel->load(); };
+    if (! wav.existsAsFile()) { error = "The take is missing."; return false; }
+    // Issue #291: on a phone's shared storage a WAV just moved into place could not be read at
+    // once; it is tried again for about a second (a file that cannot be read costs that wait)
+    constexpr int kAttempts = 5;
+    for (int attempt = 1; ; ++attempt)
+    {
+        if (doc.load (wav, nullptr, cancel)) return true;
+        if (cancelled() || attempt >= kAttempts) break;
+        juce::Thread::sleep (250);
+    }
+    if (cancelled()) { error = "Cancelled."; return false; }
+    // what the file held, for the report: empty, not a WAV, or a WAV that would not open
+    const auto bytes = wav.getSize();
+    char head[4] {};
+    if (juce::FileInputStream in (wav); in.openedOk()) in.read (head, 4);
+    const bool riff = std::memcmp (head, "RIFF", 4) == 0 || std::memcmp (head, "RF64", 4) == 0;
+    error = "The take could not be read (" + juce::String (bytes) + " bytes"
+            + (bytes == 0 ? juce::String() : riff ? juce::String (", a WAV header") : juce::String (", no WAV header")) + ").";
+    return false;
+}
+
+std::shared_ptr<FileDoc> takeCopy (const FileDoc& doc, int64_t maxSamples)
+{
+    const auto& eng = doc.engine;
+    const int channels = eng.numChannels();
+    const int64_t n = eng.numSamples();
+    if (! eng.isFileLoaded() || channels <= 0 || n <= 0 || (int64_t) channels * n > maxSamples) return nullptr;
+    std::vector<std::vector<float>> data ((size_t) channels, std::vector<float> ((size_t) n));
+    for (int c = 0; c < channels; ++c)
+        if (! eng.readSamples (c, 0, n, data[(size_t) c].data())) return nullptr;
+    auto copy = std::make_shared<FileDoc>();
+    if (! copy->engine.initNew (channels, eng.sampleRate(), &data)) return nullptr;
+    copy->file = doc.file;
+    copy->name = doc.name;
+    copy->scale = doc.scale;
+    copy->soundMapPoint = doc.soundMapPoint;
+    copy->micCompensation = doc.micCompensation;
+    return copy;
+}
+
 BandLevels analyseTake (const juce::File& wav, double headSeconds, double tailSeconds, juce::String& error,
                         const std::atomic<bool>* cancel)
 {
-    BandLevels out;
     FileDoc doc;
-    if (! doc.load (wav, nullptr, cancel))
-    {
-        error = "The take could not be read.";
-        return out;
-    }
+    if (! loadTake (doc, wav, error, cancel)) return {};
+    return analyseTake (doc, headSeconds, tailSeconds, error, cancel);
+}
+
+BandLevels analyseTake (const FileDoc& doc, double headSeconds, double tailSeconds, juce::String& error,
+                        const std::atomic<bool>* cancel)
+{
+    BandLevels out;
     const auto& eng = doc.engine;
     const double rate = eng.sampleRate();
     if (! eng.isFileLoaded() || rate <= 0.0 || eng.numSamples() <= 0)

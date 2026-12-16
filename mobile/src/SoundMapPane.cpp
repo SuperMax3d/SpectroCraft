@@ -6,6 +6,7 @@
 #include "Recorder.h"
 #include "ShareSheet.h"
 #include "Telemetry.h"
+#include "FileDoc.h"
 #include "VideoCapture.h"
 #include "soundmap/SmMarkersPdf.h"
 #include "soundmap/SmTagDetector.h"
@@ -300,6 +301,12 @@ void SoundMapPane::newMap()
     juce::String err;
     auto p = SoundMapProject::create (err);
     if (! p) { showMessage ("Sound map", err); return; }
+    // issue #291: a new map takes its positions from AR where the phone can track itself
+    if (scm::ar::isSupported())
+    {
+        p->settings.placement = Placement::Ar;
+        if (juce::String saveErr; ! p->save (saveErr)) info.setText (saveErr, juce::dontSendNotification);
+    }
     const auto folder = p->folder;
     refreshMapList();
     loadMap (folder);
@@ -675,6 +682,9 @@ void SoundMapPane::timerCallback()
         }
         else if (grid)
             status.setText ("Move the phone to " + spotName + ": the take starts in " + juce::String ((int) std::ceil (left)) + " s",
+                            juce::dontSendNotification);
+        else if (arMethod())   // no picture in AR: the take itself starts (issue #291)
+            status.setText ("Hold still: the take starts in " + juce::String ((int) std::ceil (left)) + " s",
                             juce::dontSendNotification);
         else status.setText ("Step away, hold still: picture in " + juce::String ((int) std::ceil (left)) + " s",
                              juce::dontSendNotification);
@@ -1506,20 +1516,41 @@ void SoundMapPane::analyse()
     const int number = currentPoint;
     const SoundMapProject snapshot = *project;   // for the position's final value (both pictures)
     const MapPoint finalPoint = *point;
+    // Issue #291: the take just recorded is the open document. Its final position is written from
+    // here and the worker measures a copy of its samples: nothing waits on reading back the file
+    // just written (on Android, that read failed for two takes out of three in AR)
     juce::String openStampErr;
-    const bool stampedHere = stampIfOpen (finalPoint, openStampErr);
+    std::shared_ptr<FileDoc> inMemory;
+    const bool stampedHere = stampTakeJustRecorded (finalPoint, openStampErr, inMemory);
     juce::WeakReference<SoundMapPane> weak (this);
-    worker.addJob ([weak, wav, folder, number, snapshot, finalPoint, stampedHere, openStampErr]
+    worker.addJob ([weak, wav, folder, number, snapshot, finalPoint, stampedHere, openStampErr, inMemory]
     {
         juce::String stampErr = openStampErr;
         if (! stampedHere) snapshot.stampWav (finalPoint, stampErr);
         juce::String why;
         // a reverberation take holds a sweep: its band levels mean nothing for the map
         const bool isReverb = finalPoint.kind == PointKind::Reverb;
-        auto measured = isReverb ? BandLevels() : analyseTake (wav, 0.5, 0.3, why);
-        auto octaves = isReverb ? SoundMapProject::measureReverb (wav, snapshot.settings.sweep(), why) : std::vector<ReverbBand>();
+        BandLevels measured;
+        std::vector<ReverbBand> octaves;
+        if (inMemory != nullptr)
+        {
+            if (isReverb) octaves = SoundMapProject::measureReverb (*inMemory, snapshot.settings.sweep(), why);
+            else measured = analyseTake (*inMemory, 0.5, 0.3, why);
+        }
+        else
+        {
+            if (isReverb) octaves = SoundMapProject::measureReverb (wav, snapshot.settings.sweep(), why);
+            else measured = analyseTake (wav, 0.5, 0.3, why);
+        }
+        // the file must open too (the desktop's map, a later analysis): said in the point's note if not
+        juce::String readBack;
+        if (inMemory != nullptr && stampErr.isEmpty())
+        {
+            FileDoc check;
+            loadTake (check, wav, readBack);
+        }
         juce::MessageManager::callAsync ([weak, levels = std::move (measured), reverb = std::move (octaves), isReverb, err = why,
-                                          stampErr, folder, number]
+                                          stampErr, readBack, folder, number]
         {
             auto* self = weak.get();
             if (self == nullptr) return;
@@ -1533,6 +1564,11 @@ void SoundMapPane::analyse()
             if (isReverb ? reverb.empty() : ! levels.valid()) p->note = (p->note.isNotEmpty() ? p->note + " " : juce::String()) + err;
             if (stampErr.isNotEmpty())
                 p->note = (p->note.isNotEmpty() ? p->note + " " : juce::String()) + "Position not written into the take: " + stampErr;
+            if (readBack.isNotEmpty())
+            {
+                p->note = (p->note.isNotEmpty() ? p->note + " " : juce::String()) + "The take's file does not open again: " + readBack;
+                telemetry::reportError ("soundmap: a take's file did not open after it was saved");   // no path, no name
+            }
             self->saveProject();
             self->updateBands();
             self->view.setSelected (number);
@@ -1596,6 +1632,21 @@ bool SoundMapPane::stampIfOpen (const MapPoint& p, juce::String& error)
     if (! ctx.document.hasUnsavedChanges())
         SoundMapProject::writeStamp (*d, wav, error);
     // with unsaved edits the document's next save writes the position with them
+    return true;
+}
+
+bool SoundMapPane::stampTakeJustRecorded (const MapPoint& p, juce::String& error, std::shared_ptr<FileDoc>& copy)
+{
+    if (! project || p.wav.isEmpty() || ctx.recorder.isRecording()) return false;
+    const auto wav = project->file (p.wav);
+    auto* d = ctx.document.doc();
+    if (d == nullptr || ctx.document.file() != wav) return false;
+    project->stampDocument (*d, p);
+    copy = smap::takeCopy (*d);
+    // the whole file written again from memory, the final position in it: no need to read the
+    // file back first, as patching its metadata would (with unsaved edits, their save writes it)
+    if (! ctx.document.hasUnsavedChanges())
+        if (juce::String err; ! ctx.document.saveAs (wav, err)) error = err;
     return true;
 }
 

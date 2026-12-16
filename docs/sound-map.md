@@ -177,7 +177,9 @@ The third choice of Positions (issue #149), **AR (the phone tracks itself)**, is
 offered only on phones that can: ARKit world tracking on iOS, ARCore on Android
 (the app does not require it: phones without it simply do not show the
 choice). No tags, no Survey, no pictures: the camera is the tracking's own while
-it runs (the app takes no pictures and films nothing then).
+it runs (the app takes no pictures and films nothing then). Since issue #291 a
+new map starts with this method on such phones (tags elsewhere); a map keeps
+the method it was given.
 
 - Hold the phone at the map's starting point and tap **Start AR**: that spot is
   **0, 0, 0** (z up from gravity; x and y follow the way the phone faces). The
@@ -196,6 +198,15 @@ it runs (the app takes no pictures and films nothing then).
 - The Microphone offset (Settings) is applied with the phone's tracked
   orientation. The ARKit / ARCore camera frame is taken with the phone on its
   side, its top to the left (`scm::smap::arMicPosition`).
+
+After a take (any method, issue #291) the take is still the open document: its
+final position is written into it and its file is saved again whole from
+memory, and its levels (or reverberation) are measured on a copy of its samples,
+not on the file read back. On Android the read back of a WAV just saved in the
+shared Documents folder failed for two AR takes out of three ("The take could
+not be read"); a take read from its file later (the desktop, a new position for
+every take) is tried again for about a second before it is given up, and the
+point's note says when the file saved does not open again.
 
 An AR take's `soundMapPoint` says `frame` "the phone's own tracking (AR)", its
 INFO line ends with "AR", and project.json keeps its two tracked positions in
@@ -624,8 +635,9 @@ mapped items, a torus and a rational B-spline; the panel on a map;
 
 ## 8. Not done yet
 
-- The AR method (issue #149) is only compiled (CI): not tried on a phone yet.
-  First check on a device: Start AR, a take at a measured spot 2 m away (the
+- The AR method (issue #149) was tried on an Android phone (issue #291: takes
+  and the moved check work; two takes out of three could not be read back,
+  see above). Still to check on a device: a take at a measured spot 2 m away (the
   readout against a tape), the axes' directions, and the camera frame's
   convention on Android (`arMicPosition` assumes the phone on its side, top to
   the left, for ARCore as for ARKit).

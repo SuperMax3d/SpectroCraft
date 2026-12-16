@@ -16,6 +16,7 @@
 #include "FileDoc.h"
 #include <cmath>
 #include <set>
+#include <thread>
 #include <tuple>
 
 using namespace scm::smap;
@@ -1244,6 +1245,17 @@ public:
             juce::String err;
             q.reverb = SoundMapProject::measureReverb (p.file (q.wav), p.settings.sweep(), err);
             expect (! q.reverb.empty(), err);
+            {
+                // issue #291: the take just recorded is measured in memory, the same way
+                FileDoc open;
+                expect (open.load (p.file (q.wav)));
+                const auto copy = takeCopy (open);
+                const auto inMemory = copy != nullptr ? SoundMapProject::measureReverb (*copy, p.settings.sweep(), err)
+                                                      : std::vector<ReverbBand>();
+                expect (inMemory.size() == q.reverb.size() && ! inMemory.empty()
+                            && inMemory.front().t20 == q.reverb.front().t20 && inMemory.front().reflectionMs == q.reverb.front().reflectionMs,
+                        "the same bands from memory: " + err);
+            }
             expectEquals ((int) q.reverb.size(), 9, "the whole response and 63 Hz to 8 kHz");
             const auto* whole = SoundMapProject::reverbBandFor (q, 0.0);
             const auto* k1 = SoundMapProject::reverbBandFor (q, 1250.0);   // the slider's 1/3 octave: the 1 kHz octave
@@ -1527,6 +1539,64 @@ public:
             }
             expect (placementFromText ("ar") == Placement::Ar && placementFromText ("grid") == Placement::Grid
                         && placementFromText ("?") == Placement::Tags && placementText (Placement::Ar) == "ar", "the names");
+        }
+
+        beginTest ("a take just recorded (issue #291): measured in memory as from its file; a file that opens late is read");
+        {
+            const auto wav = dir.getChildFile ("take291.wav");
+            writeSine (wav, 0.1, 1000.0, 4.0, 48000.0, ScaleCalibration::Unit::Pascal, 20.0);
+            FileDoc d;
+            expect (d.load (wav));
+            d.soundMapPoint = juce::JSON::parse (R"({"point":7})");
+            const auto copy = takeCopy (d);
+            expect (copy != nullptr, "a copy of the open take");
+            if (copy != nullptr)
+            {
+                expect (copy->engine.numChannels() == d.engine.numChannels() && copy->engine.numSamples() == d.engine.numSamples()
+                            && copy->engine.sampleRate() == d.engine.sampleRate(), "its layout");
+                std::vector<float> a ((size_t) d.engine.numSamples()), b (a.size());
+                d.engine.readSamples (0, 0, (int64_t) a.size(), a.data());
+                copy->engine.readSamples (0, 0, (int64_t) b.size(), b.data());
+                expect (a == b, "its samples");
+                expect (copy->scale.isCalibratedFor (0) && (int) copy->soundMapPoint["point"] == 7, "its calibration and position");
+                juce::String e1, e2;
+                const auto fromFile = analyseTake (wav, 0.5, 0.3, e1);
+                const auto inMemory = analyseTake (*copy, 0.5, 0.3, e2);
+                expect (fromFile.valid() && inMemory.valid(), e1 + e2);
+                expect (inMemory.unit == fromFile.unit && inMemory.db == fromFile.db && inMemory.lzeq == fromFile.lzeq
+                            && inMemory.laeq == fromFile.laeq, "the same levels");
+            }
+            expect (takeCopy (d, 1000) == nullptr, "too long for a copy: the file is read instead");
+            expect (takeCopy (FileDoc()) == nullptr, "no audio, no copy");
+
+            // a WAV that only becomes whole a moment after the analysis starts is still read
+            {
+                const auto late = dir.getChildFile ("late291.wav");
+                expect (late.replaceWithText ("not yet"));
+                const auto staged = dir.getChildFile ("late291.part");
+                expect (wav.copyFileTo (staged));
+                std::thread mover ([staged, late] { juce::Thread::sleep (300); staged.moveFileTo (late); });
+                FileDoc l;
+                juce::String err;
+                const bool ok = loadTake (l, late, err);
+                mover.join();
+                expect (ok && l.engine.numSamples() == d.engine.numSamples(), "read once it is in place: " + err);
+            }
+            // one that never opens: the error says what it held
+            {
+                FileDoc l;
+                juce::String err;
+                const auto empty = dir.getChildFile ("empty291.wav");
+                expect (empty.create().wasOk());
+                expect (! loadTake (l, empty, err) && err.contains ("could not be read") && err.contains ("0 bytes"), err);
+                const auto text = dir.getChildFile ("text291.wav");
+                expect (text.replaceWithText ("not a sound"));
+                expect (! loadTake (l, text, err) && err.contains ("no WAV header"), err);
+                expect (! loadTake (l, dir.getChildFile ("none291.wav"), err) && err.contains ("missing"), err);
+                // the analyses that read files say it the same way
+                expect (! analyseTake (text, 0.5, 0.3, err).valid() && err.contains ("no WAV header"), err);
+                expect (SoundMapProject::measureReverb (text, {}, err).empty() && err.contains ("no WAV header"), err);
+            }
         }
 
         dir.deleteRecursively();
