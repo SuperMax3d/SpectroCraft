@@ -29,6 +29,7 @@
 #include "VideoFrames.h"
 #include "VideoScaler.h"
 #include "FileMeta.h"
+#include "CollapsibleSections.h"   // the tracks skip collapsed sections (PR #287)
 
 //==============================================================================
 /** Applies contrast/brightness to a frame in place (see VideoWindow).
@@ -355,7 +356,15 @@ public:
     void setSelection (const juce::Range<double>& s);
     juce::Range<double> getSelection() const noexcept { return selection_; }
 
-    /** The visible time range in seconds. */
+    /** The main document's collapsed sections (issue #283, PR #287): like the
+        waveform and the spectrogram, the panel skips their time (the ruler
+        jumps from a section's start to its end, a grey line marks it). The
+        visible start and length are kept. */
+    void setTimeFold (const sc::csec::Fold& f);
+    const sc::csec::Fold& timeFold() const noexcept { return fold_; }
+
+    /** The visible time range in seconds of shown time (the document's time
+        when no section is collapsed: timeAtX / xForTime map it). */
     juce::Range<double> getViewRange() const noexcept { return view_; }
     void zoomIn();                       // one step about the centre
     void zoomOut();                      // one step; never wider than fit
@@ -434,7 +443,12 @@ private:
     std::vector<Track> tracks_;
     int selected_ = -1;
     double audioDuration_ = 0.0;
-    juce::Range<double> view_{ 0.0, 1.0 };   // visible time range (seconds)
+    juce::Range<double> view_{ 0.0, 1.0 };   // visible time range (seconds of shown time)
+    sc::csec::Fold fold_;                     // collapsed sections (PR #287); empty = plain time
+    /** The shown time at x (view_'s units). */
+    double shownAtX (float x) const;
+    /** fitRange() in shown time. */
+    std::pair<double, double> shownFitRange() const;
 
     void paintBand (juce::Graphics& g, int i, const juce::Rectangle<int>& rowArea,
                     float alpha) const;

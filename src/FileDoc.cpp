@@ -194,6 +194,14 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
             sc::issues::IssueList::fromVar (iv, issues);
     }
 
+    // Collapsible sections (issue #283): unified > SCMD.
+    sections = {};
+    {
+        const juce::var& sv = unifiedB.haveSections ? unifiedB.sections : scmdB.sections;
+        if (sv.isObject())
+            sc::csec::SectionList::fromVar (sv, sections);
+    }
+
     // Video tracks: unified > SCMD. A document opened from a video file has
     // no explicit list and falls back to its implicit `videoFile` track.
     if (unifiedB.haveVideoTracks)
@@ -324,6 +332,8 @@ std::string FileDoc::buildScmdJson () const
         b.musicSheet = musicSheet.toVar ();
     if (!issues.empty ())
         b.issues = issues.toVar ();   // issue #258
+    if (!sections.empty ())
+        b.sections = sections.toVar ();   // issue #283
     b.storedPlots = storedPlots;
     b.soundMapPoint = soundMapPoint;
     b.micCompensation = micCompensation;
@@ -361,6 +371,8 @@ std::string FileDoc::buildMetaJson () const
         b.musicSheet = musicSheet.toVar ();
     if (!issues.empty ())
         b.issues = issues.toVar ();   // issue #258
+    if (!sections.empty ())
+        b.sections = sections.toVar ();   // issue #283
     b.storedPlots = storedPlots;
     b.soundMapPoint = soundMapPoint;
     b.micCompensation = micCompensation;
@@ -385,6 +397,8 @@ void FileDoc::applyBundle (const sc::MetaBundle& b)
     if (b.musicSheet.isObject ()) sc::music::Sheet::fromVar (b.musicSheet, musicSheet);
     issues = {};
     if (b.issues.isObject ()) sc::issues::IssueList::fromVar (b.issues, issues);   // issue #258
+    sections = {};
+    if (b.sections.isObject ()) sc::csec::SectionList::fromVar (b.sections, sections);   // issue #283
     if (b.haveStoredPlots) storedPlots = b.storedPlots;
     if (b.haveSoundMapPoint) soundMapPoint = b.soundMapPoint;
     if (b.haveMicCompensation) micCompensation = b.micCompensation;
@@ -601,6 +615,7 @@ void FileDoc::remapForDeletion (double a, double b)
     warpDrawings (drawings, [&](double t) { return warpDeletion (t, a, b); });
     warpMusicSheet (musicSheet, [&](double t) { return warpDeletion (t, a, b); });
     warpIssues (issues, [&](double t) { return warpDeletion (t, a, b); });   // issue #258
+    sections.warp ([&](double t) { return warpDeletion (t, a, b); });   // issue #283
     for (auto& tb : tables)
         sc::tables::warpTableForDeletion (tb, a, b);   // table curves follow the timeline
 
@@ -639,6 +654,7 @@ void FileDoc::remapForInsertion (double a, double lenSecs)
     warpDrawings (drawings, [&](double t) { return warpInsertion (t, a, lenSecs); });
     warpMusicSheet (musicSheet, [&](double t) { return warpInsertion (t, a, lenSecs); });
     warpIssues (issues, [&](double t) { return warpInsertion (t, a, lenSecs); });   // issue #258
+    sections.warp ([&](double t) { return warpInsertion (t, a, lenSecs); });   // issue #283
     for (auto& tb : tables)
         sc::tables::warpTableForInsertion (tb, a, lenSecs);   // table curves follow the timeline
     warpScttSegments (sctt.segments, [&](double t) { return warpInsertion (t, a, lenSecs); });
@@ -663,6 +679,7 @@ void FileDoc::remapForStretch (double a, double bOld, double bNew)
     warpDrawings (drawings, [&](double t) { return warpStretch (t, a, bOld, bNew); });
     warpMusicSheet (musicSheet, [&](double t) { return warpStretch (t, a, bOld, bNew); });
     warpIssues (issues, [&](double t) { return warpStretch (t, a, bOld, bNew); });   // issue #258
+    sections.warp ([&](double t) { return warpStretch (t, a, bOld, bNew); });   // issue #283
     for (auto& tb : tables)
         sc::tables::warpTableForStretch (tb, a, bOld, bNew);   // table curves follow the timeline
     warpScttSegments (sctt.segments, [&](double t) { return warpStretch (t, a, bOld, bNew); });

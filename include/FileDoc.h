@@ -13,6 +13,7 @@
 #include "SoundModel.h"
 #include "MusicSheet.h"
 #include "IssueTracker.h"   // Window > Issues (issue #258)
+#include "CollapsibleSections.h"   // collapsible sections on the time axis (issue #283)
 #include "FileWatch.h"
 #include "RiffInfo.h"
 
@@ -171,6 +172,17 @@ public:
     // Issues panel (issue #258): the file's issues and their discussions,
     // persisted with its metadata bundle ("issues").
     sc::issues::IssueList issues;
+    // Collapsible sections on the time axis (issue #283), their collapsed
+    // state included, persisted with the metadata bundle
+    // ("collapsibleSections"); warped by the remapFor* edits like markers.
+    sc::csec::SectionList sections;
+    /** The views' shown time (the collapsed sections taken out), rebuilt
+        when `sections` changed since the last call. */
+    const sc::csec::Fold& timeFold() const
+    {
+        if (foldFrom_ != sections) { foldFrom_ = sections; fold_ = sections.fold(); }
+        return fold_;
+    }
     /** Stored analysis plots written by the mobile app (issue #73), kept as
         JSON and carried through saves (metadata key "storedPlots"). */
     juce::var storedPlots;
@@ -329,6 +341,8 @@ public:
 private:
     std::string scttJson;              // serialized form for WAV saves (kept in sync)
     void refreshScttJson () { scttJson = sctt.empty () ? std::string() : scttToJson (sctt); }
+    mutable sc::csec::SectionList foldFrom_;   // timeFold()'s cache (issue #283)
+    mutable sc::csec::Fold fold_;
 
     JUCE_DECLARE_NON_COPYABLE (FileDoc)
 };

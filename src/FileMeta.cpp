@@ -587,6 +587,8 @@ std::string serialiseBundle (const MetaBundle& b, bool includeTranscription)
         root->setProperty ("musicSheet", b.musicSheet);
     if (b.issues.isObject() && b.issues.getProperty ("items", {}).size() > 0)
         root->setProperty ("issues", b.issues);   // issue #258
+    if (b.sections.isObject() && b.sections.getProperty ("items", {}).size() > 0)
+        root->setProperty ("collapsibleSections", b.sections);   // issue #283
     if (b.storedPlots.isArray() && b.storedPlots.size() > 0)
         root->setProperty ("storedPlots", b.storedPlots);
     if (b.soundMapPoint.isObject())
@@ -822,6 +824,10 @@ bool parseBundle (const juce::String& json, MetaBundle& out, std::string* errOut
     if (out.haveIssues)
         out.issues = p.getWithDefault ("issues", juce::var());
 
+    out.haveSections = p.contains ("collapsibleSections");   // issue #283
+    if (out.haveSections)
+        out.sections = p.getWithDefault ("collapsibleSections", juce::var());
+
     out.haveStoredPlots = p.contains ("storedPlots");
     if (out.haveStoredPlots)
         out.storedPlots = p.getWithDefault ("storedPlots", juce::var());
@@ -1022,6 +1028,7 @@ bool migrateFileMetadata (const juce::File& wav, MetaSaveTarget target,
     b.soundModel   = unifiedB.haveSoundModel   ? unifiedB.soundModel   : scmdB.soundModel;
     b.musicSheet   = unifiedB.haveMusicSheet   ? unifiedB.musicSheet   : scmdB.musicSheet;
     b.issues       = unifiedB.haveIssues       ? unifiedB.issues       : scmdB.issues;   // issue #258
+    b.sections     = unifiedB.haveSections     ? unifiedB.sections     : scmdB.sections;   // issue #283
     b.storedPlots  = unifiedB.haveStoredPlots  ? unifiedB.storedPlots  : scmdB.storedPlots;
     b.soundMapPoint = unifiedB.haveSoundMapPoint ? unifiedB.soundMapPoint : scmdB.soundMapPoint;
     b.micCompensation = unifiedB.haveMicCompensation ? unifiedB.micCompensation : scmdB.micCompensation;

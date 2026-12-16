@@ -157,13 +157,18 @@ void SpectralView::setWindow (double t0, double t1)
     }
 }
 
+using sc::csec::view::foldFor;   // issue #283
+
 double SpectralView::xToTime (int x) const
 {
     const auto pr = plotRect();
     if (pr.getWidth() <= 0 || viewEnd <= viewStart) return viewStart;
-    const double t = ((double) std::clamp (x, pr.getX(), pr.getRight()) - (double) pr.getX())
-                     / (double) pr.getWidth() * (viewEnd - viewStart);
-    return viewStart + t;
+    const double f = ((double) std::clamp (x, pr.getX(), pr.getRight()) - (double) pr.getX())
+                     / (double) pr.getWidth();
+    if (const auto* fold = foldFor (app, viewStart, viewEnd))   // collapsed sections skipped (issue #283)
+        return std::clamp (fold->toReal (fold->toShown (viewStart) + f * fold->shownSpan (viewStart, viewEnd)),
+                           viewStart, viewEnd);
+    return viewStart + f * (viewEnd - viewStart);
 }
 
 double SpectralView::timeToX (double t) const
@@ -171,7 +176,34 @@ double SpectralView::timeToX (double t) const
     const auto pr = plotRect();
     const double w = viewEnd - viewStart;
     if (w <= 0 || pr.getWidth() <= 0) return (float) pr.getX();
+    if (const auto* fold = foldFor (app, viewStart, viewEnd))   // collapsed sections skipped (issue #283)
+        return (float) pr.getX() + (fold->toShown (t) - fold->toShown (viewStart))
+                                   / fold->shownSpan (viewStart, viewEnd) * (double) pr.getWidth();
     return (float) pr.getX() + (t - viewStart) / w * (double) pr.getWidth();
+}
+
+double SpectralView::shownSpan() const
+{
+    if (const auto* fold = foldFor (app, viewStart, viewEnd))
+        return fold->shownSpan (viewStart, viewEnd);
+    return viewEnd - viewStart;
+}
+
+juce::Rectangle<int> SpectralView::sectionStrip() const
+{
+    if (rulerH() <= 0) return {};
+    const auto pr = plotRect();
+    return sc::axes::timeStrip (0, pr.getX(), pr.getWidth(), pr.getY(), pr.getBottom(), rulerH(),
+                                rulerAtBottom());
+}
+
+std::vector<sc::csec::view::Item> SpectralView::sectionItems() const
+{
+    const FileDoc* d = app.doc();
+    if (d == nullptr || d->sections.empty()) return {};
+    const auto pr = plotRect();
+    return sc::csec::view::layout (d->sections, [this] (double t) { return timeToX (t); }, sectionStrip(),
+                                   pr.getX(), pr.getRight());
 }
 
 float SpectralView::freqToY (double freq, int height) const
@@ -234,6 +266,8 @@ juce::PopupMenu SpectralView::contextMenuFor (Application& app, double clickT, d
                app.audioEngine().isFileLoaded(), false);
     m.addItem (CtxSelectAll,       "Select All\tCtrl+A",
                app.audioEngine().isFileLoaded(), false);
+    // Issue #283: the time selection as a section that can be collapsed.
+    m.addItem (CtxNewCollapsibleSection, "New Collapsible Section", hasSel, false);
 
     // Move/Scale the spectral selection: offered only when right-clicking ON it.
     auto* d = app.doc ();
@@ -375,6 +409,17 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
     if (gainDrag_.active)
     {
         if (e.mods.isRightButtonDown()) { gainDrag_ = {}; repaint(); }
+        return;
+    }
+    // Issue #283: a click on a collapsible section's icon collapses / expands
+    // it, a right-click shows its menu (Collapse All, Expand All, Remove).
+    if (const int sec = sc::csec::view::iconAt (sectionItems(), e.getPosition()); sec >= 0)
+    {
+        dragMode = DragMode::None;
+        if (e.mods.isPopupMenu() || e.mods.isRightButtonDown())
+            sc::csec::view::showMenu (app, sec);
+        else if (e.mods.isLeftButtonDown())
+            sc::csec::view::runMenuItem (app, sec, sc::csec::view::kMenuToggle);
         return;
     }
     if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu()
@@ -954,7 +999,7 @@ void SpectralView::mouseDrag (const juce::MouseEvent& e)
             const auto pr = plotRect();
             if (pr.getWidth() > 0)
                 panByTime (-(e.x - panLastX) * kPanSpeedFactor
-                           * (viewEnd - viewStart) / (double) pr.getWidth());
+                           * shownSpan() / (double) pr.getWidth());
             panLastX = e.x;
             // A middle grab pans x and y together.
             panFrequencyByCursorY (e.y);
@@ -967,7 +1012,7 @@ void SpectralView::mouseDrag (const juce::MouseEvent& e)
             const auto pr = plotRect();
             if (pr.getWidth() > 0)
                 panByTime (-(e.x - panLastX) * kPanSpeedFactor
-                           * (viewEnd - viewStart) / (double) pr.getWidth());
+                           * shownSpan() / (double) pr.getWidth());
             panLastX = e.x;
             break;
         }
@@ -1371,6 +1416,17 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
 void SpectralView::mouseMove (const juce::MouseEvent& e)
 {
     reportHoverTime (e, false);
+    // Issue #283: a collapsible section's icon lights up and says what it does.
+    {
+        const int sec = sc::csec::view::iconAt (sectionItems(), e.getPosition());
+        if (sec != sectionHover_)
+        {
+            sectionHover_ = sec;
+            const FileDoc* d = app.doc();
+            setTooltip (sec >= 0 && d != nullptr ? sc::csec::view::tooltipFor (d->sections, sec) : juce::String());
+            repaint();
+        }
+    }
 
     // Line tool (issue #179): the next bar follows the mouse; over a finished
     // line's handle the cursor says it can be dragged. Shift near a line
@@ -1839,7 +1895,7 @@ void SpectralView::applyWheelAction (const sc::wheel::Action& a, const juce::Mou
     switch (a.gesture)
     {
         case Gesture::ZoomTime:     zoomAtX (e.x, a.amount); break;   // notifies via setWindow()
-        case Gesture::PanTime:      panByTime (a.amount * (viewEnd - viewStart)); break;
+        case Gesture::PanTime:      panByTime (a.amount * shownSpan()); break;
         case Gesture::ZoomVertical: zoomFreqAtY ((float) e.y, a.amount); break;
         case Gesture::PanVertical:  panFrequencyBy (a.amount); break;
         case Gesture::None:         return;
@@ -1916,15 +1972,12 @@ void SpectralView::zoomAtX (int x, double factor)
     const auto pr = plotRect();
     if (pr.getWidth() <= 0 || viewEnd <= viewStart) return;
 
-    const double tCursor = xToTime (x);
-    const double newHalf = (viewEnd - viewStart) * 0.5 / factor;
+    // In shown time: the collapsed sections take no room (issue #283).
+    static const sc::csec::Fold noFold;
+    const auto* fold = foldFor (app, viewStart, viewEnd);
     const double ratio = std::clamp ((double) (x - pr.getX()) / (double) pr.getWidth(), 0.0, 1.0);
-
-    double ns = tCursor - newHalf * (2.0 * ratio);
-    double ne = tCursor + newHalf * (2.0 - 2.0 * ratio);
-    const double w = ne - ns;
-    if (ns < 0.0) { ns = 0.0; ne = std::min (w, app.audioEngine().duration()); }
-    if (ne > app.audioEngine().duration()) { ne = app.audioEngine().duration(); ns = std::max (0.0, ne - w); }
+    const auto [ns, ne] = sc::csec::zoomWindow (fold != nullptr ? *fold : noFold, viewStart, viewEnd, ratio, factor,
+                                                app.audioEngine().duration());
     if (ne <= ns) return; // zoomed past the limits
 
     setWindow (ns, ne);
@@ -2193,10 +2246,12 @@ void SpectralView::zoomFrequencyBy (double factor)
 
 void SpectralView::panByTime (double dt)
 {
-    const double dur = app.audioEngine().duration();
-    const double w = viewEnd - viewStart;
-    const double ns = std::clamp (viewStart + dt, 0.0, std::max (0.0, dur - w));
-    setWindow (ns, ns + w);
+    // dt is shown time: the collapsed sections are skipped (issue #283).
+    static const sc::csec::Fold noFold;
+    const auto* fold = foldFor (app, viewStart, viewEnd);
+    const auto [ns, ne] = sc::csec::panWindow (fold != nullptr ? *fold : noFold, viewStart, viewEnd, dt,
+                                               app.audioEngine().duration());
+    setWindow (ns, ne);
 }
 
 void SpectralView::panFrequencyByCursorY (int y)
@@ -2324,8 +2379,10 @@ void SpectralView::paint (juce::Graphics& g)
     // or loop-mode overwrite at constant length), which must refresh the
     // picture even though the time window did not move.
     const int64_t cvNow = app.audioEngine().contentVersion();
+    const auto* foldNow = foldFor (app, viewStart, viewEnd);   // collapsed sections (issue #283)
+    const auto& gapsNow = foldNow != nullptr ? foldNow->gaps : std::vector<std::pair<double, double>> {};
     if (imageDirty || !haveImage || w != imgW || h != imgH
-        || viewStart != imgT0 || viewEnd != imgT1 || cvNow != imgContentVer)
+        || viewStart != imgT0 || viewEnd != imgT1 || cvNow != imgContentVer || gapsNow != imgGaps)
     {
         // The engine uses the passed Settings for everything: feed it this
         // view's local frequency limits.
@@ -2342,6 +2399,7 @@ void SpectralView::paint (juce::Graphics& g)
         renderSpectralContent (cachedImage, rs);
 
         imgW = w; imgH = h; imgT0 = viewStart; imgT1 = viewEnd;
+        imgGaps = gapsNow;
         imgContentVer = cvNow;
         haveImage = true;
         imageDirty = false;
@@ -2374,6 +2432,13 @@ void SpectralView::paint (juce::Graphics& g)
     drawFrequencyRuler (g);
     drawThirdOctaveGrid (g);
     drawTimeRuler (g);
+    // Issue #283: a line down the tracks where a collapsed section was.
+    if (const FileDoc* d = app.doc(); d != nullptr && ! d->sections.empty())
+    {
+        const juce::Graphics::ScopedSaveState save (g);
+        g.reduceClipRegion (pr);
+        sc::csec::view::drawCuts (g, d->sections, [this] (double t) { return timeToX (t); }, pr);
+    }
 
     // Channel labels on the left of each track: "L"/"R" for stereo files,
     // channel numbers otherwise. Shown even when a single channel is visible
@@ -2409,6 +2474,9 @@ void SpectralView::paint (juce::Graphics& g)
         g.drawRect (zr, 1);
     }
 
+    // Issue #283: the collapsible sections' icons on the ruler, on top.
+    sc::csec::view::drawIcons (g, sectionItems(), sectionHover_);
+
     // Issue #162: the volume slider on the selection, the large one on top
     // of everything while it is dragged.
     if (gainDrag_.active) sc::selgain::drawSlider (g, gainDrag_);
@@ -2429,6 +2497,15 @@ SpectralView::RenderSnapshot SpectralView::makeRenderSnapshot() const
     s.stereoPan = stereoPan_ && channels.size () == 1 && app.audioEngine().numChannels() == 2;
     s.t0 = viewStart;
     s.t1 = viewEnd;
+    s.shownSpan = viewEnd - viewStart;
+    // Issue #283: around the collapsed sections, one piece per visible part.
+    if (const auto* fold = foldFor (app, viewStart, viewEnd))
+    {
+        const double s0 = fold->toShown (viewStart), span = fold->shownSpan (viewStart, viewEnd);
+        s.shownSpan = span;
+        for (const auto& [a, b] : fold->pieces (viewStart, viewEnd))
+            s.pieces.push_back ({ a, b, (fold->toShown (a) - s0) / span, (fold->toShown (b) - s0) / span });
+    }
     s.fMin = freqMin;
     s.fMax = freqMax;
     s.sampleRate = app.audioEngine().sampleRate();
@@ -2444,11 +2521,13 @@ Settings SpectralView::effectiveSettingsFor (const Settings& base, int widthPx, 
     // minFrequency/maxFrequency the caller's copy still carries.
     rs.minFrequency = (float) std::max (1.0, s.fMin);
     rs.maxFrequency = (float) std::min (s.sampleRate * 0.5, s.fMax);
+    // The shown length: the collapsed sections take no pixels (issue #283).
+    const double span = s.shownSpan > 0.0 ? s.shownSpan : s.t1 - s.t0;
     if (rs.fftMultiRes)   // multi-resolution picks its own sizes, following the time zoom too
-        rs.multiResTimeScale = SpectralEngine::multiResTimeScale (s.t1 - s.t0, std::max (1, widthPx),
+        rs.multiResTimeScale = SpectralEngine::multiResTimeScale (span, std::max (1, widthPx),
                                                                   std::max (1, rowHeightPx));
     else if (rs.fftAuto)
-        rs.fftSize = SpectralEngine::chooseFftSize (s.t1 - s.t0, s.sampleRate,
+        rs.fftSize = SpectralEngine::chooseFftSize (span, s.sampleRate,
                                                     std::max (1, widthPx), std::max (1, rowHeightPx),
                                                     s.fMin, s.fMax);
     return rs;
@@ -2471,7 +2550,7 @@ int SpectralView::autoFftSizeForCurrentZoom() const
 {
     if (!app.audioEngine().isFileLoaded())
         return 2048;   // no file: fall back to the default manual size
-    return SpectralEngine::chooseFftSize (viewEnd - viewStart,
+    return SpectralEngine::chooseFftSize (shownSpan(),
                                           app.audioEngine().sampleRate(),
                                           std::max (1, plotRect().getWidth()), firstRowHeight(),
                                           freqMin, freqMax);
@@ -2484,7 +2563,7 @@ std::array<int, 3> SpectralView::multiResSizesForCurrentZoom() const
     s.minFrequency = (float) std::max (1.0, freqMin);
     s.maxFrequency = (float) std::min (rate * 0.5, freqMax);
     const double timeScale = app.audioEngine().isFileLoaded()
-        ? SpectralEngine::multiResTimeScale (viewEnd - viewStart, std::max (1, plotRect().getWidth()),
+        ? SpectralEngine::multiResTimeScale (shownSpan(), std::max (1, plotRect().getWidth()),
                                              firstRowHeight())
         : 1.0;
     return SpectralEngine::multiResFftSizes (rate, SpectralEngine::multiResZoom (s, rate), timeScale);
@@ -2528,19 +2607,31 @@ bool SpectralView::renderSpectralRows (SpectralEngine& spectral, AudioEngine& au
         // and the current zoom levels, so it is resolved per row from the
         // caller's base settings (which carry the live frequency limits).
         const Settings rsRow = effectiveSettingsFor (rs, w, rr.getHeight(), s);
-        if (s.stereoPan)
-            spectral.renderPanToPixels (audio, rsRow, w, rr.getHeight(), s.t0, s.t1, 0, 1, pixels, cancel);
-        else
-            spectral.renderToPixels (audio, rsRow, w, rr.getHeight(), s.t0, s.t1, { ch }, pixels, cancel);
-        if (cancelled()) return false;
-
-        for (int y = 0; y < rr.getHeight(); ++y)
+        // One render per visible part of the window, side by side (issue
+        // #283: the collapsed sections take no columns); the whole window
+        // without one.
+        std::vector<RenderSnapshot::Piece> parts = s.pieces;
+        if (parts.empty()) parts.push_back ({ s.t0, s.t1, 0.0, 1.0 });
+        for (const auto& part : parts)
         {
-            uint8_t* row = static_cast<uint8_t*> (bd.data) + (size_t) (rr.getY() + y) * bd.lineStride;
-            const uint8_t* src = pixels.data() + (size_t) y * w * 4; // RGBA from engine
-            for (int x = 0; x < w; ++x)
-                ((juce::PixelARGB*) row)[x] = juce::PixelARGB (255, src[x * 4],
-                                                              src[x * 4 + 1], src[x * 4 + 2]);
+            const int x0 = parts.size() == 1 ? 0 : (int) std::lround (part.f0 * w);
+            const int x1 = parts.size() == 1 ? w : std::min (w, (int) std::lround (part.f1 * w));
+            const int pw = x1 - x0;
+            if (pw <= 0) continue;
+            if (s.stereoPan)
+                spectral.renderPanToPixels (audio, rsRow, pw, rr.getHeight(), part.t0, part.t1, 0, 1, pixels, cancel);
+            else
+                spectral.renderToPixels (audio, rsRow, pw, rr.getHeight(), part.t0, part.t1, { ch }, pixels, cancel);
+            if (cancelled()) return false;
+
+            for (int y = 0; y < rr.getHeight(); ++y)
+            {
+                uint8_t* row = static_cast<uint8_t*> (bd.data) + (size_t) (rr.getY() + y) * bd.lineStride;
+                const uint8_t* src = pixels.data() + (size_t) y * pw * 4; // RGBA from engine
+                for (int x = 0; x < pw; ++x)
+                    ((juce::PixelARGB*) row)[x0 + x] = juce::PixelARGB (255, src[x * 4],
+                                                                       src[x * 4 + 1], src[x * 4 + 2]);
+            }
         }
     }
 
@@ -2569,7 +2660,7 @@ bool SpectralView::renderSpectralRows (SpectralEngine& spectral, AudioEngine& au
 void SpectralView::drawTimeRuler (juce::Graphics& g)
 {
     const auto pr = plotRect();
-    const double w = viewEnd - viewStart;
+    const double w = shownSpan();   // the collapsed sections take no room (issue #283)
     if (w <= 0 || pr.getWidth() <= 0 || rulerH() <= 0)
         return;
 
@@ -2597,6 +2688,8 @@ void SpectralView::drawTimeRuler (juce::Graphics& g)
                                          : pr.getY() - stackH;
     g.setColour (sc::axes::axisStripFill());
     g.fillRect (pr.getX(), stackTop, pr.getWidth(), stackH);
+    // Issue #283: the expanded collapsible sections' grey bands, under the ticks.
+    sc::csec::view::drawBands (g, sectionItems(), mainStrip, pr.getX(), pr.getRight());
 
     // Ticks are placed at nice values of the DISPLAYED axis: seconds for the
     // time modes, sample counts for Sample.
@@ -2628,51 +2721,66 @@ void SpectralView::drawTimeRuler (juce::Graphics& g)
     g.setColour (sc::axes::axisGridColour());
     g.drawLine ((float) pr.getX(), sepY, (float) pr.getRight(), sepY, 1.0f);
 
-    const double first = std::ceil (dispStart / major) * major;
-    if (first > dispEnd + 1e-9)
-        return;   // the visible span is shorter than one tick step
+    // The ticks of each visible part of the window: a collapsed section's
+    // time is skipped (issue #283; one part without one).
+    std::vector<std::pair<double, double>> parts { { viewStart, viewEnd } };
+    if (const auto* fold = foldFor (app, viewStart, viewEnd))
+        parts = fold->pieces (viewStart, viewEnd);
+    bool anyTick = false;
 
     g.setFont (sc::axes::axisLabelFont());
     std::vector<std::pair<float, double>> axisTicks;   // x -> real seconds
-    const int nTicks = (int) std::floor ((dispEnd - first) / major + 1e-9) + 1;
-    for (int i = 0; i < nTicks; ++i)
+    for (const auto& [p0, p1] : parts)
     {
-        const double d = first + (double) i * major;
-        if (d > dispEnd + 1e-9) break;
-        const double t = dispToTime (d);
-        if (t < viewStart - 1e-9 || t > viewEnd + 1e-9) continue;
-        const float x = timeToX (t);
-        axisTicks.push_back ({ x, t });
+        const double pStart = parts.size() == 1 ? dispStart : timeToDisplayValue (p0, mode, off, rate, sc);
+        const double pEnd   = parts.size() == 1 ? dispEnd   : timeToDisplayValue (p1, mode, off, rate, sc);
+        const double first = std::ceil (pStart / major) * major;
+        if (first > pEnd + 1e-9)
+            continue;   // this part is shorter than one tick step
+        anyTick = true;
 
-        g.setColour (sc::axes::axisGridColour());
-        g.drawLine (x, std::min (sepY, tickEnd), x, std::max (sepY, tickEnd), 1.0f);
+        const int nTicks = (int) std::floor ((pEnd - first) / major + 1e-9) + 1;
+        for (int i = 0; i < nTicks; ++i)
+        {
+            const double d = first + (double) i * major;
+            if (d > pEnd + 1e-9) break;
+            const double t = dispToTime (d);
+            if (t < p0 - 1e-9 || t > p1 + 1e-9) continue;
+            const float x = timeToX (t);
+            axisTicks.push_back ({ x, t });
 
-        if (showMinors)
-            for (int j = 1; j < 5; ++j)
+            g.setColour (sc::axes::axisGridColour());
+            g.drawLine (x, std::min (sepY, tickEnd), x, std::max (sepY, tickEnd), 1.0f);
+
+            if (showMinors)
+                for (int j = 1; j < 5; ++j)
+                {
+                    const double tm = dispToTime (d + (double) j * major / 5.0);
+                    if (tm > p1 + 1e-9 || tm < p0 - 1e-9) break;
+                    g.drawLine (timeToX (tm), std::min (sepY, minorEnd),
+                                timeToX (tm), std::max (sepY, minorEnd), 1.0f);
+                }
+
+            juce::String label;
+            switch (mode)
             {
-                const double tm = dispToTime (d + (double) j * major / 5.0);
-                if (tm > viewEnd + 1e-9 || tm < viewStart - 1e-9) break;
-                g.drawLine (timeToX (tm), std::min (sepY, minorEnd),
-                            timeToX (tm), std::max (sepY, minorEnd), 1.0f);
+                case TimeAxisMode::Sample:     label = juce::String ((int64_t) std::llround (d)); break;
+                case TimeAxisMode::Seconds:    label = juce::String (d, 4); break;
+                case TimeAxisMode::TimeOffset: label = formatClockTime (d, 4); break;
+                default:                       label = formatTimeTickLabel (d, major, w); break;
             }
 
-        juce::String label;
-        switch (mode)
-        {
-            case TimeAxisMode::Sample:     label = juce::String ((int64_t) std::llround (d)); break;
-            case TimeAxisMode::Seconds:    label = juce::String (d, 4); break;
-            case TimeAxisMode::TimeOffset: label = formatClockTime (d, 4); break;
-            default:                       label = formatTimeTickLabel (d, major, w); break;
+            g.setColour (sc::axes::axisLabelColour());
+            // Below the ticks when the ruler hangs under the plot (its ticks point
+            // down from the top edge); at the top of the strip otherwise.
+            const int labelY = rulerAtBottom() ? rulerTop + 9 : rulerTop + 2;
+            const int labelH = std::max (10, rulerHgt - (rulerAtBottom() ? 11 : 4));
+            g.drawText (label, (int) x + 3, labelY, 90, labelH,
+                        juce::Justification::centredLeft, false);
         }
-
-        g.setColour (sc::axes::axisLabelColour());
-        // Below the ticks when the ruler hangs under the plot (its ticks point
-        // down from the top edge); at the top of the strip otherwise.
-        const int labelY = rulerAtBottom() ? rulerTop + 9 : rulerTop + 2;
-        const int labelH = std::max (10, rulerHgt - (rulerAtBottom() ? 11 : 4));
-        g.drawText (label, (int) x + 3, labelY, 90, labelH,
-                    juce::Justification::centredLeft, false);
     }
+    if (! anyTick)
+        return;   // the visible span is shorter than one tick step
 
     int index = 1;
     for (const auto& e : sc::axes::extras (app.axisEntries, sc::axes::Kind::Time))
@@ -4967,7 +5075,7 @@ std::pair<int, double> SpectralView::roundScale (int row) const
     int rh = pr.getHeight();
     if (row >= 0 && row < (int) rows.size()) rh = rows[(size_t) row].getHeight();
     else if (!rows.empty())                   rh = rows.front().getHeight();
-    return { std::max (1, rh), (viewEnd - viewStart) / (double) pr.getWidth() };
+    return { std::max (1, rh), shownSpan() / (double) pr.getWidth() };
 }
 
 double SpectralView::roundHalfWidth (double lo, double hi, int row) const

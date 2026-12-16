@@ -79,6 +79,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/MusicSheetPanel.cpp   # ... the panel
         ${CMAKE_CURRENT_SOURCE_DIR}/MusicTrack.cpp        # ... the dedicated track
         ${CMAKE_CURRENT_SOURCE_DIR}/ApplicationMusic.cpp  # ... the actions on the active file
+        ${CMAKE_CURRENT_SOURCE_DIR}/ApplicationSections.cpp  # collapsible sections on the time axis (issue #283)
         ${CMAKE_CURRENT_SOURCE_DIR}/PitchCorrect.cpp      # ... the Autotune: pitch curves, SoundTouch / PSOLA shift (the #227 review)
         ${CMAKE_CURRENT_SOURCE_DIR}/NoteSynth.cpp         # ... the notes played (a small synthesizer, Max's comment on PR #227)
         ${CMAKE_CURRENT_SOURCE_DIR}/PrintImages.cpp       # printing pictures (the sheet's Print...)

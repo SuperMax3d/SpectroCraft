@@ -31,6 +31,7 @@ struct Appearance
     juce::Colour transcription { 70, 225, 95 };       // the transcription segments over the tracks (issue #154)
     juce::Colour notes { 48, 208, 255 };              // the Music Sheet's notes over the spectrogram (issue #225)
     juce::Colour selectedNote { 255, 176, 32 };       // the picked ones
+    juce::Colour collapsibleSection { 66, 66, 72 };   // a collapsible section on the time ruler (issue #283)
 
     bool operator== (const Appearance& o) const;
     bool operator!= (const Appearance& o) const { return ! (*this == o); }

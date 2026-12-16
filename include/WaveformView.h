@@ -9,6 +9,7 @@
 #include "TablesTrack.h"   // sc::tables::CursorLabel (table value readouts, issue #155)
 #include "TimeFormat.h"   // time / ruler / scale-label text helpers (UI-free)
 #include "WheelGestures.h"  // wheel / trackpad gestures (issue #211)
+#include "CollapsibleSectionsView.h"   // collapsible sections on the time ruler (issue #283)
 #include <vector>
 #include <cstdint>
 #include <functional>
@@ -194,8 +195,17 @@ public:
 
     double getViewStart() const { return viewStart; }
     double getViewEnd() const { return viewEnd; }
+    // Time <-> x skip the collapsed sections (issue #283, app.timeFold()).
     double xToTime (int x) const;
     double timeToX (double t) const;
+    /** The time window's shown length: its collapsed sections taken out. */
+    double shownSpan() const;
+    /** Collapsible sections (issue #283): the main ruler strip they show on
+        (empty while this view draws no ruler) and their icons there. A click
+        on an icon collapses / expands its section, a right-click shows the
+        icon's menu (sc::csec::view::menuFor). */
+    juce::Rectangle<int> sectionStrip() const;
+    std::vector<sc::csec::view::Item> sectionItems() const;
 
     /** Which drawing path a zoom takes (see the thresholds at the top of
         WaveformView.cpp). Exposed so the tests can pin the zoom levels where
@@ -363,6 +373,12 @@ private:
 
     // Sample-dot interaction (deep zoom, see kSampleDotMaxSamples).
     int64_t hoverSampleIdx = -1;   // sample under the cursor: larger hollow ring
+    int sectionHover_ = -1;        // the collapsible section whose icon is under the mouse (issue #283)
+    /** The window's visible parts (issue #283: around the collapsed sections),
+        as sample ranges drawn over plot columns [x, x + w). One piece without
+        a collapsed section in view: the whole window as before. */
+    struct SamplePiece { int64_t s0 = 0, s1 = 0; int x = 0, w = 0; };
+    std::vector<SamplePiece> samplePieces() const;
     int hoverSampleCh = -1;
     int64_t editSampleIdx = -1;    // sample being dragged
     int editSampleCh = -1;
@@ -396,6 +412,8 @@ private:
     }
 
     void paintChannel (juce::Graphics& g, int ch, int chanY, int chanH, float center, float amp);
+    void paintChannelPiece (juce::Graphics& g, int ch, int chanY, int chanH, float center, float amp,
+                            const SamplePiece& piece);
     void drawTablesOverlay (juce::Graphics& g);
     /** Table overlay readouts (issue #155): the raw values of the curves near
         the cursor, drawn next to it (sc::tables::drawCursorLabels). */

@@ -1202,6 +1202,18 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     {
         if (issuesPanel_) issuesPanel_->refresh();
     };
+    // Collapsible sections (issue #283): the time window Application kept
+    // (its start and shown length), then every track redraws with the
+    // collapsed time skipped.
+    app.onSectionsChanged = [this]
+    {
+        applyTimeWindow (app.viewStart, app.viewEnd);
+        if (waveformView) waveformView->repaint();
+        if (spectralView) spectralView->repaint();
+        if (tablesTrack)  tablesTrack->repaint();
+        if (musicTrack)   musicTrack->repaint();
+        if (videoWindow)  videoWindow->getTracksPanel().setTimeFold (app.timeFold());   // PR #287
+    };
     app.issuesPanelShown = [this] { return isPanelOpen ("issues"); };
     app.musicOverlayShown = [this]
     {
@@ -1499,6 +1511,7 @@ MainWindow::~MainWindow()
     app.onDrawingSelectionChanged = nullptr;
     app.onSavedSelectionsChanged = nullptr;
     app.onIssuesChanged = nullptr;
+    app.onSectionsChanged = nullptr;
     app.issuesPanelShown = nullptr;
     app.onSoundModelChanged = nullptr;
     app.onModelPickChanged = nullptr;
@@ -1671,7 +1684,10 @@ void MainWindow::refreshAfterEdit()
 {
     // The Video window flags audio / video length mismatches after edits.
     if (videoWindow != nullptr)
+    {
         videoWindow->setAudioDuration (app.audioEngine().isFileLoaded() ? app.audioEngine().duration() : 0.0);
+        videoWindow->getTracksPanel().setTimeFold (app.timeFold());   // edits move the sections (PR #287)
+    }
 
     // Edits can change the total duration: clamp the shared time window,
     // re-clamp the selection, repaint the waveform and force a full spectral
@@ -2782,8 +2798,10 @@ void MainWindow::timerCallback()
     if (!app.audioEngine().isPlaying() || !waveformView || !spectralView)
         return;
     // The selection also changes through undo, edits and the panels: the
-    // engine's stop point follows it (issue #251).
+    // engine's stop point follows it (issue #251), and so do the collapsed
+    // sections it skips (PR #287).
     app.syncPlayEnd();
+    app.syncPlaybackSkips();
     const double pos = app.audioEngine().position();
     app.playhead = pos; // the UI cursor follows playback
     app.syncActiveDoc ();   // remember it in the active document
@@ -5161,6 +5179,7 @@ void MainWindow::syncVideoWindow()
     std::vector<sc::VideoTrackData> t = d != nullptr ? effectiveVideoTracks (*d) : std::vector<sc::VideoTrackData>();
     videoWindow->setTracks (t, d != nullptr ? d->selectedVideoTrack : -1);
     videoWindow->setAudioDuration (app.audioEngine().isFileLoaded() ? app.audioEngine().duration() : 0.0);
+    videoWindow->getTracksPanel().setTimeFold (app.timeFold());   // collapsed sections (PR #287)
 }
 
 bool MainWindow::isVideoWindowVisible() const
@@ -7517,6 +7536,7 @@ void MainWindow::handleContextMenuAction (int id)
         case CtxZoomToSelection: zoomToSelection(); break;
         case CtxZoomOutFull:     zoomOutFull(); break;
         case CtxCreateIssue:     createIssueFromUser(); break;   // issue #258
+        case CtxNewCollapsibleSection: app.addCollapsibleSection (app.selection); break;   // issue #283
         case CtxTableFromSpectralSel:
             // The same action as in the Tables panel; the panel opens so the
             // new table is in sight (issue #51).

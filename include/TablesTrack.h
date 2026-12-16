@@ -107,6 +107,9 @@ public:
 
     /** Shared-window time under a pixel column of the plot area. */
     double timeAtX (int x) const;
+    /** x of time t; both skip the collapsed sections like the waveform and
+        the spectrogram (issue #283). */
+    double xOfTime (double t) const;
 
 private:
     juce::Rectangle<int> plotRect() const;

@@ -556,6 +556,28 @@ std::vector<AudioEngine::ChannelRoute> AudioEngine::playbackRoutes() const
     return routesForAudio_ != nullptr ? *routesForAudio_ : std::vector<ChannelRoute>();
 }
 
+void AudioEngine::setPlaybackSkips (std::vector<std::pair<double, double>> secs)
+{
+    std::vector<std::pair<double, double>> clean;
+    for (const auto& r : secs)
+        if (std::isfinite (r.first) && std::isfinite (r.second) && r.second > r.first)
+            clean.push_back (r);
+    std::sort (clean.begin(), clean.end());
+    std::shared_ptr<const std::vector<std::pair<double, double>>> forAudio;
+    if (!clean.empty())
+        forAudio = std::make_shared<const std::vector<std::pair<double, double>>> (std::move (clean));
+    const std::lock_guard<std::mutex> lk (muteMutex);
+    if (forAudio == nullptr && skipsForAudio_ == nullptr) return;
+    if (forAudio != nullptr && skipsForAudio_ != nullptr && *forAudio == *skipsForAudio_) return;
+    skipsForAudio_ = std::move (forAudio);
+}
+
+std::vector<std::pair<double, double>> AudioEngine::playbackSkips() const
+{
+    const std::lock_guard<std::mutex> lk (muteMutex);
+    return skipsForAudio_ != nullptr ? *skipsForAudio_ : std::vector<std::pair<double, double>>();
+}
+
 int AudioEngine::playbackOutputFor (int channel, int numOutputs) noexcept
 {
     return numOutputs > 0 && channel >= 0 ? channel % numOutputs : -1;
@@ -586,6 +608,92 @@ void AudioEngine::prepareToPlay (int, double sampleRate)
 void AudioEngine::releaseResources() {}
 
 void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& bufferToFill)
+{
+    // Collapsed sections (issue #283): the block is split where the playhead
+    // reaches one, and the rest of it plays from the section's end.
+    std::shared_ptr<const std::vector<std::pair<double, double>>> skips;
+    if (playing.load() && hasFile && rate > 0.0)
+    {
+        const std::lock_guard<std::mutex> lk (muteMutex);
+        skips = skipsForAudio_;
+    }
+    if (skips == nullptr || skips->empty())
+    {
+        renderPlaybackBlock (bufferToFill);
+        return;
+    }
+
+    const double step = playbackStep (rate, playbackRate);
+    const bool loopOn = looping.load() && loopRange_.getLength() > 0;
+    const double ls = loopRange_.getStart() * rate, le = loopRange_.getEnd() * rate;
+    int start = bufferToFill.startSample, left = bufferToFill.numSamples;
+    // Bounded: each pass either ends the block or jumps past one more section.
+    for (int pass = 0; left > 0 && pass <= (int) skips->size() + 1; ++pass)
+    {
+        if (!playing.load())
+            break;
+        double pos = playheadFrac.load();
+        if (loopOn && pos >= le && le > ls)
+            pos = ls + std::fmod (pos - ls, le - ls);   // where the block will play from
+        // The first section the rest of the block reaches (or starts inside).
+        const std::pair<double, double>* hit = nullptr;
+        double hitA = 0.0, hitB = 0.0;
+        const double blockEnd = pos + (double) left * step;
+        for (const auto& r : *skips)
+        {
+            const double a = r.first * rate, b = r.second * rate;
+            if (b <= pos) continue;
+            if (a >= blockEnd) break;
+            // A loop that lies wholly inside the section plays as usual.
+            if (loopOn && a <= ls && b >= le) continue;
+            hit = &r; hitA = a; hitB = b;
+            break;
+        }
+        if (hit == nullptr)
+            break;
+        int before = hitA > pos ? std::clamp ((int) std::ceil ((hitA - pos) / step), 0, left) : 0;
+        if (before > 0)
+        {
+            renderPlaybackBlock (juce::AudioSourceChannelInfo (bufferToFill.buffer, start, before));
+            start += before;
+            left -= before;
+            if (!playing.load())
+                break;   // it stopped there (the end of the selection or of the file)
+        }
+        // Jump to the section's end, unless the playhead went elsewhere
+        // meanwhile (a seek, a loop's wrap): then carry on from there.
+        double now = playheadFrac.load();
+        if (! (now >= hitA - 1e-6 && now < hitB))
+            continue;
+        const double endAt = loopOn ? -1.0 : playEndFrac_.load();
+        if (endAt >= 0.0 && endAt > hitA - 1e-6 && endAt <= hitB)
+        {
+            // The playback would stop inside the hidden time: it stops now,
+            // the playhead on its stop point (so Play starts the selection
+            // again, issue #251).
+            if (playheadFrac.compare_exchange_strong (now, endAt))
+                playing.store (false);
+            break;
+        }
+        if (hitB >= (double) totalSamples)
+        {
+            if (loopOn)
+                playheadFrac.compare_exchange_strong (now, ls);
+            else
+            {
+                playheadFrac.compare_exchange_strong (now, (double) totalSamples);
+                playing.store (false);   // the rest of the file is hidden
+                break;
+            }
+        }
+        else
+            playheadFrac.compare_exchange_strong (now, hitB);
+    }
+    if (left > 0)
+        renderPlaybackBlock (juce::AudioSourceChannelInfo (bufferToFill.buffer, start, left));
+}
+
+void AudioEngine::renderPlaybackBlock (const juce::AudioSourceChannelInfo& bufferToFill)
 {
     auto* dst = bufferToFill.buffer;
     const int n = bufferToFill.numSamples;

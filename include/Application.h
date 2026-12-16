@@ -906,6 +906,30 @@ public:
         (ensureTimeRangeVisible: the zoom stays, the views pan; only a place
         wider than the view zooms out, issue #277). False: no such issue. */
     bool focusIssue (int id);
+
+    // ---- Collapsible sections on the time axis (issue #283) ----------------
+    /** The active document's shown time: its collapsed sections taken out
+        (empty without a document). The views map time to x through it. */
+    const sc::csec::Fold& timeFold() const;
+    /** A new (expanded) section on `range` (the time selection), merged with
+        the sections it overlaps. Returns its index, -1: no document or a range
+        too short. */
+    int addCollapsibleSection (juce::Range<double> range);
+    /** Collapses or expands section `index` / every section, or removes one.
+        The time window keeps its start and its shown length (seconds per
+        pixel): a collapsed section's time is skipped, the next part slides in.
+        False when nothing changed. */
+    bool setSectionCollapsed (int index, bool collapsed);
+    bool setAllSectionsCollapsed (bool collapsed);
+    bool removeCollapsibleSection (int index);
+    /** Gives the active document's engine its collapsed sections: playback
+        skips them (AudioEngine::setPlaybackSkips; PR #287). Called by play()
+        and after a change of the sections, and while playing by MainWindow's
+        timer (undo, edits and loads also move the sections). */
+    void syncPlaybackSkips();
+    /** After a change of the sections: MainWindow applies the time window
+        (app.viewStart / viewEnd) and repaints the tracks. */
+    std::function<void()> onSectionsChanged;
     /** A move or resize from the spectrogram: drawings `items` become
         `updated` (same order), kept inside the spectrogram (the file's
         duration, 0 to Nyquist). One undoable step. */
@@ -1322,6 +1346,7 @@ public:
         sc::music::Sheet music;         // issue #225
         sc::session::Session session;   // issue #21
         std::vector<sc::issues::Place> issuePlaces;   // issue #258
+        sc::csec::SectionList sections;               // issue #283
     };
 
     TimeAnchoredState captureTimeAnchored () const;

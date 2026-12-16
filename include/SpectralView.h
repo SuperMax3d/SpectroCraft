@@ -10,6 +10,7 @@
 #include "SelectionEdit.h"   // the Move tool's drags on a spectral selection (issue #245)
 #include "TablesTrack.h"   // sc::tables::CursorLabel (table value readouts, issue #155)
 #include "WheelGestures.h"  // wheel / trackpad gestures (issue #211)
+#include "CollapsibleSectionsView.h"   // collapsible sections on the time ruler (issue #283)
 #include <array>
 #include <optional>
 #include <utility>
@@ -437,8 +438,17 @@ public:
 
     double getViewStart() const { return viewStart; }
     double getViewEnd() const { return viewEnd; }
+    // Time <-> x skip the collapsed sections (issue #283, app.timeFold()).
     double xToTime (int x) const;
     double timeToX (double t) const;
+    /** The time window's shown length: its collapsed sections taken out. */
+    double shownSpan() const;
+    /** Collapsible sections (issue #283): the main ruler strip they show on
+        (empty while this view draws no ruler) and their icons there. A click
+        on an icon collapses / expands its section, a right-click shows the
+        icon's menu (sc::csec::view::menuFor). */
+    juce::Rectangle<int> sectionStrip() const;
+    std::vector<sc::csec::view::Item> sectionItems() const;
 
     // Axis/ruler placement (View menu): the frequency axis sits on the left by
     // default and can be moved to the right; the time ruler sits at the top
@@ -664,6 +674,7 @@ private:
     juce::Range<double> selection{ 0, 0 };
     sc::selgain::Drag gainDrag_;   // the volume slider being dragged (issue #162)
     bool gainHover_ = false;
+    int sectionHover_ = -1;   // the collapsible section whose icon is under the mouse (issue #283)
     // Issue #245: the Move tool's drag of the spectral selection.
     sc::seledit::Drag selEdit_;
     bool selEditActive_ = false;
@@ -797,6 +808,7 @@ private:
     bool haveImage = false;
     int imgW = 0, imgH = 0;
     double imgT0 = -1, imgT1 = -1;
+    std::vector<std::pair<double, double>> imgGaps;   // the collapsed sections it was drawn with (issue #283)
     // Sample count at last render: a growing doc (recording) or in-place edit
     // must force a re-render even when the time window did not move.
     int64_t imgContentVer = -1;   // engine content version at last render
@@ -818,6 +830,11 @@ private:
         std::vector<int> channels;
         bool stereoPan = false;             // one row: channels 0 + 1 (issue #97)
         double t0 = 0.0, t1 = 0.0;          // time window
+        // Issue #283: the window's visible parts (real time) and their share
+        // of the width; empty = all of [t0, t1] (no collapsed section in it).
+        struct Piece { double t0 = 0.0, t1 = 0.0, f0 = 0.0, f1 = 1.0; };
+        std::vector<Piece> pieces;
+        double shownSpan = 0.0;             // the window's shown length (t1 - t0 without a fold)
         double fMin = 20.0, fMax = 20000.0; // frequency-axis limits
         double sampleRate = 0.0;
     };
