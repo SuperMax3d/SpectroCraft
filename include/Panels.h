@@ -545,7 +545,8 @@ public:
     float freqToY (double fHz) const;
     double yToFreq (float y) const;
 
-    // Half-speed incremental pan shared by the middle-drag: the delta is
+    // Half-speed incremental pan shared by the middle-drag and the axis
+    // strips' left-drags (issue #278): the delta is
     // measured from the last delivered cursor position (panLastX/panLastY
     // advance), so an edge clamp never accumulates and reversing direction
     // responds immediately - the same scheme as the waveform/spectral views.

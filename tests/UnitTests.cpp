@@ -9299,10 +9299,12 @@ static void testFFTViewInteractions()
         view.mouseDown (mkMouse (view, ax1, ay, lmb));
         view.mouseDrag (mkMouse (view, ax2, ay, lmb));
 
-        const double r = f0 / f1;   // log mode: multiply by the ratio
+        // Log mode: multiply by the ratio, at half speed (issue #278: half
+        // the step in log space, the square root of the ratio).
+        const double r = std::sqrt (f0 / f1);
         CHECK (std::abs (view.getFreqLo() - fLo0 * r) / fLo0 < 1e-6
               && std::abs (view.getFreqHi() - fHi0 * r) / fHi0 < 1e-6,
-               "bottom-axis drag pans the frequency window");
+               "bottom-axis drag pans the frequency window at half cursor speed");
 
         // Right strip: x beyond the plot.
         const double dbTop0 = view.getDbTop(), dbBot0 = view.getDbBottom();
@@ -9314,9 +9316,9 @@ static void testFFTViewInteractions()
         view.mouseDown (mkMouse (view, lx, ly1, lmb));
         view.mouseDrag (mkMouse (view, lx, ly2, lmb));
 
-        CHECK (std::abs (view.getDbTop() - (dbTop0 + (db0 - db1))) < 1e-6
-              && std::abs (view.getDbBottom() - (dbBot0 + (db0 - db1))) < 1e-6,
-               "level-axis drag pans the level window");
+        CHECK (std::abs (view.getDbTop() - (dbTop0 + 0.5 * (db0 - db1))) < 1e-6
+              && std::abs (view.getDbBottom() - (dbBot0 + 0.5 * (db0 - db1))) < 1e-6,
+               "level-axis drag pans the level window at half cursor speed");
     }
 
     // --- Cursor readout: snaps to the curve within a few pixels ---
@@ -15534,12 +15536,17 @@ static void testCurveAnalysisModes()
         CHECK (std::abs (view.getCurveViewT0() - 0.25) < 1e-4
              && std::abs (view.getCurveViewT1() - 0.75) < 1e-4,
               "zoomTimeAtX halves the window around the cursor");
-        view.mouseDown (mkMouse (view, midX, axisY, lmb));
-        view.mouseDrag (mkMouse (view, plot.getRight(), axisY, lmb));
-        view.mouseUp   (mkMouse (view, plot.getRight(), axisY, lmb));
-        CHECK (std::abs (view.getCurveViewT0() - 0.0) < 1e-4
-             && std::abs (view.getCurveViewT1() - 0.5) < 1e-4,
-              "bottom-axis drag pans the time window earlier");
+        // Half cursor speed (issue #278): each half-plot drag pans by a
+        // quarter of the window.
+        for (int k = 0; k < 2; ++k)
+        {
+            view.mouseDown (mkMouse (view, midX, axisY, lmb));
+            view.mouseDrag (mkMouse (view, plot.getRight(), axisY, lmb));
+            view.mouseUp   (mkMouse (view, plot.getRight(), axisY, lmb));
+            CHECK (std::abs (view.getCurveViewT0() - (0.125 - 0.125 * k)) < 1e-4
+                 && std::abs (view.getCurveViewT1() - (0.625 - 0.125 * k)) < 1e-4,
+                  "bottom-axis drag pans the time window earlier at half cursor speed");
+        }
 
         // Right-drag box from inside the plot sets both windows.
         const int xA = view.timeToX (0.2);   // current window is [0, 0.5]
@@ -32115,6 +32122,7 @@ static void testWriteDataToNewChannels()
 #include "regression/window_menu_261.inc"   // Window menu: the panels in alphabetical order (#261)
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
 #include "regression/move_selection_245.inc" // Move tool: drag the spectral selection to move it, its edges to stretch it (#245)
+#include "regression/analysis_pan_278.inc"  // Frequency Analysis: the axis drags pan step by step at half speed (#278)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32425,6 +32433,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("configuration panel: the View tab, F9 toggles (#260)", testConfigurationViewTab260);
     SC_RUN_TEST ("frequency analysis: the stored curves' right-click menu, Select Data (#246)", testStoredCurveMenu246);
     SC_RUN_TEST ("configuration panel: opacity sliders first, stored analysis range opacity (#246)", testOpacitySliders246);
+    SC_RUN_TEST ("frequency analysis: axis drags pan step by step at half speed (#278)", testAnalysisPan278);
     SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);
     SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);
     SC_RUN_TEST ("recording: take helpers, channels and rate (#237)", testRecordTakeHelpers237);
