@@ -24,7 +24,7 @@
 #include "WaveformView.h"
 #include "SpectralView.h"
 #include "Panels.h"
-#include "TextMacro.h"   // Ctrl+F2 (issue #267)
+#include "TextMacro.h"   // Shift+F2 (issue #267)
 #include "MarkerManager.h"
 #include "VideoAudio.h"
 #include "Resampler.h"
@@ -5879,11 +5879,11 @@ void MainWindow::installConfigViewOptions()
         app.settings.f9WaveformSpectrogramOnly = i == 1;
         if (app.onStateChange) app.onStateChange();   // saved with the settings
     };
-    // Issue #267: the Ctrl+F2 macro.
+    // Issue #267: the Shift+F2 macro.
     ConfigurationPanel::ViewText macro;
     macro.id = "macro";
-    macro.label = "Ctrl+F2 macro (one \"find => replace\" per line):";
-    macro.tooltip = "Ctrl+F2 on a list's selected items changes the text F2 would edit with these rules. Each line: "
+    macro.label = "Shift+F2 macro (one \"find => replace\" per line):";
+    macro.tooltip = "Shift+F2 on a list's selected items changes the text F2 would edit with these rules. Each line: "
                     "find => replace. Find is a regular expression (^ the start of the text, $ its end, \\b a word's "
                     "edge, (...) a group); replace may use $1..$9 (the groups) and $& (the match). The rules apply "
                     "together, from the start: at each place the first line that matches wins, so <1> => <2>, "
@@ -5906,7 +5906,16 @@ void MainWindow::installConfigViewOptions()
     configPanel_->setViewOptions (std::move (toggles), { f9 }, { macro });
 }
 
-// Ctrl+F2 (issue #267): the macro of Window > Configuration > View on the
+MainWindow::ListKey MainWindow::listKeyFor (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress (juce::KeyPress::F2Key, juce::ModifierKeys::noModifiers, 0))
+        return ListKey::edit;
+    if (key == juce::KeyPress (juce::KeyPress::F2Key, juce::ModifierKeys::shiftModifier, 0))
+        return ListKey::macro;   // issue #279 (Ctrl+F2 before)
+    return ListKey::none;
+}
+
+// Shift+F2 (issue #267): the macro of Window > Configuration > View on the
 // texts F2 would edit, in the list that has the keyboard focus (every
 // selected item; with the field open, its text).
 bool MainWindow::macroListSelection (const juce::Component* focus)
@@ -5927,13 +5936,13 @@ bool MainWindow::macroListSelection (const juce::Component* focus)
     const auto macro = sc::macro::parse (app.settings.textMacro);
     if (macro.empty())
     {
-        showNotice (macro.errors.isEmpty() ? juce::String ("No Ctrl+F2 macro: set one in Window > Configuration > View.")
-                                           : "Ctrl+F2 macro: " + macro.errors[0]);
+        showNotice (macro.errors.isEmpty() ? juce::String ("No Shift+F2 macro: set one in Window > Configuration > View.")
+                                           : "Shift+F2 macro: " + macro.errors[0]);
         return true;
     }
     const int n = target->applyToSelection ([&macro] (const juce::String& t) { return sc::macro::apply (macro, t); });
-    showNotice (n == 0 ? juce::String ("Ctrl+F2: no text changed.")
-                       : "Ctrl+F2: " + juce::String (n) + (n == 1 ? " text changed." : " texts changed."));
+    showNotice (n == 0 ? juce::String ("Shift+F2: no text changed.")
+                       : "Shift+F2: " + juce::String (n) + (n == 1 ? " text changed." : " texts changed."));
     syncSharedState();
     return true;
 }
@@ -13328,11 +13337,13 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     }
     // F2 edits the selected item of the list that has the keyboard focus, as
     // a slow second click does (issue #257); it no longer adds a marker.
-    if (key == juce::KeyPress (juce::KeyPress::F2Key, juce::ModifierKeys::noModifiers, 0))
-        return editListSelection (juce::Component::getCurrentlyFocusedComponent ());
-    // Ctrl+F2 runs the text macro on them (issue #267).
-    if (key == juce::KeyPress (juce::KeyPress::F2Key, juce::ModifierKeys::commandModifier, 0))
-        return macroListSelection (juce::Component::getCurrentlyFocusedComponent ());
+    // Shift+F2 runs the text macro on them (issue #267; Ctrl+F2 before #279).
+    switch (listKeyFor (key))
+    {
+        case ListKey::edit:  return editListSelection (juce::Component::getCurrentlyFocusedComponent ());
+        case ListKey::macro: return macroListSelection (juce::Component::getCurrentlyFocusedComponent ());
+        case ListKey::none:  break;
+    }
     if (key == juce::KeyPress (juce::KeyPress::F8Key, juce::ModifierKeys::noModifiers, 0))
     {
         // Region marker spanning the selection if there is one,
@@ -14035,7 +14046,7 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "s", "Time Range" }, { "m", "Marquee" }, { "l", "Lasso" }, { "p", "Paintbrush" }, { "g", "Line" },
             { "v", "Move" },
             { "[", "Brush Smaller" }, { "]", "Brush Larger" }, { "f3", "Find Next" }, { "cmd+f3", "Find Previous" },
-            { "cmd+l", "Loop" }, { "f2", "Edit the list's selected item" }, { "cmd+f2", "Run the text macro on the list's selected items" }, { "f8", "Add Marker" }, { "f9", "Waveform / Spectrogram" },
+            { "cmd+l", "Loop" }, { "f2", "Edit the list's selected item" }, { "shift+f2", "Run the text macro on the list's selected items" }, { "f8", "Add Marker" }, { "f9", "Waveform / Spectrogram" },
             { "shift+f9", "Waveform / Spectrogram" } };
         for (int c = 1; c <= 9; ++c)
         {

@@ -200,7 +200,7 @@ struct Settings
     // false (the default) cycles Both -> Waveform -> Spectrogram; true toggles
     // Waveform only <-> Spectrogram only (from Both, F9 goes to Waveform).
     bool f9WaveformSpectrogramOnly = false;
-    // Issue #267: the Ctrl+F2 macro's rules, one "find => replace" per line
+    // Issue #267: the Shift+F2 macro's rules, one "find => replace" per line
     // (include/TextMacro.h; Window > Configuration > View). Empty: none.
     juce::String textMacro;
     // Selection > Size in Percentage (PR #203), persisted: on, the Paintbrush

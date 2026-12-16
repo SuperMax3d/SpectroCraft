@@ -1,5 +1,5 @@
 #pragma once
-// SpectroCraft - the text macro of Ctrl+F2 (issue #267; set in Window >
+// SpectroCraft - the text macro of Shift+F2 (issue #267; set in Window >
 // Configuration > View). The macro is a list of find / replace rules, one per
 // line:
 //

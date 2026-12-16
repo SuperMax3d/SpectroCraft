@@ -56,7 +56,7 @@ public:
         std::function<int()> get;
         std::function<void (int)> set;
     };
-    /** Issue #267: a text of the View tab on several lines (the Ctrl+F2
+    /** Issue #267: a text of the View tab on several lines (the Shift+F2
         macro): its label, the field, an Examples menu that fills it, and a
         line under it saying what `check` makes of the text (an error in red). */
     struct ViewText
