@@ -86,7 +86,10 @@ private:
 /** Trimming a file by dragging one of its edges (PR #24 review), with Move
     Files armed: the edge follows the mouse inside the whole file (what is
     hidden can come back), never over a neighbour of its track, snapping like
-    a move (Shift turns it off). Not for the main file. */
+    a move (Alt turns it off). The main file too (issue #273).
+    Issue #273: with `repeat` (Shift held) the edge goes past the file's ends
+    and the file repeats there; a repeated file's edges always do that (at
+    least one whole copy stays). */
 class TrimGesture
 {
 public:
@@ -95,16 +98,18 @@ public:
         int clip = -1;
         int64_t offset = 0, length = 0;
         bool valid = false;
+        bool repeat = false;   // the result repeats the file (Application::repeatSessionFile)
     };
 
-    /** The referenced file whose left or right edge is within 4 pixels of p
-        (-1 when none); *left says which edge. For the resize cursor too. */
+    /** The file whose left or right edge is within 4 pixels of p (-1 when
+        none); *left says which edge. For the resize cursor too. */
     static int edgeAt (const Session& s, const ViewGeometry& g, juce::Point<int> p, bool* left = nullptr);
     bool begin (const Session& s, const ViewGeometry& g, juce::Point<int> p);
-    void drag (const Session& s, const ViewGeometry& g, juce::Point<int> p, bool snap, double playheadSecs);
+    void drag (const Session& s, const ViewGeometry& g, juce::Point<int> p, bool snap, double playheadSecs,
+               bool repeat = false);
     Target end();
     void cancel() noexcept { clip_ = -1; }
-    bool active() const noexcept { return clip_ >= 1; }
+    bool active() const noexcept { return clip_ >= 0; }
     const Target& target() const noexcept { return cur_; }
     void paint (juce::Graphics& gr, const Session& s, const ViewGeometry& g) const;
 
@@ -113,6 +118,36 @@ private:
     bool left_ = false;
     Target cur_;
     bool snapped_ = false;
+};
+
+/** Issue #273: where a repeated file repeats - a dashed line at each copy's
+    start on its grid, and the indicator (a solid line with a handle at the
+    top) at the end of its own copy. */
+void paintRepeats (juce::Graphics& gr, const Session& s, const ViewGeometry& g);
+
+/** Issue #273: dragging a repeated file's indicator changes how much of the
+    file repeats (from its visible start); the clip keeps its range. */
+class LoopGesture
+{
+public:
+    struct Target
+    {
+        int clip = -1;
+        int64_t loopLength = 0;
+    };
+    /** The repeated file whose indicator is within 4 pixels of p (-1 when none). */
+    static int indicatorAt (const Session& s, const ViewGeometry& g, juce::Point<int> p);
+    bool begin (const Session& s, const ViewGeometry& g, juce::Point<int> p);
+    void drag (const Session& s, const ViewGeometry& g, juce::Point<int> p);
+    Target end();
+    void cancel() noexcept { clip_ = -1; }
+    bool active() const noexcept { return clip_ >= 0; }
+    const Target& target() const noexcept { return cur_; }
+    void paint (juce::Graphics& gr, const Session& s, const ViewGeometry& g) const;
+
+private:
+    int clip_ = -1;
+    Target cur_;
 };
 
 } // namespace sc::session

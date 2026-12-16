@@ -531,11 +531,27 @@ public:
         empty: it takes the file's) and the place must be free. A track left
         empty stays (Remove Track takes it away). */
     bool moveSessionFile (int index, int lane, int64_t offset, std::string* errOut = nullptr);
-    /** Trims file `index` (not the main one): its part on the timeline
-        becomes [offset, offset + length), anywhere inside the whole file.
-        What falls outside is hidden, not deleted: dragging the edge back out
-        shows it again, and saving writes the whole file. One undoable step. */
+    /** Trims file `index` (the main one too since issue #273): its part on
+        the timeline becomes [offset, offset + length), anywhere inside the
+        whole file (and not before 0). What falls outside is hidden, not
+        deleted: dragging the edge back out shows it again, and saving writes
+        the whole file. One undoable step. Not for a repeated file. */
     bool trimSessionFile (int index, int64_t offset, int64_t length, std::string* errOut = nullptr);
+    /** Issue #273 (Shift + drag of an edge with Move): file `index` (the main
+        one too) covers [offset, offset + length), its visible part repeated
+        end to end on its grid (the copy in place stays where it is). The
+        range keeps at least one whole copy; back to one copy in place, the
+        file no longer repeats. One undoable step; the file is not changed. */
+    bool repeatSessionFile (int index, int64_t offset, int64_t length, std::string* errOut = nullptr);
+    /** Issue #273 (the repeat indicator dragged): the repeated part of file
+        `index` becomes `unitLength` samples of the file (from its visible
+        start; more of the file shows, or less), laid again over the same
+        range. One undoable step; the file is not changed. */
+    bool setSessionLoopLength (int index, int64_t unitLength, std::string* errOut = nullptr);
+    /** After a session layout change made from a view (move, trim, repeat):
+        MainWindow refreshes as after an edit (the time window follows a
+        shorter or longer session; issue #273). */
+    std::function<void()> onSessionLayoutChanged;
     /** Takes file `index` out of the session; its own file is not touched.
         Its audio leaves the composite (unsaved edits made to it are lost). */
     bool removeSessionFile (int index, std::string* errOut = nullptr);

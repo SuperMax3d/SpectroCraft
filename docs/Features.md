@@ -1473,7 +1473,11 @@ of their own. They are referenced from the open file's metadata, can be moved
 (**Selection > Move**, V, or by dragging their name; they snap unless
 Shift is held), outlined (**Window > Configuration > View > Show File Borders**) and removed
 (right-click **Remove File**), and are saved back to their own files when the
-open file is saved. Channels are named and played by track (two stereo tracks:
+open file is saved. With Move, dragging a file's edge trims it - the open (main)
+file too since issue #273 - and **Shift + dragging an edge repeats the file**
+past its end or start (its visible part, end to end; a dashed line where each
+copy starts, and an indicator at the end of the copy in place that sets how much
+of the file repeats over the same range; edits of any copy go to every copy). Channels are named and played by track (two stereo tracks:
 L, R, L, R). See [sessions.md](sessions.md) for the details and the limits of
 this version.
 

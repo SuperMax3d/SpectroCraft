@@ -429,12 +429,17 @@ public:
         file's own region, wherever it sits on the timeline - whichever path
         asks for the save (Save, Save As, batch, AI control); the markers'
         RIFF cues are written in the file's own time. 0 = the whole content
-        (the default). */
-    void setSaveRegion (int channels, int64_t start, int64_t length)
+        (the default). Issue #273: `head` / `tail` (one row per channel) are
+        the main file's hidden start and end (trims), written around the
+        region; its cues are shifted by start - head. */
+    using HiddenRows = std::shared_ptr<const std::vector<std::vector<float>>>;
+    void setSaveRegion (int channels, int64_t start, int64_t length, HiddenRows head = {}, HiddenRows tail = {})
     {
         saveRegionChannels = channels;
         saveRegionStart = std::max<int64_t> (0, start);
         saveRegionLength = length;
+        saveRegionHead = std::move (head);
+        saveRegionTail = std::move (tail);
     }
     int saveRegionChannelCount() const noexcept { return saveRegionChannels; }
     int64_t saveRegionStartSample() const noexcept { return saveRegionStart; }
@@ -563,6 +568,7 @@ private:
     int saveRegionChannels = 0;      // see setSaveRegion()
     int64_t saveRegionStart = 0;
     int64_t saveRegionLength = 0;
+    HiddenRows saveRegionHead, saveRegionTail;   // the main file's trims (issue #273)
     const std::vector<Marker>* saveMarkers = nullptr;   // for WAV cue/adtl chunks
     const std::string* saveScttJson = nullptr;          // for the WAV SCTT chunk
     const sc::MetaMode* saveMetaMode = nullptr;         // for WAV metadata mode

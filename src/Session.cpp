@@ -175,6 +175,11 @@ namespace
     }
 }
 
+namespace
+{
+    int64_t positiveMod (int64_t v, int64_t m) { return m > 0 ? ((v % m) + m) % m : 0; }
+}
+
 void warpForDeletion (Session& s, int64_t a, int64_t b)
 {
     if (b <= a) return;
@@ -182,6 +187,10 @@ void warpForDeletion (Session& s, int64_t a, int64_t b)
     for (auto& c : s.clips)
     {
         const int64_t start = w (c.offset), end = w (c.end());
+        // A repeated clip whose start was cut: its grid follows what is left
+        // after the cut (issue #273).
+        if (c.repeats() && c.offset >= a && c.offset < b)
+            c.loopPhase = positiveMod (c.offset + c.loopPhase - b, c.loopLength);
         c.offset = start;
         c.length = std::max<int64_t> (0, end - start);
     }
@@ -244,6 +253,24 @@ std::vector<std::vector<float>> buildComposite (const Session& s,
         for (int ch = 0; ch < nch && ch < (int) data[i].size(); ++ch)
         {
             const auto& src = data[i][(size_t) ch];
+            if (c.repeats())
+            {
+                // Issue #273: the unit laid end to end on the clip's grid.
+                const int64_t L = (int64_t) src.size();
+                const int64_t n = std::min (c.length, len - c.offset);
+                if (L <= 0 || n <= 0) continue;
+                auto& dst = out[(size_t) (first + ch)];
+                int64_t p = 0;
+                while (p < n)
+                {
+                    const int64_t u = positiveMod (p - c.loopPhase, L);
+                    const int64_t k = std::min (n - p, L - u);
+                    std::copy (src.begin() + (std::ptrdiff_t) u, src.begin() + (std::ptrdiff_t) (u + k),
+                               dst.begin() + (std::ptrdiff_t) (c.offset + p));
+                    p += k;
+                }
+                continue;
+            }
             const int64_t n = std::min<int64_t> ((int64_t) src.size(), std::min (c.length, len - c.offset));
             if (n > 0)
                 std::copy (src.begin(), src.begin() + (std::ptrdiff_t) n,
@@ -281,16 +308,17 @@ uint64_t regionHash (const Session& s, int index,
     for (int ch = 0; ch < nch; ++ch)
     {
         hidden (c.head, ch);
-        for (int64_t pos = 0; pos < c.length; pos += block)
+        const int64_t unit = c.unitLength(), at = c.unitStart();   // a repeated file: its own copy (#273)
+        for (int64_t pos = 0; pos < unit; pos += block)
         {
-            const int64_t n = std::min (block, c.length - pos);
+            const int64_t n = std::min (block, unit - pos);
             std::fill (buf.begin(), buf.begin() + (std::ptrdiff_t) n, 0.0f);
-            read (first + ch, c.offset + pos, n, buf.data());
+            read (first + ch, at + pos, n, buf.data());
             mix (buf.data(), n);
         }
         hidden (c.tail, ch);
     }
-    h ^= (uint64_t) (c.headLength + c.length + c.tailLength);
+    h ^= (uint64_t) (c.headLength + c.unitLength() + c.tailLength);
     return h;
 }
 
@@ -331,6 +359,44 @@ std::vector<std::vector<float>> joinTrimmed (const Clip& c, const std::vector<st
     return out;
 }
 
+int64_t unitIndexAt (const Clip& c, int64_t t)
+{
+    return positiveMod (t - c.unitStart(), c.unitLength());
+}
+
+std::vector<int64_t> repeatStarts (const Clip& c)
+{
+    std::vector<int64_t> out;
+    const int64_t L = c.unitLength();
+    if (L <= 0) return out;
+    for (int64_t g = c.unitStart() - ((c.unitStart() - c.offset + L - 1) / L) * L; g < c.end(); g += L)
+        out.push_back (g);
+    return out;
+}
+
+int64_t repeatLeftLimit (const Clip& c, int64_t end)
+{
+    const int64_t L = c.unitLength(), G = c.unitStart();
+    if (L <= 0) return c.offset;
+    // The last grid start g with g + L <= end.
+    const int64_t k = (int64_t) std::floor ((double) (end - L - G) / (double) L);
+    return G + k * L;
+}
+
+int64_t repeatRightLimit (const Clip& c, int64_t start)
+{
+    const int64_t L = c.unitLength(), G = c.unitStart();
+    if (L <= 0) return c.end();
+    // The first grid start g >= start, then its end.
+    const int64_t k = (int64_t) std::ceil ((double) (start - G) / (double) L);
+    return G + k * L + L;
+}
+
+int64_t phaseFor (const Clip& c, int64_t start)
+{
+    return positiveMod (c.unitStart() - start, c.unitLength());
+}
+
 juce::var toVar (const Session& s, const juce::File& baseDir)
 {
     auto* root = new juce::DynamicObject();
@@ -339,6 +405,19 @@ juce::var toVar (const Session& s, const juce::File& baseDir)
     root->setProperty ("lanes", lanes);
     if (! s.clips.empty() && s.clips[0].offset != 0)
         root->setProperty ("mainOffset", (juce::int64) s.clips[0].offset);
+    if (! s.clips.empty())
+    {
+        // The main file trimmed or repeated (issue #273).
+        const auto& m = s.clips[0];
+        if (m.headLength > 0) root->setProperty ("mainTrimStart", (juce::int64) m.headLength);
+        if (m.tailLength > 0) root->setProperty ("mainTrimEnd", (juce::int64) m.tailLength);
+        if (m.repeats())
+        {
+            root->setProperty ("mainLoop", (juce::int64) m.loopLength);
+            root->setProperty ("mainLoopPhase", (juce::int64) m.loopPhase);
+            root->setProperty ("mainLength", (juce::int64) m.length);
+        }
+    }
     if (s.referencedSave != Session::SaveMode::ask)
         root->setProperty ("referencedSave", s.referencedSave == Session::SaveMode::copies ? "copies" : "overwrite");
     juce::Array<juce::var> files;
@@ -354,6 +433,11 @@ juce::var toVar (const Session& s, const juce::File& baseDir)
         if (c.headLength > 0) o->setProperty ("trimStart", (juce::int64) c.headLength);
         if (c.tailLength > 0) o->setProperty ("trimEnd", (juce::int64) c.tailLength);
         if (c.ownCopy) o->setProperty ("ownCopy", true);
+        if (c.repeats())
+        {
+            o->setProperty ("loop", (juce::int64) c.loopLength);       // issue #273
+            o->setProperty ("loopPhase", (juce::int64) c.loopPhase);
+        }
         files.add (juce::var (o));
     }
     root->setProperty ("files", files);
@@ -372,6 +456,23 @@ Session fromVar (const juce::var& v, const juce::File& baseDir, const juce::File
 
     if (!v.isObject()) return s;
     s.clips[0].offset = std::max<juce::int64> (0, (juce::int64) v.getProperty ("mainOffset", 0));
+    {
+        // The main file trimmed or repeated (issue #273): `length` becomes
+        // what the timeline shows (openSessionOf cuts the hidden parts off).
+        auto& m = s.clips[0];
+        m.headLength = std::max<juce::int64> (0, (juce::int64) v.getProperty ("mainTrimStart", 0));
+        m.tailLength = std::max<juce::int64> (0, (juce::int64) v.getProperty ("mainTrimEnd", 0));
+        if (m.headLength + m.tailLength >= mainLength)
+            m.headLength = m.tailLength = 0;   // the file is shorter now: whole
+        m.length = mainLength - m.headLength - m.tailLength;
+        const int64_t loop = std::max<juce::int64> (0, (juce::int64) v.getProperty ("mainLoop", 0));
+        if (loop > 0)
+        {
+            m.loopLength = m.length;   // the visible part as it is now
+            m.loopPhase = positiveMod ((juce::int64) v.getProperty ("mainLoopPhase", 0), m.loopLength);
+            m.length = std::max<int64_t> (m.loopPhase + m.loopLength, (juce::int64) v.getProperty ("mainLength", (juce::int64) m.length));
+        }
+    }
     {
         const juce::String mode = v.getProperty ("referencedSave", "").toString();
         s.referencedSave = mode == "copies" ? Session::SaveMode::copies
@@ -397,6 +498,8 @@ Session fromVar (const juce::var& v, const juce::File& baseDir, const juce::File
             c.headLength = std::max<juce::int64> (0, (juce::int64) f.getProperty ("trimStart", 0));
             c.tailLength = std::max<juce::int64> (0, (juce::int64) f.getProperty ("trimEnd", 0));
             c.ownCopy = (bool) f.getProperty ("ownCopy", false);
+            c.loopLength = std::max<juce::int64> (0, (juce::int64) f.getProperty ("loop", 0));   // issue #273
+            c.loopPhase = c.loopLength > 0 ? positiveMod ((juce::int64) f.getProperty ("loopPhase", 0), c.loopLength) : 0;
             if (c.lane < 0 || c.lane >= s.numLanes() || c.file == juce::File()) continue;
             s.clips.push_back (c);
         }

@@ -2979,26 +2979,41 @@ bool AudioEngine::saveFileImpl (const juce::File& file) const
     // Application::saveDocument. A plain engine holding just the region does
     // the writing, with this engine's save settings (markers, chunks, mode).
     if (saveRegionChannels > 0
-        && (saveRegionChannels != nchans || saveRegionStart != 0 || saveRegionLength != totalSamples))
+        && (saveRegionChannels != nchans || saveRegionStart != 0 || saveRegionLength != totalSamples
+            || saveRegionHead != nullptr || saveRegionTail != nullptr))
     {
         const int chans = std::min (saveRegionChannels, nchans);
         const int64_t start = std::clamp<int64_t> (saveRegionStart, 0, totalSamples);
         const int64_t len = std::clamp<int64_t> (saveRegionLength, 0, totalSamples - start);
         if (chans <= 0)
             return false;
-        std::vector<std::vector<float>> part ((size_t) chans, std::vector<float> ((size_t) len));
+        // The main file's hidden start and end (trims, issue #273) around it.
+        auto hiddenLen = [chans] (const HiddenRows& h)
+        {
+            return h != nullptr && (int) h->size() >= chans ? (int64_t) (*h)[0].size() : (int64_t) 0;
+        };
+        const int64_t headLen = hiddenLen (saveRegionHead), tailLen = hiddenLen (saveRegionTail);
+        std::vector<std::vector<float>> part ((size_t) chans, std::vector<float> ((size_t) (headLen + len + tailLen)));
         for (int ch = 0; ch < chans; ++ch)
-            if (len > 0 && !readSamples (ch, start, len, part[(size_t) ch].data()))
+        {
+            auto& row = part[(size_t) ch];
+            if (headLen > 0) std::copy ((*saveRegionHead)[(size_t) ch].begin(), (*saveRegionHead)[(size_t) ch].end(), row.begin());
+            if (len > 0 && !readSamples (ch, start, len, row.data() + headLen))
                 return false;
+            if (tailLen > 0)
+                std::copy ((*saveRegionTail)[(size_t) ch].begin(), (*saveRegionTail)[(size_t) ch].end(),
+                           row.begin() + (std::ptrdiff_t) (headLen + len));
+        }
         AudioEngine sub;
         if (!sub.initNew (chans, rate, &part))
             return false;
         sub.forceRf64 = forceRf64;
         // RIFF cues in the file's own time (the metadata keeps the timeline's).
         std::vector<Marker> shifted;
-        if (saveMarkers != nullptr && start > 0)
+        const int64_t fileStart = start - headLen;   // where the file's first sample sits on the timeline
+        if (saveMarkers != nullptr && fileStart != 0)
         {
-            const double dt = (double) start / rate;
+            const double dt = (double) fileStart / rate;
             for (Marker m : *saveMarkers)
             {
                 m.start -= dt;
@@ -3006,7 +3021,7 @@ bool AudioEngine::saveFileImpl (const juce::File& file) const
                 if (m.start >= 0.0) shifted.push_back (m);
             }
         }
-        sub.saveMarkers = (saveMarkers != nullptr && start > 0) ? &shifted : saveMarkers;
+        sub.saveMarkers = (saveMarkers != nullptr && fileStart != 0) ? &shifted : saveMarkers;
         sub.saveScttJson = saveScttJson;
         sub.saveMetaMode = saveMetaMode;
         sub.saveScmdBuilder = saveScmdBuilder;

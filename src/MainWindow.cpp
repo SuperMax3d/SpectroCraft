@@ -1090,6 +1090,9 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
 
     // Panels notify us when they change shared state
     app.onStateChange = [this] { syncSharedState(); };
+    // Issue #273: a file moved, trimmed or repeated from a view changes the
+    // session's length: the time window follows it as after any edit.
+    app.onSessionLayoutChanged = [this] { refreshAfterEdit(); };
     app.onShowMarkersFolder = [this] { showMarkersFolderPanel (); };
 
     // The footer's editable selection fields push new start/stop values back
@@ -1488,6 +1491,7 @@ MainWindow::~MainWindow()
     // The Application outlives this window (tests reuse it; shutdown resets
     // the window first): uninstall every callback that captured `this`.
     app.onStateChange = nullptr;
+    app.onSessionLayoutChanged = nullptr;
     app.onSetTimeWindow = nullptr;
     app.onArmNewDrawing = nullptr;
     app.onDrawingsChanged = nullptr;
