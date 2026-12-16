@@ -146,8 +146,9 @@ static void testStereoPanModel285()
                "#285: three columns without titles: Position, Angle, Distance");
         juce::String why;
         CHECK (pc::keyframesFromText ("hello world", r, g, &why).empty() && why.isNotEmpty(), "#285: text without keyframes: none, and why");
-        const auto far = pc::keyframesFromText ("Position\tX (m)\tY (m)\n0.5\t9\t9\n", r, g);
-        CHECK (far.size() == 1 && pc::distanceOf (far[0].p) <= g.maxDistance + 1e-9, "#285: a pasted place is kept on the map");
+        // (Not named "far" / "near": Windows headers define them as macros.)
+        const auto offMap = pc::keyframesFromText ("Position\tX (m)\tY (m)\n0.5\t9\t9\n", r, g);
+        CHECK (offMap.size() == 1 && pc::distanceOf (offMap[0].p) <= g.maxDistance + 1e-9, "#285: a pasted place is kept on the map");
     }
 
     // ---- Presets -------------------------------------------------------------------
