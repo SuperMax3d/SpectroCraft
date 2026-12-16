@@ -96,7 +96,14 @@ bool TableCellEditor::isTheSelection (int row) const
 {
     if (rowIsTheSelection)
         return rowIsTheSelection (row);
-    return table_.getNumSelectedRows() == 1 && table_.isRowSelected (row);
+    // An entry on several rows (rowSpanOf, issues #161 / #288) is selected
+    // as a whole: its rows, and nothing else.
+    juce::Range<int> span (row, row + 1);
+    if (rowSpanOf)
+        if (const auto r = rowSpanOf (row); r.contains (row))
+            span = r;
+    const auto sel = table_.getSelectedRows();
+    return sel.getNumRanges() == 1 && sel.getRange (0) == span;
 }
 
 bool TableCellEditor::beginEdit (int row, int columnId)
@@ -118,6 +125,7 @@ bool TableCellEditor::beginEdit (int row, int columnId)
     table_.scrollToEnsureRowIsOnscreen (span.getStart());
     cell = table_.getCellPosition (columnId, span.getStart(), true);
     const auto last = table_.getCellPosition (columnId, span.getEnd() - 1, true);
+    row = span.getStart();   // the entry's first row stands for it (issue #288)
     row_ = row;
     col_ = columnId;
     const juce::String text = textFor ? textFor (row, columnId) : juce::String();

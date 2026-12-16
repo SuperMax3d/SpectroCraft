@@ -125,8 +125,8 @@ static void testIssuesPanel277()
         // F2 on an issue: its Description; on a comment's row: its text.
         auto& ed = panel.cellEditor();
         panel.setExpanded (id, true);
-        CHECK (panel.numRows() == 2, "#277: the issue and its comment");
-        CHECK (ed.editColumnFor (0) == descCol && ed.editColumnFor (1) == descCol,
+        CHECK (panel.numRows() == 3, "#277: the issue (two lines, #288) and its comment");
+        CHECK (ed.editColumnFor (0) == descCol && ed.editColumnFor (2) == descCol,
                "#277: F2's column is Description, for the issue and its comment");
         panel.listTable().selectRow (0);
         CHECK (ed.editSelection() && ed.editingColumn() == descCol && ed.field().getText() == "first line\nsecond line",

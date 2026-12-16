@@ -1767,6 +1767,10 @@ public:
     Row listRow (int row) const { syncRows(); return row >= 0 && row < (int) rows_.size() ? rows_[(size_t) row] : Row {}; }
     /** The stored selection a row shows (-1 for a group row). */
     int itemOfRow (int row) const { return listRow (row).item; }
+    /** Issue #288: a stored selection whose name or comment has several lines
+        takes one row per line (Row::line); the rows of the entry shown on
+        `row`. The list selects and edits an entry as a whole. */
+    juce::Range<int> entryRows (int row) const { syncRows(); return sc::groups::entryRows (rows_, row); }
     /** The group whose own row is `row` (0 when it is a selection's row). */
     int groupOfRow (int row) const { return listRow (row).item < 0 ? listRow (row).group : 0; }
     /** The stored selections the rows stand for: a group row is all its members. */
@@ -1962,6 +1966,10 @@ public:
     Row listRow (int row) const { return row >= 0 && row < (int) rows_.size() ? rows_[(size_t) row] : Row {}; }
     /** The drawing a row shows (-1 for a group row). */
     int itemOfRow (int row) const;
+    /** Issue #288: a drawing whose comment has several lines takes one row
+        per line (Row::line); the rows of the entry shown on `row`. The list
+        selects and edits an entry as a whole. */
+    juce::Range<int> entryRows (int row) const { return sc::groups::entryRows (rows_, row); }
     /** The drawings the rows stand for: a group row is all its members. */
     std::vector<int> itemsOfRows (const std::vector<int>& rows) const;
     /** Group / Ungroup the selected drawings (right-click menu). */

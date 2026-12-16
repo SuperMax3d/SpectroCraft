@@ -6293,6 +6293,13 @@ static bool findRowInDirection (int n, int anchor, int dir,
     return false;
 }
 
+// Issue #288: the rows a stored selection takes in its list (the lines of its
+// name or of its comment, the more).
+static int selectionLines288 (const SavedSpectralSelection& s)
+{
+    return std::max (sc::ui::textLines (s.name).size (), sc::ui::textLines (s.comment).size ());
+}
+
 // Issue #94: a group's row may be edited in place when the list's selection
 // is that row, alone or with its own members' rows (selecting a group's row
 // selects its members too).
@@ -6302,13 +6309,16 @@ static bool groupAwareSoleSelection (const PanelT& p, int row)
     const auto sel = p.selectedRowIndices ();
     if (std::find (sel.begin (), sel.end (), row) == sel.end ())
         return false;
-    if (sel.size () == 1)
+    // The rows of one entry (its lines, issue #288) count once.
+    const int rowItem = p.itemOfRow (row), rowGroup = p.groupOfRow (row);
+    auto sameEntry = [&p, rowItem, rowGroup] (int r) { return p.itemOfRow (r) == rowItem && p.groupOfRow (r) == rowGroup; };
+    if (std::all_of (sel.begin (), sel.end (), sameEntry))
         return true;
-    if (p.groupOfRow (row) == 0)
+    if (rowGroup == 0)
         return false;
     const auto members = p.itemsOfRows ({ row });
     for (const int r : sel)
-        if (r != row)
+        if (! sameEntry (r))
         {
             const int item = p.itemOfRow (r);
             if (item < 0 || std::find (members.begin (), members.end (), item) == members.end ())
@@ -8788,6 +8798,10 @@ std::vector<int> SelectionPanel::currentRowsKey () const
         key.push_back (-1);
         for (const auto& g : d->selectionGroups.list)
             if (g.collapsed) key.push_back (g.id);
+        // Issue #288: an entry takes one row per line of its name or comment.
+        key.push_back (-2);
+        for (const auto& sel : d->savedSelections)
+            key.push_back (selectionLines288 (sel));
     }
     return key;
 }
@@ -8801,12 +8815,24 @@ void SelectionPanel::rebuildRows () const
     if (d == nullptr)
         return;
     rows_ = sc::groups::buildRows (d->selectionGroupIds (), d->selectionGroups);
+    // Issue #288: a stored selection whose name or comment has several lines
+    // takes one row per line, like a marker (#161).
+    auto spread = [this, d]
+    {
+        rows_ = sc::groups::withLines (rows_, [d] (int item)
+        {
+            return item < (int) d->savedSelections.size () ? selectionLines288 (d->savedSelections[(size_t) item]) : 1;
+        });
+    };
     // The search field (issue #264): a stored selection shows when its name
     // or comment matches, a group's row when its name or one of its members
     // does (a group whose name matches shows all its members).
     const auto q = searchEdit_.getText ();
     if (q.trim ().isEmpty ())
+    {
+        spread ();
         return;
+    }
     auto groupMatches = [&] (int g) { return sc::ui::listSearchMatches (q, { d->selectionGroups.nameOf (g) }); };
     std::vector<Row> kept;
     for (const auto& r : rows_)
@@ -8822,6 +8848,7 @@ void SelectionPanel::rebuildRows () const
             kept.push_back (r);
     }
     rows_ = std::move (kept);
+    spread ();
 }
 
 bool SelectionPanel::isItemShown (int item) const
@@ -8955,15 +8982,17 @@ void SelectionPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int col
     const SavedSpectralSelection& s = d->savedSelections [(size_t) row.item];
     const int indent = row.group != 0 ? sc::groups::kDisclosureW : 0;   // a group's members sit under it
 
+    // A row is one line of the entry (issue #288).
     if (columnId == 1)   // name
     {
         g.setColour (juce::Colours::white);
-        g.drawText (s.name, 4 + indent, 0, width - 8 - indent, height, juce::Justification::centredLeft, false);
+        g.drawText (sc::ui::textLine (s.name, row.line), 4 + indent, 0, width - 8 - indent, height,
+                    juce::Justification::centredLeft, false);
     }
     else   // comment (fills the remainder of the table)
     {
         g.setColour (juce::Colours::lightgrey);
-        g.drawText (s.comment, 4, 0, width - 8, height, juce::Justification::centredLeft, false);
+        g.drawText (sc::ui::textLine (s.comment, row.line), 4, 0, width - 8, height, juce::Justification::centredLeft, false);
     }
 }
 
@@ -9043,6 +9072,11 @@ SelectionPanel::SelectionPanel (Application& appIn)
     // Issue #94: a slow second click edits a Name or a Comment in place; a
     // group's row has only its name.
     cellEdit_.rowIsTheSelection = [this] (int row) { return groupAwareSoleSelection (*this, row); };
+    // Issue #288: an entry on several rows is selected and edited as one
+    // (Shift+Enter starts a new line in its name or comment).
+    table.rowGroupOf = [this] (int row) { return entryRows (row); };
+    cellEdit_.rowSpanOf = [this] (int row) { return entryRows (row); };
+    cellEdit_.allowsLineBreaks = [this] (int row, int col) { return groupOfRow (row) == 0 && (col == 1 || col == 2); };
     cellEdit_.canEdit = [this] (int row, int col)
     {
         const auto* d = app.doc ();
@@ -9134,7 +9168,7 @@ void SelectionPanel::refresh()
     }
     else if (d != nullptr && ! (rows_.size () == rowsBefore.size ()
                                 && std::equal (rows_.begin (), rows_.end (), rowsBefore.begin (),
-                                               [] (const Row& a, const Row& b) { return a.item == b.item && a.group == b.group; })))
+                                               [] (const Row& a, const Row& b) { return a.item == b.item && a.group == b.group && a.line == b.line; })))
     {
         std::vector<int> live;
         for (int i : selectedItems)
@@ -9341,7 +9375,7 @@ void SelectionPanel::mouseDown (const juce::MouseEvent& e)
     {
         anchorRow = row;
         juce::SparseSet<int> sel;
-        sel.addRange ({ row, row + 1 });
+        sel.addRange (entryRows (row));   // an entry on several rows as a whole (#288)
         table.setSelectedRows (sel, juce::sendNotification); // -> onSelectionSetChanged
     }
 
@@ -9521,12 +9555,11 @@ void SelectionPanel::onRowClicked (int row, const juce::MouseEvent& e)
     if (e.mods.isShiftDown ())
     {
         // Excel: the selection becomes EXACTLY anchor..row (JUCE's built-in
-        // shift behaviour unions instead), then fit everything selected.
+        // shift behaviour unions instead), whole entries at both ends (issue
+        // #288), then fit everything selected.
         const int n = (int) rows_.size ();
         const int a = (anchorRow >= 0 && anchorRow < n) ? anchorRow : row;
-        juce::SparseSet<int> sel;
-        sel.addRange ({ std::min (a, row), std::max (a, row) + 1 });
-        table.setSelectedRows (sel, juce::sendNotification);
+        table.setSelectedRows (sc::groups::entryRange (rows_, a, row), juce::sendNotification);
         fitViewToSelected ();
     }
     else if (e.mods.isCommandDown () || e.mods.isCtrlDown ())
@@ -9537,10 +9570,10 @@ void SelectionPanel::onRowClicked (int row, const juce::MouseEvent& e)
     }
     else
     {
-        // Plain click: single selection and move the anchor.
+        // Plain click: single selection (the entry's rows) and move the anchor.
         anchorRow = row;
         juce::SparseSet<int> sel;
-        sel.addRange ({ row, row + 1 });
+        sel.addRange (entryRows (row));
         table.setSelectedRows (sel, juce::sendNotification);
     }
 }
@@ -10182,8 +10215,12 @@ void DrawingPanel::rebuildRows ()
     const auto* d = app.doc ();
     if (d == nullptr) return;
     // In list order; a group shows up where its first member is: its own
-    // row, then all its members (none while it is collapsed).
-    rows_ = sc::groups::buildRows (d->drawingGroupIds (), d->drawingGroups);
+    // row, then all its members (none while it is collapsed). Issue #288: a
+    // drawing whose comment has several lines takes one row per line.
+    rows_ = sc::groups::withLines (sc::groups::buildRows (d->drawingGroupIds (), d->drawingGroups), [d] (int item)
+    {
+        return item < (int) d->drawings.size () ? sc::ui::textLines (d->drawings[(size_t) item].comment).size () : 1;
+    });
 }
 
 int DrawingPanel::itemOfRow (int row) const
@@ -10292,6 +10329,17 @@ void DrawingPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int colum
     const DrawingItem& it = d->drawings [(size_t) row.item];
     const int indent = row.group != 0 ? sc::groups::kDisclosureW : 0;   // a group's members sit under it
 
+    // Issue #288: a row is one line of the drawing's comment; the eye and the
+    // type are on its first.
+    if (row.line > 0)
+    {
+        if (columnId == 3)
+        {
+            g.setColour (juce::Colours::lightgrey);
+            g.drawText (sc::ui::textLine (it.comment, row.line), 4, 0, width - 8, height, juce::Justification::centredLeft, false);
+        }
+        return;
+    }
     if (columnId == 1)   // per-item visibility eye icon
     {
         drawEyeIcon (g, juce::Rectangle<float> ((float) width / 2.0f - 8.0f,
@@ -10308,7 +10356,7 @@ void DrawingPanel::Model::paintCell (juce::Graphics& g, int rowNumber, int colum
     else   // comment (fills the remainder of the table)
     {
         g.setColour (juce::Colours::lightgrey);
-        g.drawText (it.comment, 4, 0, width - 8, height, juce::Justification::centredLeft, false);
+        g.drawText (sc::ui::textLine (it.comment, 0), 4, 0, width - 8, height, juce::Justification::centredLeft, false);
     }
 }
 
@@ -10367,7 +10415,7 @@ void DrawingPanel::Model::cellDoubleClicked (int rowNumber, int columnId, const 
         }
     owner->anchorRow = rowNumber;
     juce::SparseSet<int> sel;
-    sel.addRange ({ rowNumber, rowNumber + 1 });
+    sel.addRange (owner->entryRows (rowNumber));   // the drawing's rows (#288)
     owner->table.setSelectedRows (sel, juce::sendNotification);   // -> fitViewToSelected
 }
 
@@ -10422,6 +10470,11 @@ DrawingPanel::DrawingPanel (Application& appIn)
     // Issue #94: a slow second click edits a drawing's Comment, or a group's
     // name (its row's Type cell), in place.
     cellEdit_.rowIsTheSelection = [this] (int row) { return groupAwareSoleSelection (*this, row); };
+    // Issue #288: a drawing on several rows is selected and edited as one
+    // (Shift+Enter starts a new line in its comment).
+    table.rowGroupOf = [this] (int row) { return entryRows (row); };
+    cellEdit_.rowSpanOf = [this] (int row) { return entryRows (row); };
+    cellEdit_.allowsLineBreaks = [this] (int row, int col) { return groupOfRow (row) == 0 && col == 3; };
     cellEdit_.canEdit = [this] (int row, int col)
     {
         const auto* d = app.doc ();
@@ -10565,12 +10618,11 @@ void DrawingPanel::onRowClicked (int row, const juce::MouseEvent& e)
 
     if (e.mods.isShiftDown ())
     {
-        // Excel: the selection becomes EXACTLY anchor..row, then fit it.
+        // Excel: the selection becomes EXACTLY anchor..row (whole entries at
+        // both ends, #288), then fit it.
         const int n = (int) rows_.size ();
         const int a = (anchorRow >= 0 && anchorRow < n) ? anchorRow : row;
-        juce::SparseSet<int> sel;
-        sel.addRange ({ std::min (a, row), std::max (a, row) + 1 });
-        table.setSelectedRows (sel, juce::sendNotification);   // -> fitViewToSelected
+        table.setSelectedRows (sc::groups::entryRange (rows_, a, row), juce::sendNotification);   // -> fitViewToSelected
     }
     else if (e.mods.isCommandDown () || e.mods.isCtrlDown ())
     {
@@ -10580,10 +10632,10 @@ void DrawingPanel::onRowClicked (int row, const juce::MouseEvent& e)
     }
     else
     {
-        // Plain click: single selection and move the anchor.
+        // Plain click: single selection (the drawing's rows) and move the anchor.
         anchorRow = row;
         juce::SparseSet<int> sel;
-        sel.addRange ({ row, row + 1 });
+        sel.addRange (entryRows (row));
         table.setSelectedRows (sel, juce::sendNotification);
     }
 }
@@ -10680,7 +10732,7 @@ void DrawingPanel::mouseDown (const juce::MouseEvent& e)
     {
         anchorRow = row;
         juce::SparseSet<int> sel;
-        sel.addRange ({ row, row + 1 });
+        sel.addRange (entryRows (row));   // a drawing on several rows as a whole (#288)
         table.setSelectedRows (sel, juce::sendNotification); // -> fitViewToSelected
     }
 
