@@ -13,7 +13,8 @@ namespace issues258
     {
         juce::StringArray out;
         for (int r = 0; r < p.numRows(); ++r)
-            out.add (juce::String (p.rowAt (r).issueId) + (p.rowAt (r).commentId >= 0 ? "." + juce::String (p.rowAt (r).commentId) : juce::String()));
+            if (p.rowAt (r).line == 0)   // an entry once (several lines take several rows, #288)
+                out.add (juce::String (p.rowAt (r).issueId) + (p.rowAt (r).commentId >= 0 ? "." + juce::String (p.rowAt (r).commentId) : juce::String()));
         return out.joinIntoString (",");
     }
 
@@ -246,7 +247,7 @@ static void testIssuesPanel258()
 
         // Newest first; a click on an issue selects its place.
         CHECK (rowsText (*panel) == "2,1", "#258: newest first: " + rowsText (*panel));
-        panel->listTable().selectRow (1);
+        panel->listTable().selectRow (panel->rowOfIssue (1));
         CHECK (app.selection == juce::Range<double> (1.0, 2.0), "#258: a click on the issue selects its range");
         panel->sortBox().setSelectedId (2, juce::sendNotificationSync);
         CHECK (rowsText (*panel) == "1,2" && ! panel->filter().newestFirst, "#258: oldest first");

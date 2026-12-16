@@ -32062,6 +32062,7 @@ static void testWriteDataToNewChannels()
 #include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
 #include "regression/lists_257.inc"        // F2 edits the focused list's selected item in place, F8 alone adds a marker (#257)
 #include "regression/lists_263.inc"        // a marker on several lines edited in the list: the field covers its rows, Shift+Enter (#263)
+#include "regression/lists_288.inc"        // stored selections, issues and drawings on several lines in their lists (#288)
 #include "regression/macro_267.inc"        // Shift+F2: the text macro on the focused list's selected items (#267); Transcription F2 -> Text (#259)
 #include "regression/lists_161.inc"        // Markers and Media lists: Show multiple lines (issue #161)
 #include "regression/media_117.inc"        // Media panel (#117), document tab header menu (#109, #117)
@@ -32373,6 +32374,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);
     SC_RUN_TEST ("lists: F2 edits the selected item in place, F8 adds a marker (#257)", testListsF2Edit257);
     SC_RUN_TEST ("lists: a marker on several lines edited in the list (#263)", testListsMultiLineEdit263);
+    SC_RUN_TEST ("lists: selections, issues and drawings on several lines (#288)", testListsMultiLine288);
     SC_RUN_TEST ("text macro #267: the rules", testTextMacroRules267);
     SC_RUN_TEST ("text macro #267: Shift+F2 on the lists, the Configuration field", testTextMacroLists267);
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI

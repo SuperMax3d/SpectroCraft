@@ -172,7 +172,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`include/SplitterStyle.h`). Tests `tests/regression/lists_94.inc`. An entry shown on several lines (Markers and
   Media lists, "Show multiple lines", issue #161) takes one table row per line: `sc::ui::LineRows`
   (`include/LineRows.h`) maps rows to entries, and the vendored JUCE's `ListBox::rowGroupOf` (a SPECTROCRAFT PATCH)
-  keeps the selection on whole entries; those panels' row APIs count entries, not table rows. A panel that shows its
+  keeps the selection on whole entries; those panels' row APIs count entries, not table rows. Issue #288: the Selection,
+  Drawing and Issues lists always do the same, but their rows are lines: `sc::groups::Row::line` (`withLines`,
+  `entryRows`, `entryRange` in `include/ItemGroups.h`; `SelectionPanel::entryRows`, `DrawingPanel::entryRows`) and
+  `IssuesPanel::Row::line` / `entryRows`, with `rowGroupOf` / `rowSpanOf` set; `TableCellEditor::isTheSelection` (no
+  `rowIsTheSelection`) and `groupAwareSoleSelection` take an entry's rows as one. Tests `tests/regression/lists_288.inc`. A panel that shows its
   right-click menu from its table's mouse events (`table.addMouseListener (this, true)`) returns early when
   `sc::ui::isOnTableHeader (table, e.eventComponent)` (`include/CellEditor.h`): the column titles keep only JUCE's
   column menu (issue #164; tests `tests/regression/media_164.inc`). The Markers and Selection lists' columns are

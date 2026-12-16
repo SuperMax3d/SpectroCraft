@@ -719,6 +719,12 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     takes one row per line (its times on the first), any of its lines selects
     it whole and the arrow keys move from marker to marker. Unchecked, each
     marker keeps a single row.
+    The Selection list (a stored selection's name and comment), the Issues list
+    (an issue's description and each comment of its discussion) and the Drawing
+    list (a drawing's comment) always show every line the same way (issue
+    #288): one row per line, the other columns (times, status, severity, type,
+    eye) on the first, the entry selected and edited as a whole (its field
+    covers its rows; Shift+Enter adds a line).
   - **Drawing**: a table of user annotations drawn over the spectrogram — text,
     arrows, rectangles, ovals and freehand strokes, in groups if you like, with per-item comments and
     visibility; see [Drawing panel](#drawing-panel) below.

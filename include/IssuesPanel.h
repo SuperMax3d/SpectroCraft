@@ -11,7 +11,8 @@
 // selected issue. A click on an issue selects its place and brings it into
 // view (Application::focusIssue). F2 edits the description (a comment's row:
 // its text); a slow second click edits a time stamp, a description or a
-// comment in place; Shift+Enter adds a line. DEL deletes the
+// comment in place; Shift+Enter adds a line (a text on several lines takes one
+// row per line, issue #288). DEL deletes the
 // selected issues (or comments); right-click: Resolve / Reopen, Severity,
 // Delete, Delete Comment, Expand / Collapse.
 #include <JuceHeader.h>
@@ -30,11 +31,17 @@ public:
     /** Re-reads the active document's issues (after any change). */
     void refresh();
 
-    /** A row: an issue's (comment -1) or one of its comments'. */
-    struct Row { int issueId = 0; int commentId = -1; };
+    /** A row: an issue's (comment -1) or one of its comments'. Issue #288: a
+        description or a comment with several lines takes one row per line
+        (`line`, 0 = the first; the status, severity, time and arrow are on
+        it), like a marker; the list selects and edits it as a whole. */
+    struct Row { int issueId = 0; int commentId = -1; int line = 0; };
     int numRows() const { return (int) rows_.size(); }
     Row rowAt (int r) const { return r >= 0 && r < numRows() ? rows_[(size_t) r] : Row {}; }
+    /** The first row of an issue (-1: not shown). */
     int rowOfIssue (int issueId) const;
+    /** The rows [start, end) of the issue or comment shown on `row`. */
+    juce::Range<int> entryRows (int row) const;
 
     /** What the list shows: sort and filters (kept in the settings). */
     const sc::issues::Filter& filter() const noexcept { return filter_; }

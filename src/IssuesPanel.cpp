@@ -18,8 +18,21 @@ juce::Colour severityColour (sc::issues::Severity s)
     return kInk;
 }
 
-// One line of a text that may hold several.
-juce::String oneLine (const juce::String& t) { return t.replace ("\r\n", " ").replaceCharacters ("\r\n", "  "); }
+// The lines of a text (issue #288: one row each), at least one.
+juce::StringArray linesOf (const juce::String& t)
+{
+    juce::StringArray lines;
+    lines.addLines (t);
+    while (lines.size() > 1 && lines[lines.size() - 1].isEmpty())
+        lines.remove (lines.size() - 1);
+    if (lines.isEmpty()) lines.add ({});
+    return lines;
+}
+juce::String lineOf (const juce::String& t, int line)
+{
+    const auto lines = linesOf (t);
+    return line >= 0 && line < lines.size() ? lines[line] : juce::String();
+}
 
 enum Col { colArrow = 1, colTime = 2, colSeverity = 3, colStatus = 4, colText = 5 };
 enum ShowItem { showOpen = 1, showResolved, showSeverityBase = 10 };
@@ -35,8 +48,12 @@ public:
     {
         if (selected) g.fillAll (juce::Colour (60, 80, 120));
         else if (panel.rowAt (row).commentId >= 0) g.fillAll (juce::Colour (38, 38, 41));
-        g.setColour (juce::Colour (55, 55, 60));
-        g.drawHorizontalLine (h - 1, 0.0f, (float) w);
+        // The line under an entry, not between the lines of one (issue #288).
+        if (panel.entryRows (row).getEnd() == row + 1)
+        {
+            g.setColour (juce::Colour (55, 55, 60));
+            g.drawHorizontalLine (h - 1, 0.0f, (float) w);
+        }
     }
 
     void paintCell (juce::Graphics& g, int row, int col, int w, int h, bool) override
@@ -55,12 +72,28 @@ public:
             for (const auto& cc : is->discussion) if (cc.id == r.commentId) c = &cc;
             if (c == nullptr) return;
             g.setColour (kFaint);
-            if (col == colTime) g.drawText (sc::issues::timeText (c->time), 4, 0, w - 6, h, juce::Justification::centredLeft, true);
+            if (col == colTime && r.line == 0)
+                g.drawText (sc::issues::timeText (c->time), 4, 0, w - 6, h, juce::Justification::centredLeft, true);
             if (col == colText)
             {
+                // The arrow on the first line, the next ones under its text.
                 g.setColour (ink.withAlpha (0.9f));
-                g.drawText (juce::String (juce::CharPointer_UTF8 ("\xe2\x86\xb3 ")) + oneLine (c->text), 4, 0, w - 6, h,
-                            juce::Justification::centredLeft, true);
+                const juce::String arrow (juce::CharPointer_UTF8 ("\xe2\x86\xb3 "));
+                const int indent = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), arrow);
+                if (r.line == 0)
+                    g.drawText (arrow + lineOf (c->text, 0), 4, 0, w - 6, h, juce::Justification::centredLeft, true);
+                else
+                    g.drawText (lineOf (c->text, r.line), 4 + indent, 0, w - 6 - indent, h,
+                                juce::Justification::centredLeft, true);
+            }
+            return;
+        }
+        if (r.line > 0)   // a description's next line (issue #288)
+        {
+            if (col == colText)
+            {
+                g.setColour (ink);
+                g.drawText (textOnLine (*is, r.line), 4, 0, w - 6, h, juce::Justification::centredLeft, true);
             }
             return;
         }
@@ -92,14 +125,9 @@ public:
                 g.drawText (sc::issues::statusName (is->status), 4, 0, w - 6, h, juce::Justification::centredLeft, true);
                 break;
             case colText:
-            {
                 g.setColour (ink);
-                juce::String t = oneLine (is->description);
-                if (! is->discussion.empty() && ! panel.isExpanded (is->id))
-                    t << "  (" << (int) is->discussion.size() << (is->discussion.size() == 1 ? " comment)" : " comments)");
-                g.drawText (t, 4, 0, w - 6, h, juce::Justification::centredLeft, true);
+                g.drawText (textOnLine (*is, 0), 4, 0, w - 6, h, juce::Justification::centredLeft, true);
                 break;
-            }
             default: break;
         }
     }
@@ -108,7 +136,7 @@ public:
     {
         panel.cellEdit_.cellClicked (row, col, e);
         const auto r = panel.rowAt (row);
-        if (col == colArrow && r.commentId < 0 && ! e.mods.isPopupMenu())
+        if (col == colArrow && r.commentId < 0 && r.line == 0 && ! e.mods.isPopupMenu())
             panel.setExpanded (r.issueId, ! panel.isExpanded (r.issueId));
     }
     void cellDoubleClicked (int, int, const juce::MouseEvent&) override { panel.cellEdit_.cellDoubleClicked(); }
@@ -139,6 +167,17 @@ public:
 
 private:
     IssuesPanel& panel;
+
+    /** A line of an issue's description; how many comments it has (while
+        they are folded away) at the end of its last line. */
+    juce::String textOnLine (const sc::issues::Issue& is, int line) const
+    {
+        const auto lines = linesOf (is.description);
+        juce::String t = line < lines.size() ? lines[line] : juce::String();
+        if (line == lines.size() - 1 && ! is.discussion.empty() && ! panel.isExpanded (is.id))
+            t << "  (" << (int) is.discussion.size() << (is.discussion.size() == 1 ? " comment)" : " comments)");
+        return t;
+    }
 };
 
 IssuesPanel::IssuesPanel (Application& a)
@@ -172,6 +211,10 @@ IssuesPanel::IssuesPanel (Application& a)
     // In-place edits (issue #94's editor): the time stamps, the description
     // and the comments.
     cellEdit_.canEdit = [this] (int row, int col) { return list() != nullptr && row >= 0 && row < numRows() && (col == colTime || col == colText); };
+    // Issue #288: an issue or a comment on several rows is selected and
+    // edited as one.
+    table_.rowGroupOf = [this] (int row) { return entryRows (row); };
+    cellEdit_.rowSpanOf = [this] (int row) { return entryRows (row); };
     cellEdit_.allowsLineBreaks = [] (int, int col) { return col == colText; };
     // F2 edits the description (a comment's row: its text), not the time
     // stamp (issue #277), wherever the column is.
@@ -278,10 +321,23 @@ void IssuesPanel::rebuildRows()
     for (int i : sc::issues::shownOrder (*l, filter_))
     {
         const auto& is = l->items[(size_t) i];
-        rows_.push_back ({ is.id, -1 });
+        // Issue #288: one row per line of the description, of each comment.
+        for (int k = 0, n = linesOf (is.description).size(); k < n; ++k)
+            rows_.push_back ({ is.id, -1, k });
         if (isExpanded (is.id))
-            for (const auto& c : is.discussion) rows_.push_back ({ is.id, c.id });
+            for (const auto& c : is.discussion)
+                for (int k = 0, n = linesOf (c.text).size(); k < n; ++k)
+                    rows_.push_back ({ is.id, c.id, k });
     }
+}
+
+juce::Range<int> IssuesPanel::entryRows (int row) const
+{
+    if (row < 0 || row >= numRows()) return { row, row + 1 };
+    const int start = row - rows_[(size_t) row].line;
+    int end = row + 1;
+    while (end < numRows() && rows_[(size_t) end].line > 0) ++end;
+    return { std::max (0, start), end };
 }
 
 void IssuesPanel::refresh()
@@ -311,7 +367,7 @@ void IssuesPanel::refresh()
 int IssuesPanel::rowOfIssue (int issueId) const
 {
     for (int r = 0; r < numRows(); ++r)
-        if (rows_[(size_t) r].issueId == issueId && rows_[(size_t) r].commentId < 0) return r;
+        if (rows_[(size_t) r].issueId == issueId && rows_[(size_t) r].commentId < 0 && rows_[(size_t) r].line == 0) return r;
     return -1;
 }
 
@@ -421,9 +477,15 @@ void IssuesPanel::deleteSelected()
     std::vector<Row> comments;
     for (int k = 0; k < sel.size(); ++k)
     {
+        // An entry once, whichever of its lines (issue #288).
         const auto r = rowAt (sel[k]);
-        if (r.commentId < 0) issues.push_back (r.issueId);
-        else comments.push_back (r);
+        if (r.commentId < 0)
+        {
+            if (std::find (issues.begin(), issues.end(), r.issueId) == issues.end()) issues.push_back (r.issueId);
+        }
+        else if (std::none_of (comments.begin(), comments.end(), [&r] (const Row& c)
+                               { return c.issueId == r.issueId && c.commentId == r.commentId; }))
+            comments.push_back (r);
     }
     if (issues.empty() && comments.empty()) return;
     if (! issues.empty()) l->remove (issues);   // a selected issue takes its comments with it
@@ -570,7 +632,7 @@ void IssuesPanel::revealIssue (int issueId)
     const int r = rowOfIssue (issueId);
     if (r < 0) return;   // filtered out (Show)
     juce::SparseSet<int> one;
-    one.addRange ({ r, r + 1 });
+    one.addRange (entryRows (r));   // every line of it (issue #288)
     table_.setSelectedRows (one, juce::dontSendNotification);
     table_.scrollToEnsureRowIsOnscreen (r);
     updateButtons();

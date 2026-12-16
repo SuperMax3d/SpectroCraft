@@ -3,6 +3,7 @@
 
 #include <JuceHeader.h>
 #include <algorithm>
+#include <functional>
 #include <vector>
 
 /** One group of the Drawing panel or the Selection panel (issues #39, #41):
@@ -122,7 +123,51 @@ namespace sc::groups
 /** One row of a grouped list: an item (item >= 0, group = its group or 0), or
     a group's own row (item = -1) followed by its members unless the group is
     collapsed. */
-struct Row { int item = -1; int group = 0; };
+struct Row
+{
+    int item = -1;
+    int group = 0;
+    int line = 0;   // issue #288: which line of a multi-line entry this row shows (0 = the first)
+};
+
+/** Issue #288: the rows with an entry on several lines taking one row per
+    line (like the Markers list, #161): an item's row is repeated
+    max (1, linesOf (item)) times, line 0 first; a group's own row stays one. */
+inline std::vector<Row> withLines (const std::vector<Row>& rows, const std::function<int (int item)>& linesOf)
+{
+    std::vector<Row> out;
+    out.reserve (rows.size());
+    for (const auto& r : rows)
+    {
+        const int n = r.item >= 0 && linesOf ? std::max (1, linesOf (r.item)) : 1;
+        for (int k = 0; k < n; ++k)
+            out.push_back ({ r.item, r.group, k });
+    }
+    return out;
+}
+
+/** The rows [start, end) of the entry shown on `row` (its lines; just that
+    row outside the list). */
+inline juce::Range<int> entryRows (const std::vector<Row>& rows, int row)
+{
+    if (row < 0 || row >= (int) rows.size()) return { row, row + 1 };
+    const int start = row - std::max (0, rows[(size_t) row].line);
+    int end = row + 1;
+    while (end < (int) rows.size() && rows[(size_t) end].line > 0) ++end;
+    return { std::max (0, start), end };
+}
+
+/** The rows from the entry shown on `a` to the one shown on `b`, whole
+    entries at both ends. */
+inline juce::SparseSet<int> entryRange (const std::vector<Row>& rows, int a, int b)
+{
+    juce::SparseSet<int> s;
+    if (rows.empty()) return s;
+    const int lo = std::clamp (std::min (a, b), 0, (int) rows.size() - 1);
+    const int hi = std::clamp (std::max (a, b), 0, (int) rows.size() - 1);
+    s.addRange ({ entryRows (rows, lo).getStart(), entryRows (rows, hi).getEnd() });
+    return s;
+}
 
 /** The rows of a list whose items belong to the groups `groupOfItem` (0 = in
     no group), in item order: a group shows up where its first member is. */
