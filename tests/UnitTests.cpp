@@ -32097,6 +32097,7 @@ static void testWriteDataToNewChannels()
 #include "regression/mcp_266.inc"          // AI control: export with a frequency window and bounds, selections.storeMany (#266)
 #include "regression/issues_258.inc"       // Window > Issues: the issue tracker, Create Issue (Ctrl+F8), issues.*, Media search (#258)
 #include "regression/issues_277.inc"       // Issues: a click pans like a stored selection, F2 edits Description, the columns' order (#277)
+#include "regression/sections_283.inc"     // Collapsible sections on the time axis: collapse, expand, saved, moved by edits (#283)
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 #include "regression/favorites_215.inc"     // File > Open Favorite > Add Open Files...: the open files in a group (#215)
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
@@ -32124,7 +32125,6 @@ static void testWriteDataToNewChannels()
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
 #include "regression/move_selection_245.inc" // Move tool: drag the spectral selection to move it, its edges to stretch it (#245)
 #include "regression/analysis_pan_278.inc"  // Frequency Analysis: the axis drags pan step by step at half speed (#278)
-#include "regression/sections_283.inc"     // Collapsible sections on the time axis: collapse, expand, saved, moved by edits (#283)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32436,9 +32436,6 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("frequency analysis: the stored curves' right-click menu, Select Data (#246)", testStoredCurveMenu246);
     SC_RUN_TEST ("configuration panel: opacity sliders first, stored analysis range opacity (#246)", testOpacitySliders246);
     SC_RUN_TEST ("frequency analysis: axis drags pan step by step at half speed (#278)", testAnalysisPan278);
-    SC_RUN_TEST ("collapsible sections: the model (#283)", testSectionsModel283);
-    SC_RUN_TEST ("collapsible sections: actions, edits, saved with the file (#283)", testSectionsApplication283);
-    SC_RUN_TEST ("collapsible sections: the tracks skip a collapsed one (#283)", testSectionsViews283);
     SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);
     SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);
     SC_RUN_TEST ("recording: take helpers, channels and rate (#237)", testRecordTakeHelpers237);
@@ -32468,6 +32465,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("issues #277: F2 edits Description, the columns' order", testIssuesPanel277);
     SC_RUN_TEST ("issues #258: AI control issues.*", testIssuesMcp258);
     SC_RUN_TEST ("issues #258: the Media panel searches selections and issues", testIssuesMediaSearch258);
+    SC_RUN_TEST ("collapsible sections: the model (#283)", testSectionsModel283);
+    SC_RUN_TEST ("collapsible sections: actions, edits, saved with the file (#283)", testSectionsApplication283);
+    SC_RUN_TEST ("collapsible sections: the tracks skip a collapsed one (#283)", testSectionsViews283);
     SC_RUN_TEST ("favorites: model, groups, folders, saved (#196)", testFavoritesModel196);
     SC_RUN_TEST ("favorites: File > Open Favorite and its menus (#196)", testOpenFavoriteMenu196);
     SC_RUN_TEST ("favorites: Open All asks above 10 files (#196)", testOpenAllAsks196);
