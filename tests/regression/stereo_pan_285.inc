@@ -118,10 +118,19 @@ static void testStereoPanModel285()
         CHECK (rows[0] == "Time (s)\tPosition\tAngle (deg)\tDistance (m)\tX (m)\tY (m)\tLevel (dB)\tTime difference (ms)\tLevel difference (dB)"
                    && rows.size() == valid + 1,
                "#285: Copy Data: a title row and one row per located moment, " + juce::String (rows.size()));
+        // A moment inside the range (the first one's window is half before it,
+        // where the sound was not moved).
+        int row = 1;
+        for (const auto& f : frames)
+        {
+            if (! f.valid) continue;
+            if (f.u >= 0.05) break;
+            ++row;
+        }
         juce::StringArray cells;
-        cells.addTokens (rows[1], "\t", {});
-        CHECK (cells.size() == 9 && cells[1].getDoubleValue() >= 0.0 && cells[2].getDoubleValue() < -50.0 && ! rows[1].containsChar (','),
-               "#285: Copy Data's cells are numbers with a decimal point: " + rows[1]);
+        cells.addTokens (rows[row], "\t", {});
+        CHECK (cells.size() == 9 && cells[1].getDoubleValue() >= 0.05 && cells[2].getDoubleValue() < -50.0 && ! rows[row].containsChar (','),
+               "#285: Copy Data's cells are numbers with a decimal point: " + rows[row]);
     }
     {
         const std::vector<pc::Keyframe> keys { { 0.0, pc::fromPolar (-45.0, 1.0) }, { 0.5, pc::fromPolar (0.0, 0.5) },

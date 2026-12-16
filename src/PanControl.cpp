@@ -3,6 +3,7 @@
 #include "FFTHelpers.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 
 namespace sc::panctl
@@ -13,6 +14,14 @@ constexpr double kPi = juce::MathConstants<double>::pi;
 constexpr double kMinMicDistance = 0.02;   // metres: closer than this to a microphone is not on the map
 constexpr double kItdSigma = 0.04e-3;      // s: how much a time difference error counts in locate()
 constexpr double kIldSigma = 1.5;          // dB: ... and a level difference error
+// The places that fit a frame "as well" cost at most this much more than its
+// best one (the cost is in squared sigmas: one sigma off).
+constexpr double kFitSlack = 1.0;
+// A frame tells its distance when the distances that fit it as well span at
+// most this share of the map's reach, and its best place fits it within two
+// sigmas (a frame whose differences match no place is no guide).
+constexpr double kKnownSpan = 0.15;
+constexpr double kKnownFit = 4.0;
 
 double micDistance (Point p, double micX) { return std::hypot (p.x - micX, p.y); }
 
@@ -43,13 +52,20 @@ std::vector<float> hann (int n)
 }
 
 // The map's grid with each point's model itd / ild (a coarse search, then a
-// finer one around the best point).
+// finer one around the best point), and the same on a polar grid (one row of
+// distances per degree) for the distances that fit a frame as well.
 struct Locator
 {
     Geometry g;
     struct Cell { Point p; double itd, ild; };
     std::vector<Cell> cells;
     static constexpr int kSteps = 40;   // per maxDistance
+
+    // The polar grid: angles -90 .. 90 in 1 degree steps, distances 0 ..
+    // maxDistance in kRaySteps steps.
+    std::vector<Cell> polar;
+    static constexpr int kRaySteps = 80;
+    static constexpr int kAngles = 181;
 
     explicit Locator (const Geometry& geo) : g (geo)
     {
@@ -63,6 +79,18 @@ struct Locator
                     continue;
                 cells.push_back ({ p, itdOf (p, g), ildOf (p, g) });
             }
+        polar.reserve ((size_t) kAngles * (kRaySteps + 1));
+        for (int a = 0; a < kAngles; ++a)
+            for (int k = 0; k <= kRaySteps; ++k)
+            {
+                const Point p = clampToMap (fromPolar (a - 90.0, g.maxDistance * k / kRaySteps), g);
+                polar.push_back ({ p, itdOf (p, g), ildOf (p, g) });
+            }
+    }
+
+    const Cell& polarCell (int angleIndex, int k) const
+    {
+        return polar[(size_t) angleIndex * (kRaySteps + 1) + (size_t) k];
     }
 
     // Straight ahead the two channels are the same at any distance (and far
@@ -74,7 +102,7 @@ struct Locator
         return wItd * a * a + b * b + 1e-3 * (1.0 - std::hypot (p.x, p.y) / g.maxDistance);
     }
 
-    Point locate (double itd, double ild, double wItd) const
+    Point locate (double itd, double ild, double wItd, double* bestCost = nullptr) const
     {
         double best = 1e300;
         Point bp { 0.0, g.maxDistance };
@@ -93,7 +121,61 @@ struct Locator
                 const double k = cost (itdOf (p, g), ildOf (p, g), itd, ild, wItd, p);
                 if (k < best) { best = k; bp = p; }
             }
+        if (bestCost != nullptr) *bestCost = best;
         return bp;
+    }
+
+    // The angle rows looked at around a direction: within kRayAngle degrees.
+    static constexpr int kRayAngle = 6;
+
+    // The distances along the direction of `best` (give or take kRayAngle
+    // degrees) whose places fit the frame within `slack` of the best cost:
+    // their nearest and farthest.
+    void distanceSpan (double itd, double ild, double wItd, Point best, double bestCost, double slack,
+                       double& nearest, double& farthest) const
+    {
+        const int a0 = (int) std::lround (angleOf (best)) + 90;
+        nearest = farthest = distanceOf (best);
+        for (int k = 0; k <= kRaySteps; ++k)
+            for (int a = std::max (0, a0 - kRayAngle); a <= std::min (kAngles - 1, a0 + kRayAngle); ++a)
+            {
+                const auto& c = polarCell (a, k);
+                if (cost (c.itd, c.ild, itd, ild, wItd, c.p) <= bestCost + slack)
+                {
+                    const double d = distanceOf (c.p);
+                    nearest = std::min (nearest, d);
+                    farthest = std::max (farthest, d);
+                    break;
+                }
+            }
+    }
+
+    // The place along the direction of `best` (give or take kRayAngle
+    // degrees) that fits the frame best at the distance nearest to `distance`
+    // among those within `slack` of the best cost.
+    Point placeNear (double itd, double ild, double wItd, Point best, double bestCost, double slack, double distance) const
+    {
+        const int a0 = (int) std::lround (angleOf (best)) + 90;
+        double bestGap = 1e300, bestK = 1e300;
+        Point out = best;
+        for (int k = 0; k <= kRaySteps; ++k)
+        {
+            const double gap = std::abs (g.maxDistance * k / kRaySteps - distance);
+            if (gap > bestGap + 1e-12) continue;
+            for (int a = std::max (0, a0 - kRayAngle); a <= std::min (kAngles - 1, a0 + kRayAngle); ++a)
+            {
+                const auto& c = polarCell (a, k);
+                const double kc = cost (c.itd, c.ild, itd, ild, wItd, c.p);
+                if (kc > bestCost + slack) continue;
+                if (gap < bestGap - 1e-12 || kc < bestK)
+                {
+                    bestGap = gap;
+                    bestK = kc;
+                    out = c.p;
+                }
+            }
+        }
+        return out;
     }
 };
 
@@ -101,9 +183,15 @@ struct Locator
 // weighted) cross-correlation of the used cells, within +-spacing / c, with a
 // parabola through the best lag and its neighbours. Returns the confidence
 // (the peak over the weights' sum, -1 .. 1).
+//
+// A sound with a narrow band above c / (2 spacing) (857 Hz at 20 cm: a
+// whistle, a siren) has several such peaks, one period of its frequency apart
+// (its phase difference repeats): every peak at least kAliasShare of the
+// highest is a candidate, and the level difference picks one (analyse()).
 struct ItdSearch
 {
     static constexpr int kHalf = 24;   // lags on each side of 0
+    static constexpr double kAliasShare = 0.8;
     double maxItd = 0.0;
     std::vector<double> lags;
     std::vector<float> cosT, sinT;   // [bin * nLags + lag]
@@ -128,7 +216,9 @@ struct ItdSearch
     }
 
     // cr / ci: the weighted cross spectrum R conj(L) of the used bins (0 elsewhere).
-    double find (const std::vector<float>& cr, const std::vector<float>& ci, double weightSum, double& itd) const
+    // `itds` gets the highest peak's time difference first, then the other
+    // candidates (see above), highest first.
+    double find (const std::vector<float>& cr, const std::vector<float>& ci, double weightSum, std::vector<double>& itds) const
     {
         std::vector<double> r ((size_t) nLags, 0.0);
         for (int f = 0; f < bins; ++f)
@@ -143,15 +233,33 @@ struct ItdSearch
         int best = kHalf;
         for (int k = 0; k < nLags; ++k)
             if (r[(size_t) k] > r[(size_t) best]) best = k;
-        double off = 0.0;
-        if (best > 0 && best < nLags - 1)
+        auto lagOf = [this, &r] (int k)
         {
-            const double y0 = r[(size_t) best - 1], y1 = r[(size_t) best], y2 = r[(size_t) best + 1];
-            const double den = y0 - 2.0 * y1 + y2;
-            if (den < 0.0) off = std::clamp (0.5 * (y0 - y2) / den, -0.5, 0.5);
+            double off = 0.0;
+            if (k > 0 && k < nLags - 1)
+            {
+                const double y0 = r[(size_t) k - 1], y1 = r[(size_t) k], y2 = r[(size_t) k + 1];
+                const double den = y0 - 2.0 * y1 + y2;
+                if (den < 0.0) off = std::clamp (0.5 * (y0 - y2) / den, -0.5, 0.5);
+            }
+            return std::clamp (maxItd * (k - kHalf + off) / kHalf, -maxItd, maxItd);
+        };
+        itds.clear();
+        itds.push_back (lagOf (best));
+        const double top = r[(size_t) best];
+        if (top > 0.0)
+        {
+            std::vector<int> others;
+            for (int k = 0; k < nLags; ++k)
+            {
+                if (k == best || r[(size_t) k] < kAliasShare * top) continue;
+                const bool peak = (k == 0 || r[(size_t) k] > r[(size_t) k - 1]) && (k == nLags - 1 || r[(size_t) k] >= r[(size_t) k + 1]);
+                if (peak) others.push_back (k);
+            }
+            std::sort (others.begin(), others.end(), [&r] (int a, int b) { return r[(size_t) a] > r[(size_t) b]; });
+            for (const int k : others) itds.push_back (lagOf (k));
         }
-        itd = std::clamp (maxItd * (best - kHalf + off) / kHalf, -maxItd, maxItd);
-        return weightSum > 0.0 ? r[(size_t) best] / weightSum : 0.0;
+        return weightSum > 0.0 ? top / weightSum : 0.0;
     }
 };
 } // namespace
@@ -299,7 +407,7 @@ bool analyse (const Reader& read, double rate, Range range, const SpectralSelect
     const ItdSearch search (p.geo, F, binHz);
     const Locator locator (p.geo);
     std::vector<float> bufL ((size_t) N * 2), bufR ((size_t) N * 2), cr ((size_t) F), ci ((size_t) F);
-    std::vector<double> energy;
+    std::vector<double> energy, fitCost, fitWItd, itds;
     for (int64_t fi = 0; fi < count; ++fi)
     {
         Frame fr;
@@ -340,18 +448,28 @@ bool analyse (const Reader& read, double rate, Range range, const SpectralSelect
         const double e = eL + eR;
         energy.push_back (e);
         fr.level = e > 1e-30 ? 10.0 * std::log10 (e) : -300.0;
+        double cost = 0.0, wItd = 0.0;
         if (e > 1e-24)
         {
-            double itd = 0.0;
-            const double conf = search.find (cr, ci, wSum, itd);
-            fr.itd = itd;
+            const double conf = search.find (cr, ci, wSum, itds);
             fr.ildDb = std::clamp (10.0 * std::log10 (std::max (eL, 1e-30) / std::max (eR, 1e-30)), -kMaxIldDb, kMaxIldDb);
             // The phase counts fully from a 0.6 confidence, not at all under 0.2
             // (a sound in one channel only has no phase difference to read).
-            const double wItd = std::clamp ((conf - 0.2) / 0.4, 0.0, 1.0);
-            fr.p = locator.locate (fr.itd, fr.ildDb, wItd);
+            wItd = std::clamp ((conf - 0.2) / 0.4, 0.0, 1.0);
+            // Several time differences fit a narrow band's phase: the one the
+            // level difference agrees with best.
+            cost = 1e300;
+            for (const double itd : itds)
+            {
+                double c = 0.0;
+                const Point q = locator.locate (itd, fr.ildDb, wItd, &c);
+                if (c < cost) { cost = c; fr.p = q; fr.itd = itd; }
+            }
+            locator.distanceSpan (fr.itd, fr.ildDb, wItd, fr.p, cost, kFitSlack, fr.nearest, fr.farthest);
             fr.valid = true;
         }
+        fitCost.push_back (cost);
+        fitWItd.push_back (wItd);
         out.push_back (fr);
     }
     // Silent frames: far under the loudest one.
@@ -359,6 +477,47 @@ bool analyse (const Reader& read, double rate, Range range, const SpectralSelect
     const double floor = loud * std::pow (10.0, -p.silenceDb / 10.0);
     for (size_t i = 0; i < out.size(); ++i)
         if (energy[i] <= floor) out[i].valid = false;
+
+    // Where the differences do not tell the distance (straight ahead, hard to
+    // a side: every distance fits as well), a frame takes the distance of the
+    // frames around it that tell theirs - the nearest one before and after,
+    // in between in proportion to the time - among the distances that fit it.
+    // Without any such frame it stays at the farthest place that fits.
+    const double knownSpan = kKnownSpan * p.geo.maxDistance;
+    auto known = [&out, &fitCost, knownSpan] (size_t i)
+    {
+        return out[i].valid && fitCost[i] <= kKnownFit && out[i].farthest - out[i].nearest <= knownSpan;
+    };
+    std::vector<int64_t> before (out.size(), -1), after (out.size(), -1);
+    for (size_t i = 0, last = SIZE_MAX; i < out.size(); ++i)
+    {
+        if (last != SIZE_MAX) before[i] = (int64_t) last;
+        if (known (i)) last = i;
+    }
+    for (size_t i = out.size(), next = SIZE_MAX; i-- > 0;)
+    {
+        if (next != SIZE_MAX) after[i] = (int64_t) next;
+        if (known (i)) next = i;
+    }
+    std::vector<Point> placed (out.size());
+    for (size_t i = 0; i < out.size(); ++i)
+    {
+        placed[i] = out[i].p;
+        if (! out[i].valid || known (i) || (before[i] < 0 && after[i] < 0)) continue;
+        double ref = 0.0;
+        if (before[i] >= 0 && after[i] >= 0)
+        {
+            const auto& a = out[(size_t) before[i]];
+            const auto& b = out[(size_t) after[i]];
+            const double f = b.t > a.t ? (out[i].t - a.t) / (b.t - a.t) : 0.5;
+            ref = distanceOf (a.p) + (distanceOf (b.p) - distanceOf (a.p)) * f;
+        }
+        else
+            ref = distanceOf (out[(size_t) std::max (before[i], after[i])].p);
+        placed[i] = locator.placeNear (out[i].itd, out[i].ildDb, fitWItd[i], out[i].p, fitCost[i], kFitSlack, ref);
+    }
+    for (size_t i = 0; i < out.size(); ++i)
+        out[i].p = placed[i];
     return true;
 }
 

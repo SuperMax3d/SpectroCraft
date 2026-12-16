@@ -30,8 +30,18 @@
 // the level difference beyond what the angle explains the distance (far
 // away, nothing does). A sound panned by level only (no time difference)
 // lands between the angle its level says and the centre its phase says.
-// Straight ahead the two channels are the same at any distance: such a sound
-// is shown at the map's far edge.
+// A narrow band above c / (2 spacing) (857 Hz at 20 cm) has several time
+// differences that fit its phase: the level difference picks one.
+//
+// The distance is not always there to read (PR #290). Straight ahead the two
+// channels are the same at any distance; hard to a side the time difference
+// is the largest at any distance and the level difference reaches its
+// +-kMaxIldDb limit. Where every distance along a direction fits about as
+// well (Frame::nearest .. farthest far apart), a frame takes the distance of
+// the frames around it that tell theirs (the nearest one before and after, in
+// between in proportion to the time), within the distances that fit it; a
+// sound that never tells its distance (straight ahead all along) is shown at
+// the map's far edge.
 //
 // Moving (Apply): every selected cell of a frame is rendered again at the
 // keyframes' place for its time - its energy kept, its phase centred on the
@@ -52,7 +62,7 @@ namespace sc::panctl
 {
 
 constexpr double kSpeedOfSound = 343.0;   // m/s
-constexpr double kMaxIldDb = 30.0;        // level differences are clamped to +-30 dB
+constexpr double kMaxIldDb = 50.0;        // level differences are clamped to +-50 dB
 
 /** The microphones' spacing and the map's reach, in metres. */
 struct Geometry
@@ -104,6 +114,11 @@ struct Frame
     Point p;
     double itd = 0.0, ildDb = 0.0;
     double level = 0.0;   // its selected energy, dB (relative)
+    /** The distances (metres) along its direction whose places fit its
+        differences about as well as its best place (PR #290): far apart, the
+        differences do not tell the distance, and `p` takes the distance of the
+        frames around it that do. */
+    double nearest = 0.0, farthest = 0.0;
     bool valid = false;   // false: silent, nothing selected
 };
 

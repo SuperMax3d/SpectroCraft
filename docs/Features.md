@@ -1630,9 +1630,19 @@ like the others; stereo files) shows where the selected sound is and moves it.
   microphone, a far one is not): the point of the map whose model differences
   best match the measured ones. A sound panned by level only (no time
   difference) lands between the angle its level says and the centre its phase
-  says; a sound that is the same in both channels (straight ahead) has no
-  distance to read and shows at the far edge. The angle and distance under the
-  mouse are shown at the top right.
+  says. A narrow sound above c / (2 spacing) (857 Hz at 20 cm: a whistle, a
+  siren) has several time differences that fit its phase: the level difference
+  picks one. The level difference goes up to 50 dB (hard to a side, the far
+  microphone hears almost nothing).
+- **Where the distance cannot be read** (PR #290): straight ahead the two
+  channels are the same at any distance, and hard to a side the time
+  difference is the largest at any distance. A moment there takes the
+  distance of the moments around it that tell theirs (the nearest one before
+  and after, in between in proportion to the time), among the distances that
+  fit it; a sound that never tells its distance (straight ahead all along)
+  shows at the far edge. Before, such moments went to the far edge, so a sound
+  moved near the microphones drew bands from the centre out to 2 m after
+  Apply. The angle and distance under the mouse are shown at the top right.
 - **Keyframes**: a click on the **colour bar** (the time axis, in the map's
   colours) picks a moment - blue for the start, green for the middle, red for
   the end; a click on the **map** then puts the sound there at that moment

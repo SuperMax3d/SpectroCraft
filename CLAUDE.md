@@ -441,7 +441,10 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   selected sound is (two cardioid microphones pointing left and right, `Settings::micSpacingCm` apart since PR #290
   (20 cm by default, `Application::panControlGeometry`, the panel's Mic spacing), since #285: the level difference
   follows the angle, the Stereo Pan maps' pan is sin (angle) far away; angle from the phase difference by GCC-PHAT and
-  the level difference, distance from the nearer side's extra level; `sc::panctl::locate` matches both on a grid),
+  the level difference, distance from the nearer side's extra level; `sc::panctl::locate` matches both on a grid;
+  PR #290: where no distance fits better than the others - straight ahead, hard to a side - `analyse` gives a frame
+  the distance of the frames around it that tell theirs, `Frame::nearest` / `farthest`; a narrow band's aliased time
+  differences are all tried, the level difference picks; `kMaxIldDb` 50 dB),
   moments coloured blue -> green -> red, keyframes (a moment picked on the colour bar, a place on the map; held before
   the first / after the last) that move the selected cells (`process`: energy kept, own phase, the model's time
   difference and level ratio; out = in + istft (change)). The map's right-click menu (`PanControlView::buildMapMenu` /
@@ -450,7 +453,8 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   tests answer through `presetNameForTests`), Clear Keyframes, Apply. The panel locates only while shown. DSP
   headless in `include/PanControl.h` + `src/PanControl.cpp`, the panel `include/PanControlWindow.h`, the edit
   `Application::applyStereoPanControl` (one undo step) over `panControlRange()`. Tests
-  `tests/regression/stereo_pan_247.inc` (`SC_PAN247_SNAPSHOT=<folder>`), `stereo_pan_285.inc` and `stereo_pan_290.inc`.
+  `tests/regression/stereo_pan_247.inc` (`SC_PAN247_SNAPSHOT=<folder>`), `stereo_pan_285.inc`, `stereo_pan_290.inc` and
+  `stereo_pan_290b.inc` (the map after Apply with near keyframes; `SC_PAN290B_VERBOSE=1` prints each moment).
   The Stereo Pan maps' Time Diff. (PR #290; `Settings::panTimeDiff`, off by default; Spectral Controls' `panTimeBtn` /
   `micSpacingSlider`): `TileKind::PanDelay` tiles of a channel pair (key `SpectralEngine::panPairChannel`,
   `computePanDelayFrames`: the phase of L conj (R) over omega, same frames as the levels) read through `renderField`;
