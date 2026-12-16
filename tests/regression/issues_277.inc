@@ -26,12 +26,12 @@ namespace issues277
         juce::String text() const { return juce::String (app.viewStart, 3) + " - " + juce::String (app.viewEnd, 3); }
     };
 
-    static bool near (double a, double b) { return std::abs (a - b) < 1e-6; }
+    static bool approx (double a, double b) { return std::abs (a - b) < 1e-6; }   // not "near": a macro on Windows
 }
 
 static void testIssuesFocus277()
 {
-    using issues277::near;
+    using issues277::approx;
     const int assertsBefore = scAssertCounter().count.load();
     const juce::File wav = makeTempFile ("issues277.wav");
     writeWav (wav, 1, 8000.0, 8000 * 4, [] (int, int64_t n, double) { return (float) (0.3 * std::sin ((double) n * 0.05)); });
@@ -57,27 +57,27 @@ static void testIssuesFocus277()
 
         // Out of view, narrower than the view: the views pan, the span kept.
         v.show (2.5, 3.5);
-        CHECK (app.focusIssue (a) && v.moves == 1 && near (app.viewEnd - app.viewStart, 1.0)
+        CHECK (app.focusIssue (a) && v.moves == 1 && approx (app.viewEnd - app.viewStart, 1.0)
                    && app.viewStart <= 1.0 && app.viewEnd >= 1.5,
                "#277: an issue left of the view: the views pan to it, the zoom kept: " + v.text());
         v.show (0.0, 1.2);
-        CHECK (app.focusIssue (a) && v.moves == 1 && near (app.viewEnd - app.viewStart, 1.2)
+        CHECK (app.focusIssue (a) && v.moves == 1 && approx (app.viewEnd - app.viewStart, 1.2)
                    && app.viewStart <= 1.0 && app.viewEnd >= 1.5,
                "#277: an issue past the view's end: the views pan just enough, the zoom kept: " + v.text());
 
         // Wider than the view: zoom out to it (10 % on each side), never in.
         v.show (1.0, 2.0);
-        CHECK (app.focusIssue (wide) && v.moves == 1 && near (app.viewStart, 0.2) && near (app.viewEnd, 3.8),
+        CHECK (app.focusIssue (wide) && v.moves == 1 && approx (app.viewStart, 0.2) && approx (app.viewEnd, 3.8),
                "#277: an issue wider than the view: the views zoom out to it: " + v.text());
         v.show (2.0, 2.2);
-        CHECK (app.focusIssue (a) && near (app.viewStart, 0.95) && near (app.viewEnd, 1.55),
+        CHECK (app.focusIssue (a) && approx (app.viewStart, 0.95) && approx (app.viewEnd, 1.55),
                "#277: a narrow view zooms out to a shorter issue too: " + v.text());
 
         // A point: in view, nothing moves; out of view, it comes to the middle.
         v.show (2.5, 3.5);
-        CHECK (app.focusIssue (point) && v.moves == 0 && near (app.playhead, 3.0), "#277: a point in view: the views stay");
+        CHECK (app.focusIssue (point) && v.moves == 0 && approx (app.playhead, 3.0), "#277: a point in view: the views stay");
         v.show (0.0, 1.0);
-        CHECK (app.focusIssue (point) && v.moves == 1 && near (app.viewStart, 2.5) && near (app.viewEnd, 3.5),
+        CHECK (app.focusIssue (point) && v.moves == 1 && approx (app.viewStart, 2.5) && approx (app.viewEnd, 3.5),
                "#277: a point out of view comes to the middle, the zoom kept: " + v.text());
         juce::ignoreUnused (d);
     }
