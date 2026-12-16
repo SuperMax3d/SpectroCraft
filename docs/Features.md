@@ -2195,7 +2195,7 @@ plain counterparts, so JUCE's own click counter sees both presses:
   — marked with a `SPECTROCRAFT PATCH` comment; re-apply if JUCE is updated.
 
 With that in place, double-clicking the waveform or spectrogram selects the
-whole file (and fits it to view); double-clicking a marker in the title band at
+whole file (the zoom stays as it was since issue #284); double-clicking a marker in the title band at
 the top of the plot selects just that marker's range (issue #124), and the same
 goes for a transcription segment (issue #154; where ranges overlap, the one whose
 title is the closest to the mouse). Both right-click context menus also gained a
@@ -3124,7 +3124,7 @@ Mouse (waveform *and* spectral views):
 | **Alt + wheel** anywhere over the plot or the axis strip | **Vertical zoom** around the cursor, like the wheel over the axis strip (issue #216; wheel up zooms in). With several channels the spectrogram keeps the frequency under the cursor in that channel's row |
 | Drag the divider between the views | Resize waveform vs spectral area |
 | Double-click a marker or a transcription segment in the title band (the strip at the top of the plot where the titles are, the full height of a title line) | Set the selection to its range: over a region's range, on a point marker's line, or over a title. Where several ranges hold the mouse, the one whose title is the closest to it (issue #154). Only the indicators the View menu shows count, and only the view that shows the titles has the band (the spectrogram has none while the waveform is shown above it) |
-| Double-click elsewhere, including lower down inside a marker's range | **Select the whole file** and fit it in both views |
+| Double-click elsewhere, including lower down inside a marker's range | **Select the whole file**; the time zoom and the frequency range stay as they were (issue #284; Zoom Fit shows the whole file) |
 
 Selecting a time range in *either* view applies the selection to **both**
 views at once. A drag-selection remembers the channel row it started on and

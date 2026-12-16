@@ -967,10 +967,11 @@ void WaveformView::mouseDoubleClick (const juce::MouseEvent& e)
         }
     }
 
-    // Double-click selects the whole file and fits it to the view.
+    // Double-click selects the whole file and keeps the zoom (issue #284:
+    // before, it also fitted the file to the view).
     app.selectAll();
     setSelection (app.selection); // local copy for immediate repaint
-    fitAll(); // notifies via setWindow() when the range changes
+    if (onChange) onChange (viewStart, viewEnd); // sync both views via MainWindow
 }
 
 // ------------------------------------------------------- independent zooming
