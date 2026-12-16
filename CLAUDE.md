@@ -164,7 +164,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `MainWindow::editListSelection`; F8 alone adds a marker; tests `tests/regression/lists_257.inc`). Issue #263: the
   panel's `rowSpanOf` gives an entry's rows (the field covers them and grows to show every line) and `allowsLineBreaks`
   the cells where Shift+Enter starts a new line (the field is `TableCellEditor::Field`; tests
-  `tests/regression/lists_263.inc`). The fold chevron is `sc::ui::CollapseChevron`
+  `tests/regression/lists_263.inc`). `preferredColumn` picks F2's column (Transcription: Text, PR #259);
+  Ctrl+F2 (issue #267, `MainWindow::macroListSelection`) passes that text of every selected entry through the
+  macro of Window > Configuration > View (`TableCellEditor::applyToSelection`; the rules are the headless
+  `include/TextMacro.h` + `src/TextMacro.cpp`, `sc::macro`; `Settings::textMacro`, key `text_macro`; the View tab's
+  `ConfigurationPanel::ViewText`); tests `tests/regression/macro_267.inc`. The fold chevron is `sc::ui::CollapseChevron`
   (`include/SplitterStyle.h`). Tests `tests/regression/lists_94.inc`. An entry shown on several lines (Markers and
   Media lists, "Show multiple lines", issue #161) takes one table row per line: `sc::ui::LineRows`
   (`include/LineRows.h`) maps rows to entries, and the vendored JUCE's `ListBox::rowGroupOf` (a SPECTROCRAFT PATCH)

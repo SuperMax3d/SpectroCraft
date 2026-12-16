@@ -200,6 +200,9 @@ struct Settings
     // false (the default) cycles Both -> Waveform -> Spectrogram; true toggles
     // Waveform only <-> Spectrogram only (from Both, F9 goes to Waveform).
     bool f9WaveformSpectrogramOnly = false;
+    // Issue #267: the Ctrl+F2 macro's rules, one "find => replace" per line
+    // (include/TextMacro.h; Window > Configuration > View). Empty: none.
+    juce::String textMacro;
     // Selection > Size in Percentage (PR #203), persisted: on, the Paintbrush
     // and the Line bars are sized as a percentage of the frequency under the
     // cursor; off (the default), as a fixed height in Hz.
@@ -336,6 +339,7 @@ struct Settings
             && showMarkerIndicators == o.showMarkerIndicators
             && showTranscriptIndicators == o.showTranscriptIndicators
             && f9WaveformSpectrogramOnly == o.f9WaveformSpectrogramOnly
+            && textMacro == o.textMacro
             && brushSizeInPercent == o.brushSizeInPercent
             && smoothLine == o.smoothLine
             && specHarmVisible == o.specHarmVisible

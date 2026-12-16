@@ -31,6 +31,7 @@
 #include "Panels.h"
 #include "ScrollBars.h"
 #include "MainWindow.h"
+#include "TextMacro.h"   // Ctrl+F2 (issue #267)
 #include "PrintImages.h"   // the Music Sheet's print pages (issue #225)
 #include "SoundMapPanel.h"    // the Sound Map panel (tests/regression/soundmap3d.inc)
 #include "SmInterp.h"         // the phone's map interpolation, also in space (soundmap3d.inc, issue #146)
@@ -32054,6 +32055,7 @@ static void testWriteDataToNewChannels()
 #include "regression/lists_94.inc"         // lists: fold chevron, edit in place, DEL everywhere (issue #94)
 #include "regression/lists_257.inc"        // F2 edits the focused list's selected item in place, F8 alone adds a marker (#257)
 #include "regression/lists_263.inc"        // a marker on several lines edited in the list: the field covers its rows, Shift+Enter (#263)
+#include "regression/macro_267.inc"        // Ctrl+F2: the text macro on the focused list's selected items (#267); Transcription F2 -> Text (#259)
 #include "regression/lists_161.inc"        // Markers and Media lists: Show multiple lines (issue #161)
 #include "regression/media_117.inc"        // Media panel (#117), document tab header menu (#109, #117)
 #include "regression/workspace_bar_140.inc" // the workspace bar's separator (#140)
@@ -32359,6 +32361,11 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("lists: fold, edit in place, DEL (#94)", testListsInPlaceEditing);
     SC_RUN_TEST ("lists: F2 edits the selected item in place, F8 adds a marker (#257)", testListsF2Edit257);
     SC_RUN_TEST ("lists: a marker on several lines edited in the list (#263)", testListsMultiLineEdit263);
+    SC_RUN_TEST ("text macro #267: the rules", testTextMacroRules267);
+    SC_RUN_TEST ("text macro #267: Ctrl+F2 on the lists, the Configuration field", testTextMacroLists267);
+#if defined(SC_ENABLE_AI) && SC_ENABLE_AI
+    SC_RUN_TEST ("text macro #267: a transcription segment's Text", testTextMacroTranscription267);
+#endif
     SC_RUN_TEST ("lists: entries on several rows, the JUCE row groups (#161)", testLineRows161);
     SC_RUN_TEST ("lists: Markers, Show multiple lines (#161)", testMarkersMultiLine161);
     SC_RUN_TEST ("lists: Media, Show multiple lines (#161)", testMediaMultiLine161);

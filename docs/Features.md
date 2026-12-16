@@ -253,7 +253,21 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   and the Tables list (Name, Comment). **F2** with a list focused does the
   same on its selected item, in the first of its columns that can be edited
   (the Title of a marker, the Name of a stored selection or a table, a
-  drawing's Comment, a group's name; issue #257). A marker on several lines
+  drawing's Comment, a group's name; a transcription segment's Text since the
+  answer on PR #259; issue #257). **Ctrl+F2** (issue #267) runs a short macro
+  on that same text of every selected item (one item: just it; with the field
+  open, on the field's text): the macro is set in **Window > Configuration >
+  View**, one `find => replace` rule per line - `find` a regular expression
+  (`^` the start of the text, `$` its end, `\b` a word's edge, `(...)` a
+  group), `replace` the new text (`$1`..`$9` the groups, `$&` the match,
+  `$$` a `$`, `\n` a new line), `#` a comment line. The rules apply together
+  in one pass from the start: at each place the first rule that matches
+  wins, so `<1> => <2>`, `<2> => <3>`, `<3> => <1>` cycles the three (an
+  empty match, `^` or `$`, right where a replacement ended is left out). The
+  field's **Examples** menu fills it with ready-made macros: add / remove
+  `<TODO>` at the start, cycle `<TODO>`, `<IN PROGRESS>`, `<DONE>`, cycle
+  `<1>`, `<2>`, `<3>`, add / remove `[checked]` at the end; the line under the
+  field says how many rules it read or what is wrong. A marker on several lines
   (issue #263) is edited the same way: the field covers all its rows and shows
   every line, **Shift+Enter** adds a line to a Title or a Comment, Enter keeps
   the text. **DEL** with a list focused removes its
@@ -952,7 +966,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     default: F9 cycles the three layouts, Shift+F9 backwards) or
     *Waveform->Spectrogram* (F9 toggles between Waveform only and Spectrogram
     only; with both views shown, through the separator at the top, F9 goes to
-    Waveform only). Every change is saved at once.
+    Waveform only), and the **Ctrl+F2 macro** (issue #267, see the lists'
+    editing). Every change is saved at once.
   - Track axis placement (both views at once, remembered between sessions):
     **Vertical Axis on Right** moves the amplitude/frequency axis strip from
     the left edge to the right edge of both track views (the data stops at its

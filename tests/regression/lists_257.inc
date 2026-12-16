@@ -141,7 +141,7 @@ static void testListsF2Edit257()
                    "#257: F2 renames a table (Name, not Show or Colour)");
         }
 
-        // ---- Transcription: the first column that can be edited (Start) ------------------
+        // ---- Transcription: its Text (Max's answer on PR #259; was Start) ------------------
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
         {
             d->setTranscription ({ { 0.1, 0.5, "hello" }, { 1.0, 1.4, "world" } });
@@ -150,8 +150,8 @@ static void testListsF2Edit257()
             tp.refresh ();
             tp.listTable ().selectRow (1);
             auto& ed = tp.cellEditor ();
-            CHECK (ed.editSelection () && ed.editingRow () == 1 && ed.editingColumn () == 2,
-                   "#257: F2 on a segment edits its Start (# cannot be edited)");
+            CHECK (ed.editSelection () && ed.editingRow () == 1 && ed.editingColumn () == 4,
+                   "#257: F2 on a segment edits its Text (PR #259)");
             ed.cancel ();
         }
 #endif

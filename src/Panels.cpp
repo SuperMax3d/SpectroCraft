@@ -6601,8 +6601,23 @@ MarkerListPanel::MarkerListPanel (Application& appIn)
     {
         row = lines_.itemOfRow (row);
         commitPendingEdits();            // whatever was typed below first
-        if (row != selectedRow || row < 0 || row >= (int) app.markers().count())
+        if (row < 0 || row >= (int) app.markers().count())
             return false;
+        if (row != selectedRow)
+        {
+            // Ctrl+F2 on several markers (issue #267): a title or a comment
+            // of a marker that is not the one shown below, set directly.
+            if (col != 1 && col != 4) return false;
+            const auto& m = app.markers().markers()[(size_t) row];
+            const auto t = text.trim();
+            if (col == 1) app.markers().renameMarker (m.id, t.isEmpty() ? m.name : t);
+            else          app.markers().setComment (m.id, t);
+            rebuildLines();   // its lines may have changed (#161)
+            table.updateContent();
+            table.repaint();
+            if (app.onStateChange) app.onStateChange();
+            return true;
+        }
         juce::TextEditor& field = col == 1 ? titleEdit : col == 2 ? beginEdit : col == 3 ? endEdit : commentEdit;
         if (&field == &titleEdit)
             fitTitleFieldTo (text);   // a title on several lines (issue #263)
@@ -8656,6 +8671,8 @@ TranscriptionPanel::TranscriptionPanel (Application& appIn)
             return false;   // not a time: the segment keeps its value
         return applySegmentEdit (row, t0, t1, words);
     };
+    // F2 and Ctrl+F2 go to the segment's Text (Max's answer on PR #259).
+    cellEdit_.preferredColumn = [] (int) { return 4; };
 
     runBtn.setTooltip ("Run Whisper transcription on the whole file. The first use downloads "
                        "the model weights to %APPDATA%/SpectroCraft/models.");
