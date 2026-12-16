@@ -59,6 +59,7 @@ enum ContextMenuIDs : int
     CtxStoreHarmonicsGroup = 45,  // spectrogram: each harmonic stored, in a new group (issue #219)
     CtxMusicAddNote       = 46,   // spectrogram: a Music Sheet note from the spectral selection, else where clicked (PR #227)
     CtxMusicDeleteNotes   = 47,   // spectrogram: the picked Music Sheet notes deleted (PR #227)
+    CtxCreateIssue        = 48,   // waveform / spectrogram, while Window > Issues is open (issue #258)
     CtxAltRefTimeBase     = 100,  // + index: edit an existing time reference
     CtxAltRefFreqBase     = 200   // + index: edit an existing frequency reference
 };
@@ -251,6 +252,8 @@ struct Settings
     bool mediaTitles = true;             // Marker Titles
     bool mediaComments = true;           // Marker Comments
     bool mediaTranscriptions = true;     // Transcriptions
+    bool mediaSelectionNames = true, mediaSelectionComments = true;     // issue #258
+    bool mediaIssueDescriptions = true, mediaIssueDiscussions = true;   // issue #258
     bool mediaCaseSensitive = false;     // Case Sensitive
     bool mediaWholeWord = false;         // Whole Word
     // "Show multiple lines" (issue #161, right-click in the list): an entry
@@ -354,6 +357,8 @@ struct Settings
             && markersFolder == o.markersFolder
             && mediaSubfolders == o.mediaSubfolders && mediaTitles == o.mediaTitles
             && mediaComments == o.mediaComments && mediaTranscriptions == o.mediaTranscriptions
+            && mediaSelectionNames == o.mediaSelectionNames && mediaSelectionComments == o.mediaSelectionComments
+            && mediaIssueDescriptions == o.mediaIssueDescriptions && mediaIssueDiscussions == o.mediaIssueDiscussions
             && mediaCaseSensitive == o.mediaCaseSensitive && mediaWholeWord == o.mediaWholeWord
             && markersMultiLine == o.markersMultiLine && mediaMultiLine == o.mediaMultiLine
             && metaExternalByDefault == o.metaExternalByDefault

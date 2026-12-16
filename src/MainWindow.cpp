@@ -570,6 +570,9 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         if (musicTrack) musicTrack->repaint();
     };
     installConfigViewOptions();   // its View tab (issue #260)
+    // Window > Issues (issue #258): the active file's issues.
+    issuesPanel_ = std::make_unique<IssuesPanel> (app);
+    issuesPanel_->onCloseRequested = [this] { setPanelVisible ("issues", false); };
     fileInfoPanel  = std::make_unique<FileInfoPanel> (app);   // issue #67
     fileInfoPanel->onEdited = [this] { updateTitle (); };
     fileInfoPanel->onCloseRequested = [this] { setPanelVisible ("fileinfo", false); };
@@ -774,6 +777,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     dock_->setClosedByDefault ("musicsheet");   // #225: off for new users, opened from the Window menu
     dock_->setClosedByDefault ("help");   // #238: off for new users, opened from the Help menu
     dock_->setClosedByDefault ("config");   // #234: off for new users, opened from the Window menu
+    dock_->setClosedByDefault ("issues");   // #258: off for new users; the first time, in the top-left group
     // A panel with no remembered place joins its default group (the one of
     // Frequency Analysis or Spectral Controls).
     for (const auto& e : leftPanelEntries ())
@@ -1189,6 +1193,13 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         }
         if (spectralView) spectralView->repaint();
     };
+    // Issues (issue #258): the panel follows every change; the views offer
+    // Create Issue while it is open.
+    app.onIssuesChanged = [this]
+    {
+        if (issuesPanel_) issuesPanel_->refresh();
+    };
+    app.issuesPanelShown = [this] { return isPanelOpen ("issues"); };
     app.musicOverlayShown = [this]
     {
         const auto* s = app.doc() != nullptr ? &app.doc()->musicSheet : nullptr;
@@ -1483,6 +1494,8 @@ MainWindow::~MainWindow()
     app.onDrawingsChanged = nullptr;
     app.onDrawingSelectionChanged = nullptr;
     app.onSavedSelectionsChanged = nullptr;
+    app.onIssuesChanged = nullptr;
+    app.issuesPanelShown = nullptr;
     app.onSoundModelChanged = nullptr;
     app.onModelPickChanged = nullptr;
     app.onTablesChanged = nullptr;
@@ -2012,6 +2025,7 @@ const char* MainWindow::panelIdFor (juce::Component* c) const
     if (c == musicPanel.get())          return "musicsheet";
     if (c == helpPanel_.get())          return "help";
     if (c == configPanel_.get())        return "config";
+    if (c == issuesPanel_.get())        return "issues";
     return nullptr;
 }
 
@@ -2055,6 +2069,9 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         // Configuration (issue #234): closed everywhere until opened from the
         // Window menu; floats the first time.
         { "config",      "Configuration",      true  },
+        // Issues (issue #258): closed everywhere until opened from the Window
+        // menu; the first time it joins the top-left group (Frequency Analysis').
+        { "issues",      "Issues",             true  },
     };
 }
 
@@ -2093,6 +2110,7 @@ juce::Component* MainWindow::panelForId (const juce::String& id) const
     if (id == "musicsheet")  return musicPanel.get ();
     if (id == "help")        return helpPanel_.get ();
     if (id == "config")      return configPanel_.get ();
+    if (id == "issues")      return issuesPanel_.get ();
     return nullptr;
 }
 
@@ -2344,7 +2362,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockGroup ({ "tables", "video" }), 0.26 } }), 0.57 },
             { dockSplit (false, {
                   { dockGroup ({ "controls", "drawing" }), 0.55 },
-                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
+                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues" });
 
     if (id == "analysis")
         // A wide Frequency Analysis beside the Editor, three groups below.
@@ -2355,7 +2373,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
             { dockSplit (true, {
                   { dockGroup ({ "controls", "selection", "drawing" }), 0.34 },
                   { dockGroup ({ "markers", "transcription", "history" }), 0.33 },
-                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
+                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues" });
 
     if (id == "video")
         // The picture large above the Editor.
@@ -2367,7 +2385,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockSplit (true, {
                         { dockGroup ({ "video" }), 0.55 },
                         { dockGroup ({ "controls", "fft" }), 0.45 } }), 0.46 },
-                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
+                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues" });
 
     // "default": the classic arrangement - a left column with two groups
     // beside the Editor. Frequency Analysis is the selected tab, Model sits
@@ -2377,7 +2395,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
         { dockSplit (false, {
               { dockGroup ({ "fft", "python", "tables", "model", "video" }, "fft"), 0.52 },
               { dockGroup ({ "controls", "markers", "transcription", "selection", "drawing" }), 0.48 } }), 0.245 },
-        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config" });
+        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues" });
 }
 
 std::vector<sc::dock::Workspaces::Entry> MainWindow::builtInWorkspaces() const
@@ -2418,6 +2436,7 @@ juce::var MainWindow::legacyLeftLayout() const
     closed.addIfNotAlreadyThere ("musicsheet");
     closed.addIfNotAlreadyThere ("help");
     closed.addIfNotAlreadyThere ("config");
+    closed.addIfNotAlreadyThere ("issues");
     juce::StringArray top = ids (sep < 0 ? saved : saved.substring (0, sep));
     juce::StringArray bottom = ids (sep < 0 ? juce::String () : saved.substring (sep + 1));
     for (const auto& id : closed)
@@ -4285,6 +4304,7 @@ void MainWindow::activateDocUI()
     app.musicExtraNotes.clear();
     if (! app.autotuneShown()) app.stopAutotune();   // the Autotune lines belong to their file
     if (musicPanel) musicPanel->refresh();
+    if (issuesPanel_) issuesPanel_->refresh();   // another file, its issues (#258)
     if (musicTrack)
     {
         musicTrack->refresh();
@@ -5737,6 +5757,52 @@ void MainWindow::storeSelection()
     if (selectionPanel == nullptr) return;
     selectionPanel->doSave ();
     if (app.onStateChange) app.onStateChange ();
+}
+
+// Ctrl+F8 or the views' Create Issue (issue #258): the popup, then the issue
+// on the selection (its spectral shapes too) or at the playhead.
+void MainWindow::createIssueFromUser()
+{
+    if (app.doc() == nullptr || ! app.audioEngine().isFileLoaded()) return;
+    if (createIssueAnswerForTests)
+    {
+        if (const auto answer = createIssueAnswerForTests())
+            submitIssue (answer->first, answer->second);
+        return;
+    }
+    if (sc::alert::isHeadless()) return;
+    juce::String place;
+    if (! app.selection.isEmpty())
+        place << "On the selection, " << formatTimeCode (app.selection.getStart()) << " - "
+              << formatTimeCode (app.selection.getEnd());
+    else if (! app.doc()->spectralSel.empty())
+        place << "On the spectral selection";
+    else
+        place << "At the playhead, " << formatTimeCode (app.playhead);
+    if (! app.selection.isEmpty() && ! app.doc()->spectralSel.empty())
+        place << " (with its spectral selection)";
+    auto view = std::make_unique<IssueCreateView> (place);
+    juce::Component::SafePointer<MainWindow> safe (this);
+    view->onSubmit = [safe] (const juce::String& text, sc::issues::Severity severity)
+    {
+        if (safe != nullptr) safe->submitIssue (text, severity);
+    };
+    IssueCreateView::launch (this, std::move (view));
+}
+
+void MainWindow::submitIssue (const juce::String& description, sc::issues::Severity severity)
+{
+    const auto text = description.trim();
+    if (text.isEmpty()) return;
+    const int id = app.createIssue (text, severity);
+    if (id < 0) return;
+    setPanelVisible ("issues", true);   // the new issue in sight (the panel may have been closed)
+    if (issuesPanel_ != nullptr)
+    {
+        issuesPanel_->refresh();
+        issuesPanel_->revealIssue (id);
+    }
+    showNotice ("Issue created.");
 }
 
 void MainWindow::toggleHarmonicMarkers()
@@ -7437,6 +7503,7 @@ void MainWindow::handleContextMenuAction (int id)
     {
         case CtxZoomToSelection: zoomToSelection(); break;
         case CtxZoomOutFull:     zoomOutFull(); break;
+        case CtxCreateIssue:     createIssueFromUser(); break;   // issue #258
         case CtxTableFromSpectralSel:
             // The same action as in the Tables panel; the panel opens so the
             // new table is in sight (issue #51).
@@ -12764,6 +12831,7 @@ bool MainWindow::editListSelection (const juce::Component* focus)
     if (selectionPanel != nullptr) editors.push_back (&selectionPanel->cellEditor ());
     if (drawingPanel != nullptr)   editors.push_back (&drawingPanel->cellEditor ());
     if (tablesPanel != nullptr)    editors.push_back (&tablesPanel->cellEditor ());
+    if (issuesPanel_ != nullptr)   editors.push_back (&issuesPanel_->cellEditor ());   // issue #258
     for (auto* ed : editors)
         if (ed->isPartOfList (focus))
             return ed->editSelection ();
@@ -13241,6 +13309,12 @@ bool MainWindow::keyPressed (const juce::KeyPress& key, juce::Component*)
     if (key == juce::KeyPress (juce::KeyPress::F8Key, juce::ModifierKeys::shiftModifier, 0))
     {
         storeSelection ();
+        return true;
+    }
+    // Ctrl+F8 makes an issue on the selection or the playhead (issue #258).
+    if (key == juce::KeyPress (juce::KeyPress::F8Key, juce::ModifierKeys::commandModifier, 0))
+    {
+        createIssueFromUser ();
         return true;
     }
     if (key == juce::KeyPress ('l', juce::ModifierKeys::commandModifier, 0))
@@ -13940,7 +14014,7 @@ static const std::vector<std::pair<juce::String, juce::String>>& mainWindowKeys(
             { "cmd+shift+g", "Change Gain" }, { "cmd+shift+n", "Normalize" }, { "cmd+shift+i", "Fade In" },
             { "cmd+shift+o", "Fade Out" }, { "cmd+shift+e", "Filter EQ" }, { "cmd+shift+t", "Time Stretch" },
             { "cmd+shift+r", "Repeat the last effect" }, { "cmd+shift+p", "Run the selected action" },
-            { "cmd+shift+f", "Media" }, { "cmd+shift+c", "Copy to New File" }, { "shift+f8", "Add Selection" },
+            { "cmd+shift+f", "Media" }, { "cmd+shift+c", "Copy to New File" }, { "shift+f8", "Add Selection" }, { "cmd+f8", "Create Issue" },
             { "alt+shift+=", "FFT size up" }, { "alt+shift++", "FFT size up" }, { "alt+shift+-", "FFT size down" },
             { "=", "Raise the selection by 6 dB" }, { "+", "Raise the selection by 6 dB" },
             { "-", "Lower the selection by 6 dB" }, { "shift+=", "Raise the selection by 1 dB" },

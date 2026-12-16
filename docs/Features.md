@@ -207,7 +207,12 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     is the file's length); with text, the matching markers of those files are
     listed instead, and with **Transcriptions** ticked the matching segments of
     the transcription saved with each file (in the WAV or its `.meta.json`)
-    too, their text in the Title column.
+    too, their text in the Title column. Issue #258 adds **Selection Names**,
+    **Selection Comments**, **Issue Descriptions** and **Issue Discussions**
+    (all ticked by default): the files' stored selections and issues that
+    match are listed too (a selection's or an issue's row opens the file on
+    its place; the Comment column shows the selection's comment or the
+    issue's discussion).
 
   Both fields accept a small expression language - `Keyword1 && !Keyword2`
   (AND / NOT), `Keyword3 || Keyword4` (OR) - where one extra character of an
@@ -928,6 +933,30 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   - The View menu also has **Waveform View / Spectrogram View** visibility
     toggles; at least one view is always kept visible — hiding the last one is
     refused and the remaining view takes the whole main area.
+  - **Window > Issues** (issue #258; closed for a new user, the first time in
+    the top-left group, then where it was left) keeps the file's issues: each
+    has a **description**, a **severity** (Low, Medium, High, Critical), a
+    **status** (Open or Resolved), a **time stamp** and its **place** - the
+    selection (its spectral shapes too) or, without one, the playhead - and a
+    **discussion** of comments, each stamped. **Ctrl+F8**, or a right-click on
+    the waveform or the spectrogram > **Create Issue** (offered while the
+    panel is open), opens a short popup: the description (Shift+Enter adds a
+    line, Enter submits), the Severity (Medium by default), Submit / Cancel;
+    the panel opens to show the new issue. A click on an issue selects its
+    place and zooms both views around it. Its arrow unfolds the discussion;
+    **Add Comment** adds the field's text to the selected issue. A slow second
+    click (or F2) edits a time stamp, a description or a comment in place.
+    **Sort** (Newest / Oldest First) and **Show** (Open, Resolved, each
+    severity) are remembered. Several issues can be selected: **DEL** or the
+    right-click menu deletes them, Resolve / Reopen and Severity change them
+    (the menu also has Delete Comment, Expand / Collapse, Expand All). The
+    issues are saved with the file's metadata (key `issues`), follow the
+    edits that move time like the markers (undo puts their places back), and
+    the **Media** panel's search finds them (see there). AI control:
+    `issues.list`, `issues.get`, `issues.create`, `issues.update`,
+    `issues.delete`, `issues.setStatus`, `issues.addComment`,
+    `issues.updateComment`, `issues.deleteComment`, `issues.focus`.
+    **Shift+F8** stores the selection (the Selection panel's Add Selection).
   - **Window > Configuration** has two tabs (issue #260): **Colors** (the
     tracks' colours and opacities) and **View**, which holds, as check boxes,
     the settings that were in the View menu: **Toolbar**, **Hide Title Bar**

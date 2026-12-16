@@ -29,6 +29,7 @@
 #include "control/UiBridge.h"   // AI control: what commands may ask of this window
 #include "ModelPanel.h"
 #include "MusicSheetPanel.h"
+#include "IssuesPanel.h"   // Window > Issues (issue #258)
 #include "MusicTrack.h"
 #include "FileInfoPanel.h"   // WAV text metadata (issue #67)
 #include "MarkersFolder.h"   // folder-wide marker search panel (#93)
@@ -471,6 +472,14 @@ public:
     void handleFindPrevious ();            // Ctrl+F3 in the active list panel
     void storeSelection ();                // Shift+F8: the Selection panel's Add Selection (issue #264)
     bool macroListSelection (const juce::Component* focus);   // Ctrl+F2: the text macro (issue #267)
+    /** Ctrl+F8 or the views' Create Issue (issue #258): a short popup asks
+        the description and the severity (Medium by default); Submit makes
+        the issue on the selection (or the playhead) and shows it in the
+        Issues panel (opened if it was closed). Tests answer through
+        createIssueAnswerForTests (nullopt = Cancel). */
+    void createIssueFromUser ();
+    std::function<std::optional<std::pair<juce::String, sc::issues::Severity>> ()> createIssueAnswerForTests;
+    IssuesPanel* issuesPanel () { return issuesPanel_.get (); }
     void handleContextMenuAction (int id);  // right-click menu actions from either view
     /** Arms the spectrogram's reference-click flow for a scale calibration
         (Scale > Custom / Alternative Scale menu items). */
@@ -1281,6 +1290,8 @@ private:
     std::unique_ptr<sc::help::SubtitleOverlay> subtitles_;    // the tutorials' subtitles and pointer, on top
     bool tutorialOpensMenus_ = true;                          // tests: no real popup menus
     std::unique_ptr<ConfigurationPanel> configPanel_;         // Window > Configuration (issue #234); closed by default
+    std::unique_ptr<IssuesPanel> issuesPanel_;                // Window > Issues (issue #258); closed by default
+    void submitIssue (const juce::String& description, sc::issues::Severity severity);
     // The Music Sheet's dedicated track (issue #225) above the data views, with its separator.
     std::unique_ptr<MusicTrackView> musicTrack;
     std::unique_ptr<ViewSplitter> musicSep;

@@ -103,6 +103,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/Appearance.cpp             # Window > Configuration: the colours (issue #234)
         ${CMAKE_CURRENT_SOURCE_DIR}/ConfigurationPanel.cpp     # ... and the panel
         ${CMAKE_CURRENT_SOURCE_DIR}/TextMacro.cpp              # Ctrl+F2: the text macro (issue #267)
+        ${CMAKE_CURRENT_SOURCE_DIR}/IssuesPanel.cpp            # Window > Issues: the panel and Create Issue's popup (issue #258)
         ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceExtract.cpp       # Effects > Coherence Extractor: the DSP (issue #236)
         ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceWindow.cpp        # ... and its window
         ${CMAKE_CURRENT_SOURCE_DIR}/PanControl.cpp             # Effects > Stereo Pan Control: the DSP (issue #247)

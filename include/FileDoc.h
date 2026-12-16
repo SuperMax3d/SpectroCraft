@@ -12,6 +12,7 @@
 #include "Session.h"
 #include "SoundModel.h"
 #include "MusicSheet.h"
+#include "IssueTracker.h"   // Window > Issues (issue #258)
 #include "FileWatch.h"
 #include "RiffInfo.h"
 
@@ -167,6 +168,9 @@ public:
     // by hand), its tempo map and the sheet's settings, persisted with its
     // metadata bundle ("musicSheet").
     sc::music::Sheet musicSheet;
+    // Issues panel (issue #258): the file's issues and their discussions,
+    // persisted with its metadata bundle ("issues").
+    sc::issues::IssueList issues;
     /** Stored analysis plots written by the mobile app (issue #73), kept as
         JSON and carried through saves (metadata key "storedPlots"). */
     juce::var storedPlots;
