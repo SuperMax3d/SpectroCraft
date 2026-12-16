@@ -4330,9 +4330,9 @@ void FFTAnalysisView::panHorizontalByCursorX (int x)
             if (curveViewT1_ > cachedT1) { curveViewT0_ -= (curveViewT1_ - cachedT1); curveViewT1_ = cachedT1; }
             userChangedDisplayRange ();
         }
-        else if (axisMode_ == 1)
+        else if (axisMode_ == 1 || axisMode_ == 2)
         {
-            // Log axis: pan in log space (half the full cursor step = square
+            // Log axis (Log and 1/3 Octave): pan in log space (half the full cursor step = square
             // root of the ratio between the two cursor positions), so the zoom
             // level is preserved.
             const double fPrev = xToFreq (panLastX), fNow = xToFreq (x);
@@ -4390,6 +4390,7 @@ void FFTAnalysisView::panVerticalByCursorY (int y)
             dbBottom_ += d;
             if (dbTop_ > 40.0) { dbBottom_ -= (dbTop_ - 40.0); dbTop_ = 40.0; }
             if (dbBottom_ < -240.0) { dbTop_ += (-240.0 - dbBottom_); dbBottom_ = -240.0; }
+            userChangedDisplayRange ();
         }
     }
     panLastY = y;
@@ -4438,6 +4439,10 @@ void FFTAnalysisView::mouseDown (const juce::MouseEvent& e)
 
     dragStartX = e.x;
     dragStartY = e.y;
+    // The axis drags pan step by step from the last cursor position (issue
+    // #278), like the middle-drag and the spectrogram's axis.
+    panLastX = e.x;
+    panLastY = e.y;
 }
 
 void FFTAnalysisView::mouseDrag (const juce::MouseEvent& e)
@@ -4445,68 +4450,24 @@ void FFTAnalysisView::mouseDrag (const juce::MouseEvent& e)
     switch (dragMode)
     {
         case DragMode::PanFreq:
+        case DragMode::PanTime:
         {
-            const double f0 = xToFreq (dragStartX);
-            const double f1 = xToFreq (e.x);
-            if (axisMode_ == 1 && f0 > 0.0 && f1 > 0.0)
-            {
-                // Log axis: pan in log space.
-                const double r = f0 / f1;
-                fLo_ *= r; fHi_ *= r;
-            }
-            else
-            {
-                const double d = f0 - f1;
-                fLo_ += d; fHi_ += d;
-            }
-            // Keep the window inside [0, Nyquist] (a parameter's range, #158).
-            double lo = 0.0, hi = 0.0;
-            horizontalLimits (lo, hi);
-            if (fLo_ < lo) { fHi_ += (lo - fLo_); fLo_ = lo; }
-            if (fHi_ > hi) { fLo_ -= (fHi_ - hi); fHi_ = hi; }
-            userChangedDisplayRange ();
+            // Bottom axis: the frequency range in the classic modes, the time
+            // window inside the analysed region in the time-based modes. The
+            // delta comes from the last delivered cursor position at half
+            // speed (issue #278): measured from the press, it was applied
+            // again on every move, so the range ran away faster than the
+            // cursor and kept going the same way after the drag reversed.
+            panHorizontalByCursorX (e.x);
             repaint();
             break;
         }
         case DragMode::PanFreqV:
-        {
-            // Freq vs Time: the vertical axis is frequency (or a harmonic
-            // ratio in "Check Harmonic Ratio" mode).
-            const double f0 = yToFreq ((float) dragStartY);
-            const double f1 = yToFreq ((float) e.y);
-            const double d = f0 - f1;
-            fLo_ += d; fHi_ += d;
-            // Keep the window inside [0, Nyquist] (or [0, 1024] in ratio mode).
-            const double vMax = harmonicRatioUsable() ? 1024.0
-                                                      : app.audioEngine().sampleRate() * 0.5;
-            if (fLo_ < 0.0) { fHi_ -= fLo_; fLo_ = 0.0; }
-            if (fHi_ > vMax) { fLo_ -= (fHi_ - vMax); fHi_ = vMax; }
-            userChangedDisplayRange ();
-            repaint();
-            break;
-        }
         case DragMode::PanLevel:
         {
-            const double db0 = yToLevel ((float) dragStartY);
-            const double db1 = yToLevel ((float) e.y);
-            const double d = db0 - db1;
-            dbTop_ += d; dbBottom_ += d;
-            userChangedDisplayRange ();
-            // Keep the window inside absolute limits.
-            if (dbTop_ > 40.0) { dbBottom_ -= (dbTop_ - 40.0); dbTop_ = 40.0; }
-            if (dbBottom_ < -240.0) { dbTop_ += (-240.0 - dbBottom_); dbBottom_ = -240.0; }
-            repaint();
-            break;
-        }
-        case DragMode::PanTime:
-        {
-            // Pan the horizontal time window inside the analysed region.
-            const double d = xToTime (dragStartX) - xToTime ((int) e.x);
-            curveViewT0_ += d;
-            curveViewT1_ += d;
-            userChangedDisplayRange ();
-            if (curveViewT0_ < cachedT0) { curveViewT1_ -= curveViewT0_; curveViewT0_ = cachedT0; }
-            if (curveViewT1_ > cachedT1) { curveViewT0_ -= (curveViewT1_ - cachedT1); curveViewT1_ = cachedT1; }
+            // Right axis: the level range, or the frequency (or harmonic
+            // ratio) in Freq vs Time; same step-by-step half-speed grab.
+            panVerticalByCursorY (e.y);
             repaint();
             break;
         }
