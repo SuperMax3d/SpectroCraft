@@ -108,6 +108,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `AudioEngine::setPlaybackRoutes` (set by `FileDoc::applySessionSaveRegion`). While a session is open the
   engine holds the composite and `AudioEngine::setSaveRegion` limits every save to the main
   file's region. Behaviour and limits: `docs/sessions.md`, tests `tests/regression/sessions.inc`.
+  Issue #273: the main file can be trimmed (`Clip::head` / `tail` of clips[0], written around its region by
+  `AudioEngine::setSaveRegion`'s head / tail); Shift + edge drag repeats a file (`Clip::loopLength` / `loopPhase`:
+  the visible part tiled on a grid, `unitStart` / `unitLength` the copy that is the file's audio; `buildComposite`
+  tiles it, `extractSessionClips` and `regionHash` read that copy; `Application::repeatSessionFile`,
+  `setSessionLoopLength`, the copies kept identical by `syncRepeat` in `syncLinkedSessionFiles`); the indicator and
+  the dashed copy starts are `sc::session::paintRepeats` / `LoopGesture`; `onSessionLayoutChanged` makes MainWindow
+  refresh as after an edit (the time window follows a shorter session). Tests `tests/regression/sessions_273.inc`.
 - Model panel (issue #40; Window > Model, a tab next to Tables in the default workspace since #51): the sound model is
   `include/SoundModel.h` + `src/SoundModel.cpp` (analysis, synthesis, JSON; no UI dependency),
   kept in `FileDoc::soundModel` (metadata key `soundModel`), driven by `src/ApplicationModel.cpp`

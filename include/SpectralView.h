@@ -589,7 +589,8 @@ private:
     void reportHoverTime (const juce::MouseEvent& e, bool dragging);
     Application& app;   // audio data read live via app.audioEngine() (active doc)
     sc::session::MoveGesture sessionMove_;   // Selection > Move drag
-    sc::session::TrimGesture sessionTrim_;   // ... or an edge of a file: trims it
+    sc::session::TrimGesture sessionTrim_;   // ... or an edge of a file: trims it (Shift: repeats it, #273)
+    sc::session::LoopGesture sessionLoop_;   // ... or a repeated file's indicator: its repeated length (#273)
 
     // New-drawing creation state (armed by startPendingDraw()).
     bool havePendingDraw_ = false;

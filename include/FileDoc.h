@@ -215,6 +215,9 @@ public:
     /** contentVersion() at the last check of the session's linked copies
         (Application::syncLinkedSessionFiles). */
     int64_t linkCheckVersion = -1;
+    /** numSamples() at that check: a change of length since is a cut or an
+        insertion, not an edit in place (repeated files, issue #273). */
+    int64_t linkCheckSamples = -1;
 
     /** Replaces the track list and marks the document metadata-dirty.
         `newSelection` (optional pointer) updates the transient selection. */

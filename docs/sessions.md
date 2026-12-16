@@ -57,12 +57,28 @@ or go away.
     transcription segments - moves with it; what does not stays on the
     timeline. Saved, its position comes back when the file is opened again;
     its own file on disk is unchanged (its RIFF markers stay in its own time).
-  - **dragging an edge** of a file other than the main one **trims** it (the
-    cursor shows it): the start or the end is hidden, not deleted - drag the
-    edge back out to see it again. It snaps like a move, stops at the file's
-    real start and end and at its neighbours. Saving an edited, trimmed file
-    writes the whole file back, hidden parts included; a trim alone does not
-    rewrite the file.
+  - **dragging an edge** of a file - the main one too since issue #273 -
+    **trims** it (the cursor shows it): the start or the end is hidden, not
+    deleted - drag the edge back out to see it again. It snaps like a move
+    (**Alt** turns the snapping off), stops at the file's real start and end,
+    at 0 and at its neighbours. Saving an edited, trimmed file writes the
+    whole file back, hidden parts included; a trim alone does not rewrite the
+    file. The main file's trims are kept with the session
+    (`mainTrimStart` / `mainTrimEnd`).
+  - **Shift + dragging an edge repeats the file** (issue #273): the edge goes
+    past the file's end (or start), and the file's visible part - the whole
+    file less its trims - is laid end to end over the new range; the copy that
+    was there stays in place. Dashed lines show where each copy starts; the
+    **indicator** (a solid line with a small triangle at the top, at the end of
+    the copy in place) can be dragged: more or less of the file repeats (from
+    its visible start, at most to its end) over the **same range**. A repeated
+    file's edges always change how far it repeats (at least one whole copy
+    stays; back to one copy in place, it no longer repeats). An edit of any
+    copy goes to every copy (a step chained to the edit: one undo takes both
+    back); a cut or an insertion through a repeated file lays its copies again
+    from a whole copy. Saving writes the file once (not repeated). The main
+    file repeats the same way. Stored as `loop` / `loopPhase` (a file) and
+    `mainLoop` / `mainLoopPhase` / `mainLength` (the main file).
 - **Dragging a file's name** (the tag in its top-left corner) moves it
   whatever the selection tool.
 - **View > Show File Borders** outlines each file over its rows and writes
@@ -174,6 +190,9 @@ was.
   selection across two of them), the first copy changed on the timeline
   wins and the others take its content.
 - Per-file gain or mute and crossfades are not planned.
+- A repeated file is not one of the "same file several times" copies: its
+  copies are its own. Time Stretch through a repeated file lays the copies
+  again from the unit (the stretch only changes how far it repeats).
 
 Code: `include/Session.h` (model: lanes, placement, warps, composite, JSON),
 `include/SessionOverlay.h` (outlines and the Move drag in both views),

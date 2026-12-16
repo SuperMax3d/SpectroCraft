@@ -770,7 +770,7 @@ static void regrSessions_trim()
                    && sampleIs (eng, 1, 4000, 0.0f),
                "sessions trim: b shows only its middle (" + juce::String (err) + ")");
         CHECK (! app.trimSessionFile (1, 900, 3000, &err), "sessions trim: not past the file's own start");
-        CHECK (! app.trimSessionFile (0, 0, 4000, &err), "sessions trim: not the main file");
+        CHECK (! app.trimSessionFile (0, 0, 9000, &err), "sessions trim: the main file (issue #273) not past its own end");
         uint64_t h = 0;
         {
             const auto& c = d->session.clips[1];
@@ -822,8 +822,8 @@ static void regrSessions_trim()
         bool left = false;
         CHECK (TrimGesture::edgeAt (s, g, { 190, 150 }, &left) == 1 && left
                    && TrimGesture::edgeAt (s, g, { 441, 150 }, &left) == 1 && ! left
-                   && TrimGesture::edgeAt (s, g, { 300, 150 }) == -1 && TrimGesture::edgeAt (s, g, { 40, 50 }) == -1,
-               "sessions trim: the edges of a referenced file are handles, not its middle, not the main file");
+                   && TrimGesture::edgeAt (s, g, { 300, 150 }) == -1 && TrimGesture::edgeAt (s, g, { 40, 50 }) == 0,
+               "sessions trim: the edges of a file are handles, not its middle; the main file's too (issue #273)");
         TrimGesture t;
         CHECK (t.begin (s, g, { 190, 150 }), "sessions trim: a drag starts on b's left edge");
         t.drag (s, g, { 40, 150 }, false, 0.0);   // way left: stops at the file's start (1000)

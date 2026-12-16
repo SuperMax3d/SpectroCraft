@@ -56,16 +56,30 @@ struct Clip
     /** A copy this session saved instead of overwriting the original (Save
         as Copies): later saves write it in place. */
     bool ownCopy = false;
+    /** Repeats (issue #273; Shift + drag of an edge with Move): the file's
+        visible part - loopLength samples, the whole file less its trims - is
+        laid end to end over [offset, end()), one copy starting at
+        offset + loopPhase (0 <= loopPhase < loopLength) and the others on
+        that grid. That copy is the file's own audio (saved, hashed); an edit
+        of another copy goes to it and every copy follows. 0: no repeat. */
+    int64_t loopLength = 0, loopPhase = 0;
 
+    bool repeats() const noexcept { return loopLength > 0; }
+    /** The file's visible part, once (all of the clip when it does not repeat). */
+    int64_t unitLength() const noexcept { return repeats() ? loopLength : length; }
+    /** Where the copy that is the file's own audio starts on the timeline. */
+    int64_t unitStart() const noexcept { return repeats() ? offset + loopPhase : offset; }
     int64_t end() const noexcept { return offset + length; }
-    /** Where the whole file would start / end on the timeline. */
-    int64_t fileStart() const noexcept { return offset - headLength; }
-    int64_t fileEnd() const noexcept { return end() + tailLength; }
+    /** Where the whole file would start / end on the timeline (its copy at
+        unitStart() with its trims). */
+    int64_t fileStart() const noexcept { return unitStart() - headLength; }
+    int64_t fileEnd() const noexcept { return unitStart() + unitLength() + tailLength; }
     bool operator== (const Clip& o) const
     {
         return file == o.file && lane == o.lane && offset == o.offset && length == o.length
             && savedHash == o.savedHash && headLength == o.headLength && tailLength == o.tailLength
-            && head == o.head && tail == o.tail && linkHash == o.linkHash && ownCopy == o.ownCopy;
+            && head == o.head && tail == o.tail && linkHash == o.linkHash && ownCopy == o.ownCopy
+            && loopLength == o.loopLength && loopPhase == o.loopPhase;
     }
 };
 
@@ -84,7 +98,9 @@ struct Session
         or its main file was moved away from 0. */
     bool active() const noexcept
     {
-        return clips.size() > 1 || laneChannels.size() > 1 || (! clips.empty() && clips[0].offset != 0);
+        return clips.size() > 1 || laneChannels.size() > 1
+            || (! clips.empty() && (clips[0].offset != 0 || clips[0].headLength > 0 || clips[0].tailLength > 0
+                                    || clips[0].repeats()));   // the main file trimmed or repeated (#273)
     }
     /** True when lane `lane` holds no file (a track added and still empty). */
     bool laneEmpty (int lane) const;
@@ -142,13 +158,15 @@ void warpForStretch (Session& s, int64_t a, int64_t bOld, int64_t bNew);
 
 /** Places every file's data in a zeroed composite: one row per composite
     channel, extent() samples long. data[i] is clip i's audio (one row per
-    channel of its lane). */
+    channel of its lane); a repeated clip's data is its visible part once
+    (unitLength() samples), laid on its grid over the clip (issue #273). */
 std::vector<std::vector<float>> buildComposite (const Session& s,
                                                 const std::vector<std::vector<std::vector<float>>>& data);
 
 /** FNV-1a fingerprint of a clip's whole file: per channel its hidden start,
     its region read through `read(ch, start, n, dst)` (composite channels,
-    samples) and its hidden end - so moving a trim does not change it. */
+    samples; a repeated clip: its copy at unitStart()) and its hidden end - so
+    moving a trim does not change it. */
 uint64_t regionHash (const Session& s, int index,
                      const std::function<bool (int, int64_t, int64_t, float*)>& read);
 
@@ -159,6 +177,22 @@ bool splitTrimmed (const std::vector<std::vector<float>>& whole, int64_t headLen
                    std::vector<std::vector<float>>& visible, HiddenAudio& head, HiddenAudio& tail);
 /** The whole file again: hidden start + `visible` + hidden end. */
 std::vector<std::vector<float>> joinTrimmed (const Clip& c, const std::vector<std::vector<float>>& visible);
+
+/** Repeats (issue #273). The sample of the unit shown at timeline sample t of
+    a repeated clip ((t - unitStart()) modulo loopLength). */
+int64_t unitIndexAt (const Clip& c, int64_t t);
+/** The grid's copies of a repeated clip: their starts on the timeline (the
+    first may start before the clip, the last end after it). */
+std::vector<int64_t> repeatStarts (const Clip& c);
+/** For an edge drag with repeats: [start, end) keeps at least one whole copy
+    of the unit on the grid of `c` (whose unit is its visible part, repeated or
+    not). The left edge moves to at most the last grid start that leaves a
+    whole copy before `end`; the right edge to at least the end of the first
+    whole copy after `start`. */
+int64_t repeatLeftLimit (const Clip& c, int64_t end);
+int64_t repeatRightLimit (const Clip& c, int64_t start);
+/** The phase of `c` once its clip is [start, ...): the same grid. */
+int64_t phaseFor (const Clip& c, int64_t start);
 
 /** The "session" metadata entry: every referenced file (not the main one)
     with its lane, offset and length, plus the lane layout (empty tracks
