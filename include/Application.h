@@ -890,6 +890,20 @@ public:
     /** Called after the stored selections' groups changed (MainWindow
         refreshes the Selection panel). */
     std::function<void()> onSavedSelectionsChanged;
+
+    // ---- Issues (issue #258; Window > Issues) ------------------------------
+    /** The Issues panel re-reads the active document's list. */
+    std::function<void()> onIssuesChanged;
+    /** Makes an issue on the selection (its time range and its spectral
+        shapes) or, without one, at the playhead; returns its id (-1: no
+        document). */
+    int createIssue (const juce::String& description, sc::issues::Severity severity);
+    /** After a change of the active document's issues: its metadata is dirty,
+        the panel shows the change. */
+    void issuesChanged();
+    /** Selects an issue's place (its range and spectral shapes, or the
+        playhead) and zooms both views around it. False: no such issue. */
+    bool focusIssue (int id);
     /** A move or resize from the spectrogram: drawings `items` become
         `updated` (same order), kept inside the spectrogram (the file's
         duration, 0 to Nyquist). One undoable step. */
@@ -1020,6 +1034,9 @@ public:
         (the Music Sheet panel open or its track shown, and the panel's
         View > Spectrogram on). */
     std::function<bool()> musicOverlayShown;
+    // Issue #258: whether the Issues panel is open (the views then offer
+    // Create Issue in their right-click menu). Set by MainWindow.
+    std::function<bool()> issuesPanelShown;
     /** The sources Detect reads: the visible channels mixed (track 0), or
         with Multi Track each visible channel on its own (track = channel). */
     std::vector<sc::music::TrackSource> musicSources (const FileDoc& d) const;
@@ -1302,6 +1319,7 @@ public:
         std::vector<sc::tables::TableData> tables;
         sc::music::Sheet music;         // issue #225
         sc::session::Session session;   // issue #21
+        std::vector<sc::issues::Place> issuePlaces;   // issue #258
     };
 
     TimeAnchoredState captureTimeAnchored () const;

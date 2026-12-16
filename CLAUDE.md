@@ -181,6 +181,15 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   rules through `sc::ui::listSearchMatches`), plus the Markers' fold chevron; `kListBottomStripH` / `kListBottomGap`
   keep it off the list. A marker left out by the search takes no row (`LineRows::rebuild`'s `shown`), the Selection
   list drops its rows (`SelectionPanel::rebuildRows`). Tests `tests/regression/list_search_262_264.inc`.
+- Issues (issue #258; Window > Issues, dock panel `issues`, closed by default, default buddy `fft` = the top-left group):
+  the model is the header-only `include/IssueTracker.h` (`sc::issues`: `IssueList` with its JSON, `Filter` /
+  `shownOrder`, time stamps; `FileDoc::issues`, metadata key `issues`, warped by `FileDoc::remapFor*`, places restored
+  by undo through `Patch::oldIssuePlaces` / `newIssuePlaces`), the actions `Application::createIssue` / `focusIssue` /
+  `issuesChanged` (`onIssuesChanged`, `issuesPanelShown`), the panel and Create Issue's popup `include/IssuesPanel.h`
+  (`IssuesPanel`, `IssueCreateView`), wired by `MainWindow::createIssueFromUser` (Ctrl+F8, the views' `CtxCreateIssue`;
+  tests answer through `createIssueAnswerForTests`) / `submitIssue`. AI control `issues.*` in
+  `src/control/commands/Transport.cpp`; the Media panel searches the files' stored selections and issues
+  (`sc::readFileSelectionsAndIssues`, `MarkerFolderRow::selection` / `issue`). Tests `tests/regression/issues_258.inc`.
 - File > Open Favorite (issue #196; just under Open Recent): files, folders (their files listed again at start, in the
   background, and when a picked one has gone) and groups ("a/b" nests submenus). The model is `include/Favorites.h` +
   `src/Favorites.cpp` (`sc::fav`, no UI; `Application::favorites`, saved by `saveFavorites` under the store key
