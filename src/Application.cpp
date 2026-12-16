@@ -192,6 +192,10 @@ void Application::loadSettings ()
     {   // Stereo Pan sensitivity (the grey-to-pan ramp's width).
         const double v = recentStore->getValue ("pan_sens", juce::String (settings.panSens)).getDoubleValue();
         settings.panSens = std::isfinite (v) ? (float) std::clamp (v, 0.05, 4.0) : 1.0;
+        // The microphones' spacing (PR #290): the Stereo Pan Control model and the maps' time difference.
+        const double cm = recentStore->getValue ("mic_spacing_cm", juce::String (settings.micSpacingCm)).getDoubleValue();
+        settings.micSpacingCm = std::isfinite (cm) ? (float) std::clamp (cm, 1.0, 100.0) : 20.0f;
+        settings.panTimeDiff = recentStore->getIntValue ("pan_time_diff", 0) != 0;
     }
     {   // Coherence sensitivity (issue #220).
         const double v = recentStore->getValue ("coherence_sens", juce::String (settings.cohSens)).getDoubleValue();
@@ -384,6 +388,8 @@ void Application::saveSettings ()
     recentStore->setValue ("readability_freq", (double) settings.freqBalance);
     recentStore->setValue ("readability_time", (double) settings.timeBalance);
     recentStore->setValue ("pan_sens", (double) settings.panSens);
+    recentStore->setValue ("mic_spacing_cm", (double) settings.micSpacingCm);
+    recentStore->setValue ("pan_time_diff", settings.panTimeDiff ? 1 : 0);
     recentStore->setValue ("coherence_sens", (double) settings.cohSens);
     recentStore->setValue ("coherence_fft", settings.cohFftSize);
     recentStore->setValue ("snap_zero", settings.snapToZeroCrossings ? 1 : 0);
@@ -3741,6 +3747,13 @@ sc::panctl::Range Application::panControlRange() const
     return { 0.0, dur };
 }
 
+sc::panctl::Geometry Application::panControlGeometry() const
+{
+    sc::panctl::Geometry g;
+    g.spacing = std::clamp ((double) settings.micSpacingCm, 1.0, 100.0) / 100.0;
+    return g;
+}
+
 bool Application::applyStereoPanControl (const std::vector<sc::panctl::Keyframe>& keys, int fftSize, std::string* errOut)
 {
     auto fail = [errOut] (const std::string& why) { if (errOut != nullptr) *errOut = why; return false; };
@@ -3768,6 +3781,7 @@ bool Application::applyStereoPanControl (const std::vector<sc::panctl::Keyframe>
     sc::panctl::ProcessParams p;
     p.keys = keys;
     p.fftSize = fftSize;
+    p.geo = panControlGeometry();
     std::string err;
     const SpectralSelection* mask = d->spectralSel.empty() ? nullptr : &d->spectralSel;
     if (! sc::panctl::process (in, rate, (double) a / rate, range, mask, p, out, &err))

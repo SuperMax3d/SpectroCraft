@@ -5747,6 +5747,41 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     };
     panSensSlider.onDragEnd = [this] { app.saveSettings(); };
 
+    // The time difference (Max on PR #290): with two spaced microphones (omnidirectional ones
+    // above all) the channels differ in time more than in level. Off by default: one more set
+    // of tiles. The spacing is Stereo Pan Control's too.
+    panTimeBtn.setButtonText ("Time Diff.");
+    panTimeBtn.setClickingTogglesState (true);
+    panTimeBtn.setToggleState (app.settings.panTimeDiff, juce::dontSendNotification);
+    panTimeBtn.setTooltip ("Stereo Pan: also read the time difference between the channels (their phase), with the "
+                           "microphones the spacing apart, not only their level difference. Two spaced microphones, "
+                           "omnidirectional ones above all, then show where a sound is. Up to the frequency whose half "
+                           "wavelength is the spacing (857 Hz at 20 cm): above it the phase is ambiguous and the level "
+                           "alone is used. The pan is the larger of the two readings. Costs about as much again as the "
+                           "Stereo Pan picture.");
+    panTimeBtn.onClick = [this]
+    {
+        app.settings.panTimeDiff = panTimeBtn.getToggleState();
+        micSpacingSlider.setEnabled (app.settings.panTimeDiff);
+        app.saveSettings();
+        if (app.onStateChange) app.onStateChange();
+    };
+    micSpacingSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    micSpacingSlider.setRange (1.0, 100.0, 0.5);
+    micSpacingSlider.setValue ((double) app.settings.micSpacingCm, juce::dontSendNotification);
+    micSpacingSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 18);
+    micSpacingSlider.setTextValueSuffix (" cm");
+    micSpacingSlider.setTooltip ("How far apart the two microphones were (cm): the time difference's scale. The same "
+                                 "value as Stereo Pan Control's Mic spacing.");
+    micSpacingSlider.onValueChange = [this]
+    {
+        app.settings.micSpacingCm = (float) micSpacingSlider.getValue();
+        if (! micSpacingSlider.isMouseButtonDown())
+            app.saveSettings();   // typed or keyboard; a drag saves when it ends
+        if (app.onStateChange) app.onStateChange();
+    };
+    micSpacingSlider.onDragEnd = [this] { app.saveSettings(); };
+
     // Coherence sensitivity (issue #220): how strict the test of a coherent
     // signal is (visible only while the Coherence map is chosen).
     cohSensLab.setText ("Coh. Sens:", juce::dontSendNotification);
@@ -5808,6 +5843,8 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     addAndMakeVisible (&dbRangeEdit);
     addAndMakeVisible (&panSensLab);
     addAndMakeVisible (&panSensSlider);
+    addAndMakeVisible (&panTimeBtn);
+    addAndMakeVisible (&micSpacingSlider);
     addAndMakeVisible (&cohSensLab);
     addAndMakeVisible (&cohSensSlider);
     addAndMakeVisible (&cohFftLab);
@@ -5865,6 +5902,11 @@ void SpectralControlsPanel::syncPanSensControls()
     const bool show = isStereoPanMap (app.colourMap);
     panSensLab.setVisible (show);
     panSensSlider.setVisible (show);
+    panTimeBtn.setToggleState (app.settings.panTimeDiff, juce::dontSendNotification);
+    micSpacingSlider.setValue ((double) app.settings.micSpacingCm, juce::dontSendNotification);
+    micSpacingSlider.setEnabled (app.settings.panTimeDiff);
+    panTimeBtn.setVisible (show);
+    micSpacingSlider.setVisible (show);
     // The Coherence map's own row (issue #220), for any file.
     cohSensSlider.setValue ((double) app.settings.cohSens, juce::dontSendNotification);
     const bool coherence = isCoherenceMap (app.colourMap);
@@ -5968,6 +6010,10 @@ void SpectralControlsPanel::resized()
         auto row = b.removeFromTop (26);
         panSensLab.setBounds (row.removeFromLeft (76));
         panSensSlider.setBounds (row);
+        // the time difference (PR #290): the toggle, then the microphones' spacing
+        auto timeRow = b.removeFromTop (26);
+        panTimeBtn.setBounds (timeRow.removeFromLeft (76).reduced (0, 2));
+        micSpacingSlider.setBounds (timeRow);
     }
     if (isCoherenceMap (app.colourMap))
     {

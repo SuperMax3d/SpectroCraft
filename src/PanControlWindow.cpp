@@ -1,6 +1,7 @@
-// SpectroCraft - Effects > Stereo Pan Control... (issue #247); see include/PanControlWindow.h
+// SpectroCraft - the Stereo Pan Control panel (issues #247, #285); see include/PanControlWindow.h
 #include "PanControlWindow.h"
 #include "Application.h"
+#include "AlertGate.h"   // sc::alert::isHeadless
 
 namespace
 {
@@ -8,6 +9,10 @@ const juce::Colour kBg (45, 45, 48), kInk (225, 225, 230), kFaint (150, 154, 162
 constexpr float kKeyRadius = 7.0f;
 
 juce::String metres (double d) { return juce::String (d, d < 1.0 ? 2 : 1) + " m"; }
+
+// The degree sign, from its code point: a literal in the source came out as
+// two other characters on Windows (issue #285).
+juce::String degrees() { return juce::String::charToString ((juce::juce_wchar) 0x00B0); }
 } // namespace
 
 namespace sc::panctl
@@ -20,7 +25,8 @@ MapView::MapView()
     setComponentID ("pan-control-map");
     setTooltip ("Where the selected sound is, one point per moment: blue at the start, green in the middle, red at the "
                 "end. Pick a moment on the color bar, then click here to put the sound at that place at that moment. "
-                "Drag a keyframe to move it; right-click it to remove it.");
+                "Drag a keyframe to move it. Right-click: copy the data or the keyframes, paste keyframes, presets, "
+                "remove a keyframe.");
 }
 
 juce::Rectangle<float> MapView::plotBounds() const
@@ -104,7 +110,7 @@ void MapView::paint (juce::Graphics& g)
         {
             const auto lab = toScreen (fromPolar (a, r * 1.05));
             g.setColour (kFaint);
-            g.drawText (juce::String (a) + juce::String::fromUTF8 (u8"°"),
+            g.drawText (juce::String (a) + degrees(),
                         juce::Rectangle<float> (lab.x - 18.0f, lab.y - 12.0f, 36.0f, 12.0f), juce::Justification::centred);
         }
     }
@@ -179,7 +185,7 @@ void MapView::paint (juce::Graphics& g)
         const Point p = toMap (hover_);
         g.setColour (kInk);
         g.setFont (juce::FontOptions (11.5f));
-        g.drawText (juce::String (angleOf (p), 0) + juce::String::fromUTF8 (u8"°") + ", " + metres (distanceOf (p)),
+        g.drawText (juce::String (angleOf (p), 0) + degrees() + ", " + metres (distanceOf (p)),
                     getLocalBounds().removeFromTop (16).reduced (6, 0), juce::Justification::centredRight);
     }
 }
@@ -189,16 +195,7 @@ void MapView::mouseDown (const juce::MouseEvent& e)
     const int k = keyframeAt (e.position);
     if (e.mods.isPopupMenu())
     {
-        if (k >= 0 && onRemoveKeyframe)
-        {
-            juce::PopupMenu m;
-            m.addItem (1, "Remove Keyframe");
-            juce::Component::SafePointer<MapView> safe (this);
-            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, k] (int r)
-            {
-                if (safe != nullptr && r == 1 && safe->onRemoveKeyframe) safe->onRemoveKeyframe (k);
-            });
-        }
+        if (onContextMenu) onContextMenu (e.position, k);   // the panel's menu (issue #285)
         return;
     }
     if (k >= 0)
@@ -362,8 +359,9 @@ PanControlView::PanControlView (Application& a) : app (a)
     };
     label (help_, "Pick a moment on the color bar (blue = start, green = middle, red = end), then click the map: the "
                   "sound will be there at that moment. Before the first keyframe and after the last one it stays at "
-                  "their places. The angle comes from the phase difference of the channels, the distance from their "
-                  "level difference. With a spectral selection, only its frequencies move.",
+                  "their places. The angle comes from the phase and level differences of the channels, the distance "
+                  "from how much louder the nearer side is. With a spectral selection, only its frequencies move. "
+                  "Right-click the map for copy, paste and presets.",
            12.0f, kFaint);
     help_.setJustificationType (juce::Justification::topLeft);
     label (range_, {}, 12.5f, kInk);
@@ -376,11 +374,30 @@ PanControlView::PanControlView (Application& a) : app (a)
     fft_.setTooltip ("Analysis window (samples). Longer: finer frequencies; shorter: follows fast movements better.");
     fft_.onChange = [this] { analyseNow(); };
     addAndMakeVisible (fft_);
+    // The microphones' spacing (Max on PR #290), shared with the Stereo Pan maps' time difference
+    label (spacingLabel_, "Mic spacing", 12.5f, kInk);
+    spacingLabel_.setJustificationType (juce::Justification::centredRight);
+    spacing_.setSliderStyle (juce::Slider::LinearBar);
+    spacing_.setRange (1.0, 100.0, 0.5);
+    spacing_.setTextValueSuffix (" cm");
+    spacing_.setValue ((double) app.settings.micSpacingCm, juce::dontSendNotification);
+    spacing_.setTooltip ("How far apart the two microphones that recorded the file were (cm). The map's angles and "
+                         "distances and Apply use it; so do the spectrogram's Stereo Pan colors when they read the "
+                         "time difference (Spectral Controls > Mic Spacing).");
+    spacing_.onValueChange = [this]
+    {
+        setMicSpacing (spacing_.getValue());
+        if (! spacing_.isMouseButtonDown()) app.saveSettings();   // typed or keyboard; a drag saves when it ends
+    };
+    spacing_.onDragEnd = [this] { app.saveSettings(); };
+    addAndMakeVisible (spacing_);
+    map_.setGeometry (app.panControlGeometry());
+    seenSpacing_ = app.settings.micSpacingCm;
 
     map_.onPlace = [this] (Point p) { placeAt (p); };
     map_.onDragKeyframe = [this] (int i, Point p) { moveKeyframe (i, p); };
     map_.onSelectKeyframe = [this] (int i) { selectKeyframe (i); };
-    map_.onRemoveKeyframe = [this] (int i) { removeKeyframe (i); };
+    map_.onContextMenu = [this] (juce::Point<float> at, int k) { showMapMenu (at, k); };
     bar_.onMoment = [this] (double u) { setMoment (u); };
     bar_.onSelectKeyframe = [this] (int i) { selectKeyframe (i); };
     bar_.onMoveKeyframe = [this] (int i, double u) { retimeKeyframe (i, u); };
@@ -394,13 +411,15 @@ PanControlView::PanControlView (Application& a) : app (a)
     apply_.setTooltip ("Moves the sound to the keyframes' places (one undo step).");
     apply_.onClick = [this] { apply(); };
     addAndMakeVisible (apply_);
-    close_.onClick = [this] { if (onClose) onClose(); };
-    addAndMakeVisible (close_);
 
     if (app.recentStore != nullptr)
+    {
         keys_ = parse (app.recentStore->getValue ("pan_control_keys"));
+        presets_ = parsePresets (app.recentStore->getValue ("pan_control_presets"));
+    }
     keysChanged();
-    analyseNow();
+    // The sound is located while the panel shows (timerCallback,
+    // visibilityChanged): a closed panel costs nothing.
     startTimer (400);
 }
 
@@ -435,7 +454,8 @@ juce::String PanControlView::currentStateKey() const
     return juce::String (d->id) + "|" + juce::String (d->engine.contentVersion()) + "|" + juce::String (r.start, 6) + "|"
            + juce::String (r.end, 6) + "|" + juce::String (d->spectralSel.count()) + "|" + juce::String (bb.getX(), 6) + "|"
            + juce::String (bb.getY(), 3) + "|" + juce::String (bb.getRight(), 6) + "|" + juce::String (bb.getBottom(), 3) + "|"
-           + juce::String (fftSize()) + "|" + juce::String (d->engine.numChannels());
+           + juce::String (fftSize()) + "|" + juce::String (d->engine.numChannels()) + "|"
+           + juce::String (map_.geometry().spacing, 4);
 }
 
 void PanControlView::analyseNow()
@@ -458,6 +478,7 @@ void PanControlView::analyseNow()
         };
         AnalyseParams p;
         p.fftSize = fftSize();
+        p.geo = map_.geometry();
         const auto r = range();
         if (r.end > r.start)
             analyse (read, eng.sampleRate(), r, d->spectralSel.empty() ? nullptr : &d->spectralSel, p, frames);
@@ -487,10 +508,37 @@ void PanControlView::refreshLabels()
     apply_.setEnabled (hasStereoFile() && ! keys_.empty() && range().end > range().start);
 }
 
+void PanControlView::setMicSpacing (double cm)
+{
+    cm = juce::jlimit (1.0, 100.0, cm);
+    spacing_.setValue (cm, juce::dontSendNotification);
+    if (app.settings.micSpacingCm != (float) cm)
+    {
+        app.settings.micSpacingCm = (float) cm;
+        if (app.onStateChange) app.onStateChange();   // the Stereo Pan maps' time difference uses it too
+    }
+    seenSpacing_ = app.settings.micSpacingCm;
+    map_.setGeometry (app.panControlGeometry());
+    // the keyframes stay on the map (2 cm from a microphone, within its reach)
+    for (auto& k : keys_) k.p = clampToMap (k.p, map_.geometry());
+    keysChanged();
+    if (isShowing()) analyseNow();
+}
+
+double PanControlView::micSpacingCm() const { return spacing_.getValue(); }
+
 void PanControlView::timerCallback()
 {
-    if (currentStateKey() != stateKey_)
+    // the spacing set elsewhere (Spectral Controls): the same value here
+    if (app.settings.micSpacingCm != seenSpacing_)
+        setMicSpacing ((double) app.settings.micSpacingCm);
+    if (isShowing() && currentStateKey() != stateKey_)
         analyseNow();
+}
+
+void PanControlView::visibilityChanged()
+{
+    if (isShowing()) timerCallback();
 }
 
 void PanControlView::keysChanged()
@@ -582,6 +630,164 @@ void PanControlView::clearKeyframes()
     keysChanged();
 }
 
+void PanControlView::setKeyframes (std::vector<Keyframe> keys)
+{
+    for (auto& k : keys) k.p = clampToMap (k.p, map_.geometry());
+    keys_ = normalised (std::move (keys));
+    selected_ = -1;
+    keysChanged();
+}
+
+// ---------------------------------------------------------------- the map's menu (issue #285)
+
+juce::PopupMenu PanControlView::buildMapMenu (int key) const
+{
+    juce::PopupMenu m;
+    if (key >= 0 && key < (int) keys_.size())
+    {
+        m.addItem (menuRemoveKeyframe, "Remove Keyframe");
+        m.addSeparator();
+    }
+    const bool anyFrame = std::any_of (frames().begin(), frames().end(), [] (const Frame& f) { return f.valid; });
+    m.addItem (menuCopyData, "Copy Data", anyFrame);
+    m.addItem (menuCopyKeyframes, "Copy Keyframes", ! keys_.empty());
+    m.addItem (menuPasteKeyframes, "Paste Keyframes");
+    m.addSeparator();
+    m.addItem (menuStorePreset, "Store Preset...", ! keys_.empty());
+    juce::PopupMenu presets;
+    for (int i = 0; i < (int) presets_.size(); ++i)
+        presets.addItem (menuPresetBase + i, presets_[(size_t) i].name);
+    if (! presets_.empty())
+    {
+        juce::PopupMenu del;
+        for (int i = 0; i < (int) presets_.size(); ++i)
+            del.addItem (menuDeletePresetBase + i, presets_[(size_t) i].name);
+        presets.addSeparator();
+        presets.addSubMenu ("Delete Preset", del);
+    }
+    m.addSubMenu ("Presets", presets, ! presets_.empty());
+    m.addSeparator();
+    m.addItem (menuClearKeyframes, "Clear Keyframes", ! keys_.empty());
+    m.addItem (menuApply, "Apply", apply_.isEnabled());
+    return m;
+}
+
+void PanControlView::runMapMenuItem (int id, int key)
+{
+    switch (id)
+    {
+        case menuRemoveKeyframe: removeKeyframe (key); break;
+        case menuCopyData:
+            juce::SystemClipboard::copyTextToClipboard (dataText());
+            setStatus ("Data copied (tab-separated: paste it into a spreadsheet).");
+            break;
+        case menuCopyKeyframes:
+            juce::SystemClipboard::copyTextToClipboard (keyframesText());
+            setStatus ("Keyframes copied (tab-separated: paste them into a spreadsheet).");
+            break;
+        case menuPasteKeyframes: pasteKeyframes (juce::SystemClipboard::getTextFromClipboard()); break;
+        case menuStorePreset: askPresetName(); break;
+        case menuClearKeyframes: clearKeyframes(); break;
+        case menuApply: apply(); break;
+        default:
+            if (id >= menuDeletePresetBase && id < menuDeletePresetBase + (int) presets_.size())
+                deletePreset (id - menuDeletePresetBase);
+            else if (id >= menuPresetBase && id < menuPresetBase + (int) presets_.size())
+                loadPreset (id - menuPresetBase);
+            break;
+    }
+}
+
+void PanControlView::showMapMenu (juce::Point<float> at, int key)
+{
+    juce::ignoreUnused (at);
+    if (sc::alert::isHeadless()) return;   // no native menu in test runs (they use buildMapMenu)
+    juce::Component::SafePointer<PanControlView> safe (this);
+    buildMapMenu (key).showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, key] (int id)
+    {
+        if (safe != nullptr && id > 0) safe->runMapMenuItem (id, key);
+    });
+}
+
+juce::String PanControlView::dataText() const { return framesToTsv (frames()); }
+
+juce::String PanControlView::keyframesText() const { return keyframesToTsv (keys_, range()); }
+
+bool PanControlView::pasteKeyframes (const juce::String& text)
+{
+    juce::String why;
+    auto keys = keyframesFromText (text, range(), map_.geometry(), &why);
+    if (keys.empty())
+    {
+        setStatus (why);
+        return false;
+    }
+    const int n = (int) keys.size();
+    setKeyframes (std::move (keys));
+    setStatus ("Pasted " + juce::String (n) + (n == 1 ? " keyframe." : " keyframes."));
+    return true;
+}
+
+void PanControlView::savePresets()
+{
+    if (app.recentStore != nullptr)
+        app.recentStore->setValue ("pan_control_presets", serialisePresets (presets_));
+}
+
+bool PanControlView::storePreset (const juce::String& name)
+{
+    if (! sc::panctl::storePreset (presets_, name, keys_))
+    {
+        setStatus (keys_.empty() ? "Place a keyframe first." : "A preset needs a name.");
+        return false;
+    }
+    savePresets();
+    setStatus ("Preset \"" + name.trim() + "\" stored.");
+    return true;
+}
+
+bool PanControlView::loadPreset (int index)
+{
+    if (index < 0 || index >= (int) presets_.size()) return false;
+    setKeyframes (presets_[(size_t) index].keys);
+    setStatus ("Preset \"" + presets_[(size_t) index].name + "\" loaded.");
+    return true;
+}
+
+bool PanControlView::deletePreset (int index)
+{
+    if (index < 0 || index >= (int) presets_.size()) return false;
+    const auto name = presets_[(size_t) index].name;
+    presets_.erase (presets_.begin() + index);
+    savePresets();
+    setStatus ("Preset \"" + name + "\" deleted.");
+    return true;
+}
+
+void PanControlView::askPresetName()
+{
+    if (keys_.empty())
+    {
+        setStatus ("Place a keyframe first.");
+        return;
+    }
+    if (presetNameForTests)
+    {
+        const auto name = presetNameForTests();
+        if (name.trim().isNotEmpty()) storePreset (name);
+        return;
+    }
+    if (sc::alert::isHeadless()) return;   // no dialog in test runs
+    juce::AlertWindow dlg ("Store Preset", "Name of the preset (the same name replaces it):", juce::AlertWindow::NoIcon);
+    dlg.setColour (juce::AlertWindow::backgroundColourId, juce::Colour::fromRGB (45, 45, 48));
+    dlg.addTextEditor ("name", {}, "Name:");
+    dlg.addButton ("Store", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    dlg.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    if (dlg.runModalLoop() != 1) return;
+    const auto name = dlg.getTextEditorContents ("name");
+    if (name.trim().isNotEmpty()) storePreset (name);
+}
+
 void PanControlView::apply()
 {
     if (! hasStereoFile())
@@ -608,9 +814,8 @@ void PanControlView::resized()
     help_.setBounds (b.removeFromTop (46));
     b.removeFromTop (4);
     range_.setBounds (b.removeFromTop (20));
+    // No Close button in the panel (issue #285): Apply at the right edge.
     auto buttons = b.removeFromBottom (30);
-    close_.setBounds (buttons.removeFromRight (90));
-    buttons.removeFromRight (8);
     apply_.setBounds (buttons.removeFromRight (100));
     buttons.removeFromRight (8);
     clear_.setBounds (buttons.removeFromRight (130));
@@ -618,6 +823,10 @@ void PanControlView::resized()
     fftLabel_.setBounds (buttons.removeFromLeft (64));
     buttons.removeFromLeft (6);
     fft_.setBounds (buttons.removeFromLeft (90).reduced (0, 2));
+    buttons.removeFromLeft (12);
+    spacingLabel_.setBounds (buttons.removeFromLeft (80));
+    buttons.removeFromLeft (6);
+    spacing_.setBounds (buttons.removeFromLeft (std::min (110, buttons.getWidth())).reduced (0, 3));
     b.removeFromBottom (6);
     status_.setBounds (b.removeFromBottom (20));
     b.removeFromBottom (4);
@@ -630,23 +839,3 @@ void PanControlView::paint (juce::Graphics& g) { g.fillAll (kBg); }
 
 } // namespace sc::panctl
 
-// ---------------------------------------------------------------- window
-
-PanControlWindow::PanControlWindow (Application& app)
-    : juce::DocumentWindow ("Stereo Pan Control", kBg, juce::DocumentWindow::closeButton)
-{
-    view_ = std::make_unique<sc::panctl::PanControlView> (app);
-    view_->onClose = [this] { if (onCloseRequested) onCloseRequested(); };
-    setUsingNativeTitleBar (true);
-    setContentNonOwned (view_.get(), false);
-    setResizable (true, false);
-    centreWithSize (640, 600);
-    setVisible (true);
-}
-
-PanControlWindow::~PanControlWindow() { clearContentComponent(); }
-
-void PanControlWindow::closeButtonPressed()
-{
-    if (onCloseRequested) onCloseRequested();
-}

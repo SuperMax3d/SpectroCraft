@@ -396,6 +396,8 @@ public:
         keyframes' places (sc::panctl::process; only the spectral selection's
         cells when there is one): one undo step "Stereo Pan Control". */
     bool applyStereoPanControl (const std::vector<sc::panctl::Keyframe>& keys, int fftSize, std::string* errOut);
+    /** The Stereo Pan Control model's microphones: Settings::micSpacingCm apart (PR #290). */
+    sc::panctl::Geometry panControlGeometry() const;
 
     /** Message-thread only. Applies a super-resolution result to the active
         document according to outputMode: 1 = create a new document from it,
