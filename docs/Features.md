@@ -942,10 +942,15 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     the waveform or the spectrogram > **Create Issue** (offered while the
     panel is open), opens a short popup: the description (Shift+Enter adds a
     line, Enter submits), the Severity (Medium by default), Submit / Cancel;
-    the panel opens to show the new issue. A click on an issue selects its
-    place and zooms both views around it. Its arrow unfolds the discussion;
-    **Add Comment** adds the field's text to the selected issue. A slow second
-    click (or F2) edits a time stamp, a description or a comment in place.
+    the panel opens to show the new issue. The columns are Description,
+    Status, Severity and Time (issue #277; Description takes the room the
+    others leave). A click on an issue selects its place and brings it into
+    view like a stored selection (issue #277): the zoom stays and the views
+    pan just enough; only a place wider than the view zooms out to it, never
+    in. Its arrow unfolds the discussion; **Add Comment** adds the field's
+    text to the selected issue. **F2** edits the selected issue's description
+    (a comment's row: its text); a slow second click edits a time stamp, a
+    description or a comment in place.
     **Sort** (Newest / Oldest First) and **Show** (Open, Resolved, each
     severity) are remembered. Several issues can be selected: **DEL** or the
     right-click menu deletes them, Resolve / Reopen and Severity change them

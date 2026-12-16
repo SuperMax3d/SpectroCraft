@@ -194,6 +194,9 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   tests answer through `createIssueAnswerForTests`) / `submitIssue`. AI control `issues.*` in
   `src/control/commands/Transport.cpp`; the Media panel searches the files' stored selections and issues
   (`sc::readFileSelectionsAndIssues`, `MarkerFolderRow::selection` / `issue`). Tests `tests/regression/issues_258.inc`.
+  Issue #277: `focusIssue` brings the place into view through `ensureTimeRangeVisible` (zoom kept, out only to fit); the
+  columns are Description (stretched: `FillLastColumn::setFillColumn`), Status, Severity, Time; F2 edits Description
+  (`TableCellEditor::preferredColumn`). Tests `tests/regression/issues_277.inc`.
 - File > Open Favorite (issue #196; just under Open Recent): files, folders (their files listed again at start, in the
   background, and when a picked one has gone) and groups ("a/b" nests submenus). The model is `include/Favorites.h` +
   `src/Favorites.cpp` (`sc::fav`, no UI; `Application::favorites`, saved by `saveFavorites` under the store key

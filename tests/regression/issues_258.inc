@@ -121,9 +121,12 @@ static void testIssuesApplication258()
                    && ic->spectral.isNotEmpty(),
                "#258: the spectral selection kept with the issue");
 
-        // Focus: the place selected and in view.
+        // Focus: the place selected and in view (from a narrower view it
+        // zooms out to it; issue #277: a wider view only pans, see issues_277.inc).
         double w0 = -1.0, w1 = -1.0;
         app.onSetTimeWindow = [&] (double t0, double t1) { w0 = t0; w1 = t1; };
+        app.viewStart = 2.0;
+        app.viewEnd = 2.2;
         app.clearSpectralSelection();
         CHECK (app.focusIssue (c) && app.selection == juce::Range<double> (0.2, 0.6) && ! d->spectralSel.empty()
                    && w0 < 0.2 && w1 > 0.6 && w1 - w0 < 1.0,
@@ -306,7 +309,7 @@ static void testIssuesPanel258()
         panel->deleteSelected();
         CHECK (app.doc()->issues.items.size() == 1 && app.doc()->issues.find (2) == nullptr, "#258: DEL deletes the selected issue");
 
-        // F2 on the list edits its first editable column (the time stamp).
+        // F2 on the list edits the issue's description (issue #277).
         panel->listTable().selectRow (0);
         CHECK (ed.editSelection(), "#258: F2 opens a field");
         ed.cancel();

@@ -147,11 +147,14 @@ IssuesPanel::IssuesPanel (Application& a)
     setComponentID ("issues-panel");
     auto& header = table_.getHeader();
     const int flags = juce::TableHeaderComponent::notSortable;
+    // Issue #277: Description first, then Status, Severity and Time; the
+    // description takes the room the others leave.
     header.addColumn ({}, colArrow, 20, 20, 20, juce::TableHeaderComponent::notResizableOrSortable);
-    header.addColumn ("Time", colTime, 128, 60, -1, flags);
-    header.addColumn ("Severity", colSeverity, 76, 40, -1, flags);
-    header.addColumn ("Status", colStatus, 66, 40, -1, flags);
     header.addColumn ("Description", colText, 200, 60, -1, flags);
+    header.addColumn ("Status", colStatus, 66, 40, -1, flags);
+    header.addColumn ("Severity", colSeverity, 76, 40, -1, flags);
+    header.addColumn ("Time", colTime, 128, 60, -1, flags);
+    columns_.setFillColumn (colText);
     columns_.begin (app.recentStore != nullptr ? app.recentStore->getValue ("issues_column_widths") : juce::String());
     columns_.onUserResize = [this]
     {
@@ -161,15 +164,18 @@ IssuesPanel::IssuesPanel (Application& a)
     table_.setColour (juce::ListBox::backgroundColourId, juce::Colour (32, 32, 35));
     table_.setRowHeight (22);
     table_.addMouseListener (this, true);
-    table_.setTooltip ("A click selects the issue's place in the views. A slow second click (or F2) edits a time, a "
-                       "description or a comment; Shift+Enter adds a line. DEL deletes the selected issues; "
-                       "right-click for Resolve / Reopen, Severity, Delete.");
+    table_.setTooltip ("A click selects the issue's place and brings it into view. F2 edits the description (or the "
+                       "comment); a slow second click edits a time, a description or a comment; Shift+Enter adds a "
+                       "line. DEL deletes the selected issues; right-click for Resolve / Reopen, Severity, Delete.");
     addAndMakeVisible (table_);
 
     // In-place edits (issue #94's editor): the time stamps, the description
     // and the comments.
     cellEdit_.canEdit = [this] (int row, int col) { return list() != nullptr && row >= 0 && row < numRows() && (col == colTime || col == colText); };
     cellEdit_.allowsLineBreaks = [] (int, int col) { return col == colText; };
+    // F2 edits the description (a comment's row: its text), not the time
+    // stamp (issue #277), wherever the column is.
+    cellEdit_.preferredColumn = [] (int) { return (int) colText; };
     cellEdit_.textFor = [this] (int row, int col) -> juce::String
     {
         auto* l = list();

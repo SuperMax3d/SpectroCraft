@@ -2031,26 +2031,17 @@ bool Application::focusIssue (int id)
         setSelection ({ i->start, i->end });
         setPlayhead (i->start);
     }
-    // Zoom around it: the range with 10 % on each side; a point keeps the
-    // span and comes to the middle.
-    if (onSetTimeWindow && dur > 0.0)
+    // In view as a stored selection is (issue #277): the zoom stays and the
+    // views pan just enough; only a range wider than the view zooms out to it
+    // (10 % on each side), never in. Already in view: nothing moves. A point
+    // out of view comes to the middle, the span kept.
+    if (! i->isPoint())
+        ensureTimeRangeVisible (i->start, i->end);
+    else if (onSetTimeWindow && dur > 0.0 && (i->start < viewStart || i->start > viewEnd))
     {
-        double t0, t1;
-        if (i->isPoint())
-        {
-            const double span = std::max (1e-3, viewEnd - viewStart);
-            t0 = i->start - 0.5 * span;
-            t1 = i->start + 0.5 * span;
-        }
-        else
-        {
-            const double m = std::max (0.1 * (i->end - i->start), 0.01);
-            t0 = i->start - m;
-            t1 = i->end + m;
-        }
-        if (t0 < 0.0) { t1 -= t0; t0 = 0.0; }
-        if (t1 > dur) { t0 = std::max (0.0, t0 - (t1 - dur)); t1 = dur; }
-        onSetTimeWindow (t0, t1);
+        const double span = std::min (dur, std::max (1e-3, viewEnd - viewStart));
+        const double t0 = std::clamp (i->start - 0.5 * span, 0.0, std::max (0.0, dur - span));
+        onSetTimeWindow (t0, t0 + span);
     }
     if (onStateChange) onStateChange();
     return true;

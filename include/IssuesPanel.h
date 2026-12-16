@@ -3,13 +3,15 @@
 // "issues": closed for a new user, in the top-left group the first time).
 //
 // The active file's issues (include/IssueTracker.h): one row per issue (an
-// arrow, its time stamp, severity, status and description), and, when its
-// arrow is unfolded, one row per comment of its discussion (time stamp and
-// text). Top: Sort (Newest First / Oldest First) and a Show menu (Open,
-// Resolved, the four severities), kept in the settings. Bottom: a field and
-// Add Comment, for the selected issue. A click on an issue selects its place
-// (Application::focusIssue). A slow second click (or F2) edits a time stamp, a
-// description or a comment in place; Shift+Enter adds a line. DEL deletes the
+// arrow, its description, status, severity and time stamp, issue #277's
+// order; the description stretches), and, when its arrow is unfolded, one row
+// per comment of its discussion (text and time stamp). Top: Sort (Newest
+// First / Oldest First) and a Show menu (Open, Resolved, the four
+// severities), kept in the settings. Bottom: a field and Add Comment, for the
+// selected issue. A click on an issue selects its place and brings it into
+// view (Application::focusIssue). F2 edits the description (a comment's row:
+// its text); a slow second click edits a time stamp, a description or a
+// comment in place; Shift+Enter adds a line. DEL deletes the
 // selected issues (or comments); right-click: Resolve / Reopen, Severity,
 // Delete, Delete Comment, Expand / Collapse.
 #include <JuceHeader.h>

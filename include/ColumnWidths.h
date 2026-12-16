@@ -10,6 +10,8 @@
 //  - a column moved away from the last place gets back its own width.
 // The widths the user chose are kept as text ("id:width,...") so a panel can
 // remember them between sessions.
+// A panel may stretch another column than the last one (setFillColumn, the
+// Issues list's Description, issue #277): the same rules apply to it.
 #include <JuceHeader.h>
 #include <functional>
 #include <map>
@@ -36,6 +38,11 @@ public:
     /** Called after the user dragged a column's edge (to remember the widths). */
     std::function<void()> onUserResize;
 
+    /** The column stretched over the room the others leave while it is shown
+        (issue #277); 0, the default: the last shown column. Call before
+        begin(). */
+    void setFillColumn (int columnId) { wantedFillId_ = columnId; }
+
     /** Call once the columns are added: their widths are the defaults. Then
         applies `saved` (from toString(); unknown columns and bad values are
         skipped) and lays the columns out. */
@@ -59,26 +66,30 @@ public:
         layout();
     }
 
-    /** Stretches the last shown column over the room the others leave: call
-        from the panel's resized() once the table has its bounds. */
+    /** Stretches the last shown column (or setFillColumn's) over the room
+        the others leave: call from the panel's resized() once the table has
+        its bounds. */
     void layout()
     {
         auto& h = table_.getHeader();
         const int n = h.getNumColumns (true);
         if (n == 0) return;
-        const int lastId = h.getColumnIdOfIndex (n - 1, true);
-        // No longer the last one (moved or hidden): its own width again.
-        if (fillId_ != 0 && fillId_ != lastId)
+        int fillId = h.getColumnIdOfIndex (n - 1, true);
+        if (wantedFillId_ != 0 && h.getIndexOfColumnId (wantedFillId_, true) >= 0)
+            fillId = wantedFillId_;
+        // No longer the stretched one (moved or hidden): its own width again.
+        if (fillId_ != 0 && fillId_ != fillId)
             h.setColumnWidth (fillId_, ownWidth (fillId_));
-        fillId_ = lastId;
+        fillId_ = fillId;
 
         int others = 0;
-        for (int i = 0; i < n - 1; ++i)
-            others += h.getColumnWidth (h.getColumnIdOfIndex (i, true));
-        const auto user = user_.find (lastId);
+        for (int i = 0; i < n; ++i)
+            if (const int id = h.getColumnIdOfIndex (i, true); id != fillId)
+                others += h.getColumnWidth (id);
+        const auto user = user_.find (fillId);
         const int wanted = user != user_.end() ? user->second : 0;   // 0: the column's minimum
-        h.setColumnWidth (lastId, std::max (wanted, table_.getVisibleContentWidth() - others));
-        fillWidth_ = h.getColumnWidth (lastId);
+        h.setColumnWidth (fillId, std::max (wanted, table_.getVisibleContentWidth() - others));
+        fillWidth_ = h.getColumnWidth (fillId);
     }
 
     /** The widths the user chose, "id:width,..." (empty when none). */
@@ -140,5 +151,6 @@ private:
     std::map<int, int> user_;      // the widths dragged by the user (or restored)
     int fillId_ = 0;
     int fillWidth_ = -1;
+    int wantedFillId_ = 0;         // setFillColumn (0: the last shown column)
 };
 } // namespace sc::ui
