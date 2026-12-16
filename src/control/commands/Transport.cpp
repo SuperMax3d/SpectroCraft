@@ -522,7 +522,7 @@ void registerTransportCommands (CommandRegistry& r)
              {}, NeedsDoc, {}, issuesUpdateCommentCmd });
     r.add ({ "issues.deleteComment", "Delete a comment of an issue's discussion", "issues",
              { P ("id", PType::Integer).req(), P ("commentId", PType::Integer).req() }, {}, NeedsDoc, {}, issuesDeleteCommentCmd });
-    r.add ({ "issues.focus", "Select an issue's place and zoom the views around it (as a click in the panel)", "issues",
+    r.add ({ "issues.focus", "Select an issue's place and bring it into view (as a click in the panel: the zoom stays unless the place is wider than the view)", "issues",
              { P ("id", PType::Integer).req() }, {}, NeedsDoc, {}, issuesFocusCmd });
 }
 

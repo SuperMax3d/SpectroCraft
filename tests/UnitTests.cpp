@@ -32089,6 +32089,7 @@ static void testWriteDataToNewChannels()
 #include "regression/mcp_207.inc"          // AI control: selections, stored selections, markers, tables, analysis, export (#207)
 #include "regression/mcp_266.inc"          // AI control: export with a frequency window and bounds, selections.storeMany (#266)
 #include "regression/issues_258.inc"       // Window > Issues: the issue tracker, Create Issue (Ctrl+F8), issues.*, Media search (#258)
+#include "regression/issues_277.inc"       // Issues: a click pans like a stored selection, F2 edits Description, the columns' order (#277)
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 #include "regression/favorites_215.inc"     // File > Open Favorite > Add Open Files...: the open files in a group (#215)
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
@@ -32450,6 +32451,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("issues #258: the model, JSON, sort and filters", testIssuesModel258);
     SC_RUN_TEST ("issues #258: create, focus, follow the edits, saved", testIssuesApplication258);
     SC_RUN_TEST ("issues #258: the panel, Window menu, Ctrl+F8, Create Issue", testIssuesPanel258);
+    SC_RUN_TEST ("issues #277: a click keeps the zoom and pans, zooms out only to fit", testIssuesFocus277);
+    SC_RUN_TEST ("issues #277: F2 edits Description, the columns' order", testIssuesPanel277);
     SC_RUN_TEST ("issues #258: AI control issues.*", testIssuesMcp258);
     SC_RUN_TEST ("issues #258: the Media panel searches selections and issues", testIssuesMediaSearch258);
     SC_RUN_TEST ("favorites: model, groups, folders, saved (#196)", testFavoritesModel196);

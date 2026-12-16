@@ -902,7 +902,9 @@ public:
         the panel shows the change. */
     void issuesChanged();
     /** Selects an issue's place (its range and spectral shapes, or the
-        playhead) and zooms both views around it. False: no such issue. */
+        playhead) and brings it into view like a stored selection
+        (ensureTimeRangeVisible: the zoom stays, the views pan; only a place
+        wider than the view zooms out, issue #277). False: no such issue. */
     bool focusIssue (int id);
     /** A move or resize from the spectrogram: drawings `items` become
         `updated` (same order), kept inside the spectrogram (the file's
