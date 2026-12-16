@@ -21,7 +21,10 @@
 #pragma once
 #include <JuceHeader.h>
 #include <atomic>
+#include <memory>
 #include <vector>
+
+class FileDoc;
 
 namespace scm::smap
 {
@@ -50,6 +53,21 @@ constexpr int kMotionMinSamples = 64;
     take gives no levels and an error. Safe on a background thread. */
 BandLevels analyseTake (const juce::File& wav, double headSeconds, double tailSeconds, juce::String& error,
                         const std::atomic<bool>* cancel = nullptr);
+/** The same over a take already in memory (its samples and calibration). */
+BandLevels analyseTake (const FileDoc& doc, double headSeconds, double tailSeconds, juce::String& error,
+                        const std::atomic<bool>* cancel = nullptr);
+
+/** Loads a take's WAV into `doc` for the map's analyses. A file just written may
+    not open at once on a phone's shared storage (issue #291): a failed read is
+    tried again for about a second before it is given up. The error says what
+    the file held. Safe on a background thread. */
+bool loadTake (FileDoc& doc, const juce::File& wav, juce::String& error, const std::atomic<bool>* cancel = nullptr);
+
+/** A copy of a take held by the open document (its samples, calibration and
+    position), for a background analysis that must not read the file back
+    (issue #291); nullptr when there is no audio or more than `maxSamples`
+    samples (all channels). Call it on the thread that owns `doc`. */
+std::shared_ptr<FileDoc> takeCopy (const FileDoc& doc, int64_t maxSamples = (int64_t) 64 << 20);
 
 /** The source signal: periodic pink noise, `seconds` long (whole periods),
     16-bit mono WAV, peak -1 dBFS. */

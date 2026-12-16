@@ -182,6 +182,10 @@ private:
         worker, so a save of the document cannot race the worker. False when
         the take is not the open document. */
     bool stampIfOpen (const smap::MapPoint& p, juce::String& error);
+    /** After a take (issue #291): when the open document is that take, its final position into it and its
+        file (saved again whole from memory, here on the message thread) and `copy` = its samples for the
+        worker's analysis. False when the take is not the open document. */
+    bool stampTakeJustRecorded (const smap::MapPoint& p, juce::String& error, std::shared_ptr<FileDoc>& copy);
     int restampPending = 0;   // restamp jobs queued: no deletion meanwhile
     /** The strongest reflection of reverberation takes measured before reflections were, from their WAVs
         on the worker (the first time the map shows reflections). */

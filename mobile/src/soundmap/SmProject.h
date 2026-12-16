@@ -272,6 +272,8 @@ public:
         `sweep`), octaves 63 Hz - 8 kHz and the whole response with its strongest reflection.
         Empty with `error` when the sweep is not in the take. */
     static std::vector<ReverbBand> measureReverb (const juce::File& wav, const sc::room::SweepSpec& sweep, juce::String& error);
+    /** The same over a take already in memory (issue #291: the take just recorded). */
+    static std::vector<ReverbBand> measureReverb (const FileDoc& take, const sc::room::SweepSpec& sweep, juce::String& error);
     /** A Reverb take measured before reflections were: its bands, but no reflection data. */
     static bool lacksReflection (const MapPoint&) noexcept;
     /** The band of a Reverb take for the map's band (0 or -1: the whole response;

@@ -506,11 +506,17 @@ juce::String kindText (PointKind k) noexcept
 
 std::vector<ReverbBand> SoundMapProject::measureReverb (const juce::File& wav, const sc::room::SweepSpec& spec, juce::String& error)
 {
-    std::vector<ReverbBand> out;
     FileDoc doc;
-    if (! doc.load (wav) || ! doc.engine.isFileLoaded() || doc.engine.numSamples() <= 0)
+    if (! loadTake (doc, wav, error)) return {};
+    return measureReverb (doc, spec, error);
+}
+
+std::vector<ReverbBand> SoundMapProject::measureReverb (const FileDoc& doc, const sc::room::SweepSpec& spec, juce::String& error)
+{
+    std::vector<ReverbBand> out;
+    if (! doc.engine.isFileLoaded() || doc.engine.numSamples() <= 0)
     {
-        error = "The take could not be read.";
+        error = "The take is empty.";
         return out;
     }
     const auto& eng = doc.engine;
@@ -725,7 +731,7 @@ bool SoundMapProject::stampWav (const MapPoint& p, juce::String& error) const
     const auto wav = file (p.wav);
     if (! wav.existsAsFile()) { error = "The take is missing."; return false; }
     FileDoc d;
-    if (! d.load (wav)) { error = "The take could not be read."; return false; }
+    if (! loadTake (d, wav, error)) return false;
     stampDocument (d, p);
     return writeStamp (d, wav, error);
 }
