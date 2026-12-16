@@ -151,6 +151,16 @@ public:
     void setPlaybackRoutes (std::vector<ChannelRoute> routes);
     std::vector<ChannelRoute> playbackRoutes() const;
 
+    /** Collapsed sections on the time axis (issue #283): playback jumps over
+        these ranges (seconds, sorted, not overlapping), from a range's start
+        straight to its end, within the same block. A playback that would stop
+        inside one (setPlayEnd) stops at its start; a loop that lies wholly
+        inside one plays as usual. Empty = none. Message thread; the audio
+        thread picks the change up at the next block. Set by
+        Application::syncPlaybackSkips from the document's time fold. */
+    void setPlaybackSkips (std::vector<std::pair<double, double>> secs);
+    std::vector<std::pair<double, double>> playbackSkips() const;
+
     /** Playback routing: channel ch plays on output ch, and when the device
         has fewer outputs than the file has channels, the extra ones fold
         onto output ch % numOutputs so every channel stays audible (2
@@ -561,6 +571,11 @@ private:
     mutable std::mutex muteMutex;
     std::shared_ptr<const std::vector<uint8_t>> mutedForAudio_;
     std::shared_ptr<const std::vector<ChannelRoute>> routesForAudio_;   // under muteMutex
+    // Collapsed sections (issue #283), in seconds; null = none. Under muteMutex.
+    std::shared_ptr<const std::vector<std::pair<double, double>>> skipsForAudio_;
+    /** One block of playback from the playhead (the body of getNextAudioBlock,
+        which splits a block where it reaches a collapsed section). */
+    void renderPlaybackBlock (const juce::AudioSourceChannelInfo& bufferToFill);
     std::vector<int> routeCount_;   // audio thread: channels per output (grown, never shrunk)
     std::shared_ptr<const std::vector<uint8_t>> mutesForAudio() const;   // the audio thread's snapshot
 

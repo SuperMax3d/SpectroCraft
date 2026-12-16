@@ -1212,6 +1212,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         if (spectralView) spectralView->repaint();
         if (tablesTrack)  tablesTrack->repaint();
         if (musicTrack)   musicTrack->repaint();
+        if (videoWindow)  videoWindow->getTracksPanel().setTimeFold (app.timeFold());   // PR #287
     };
     app.issuesPanelShown = [this] { return isPanelOpen ("issues"); };
     app.musicOverlayShown = [this]
@@ -1683,7 +1684,10 @@ void MainWindow::refreshAfterEdit()
 {
     // The Video window flags audio / video length mismatches after edits.
     if (videoWindow != nullptr)
+    {
         videoWindow->setAudioDuration (app.audioEngine().isFileLoaded() ? app.audioEngine().duration() : 0.0);
+        videoWindow->getTracksPanel().setTimeFold (app.timeFold());   // edits move the sections (PR #287)
+    }
 
     // Edits can change the total duration: clamp the shared time window,
     // re-clamp the selection, repaint the waveform and force a full spectral
@@ -2794,8 +2798,10 @@ void MainWindow::timerCallback()
     if (!app.audioEngine().isPlaying() || !waveformView || !spectralView)
         return;
     // The selection also changes through undo, edits and the panels: the
-    // engine's stop point follows it (issue #251).
+    // engine's stop point follows it (issue #251), and so do the collapsed
+    // sections it skips (PR #287).
     app.syncPlayEnd();
+    app.syncPlaybackSkips();
     const double pos = app.audioEngine().position();
     app.playhead = pos; // the UI cursor follows playback
     app.syncActiveDoc ();   // remember it in the active document
@@ -5173,6 +5179,7 @@ void MainWindow::syncVideoWindow()
     std::vector<sc::VideoTrackData> t = d != nullptr ? effectiveVideoTracks (*d) : std::vector<sc::VideoTrackData>();
     videoWindow->setTracks (t, d != nullptr ? d->selectedVideoTrack : -1);
     videoWindow->setAudioDuration (app.audioEngine().isFileLoaded() ? app.audioEngine().duration() : 0.0);
+    videoWindow->getTracksPanel().setTimeFold (app.timeFold());   // collapsed sections (PR #287)
 }
 
 bool MainWindow::isVideoWindowVisible() const

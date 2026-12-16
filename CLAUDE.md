@@ -208,8 +208,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   draws per visible piece (`WaveformView::samplePieces`), the spectrogram renders one piece per part
   (`RenderSnapshot::pieces`, the image cache keyed by `imgGaps`), the rulers tick per part. Band, icons, cut lines, the
   icon's menu: `include/CollapsibleSectionsView.h` (`sectionItems()` / `sectionStrip()` in both views); the right-click
-  item is `CtxNewCollapsibleSection`. The Tables and Music tracks map time the same way (`TablesTrackView::xOfTime`).
-  Behaviour: `docs/Features.md`; tests `tests/regression/sections_283.inc` (`SC_SEC283_SNAPSHOT=<folder>` writes pictures).
+  item is `CtxNewCollapsibleSection`. The Tables and Music tracks map time the same way (`TablesTrackView::xOfTime`),
+  and so does the Video window's `VideoTracksPanel` (`setTimeFold`; its `view_` is in shown time). Playback skips the
+  collapsed ranges: `AudioEngine::setPlaybackSkips` (given by `Application::syncPlaybackSkips` from `play()`, the
+  section actions, undo and MainWindow's timer while playing); `getNextAudioBlock` splits a block where it reaches one
+  and plays the rest from its end (`renderPlaybackBlock` is the former body).
+  Behaviour: `docs/Features.md`; tests `tests/regression/sections_283.inc` (`SC_SEC283_SNAPSHOT=<folder>` writes pictures)
+  and `sections_287.inc` (playback, the video tracks).
 - File > Open Favorite (issue #196; just under Open Recent): files, folders (their files listed again at start, in the
   background, and when a picked one has gone) and groups ("a/b" nests submenus). The model is `include/Favorites.h` +
   `src/Favorites.cpp` (`sc::fav`, no UI; `Application::favorites`, saved by `saveFavorites` under the store key

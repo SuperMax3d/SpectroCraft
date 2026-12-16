@@ -922,6 +922,11 @@ public:
     bool setSectionCollapsed (int index, bool collapsed);
     bool setAllSectionsCollapsed (bool collapsed);
     bool removeCollapsibleSection (int index);
+    /** Gives the active document's engine its collapsed sections: playback
+        skips them (AudioEngine::setPlaybackSkips; PR #287). Called by play()
+        and after a change of the sections, and while playing by MainWindow's
+        timer (undo, edits and loads also move the sections). */
+    void syncPlaybackSkips();
     /** After a change of the sections: MainWindow applies the time window
         (app.viewStart / viewEnd) and repaints the tracks. */
     std::function<void()> onSectionsChanged;

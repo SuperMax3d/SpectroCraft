@@ -3140,7 +3140,7 @@ A time range can be folded away from the tracks while its audio stays in the fil
   ruler with a small icon at its start (two triangles pointing in). A new section
   that overlaps or touches existing ones is merged with them.
 - **Click the icon** to collapse the section: the waveform, the spectrogram, the
-  Tables track and the Music Sheet track skip its time (the ruler jumps from its
+  Tables track, the Music Sheet track and the Video window's tracks skip its time (the ruler jumps from its
   start to its end), a grey line marks where it was, and the icon stays there
   (triangles pointing out) to expand it again. The time window keeps what was at
   its left edge and its seconds per pixel: the time after the section slides in.
@@ -3150,8 +3150,12 @@ A time range can be folded away from the tracks while its audio stays in the fil
   and **Remove**.
 - The audio is still there: a selection made across a collapsed section takes its
   data (a spectral shape drawn across it runs straight through the hidden time),
-  and the edits, the analyses and playback work on the whole file. Zooming and
-  panning go by the time shown.
+  and the edits and the analyses work on the whole file. Zooming and panning go
+  by the time shown.
+- **Playback skips a collapsed section**: it jumps from the section's start
+  straight to its end, without a gap. A playback that would stop inside it (the
+  end of the time selection) stops at its start; a loop that lies wholly inside
+  one plays as usual. An expanded section plays as usual.
 - The sections and their collapsed state are saved with the file's metadata (key
   `collapsibleSections`, embedded in the WAV or in the `.meta.json`). Cutting,
   inserting, trimming or stretching time moves them like markers (a section cut

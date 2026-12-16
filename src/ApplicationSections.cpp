@@ -49,10 +49,17 @@ bool changeSections (Application& app, ChangeFn&& change)
         app.viewStart = std::clamp (t0, 0.0, dur);
         app.viewEnd = std::clamp (t1, app.viewStart, dur);
     }
+    app.syncPlaybackSkips();   // playback skips the collapsed time
     if (app.onSectionsChanged) app.onSectionsChanged();
     return true;
 }
 } // namespace
+
+void Application::syncPlaybackSkips()
+{
+    if (FileDoc* d = doc())
+        d->engine.setPlaybackSkips (d->timeFold().gaps);
+}
 
 int Application::addCollapsibleSection (juce::Range<double> range)
 {

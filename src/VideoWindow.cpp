@@ -641,18 +641,43 @@ juce::Rectangle<int> VideoTracksPanel::rowRect (int i) const
     return { 0, kRulerH + i * kRowH, contentWidth(), kRowH };
 }
 
-double VideoTracksPanel::timeAtX (float x) const
+double VideoTracksPanel::shownAtX (float x) const
 {
     const double span = view_.getLength();
     if (span <= 0.0 || getWidth() <= 0) return view_.getStart();
     return view_.getStart() + ((double) x / (double) contentWidth()) * span;
 }
 
+double VideoTracksPanel::timeAtX (float x) const
+{
+    return fold_.toReal (shownAtX (x));
+}
+
 float VideoTracksPanel::xForTime (double t) const
 {
     const double span = view_.getLength();
     if (span <= 0.0 || getWidth() <= 0) return 0.0f;
-    return (float) ((t - view_.getStart()) / span * (double) contentWidth());
+    return (float) ((fold_.toShown (t) - view_.getStart()) / span * (double) contentWidth());
+}
+
+void VideoTracksPanel::setTimeFold (const sc::csec::Fold& f)
+{
+    if (f.gaps == fold_.gaps) return;
+    // The view keeps what was at its left edge and its shown length.
+    const double start = fold_.toReal (view_.getStart(), true);
+    const double span = view_.getLength();
+    fold_ = f;
+    const double s0 = fold_.toShown (start);
+    view_ = { s0, s0 + span };
+    syncScrollbars();
+    repaint();
+}
+
+std::pair<double, double> VideoTracksPanel::shownFitRange() const
+{
+    const auto [lo, hi] = fitRange();
+    const double a = fold_.toShown (lo), b = fold_.toShown (hi);
+    return { a, b > a ? b : a + 1.0 };
 }
 
 std::pair<double, double> VideoTracksPanel::fitRange() const
@@ -669,7 +694,8 @@ std::pair<double, double> VideoTracksPanel::fitRange() const
 
 void VideoTracksPanel::zoomFit()
 {
-    view_ = { fitRange().first, fitRange().second };
+    const auto [lo, hi] = shownFitRange();
+    view_ = { lo, hi };
     syncScrollbars();
 }
 
@@ -678,20 +704,16 @@ void VideoTracksPanel::zoomAbout (double tSecs, double factor)
     const double span = view_.getLength();
     if (span <= 0.0) return;
 
-    // Never zoom out past eight times the fitted extent.
-    double fitLo = 0.0, fitHi = audioDuration_;
-    for (const auto& t : tracks_)
-    {
-        fitLo = std::min (fitLo, t.offsetSecs);
-        if (t.durationSecs >= 0.0) fitHi = std::max (fitHi, t.offsetSecs + t.durationSecs);
-    }
-    if (fitHi <= fitLo) fitHi = fitLo + 1.0;
+    // Never zoom out past eight times the fitted extent (shown time: the
+    // collapsed sections take no room).
+    const auto [fitLo, fitHi] = shownFitRange();
     const double maxSpan = (fitHi - fitLo) * 8.0 + 1.0;
 
     const double newSpan = std::clamp (span * factor, 0.001, maxSpan);
     // Keep `tSecs` under the same screen position.
-    const double frac = (tSecs - view_.getStart()) / span;
-    const double lo = tSecs - frac * newSpan;
+    const double at = fold_.toShown (tSecs);
+    const double frac = (at - view_.getStart()) / span;
+    const double lo = at - frac * newSpan;
     view_ = { lo, lo + newSpan };
     syncScrollbars();
     repaint();
@@ -715,7 +737,7 @@ int VideoTracksPanel::trackIndexAt (const juce::Point<int>& p) const
     if (row < 0 || row >= (int) tracks_.size()) return -1;
 
     const auto& t = tracks_[row];
-    double endT = view_.getEnd();
+    double endT = fold_.toReal (view_.getEnd());
     if (t.durationSecs >= 0.0) endT = std::min (endT, t.offsetSecs + t.durationSecs);
     const float x1 = std::max (0.0f, xForTime (t.offsetSecs));
     const float x2 = std::min ((float) contentWidth(), xForTime (endT));
@@ -788,15 +810,20 @@ void VideoTracksPanel::paintRuler (juce::Graphics& g, const juce::Rectangle<int>
     const double step = niceTickStep (span);
     g.setColour (juce::Colours::white.withAlpha (0.7f));
     g.setFont (11.0f);
-    for (double t = std::ceil (view_.getStart() / step) * step; t <= view_.getEnd(); t += step)
-    {
-        const float x = xForTime (t);
-        if (x < 0.0f || x > (float) r.getWidth()) continue;
-        g.drawLine ((int) x, r.getY(), (int) x, r.getBottom() - 8);
-        const int dec = step >= 1.0 ? 0 : (step >= 0.1 ? 1 : 2);
-        g.drawText (juce::String (t, dec), (int) x + 3, r.getY() + 1, 64, r.getHeight() - 8,
-                    juce::Justification::left, false);
-    }
+    // The document's times, part by part between the collapsed sections (one
+    // part without any): the ruler jumps over the hidden time.
+    const double t0 = fold_.toReal (view_.getStart(), true), t1 = fold_.toReal (view_.getEnd());
+    const auto parts = fold_.empty() ? std::vector<std::pair<double, double>> { { t0, t1 } } : fold_.pieces (t0, t1);
+    for (const auto& [p0, p1] : parts)
+        for (double t = std::ceil (p0 / step) * step; t <= p1; t += step)
+        {
+            const float x = xForTime (t);
+            if (x < 0.0f || x > (float) r.getWidth()) continue;
+            g.drawLine ((int) x, r.getY(), (int) x, r.getBottom() - 8);
+            const int dec = step >= 1.0 ? 0 : (step >= 0.1 ? 1 : 2);
+            g.drawText (juce::String (t, dec), (int) x + 3, r.getY() + 1, 64, r.getHeight() - 8,
+                        juce::Justification::left, false);
+        }
 }
 
 // Keeps the two scrollbars in step with the view and the row overflow.
@@ -805,14 +832,9 @@ void VideoTracksPanel::syncScrollbars()
     const int w = getWidth(), h = getHeight();
     if (w <= 0 || h <= 0) return;
 
-    // Horizontal: the fitted extent, windowed by the current time view.
-    double lo = 0.0, hi = audioDuration_;
-    for (const auto& t : tracks_)
-    {
-        lo = std::min (lo, t.offsetSecs);
-        if (t.durationSecs >= 0.0) hi = std::max (hi, t.offsetSecs + t.durationSecs);
-    }
-    if (hi <= lo) hi = lo + 1.0;
+    // Horizontal: the fitted extent, windowed by the current time view (both
+    // in shown time).
+    const auto [lo, hi] = shownFitRange();
     hScroll_.setDuration (hi - lo);
     hScroll_.setWindow (std::clamp (view_.getStart(), lo, hi),
                         std::clamp (view_.getEnd(),   lo, hi));
@@ -856,7 +878,7 @@ void VideoTracksPanel::paintBand (juce::Graphics& g, int i, const juce::Rectangl
         juce::Colour::fromRGB (150, 170, 90) }; // olive
 
     const auto& tr = tracks_[(size_t) i];
-    double endT = view_.getEnd();
+    double endT = fold_.toReal (view_.getEnd());
     if (tr.durationSecs >= 0.0) endT = std::min (endT, tr.offsetSecs + tr.durationSecs);
     const float x1 = std::max (0.0f, xForTime (tr.offsetSecs));
     const float x2 = std::min ((float) contentWidth(), xForTime (endT));
@@ -918,6 +940,18 @@ void VideoTracksPanel::paint (juce::Graphics& g)
         const auto ghost = shownRow (dragIdx_).translated (0, dragNowY_ - dragStartPt_.y)
                                               .getIntersection (rowsArea);
         if (!ghost.isEmpty()) paintBand (g, dragIdx_, ghost, 0.8f);
+    }
+
+    // Where a collapsed section was (PR #287): the grey line of the tracks.
+    if (! fold_.empty())
+    {
+        g.setColour (sc::look::get().collapsibleSection.brighter (0.5f).withAlpha (0.9f));
+        for (const auto& gap : fold_.gaps)
+        {
+            const float x = xForTime (gap.first);
+            if (x >= -1.0f && x <= (float) contentWidth() + 1.0f)
+                g.fillRect (juce::Rectangle<float> (x - 1.0f, 0.0f, 2.0f, (float) (b.getHeight() - kBarW)));
+        }
     }
 
     // The shared time selection: the same translucent blue band with light-
@@ -1048,8 +1082,10 @@ void VideoTracksPanel::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
-    double off = dragStartOffset_
-                 + (timeAtX ((float) e.getPosition().x) - timeAtX ((float) dragStartPt_.x));
+    // The band moves by the shown time the pointer travelled (the same as
+    // the document's time without a collapsed section).
+    double off = fold_.toReal (fold_.toShown (dragStartOffset_)
+                               + (shownAtX ((float) e.getPosition().x) - shownAtX ((float) dragStartPt_.x)));
     snapX_ = -1.0f;
     if (e.mods.isShiftDown() && getWidth() > 0)
     {
@@ -1139,7 +1175,7 @@ void VideoTracksPanel::panBy (double fraction)
     // Like the scrollbar: within the fitted extent, and only when the view is
     // narrower than it.
     const double span = view_.getLength();
-    const auto [lo, hi] = fitRange();
+    const auto [lo, hi] = shownFitRange();
     if (!(span > 0.0) || !std::isfinite (fraction) || span >= hi - lo) return;
     const double start = std::clamp (view_.getStart() + fraction * span, lo, hi - span);
     if (start == view_.getStart()) return;

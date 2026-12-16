@@ -32098,6 +32098,7 @@ static void testWriteDataToNewChannels()
 #include "regression/issues_258.inc"       // Window > Issues: the issue tracker, Create Issue (Ctrl+F8), issues.*, Media search (#258)
 #include "regression/issues_277.inc"       // Issues: a click pans like a stored selection, F2 edits Description, the columns' order (#277)
 #include "regression/sections_283.inc"     // Collapsible sections on the time axis: collapse, expand, saved, moved by edits (#283)
+#include "regression/sections_287.inc"     // PR #287: playback and the Video window's tracks skip collapsed sections
 #include "regression/favorites_196.inc"     // File > Open Favorite: files, folders, groups, Add as Favorite (#196)
 #include "regression/favorites_215.inc"     // File > Open Favorite > Add Open Files...: the open files in a group (#215)
 #include "regression/calculator_206.inc"    // the calculator: stored equations, ranges 2:5, Copy one value per line (#206)
@@ -32468,6 +32469,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("collapsible sections: the model (#283)", testSectionsModel283);
     SC_RUN_TEST ("collapsible sections: actions, edits, saved with the file (#283)", testSectionsApplication283);
     SC_RUN_TEST ("collapsible sections: the tracks skip a collapsed one (#283)", testSectionsViews283);
+    SC_RUN_TEST ("collapsible sections: playback skips a collapsed one (#287)", testSectionsPlayback287);
+    SC_RUN_TEST ("collapsible sections: the video tracks skip a collapsed one (#287)", testSectionsVideoTracks287);
     SC_RUN_TEST ("favorites: model, groups, folders, saved (#196)", testFavoritesModel196);
     SC_RUN_TEST ("favorites: File > Open Favorite and its menus (#196)", testOpenFavoriteMenu196);
     SC_RUN_TEST ("favorites: Open All asks above 10 files (#196)", testOpenAllAsks196);

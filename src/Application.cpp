@@ -6096,6 +6096,7 @@ void Application::restorePatchSideState (FileDoc* d, const Patch& p, bool isRedo
         if (onIssuesChanged) onIssuesChanged ();
         // The collapsible sections (issue #283).
         d->sections = isRedo ? p.newSections : p.oldSections;
+        syncPlaybackSkips ();
         if (onSectionsChanged) onSectionsChanged ();
     }
 
@@ -6373,6 +6374,7 @@ void Application::play (bool selectionPlayback)
     else if (pos >= audioEngine().duration() - 1e-6)
         setPlayhead (0.0);
     syncPlayEnd();
+    syncPlaybackSkips();   // collapsed sections are skipped (PR #287)
     audioEngine().play();
 }
 
