@@ -1,8 +1,9 @@
-// SpectroCraft - Effects > Stereo Pan Control... (issue #247); see include/PanControl.h
+// SpectroCraft - the Stereo Pan Control panel (issues #247, #285); see include/PanControl.h
 #include "PanControl.h"
 #include "FFTHelpers.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace sc::panctl
 {
@@ -14,6 +15,15 @@ constexpr double kItdSigma = 0.04e-3;      // s: how much a time difference erro
 constexpr double kIldSigma = 1.5;          // dB: ... and a level difference error
 
 double micDistance (Point p, double micX) { return std::hypot (p.x - micX, p.y); }
+
+// A cardioid microphone at micX pointing along `axis` (-1: left, +1: right):
+// 0.5 (1 + cos) of the angle between its axis and the source (issue #285).
+double micPickup (Point p, double micX, double axis)
+{
+    const double d = micDistance (p, micX);
+    if (d < 1e-12) return 1.0;
+    return 0.5 * (1.0 + axis * (p.x - micX) / d);
+}
 
 int orderOf (int n)
 {
@@ -153,9 +163,17 @@ double itdOf (Point p, const Geometry& g)
 
 double ildOf (Point p, const Geometry& g)
 {
+    // Each channel: the microphone's pickup over its distance (issue #285:
+    // cardioids pointing left and right, so the level difference follows the
+    // angle like the Stereo Pan colour maps; omni microphones 20 cm apart
+    // barely differed in level, a moved sound stayed green on those maps).
     const double dl = std::max (1e-9, micDistance (p, -0.5 * g.spacing));
     const double dr = std::max (1e-9, micDistance (p, 0.5 * g.spacing));
-    return std::clamp (20.0 * std::log10 (dr / dl), -kMaxIldDb, kMaxIldDb);
+    const double l = micPickup (p, -0.5 * g.spacing, -1.0) / dl, r = micPickup (p, 0.5 * g.spacing, 1.0) / dr;
+    if (l <= 0.0 && r <= 0.0) return 0.0;
+    if (r <= 0.0) return kMaxIldDb;
+    if (l <= 0.0) return -kMaxIldDb;
+    return std::clamp (20.0 * std::log10 (l / r), -kMaxIldDb, kMaxIldDb);
 }
 
 double angleOf (Point p)
@@ -526,6 +544,217 @@ std::vector<Keyframe> parse (const juce::String& json)
                 out.push_back (k);
         }
     return normalised (out);
+}
+
+// ---------------------------------------------------------------- copy / paste (issue #285)
+
+namespace
+{
+// A number with at most `decimals` decimals, a decimal point, no trailing
+// zeros ("0.5", "2", "-45.25").
+juce::String num (double v, int decimals)
+{
+    if (! std::isfinite (v)) return {};
+    if (std::abs (v) < 0.5 * std::pow (10.0, -decimals)) v = 0.0;   // no "-0.000"
+    auto t = juce::String (v, decimals);
+    if (t.containsChar ('.'))
+        t = t.trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+    return t == "-0" ? juce::String ("0") : t;
+}
+
+// A cell as a number: a decimal comma is read as a point when `commaDecimal`.
+bool cellNumber (juce::String t, bool commaDecimal, double& out)
+{
+    t = t.trim().unquoted().trim();
+    if (commaDecimal) t = t.replaceCharacter (',', '.');
+    if (t.isEmpty()) return false;
+    const auto* c = t.toRawUTF8();
+    char* end = nullptr;
+    const double v = std::strtod (c, &end);
+    if (end == c) return false;
+    while (*end == ' ') ++end;
+    if (*end != 0) return false;
+    out = v;
+    return std::isfinite (v);
+}
+
+enum class KeyCol { none, position, time, angle, distance, x, y };
+
+KeyCol columnOf (const juce::String& title)
+{
+    const auto t = title.trim().unquoted().trim().toLowerCase();
+    if (t.startsWith ("position") || t == "u" || t.startsWith ("fraction")) return KeyCol::position;
+    if (t.startsWith ("time")) return KeyCol::time;
+    if (t.startsWith ("angle")) return KeyCol::angle;
+    if (t.startsWith ("distance")) return KeyCol::distance;
+    if (t == "x" || t.startsWith ("x ") || t.startsWith ("x(")) return KeyCol::x;
+    if (t == "y" || t.startsWith ("y ") || t.startsWith ("y(")) return KeyCol::y;
+    return KeyCol::none;
+}
+} // namespace
+
+juce::String framesToTsv (const std::vector<Frame>& frames)
+{
+    double loud = -1e300;
+    for (const auto& f : frames)
+        if (f.valid) loud = std::max (loud, f.level);
+    juce::String out ("Time (s)\tPosition\tAngle (deg)\tDistance (m)\tX (m)\tY (m)\tLevel (dB)\t"
+                      "Time difference (ms)\tLevel difference (dB)\n");
+    for (const auto& f : frames)
+    {
+        if (! f.valid) continue;
+        out << num (f.t, 4) << "\t" << num (f.u, 4) << "\t" << num (angleOf (f.p), 1) << "\t" << num (distanceOf (f.p), 3)
+            << "\t" << num (f.p.x, 3) << "\t" << num (f.p.y, 3) << "\t" << num (f.level - loud, 1) << "\t"
+            << num (f.itd * 1000.0, 4) << "\t" << num (f.ildDb, 2) << "\n";
+    }
+    return out;
+}
+
+juce::String keyframesToTsv (const std::vector<Keyframe>& keys, Range range)
+{
+    juce::String out ("Position\tTime (s)\tAngle (deg)\tDistance (m)\tX (m)\tY (m)\n");
+    for (const auto& k : normalised (keys))
+        out << num (k.u, 4) << "\t" << num (range.start + k.u * (range.end - range.start), 4) << "\t"
+            << num (angleOf (k.p), 2) << "\t" << num (distanceOf (k.p), 4) << "\t" << num (k.p.x, 4) << "\t"
+            << num (k.p.y, 4) << "\n";
+    return out;
+}
+
+std::vector<Keyframe> keyframesFromText (const juce::String& text, Range range, const Geometry& g, juce::String* why)
+{
+    auto fail = [why] (const juce::String& w) { if (why != nullptr) *why = w; return std::vector<Keyframe> {}; };
+    juce::StringArray lines;
+    lines.addLines (text);
+    lines.trim();
+    lines.removeEmptyStrings();
+    if (lines.isEmpty()) return fail ("The clipboard holds no text.");
+
+    // The separator: tabs (a spreadsheet's cells), else semicolons, else commas.
+    const juce::String& first = lines[0];
+    const juce::juce_wchar sep = first.containsChar ('\t') ? '\t' : first.containsChar (';') ? ';' : ',';
+    const bool commaDecimal = sep != ',';
+    auto cellsOf = [sep] (const juce::String& line)
+    {
+        juce::StringArray c;
+        c.addTokens (line, juce::String::charToString (sep), "\"");
+        return c;
+    };
+
+    // The titles, when the first row has them.
+    std::vector<KeyCol> cols;
+    int startRow = 0;
+    {
+        const auto c = cellsOf (first);
+        bool anyTitle = false;
+        for (const auto& cell : c)
+        {
+            double v = 0.0;
+            if (! cellNumber (cell, commaDecimal, v) && cell.trim().isNotEmpty()) anyTitle = true;
+        }
+        if (anyTitle)
+        {
+            for (const auto& cell : c) cols.push_back (columnOf (cell));
+            startRow = 1;
+        }
+        else if (c.size() >= 6)
+            cols = { KeyCol::position, KeyCol::time, KeyCol::angle, KeyCol::distance, KeyCol::x, KeyCol::y };
+        else if (c.size() == 3)
+            cols = { KeyCol::position, KeyCol::angle, KeyCol::distance };
+        else
+            return fail ("Paste Keyframes needs columns titled Position (or Time) and X / Y (or Angle / Distance).");
+    }
+    auto has = [&cols] (KeyCol k) { return std::find (cols.begin(), cols.end(), k) != cols.end(); };
+    const bool byXY = has (KeyCol::x) && has (KeyCol::y), byPolar = has (KeyCol::angle) && has (KeyCol::distance);
+    const bool timed = has (KeyCol::position) || (has (KeyCol::time) && range.end > range.start);
+    if (! (byXY || byPolar) || ! timed)
+        return fail ("Paste Keyframes needs columns titled Position (or Time) and X / Y (or Angle / Distance).");
+
+    std::vector<Keyframe> keys;
+    for (int r = startRow; r < lines.size(); ++r)
+    {
+        const auto c = cellsOf (lines[r]);
+        double pos = NAN, t = NAN, a = NAN, d = NAN, x = NAN, y = NAN;
+        for (int i = 0; i < c.size() && i < (int) cols.size(); ++i)
+        {
+            double v = 0.0;
+            if (! cellNumber (c[i], commaDecimal, v)) continue;
+            switch (cols[(size_t) i])
+            {
+                case KeyCol::position: pos = v; break;
+                case KeyCol::time:     t = v; break;
+                case KeyCol::angle:    a = v; break;
+                case KeyCol::distance: d = v; break;
+                case KeyCol::x:        x = v; break;
+                case KeyCol::y:        y = v; break;
+                case KeyCol::none:     break;
+            }
+        }
+        Keyframe k;
+        if (std::isfinite (pos)) k.u = pos;
+        else if (std::isfinite (t) && range.end > range.start) k.u = (t - range.start) / (range.end - range.start);
+        else continue;
+        if (std::isfinite (x) && std::isfinite (y)) k.p = { x, y };
+        else if (std::isfinite (a) && std::isfinite (d)) k.p = fromPolar (a, d);
+        else continue;
+        if (! std::isfinite (k.u)) continue;
+        k.u = std::clamp (k.u, 0.0, 1.0);
+        k.p = clampToMap (k.p, g);
+        keys.push_back (k);
+    }
+    if (keys.empty())
+        return fail ("No keyframe in the pasted rows (each needs a moment and a place).");
+    return normalised (keys);
+}
+
+juce::String serialisePresets (const std::vector<Preset>& presets)
+{
+    auto sorted = presets;
+    std::stable_sort (sorted.begin(), sorted.end(), [] (const Preset& a, const Preset& b)
+                      { return a.name.compareNatural (b.name) < 0; });
+    juce::Array<juce::var> arr;
+    for (const auto& p : sorted)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("name", p.name);
+        o->setProperty ("keys", juce::JSON::parse (serialise (p.keys)));
+        arr.add (juce::var (o));
+    }
+    return juce::JSON::toString (juce::var (arr), true);
+}
+
+std::vector<Preset> parsePresets (const juce::String& json)
+{
+    std::vector<Preset> out;
+    const auto v = juce::JSON::parse (json);
+    if (const auto* arr = v.getArray())
+        for (const auto& e : *arr)
+        {
+            if (! e.isObject()) continue;
+            Preset p;
+            p.name = e.getProperty ("name", {}).toString().trim();
+            p.keys = parse (juce::JSON::toString (e.getProperty ("keys", {}), true));
+            if (p.name.isNotEmpty() && ! p.keys.empty())
+                out.push_back (std::move (p));
+        }
+    std::stable_sort (out.begin(), out.end(), [] (const Preset& a, const Preset& b) { return a.name.compareNatural (b.name) < 0; });
+    return out;
+}
+
+bool storePreset (std::vector<Preset>& presets, const juce::String& nameIn, const std::vector<Keyframe>& keys)
+{
+    const auto name = nameIn.trim();
+    const auto k = normalised (keys);
+    if (name.isEmpty() || k.empty()) return false;
+    for (auto& p : presets)
+        if (p.name.equalsIgnoreCase (name))
+        {
+            p.name = name;
+            p.keys = k;
+            return true;
+        }
+    presets.push_back ({ name, k });
+    std::stable_sort (presets.begin(), presets.end(), [] (const Preset& a, const Preset& b) { return a.name.compareNatural (b.name) < 0; });
+    return true;
 }
 
 } // namespace sc::panctl

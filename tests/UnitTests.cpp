@@ -4308,7 +4308,7 @@ const int kNumPanels = 10;
         // +1 "Allow AI control (localhost)" when the control server is built
         // in (separators are not counted by getNumItems). The Diagnostic Log
         // toggle moved to the Help menu (issue #11).
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");   // + Configuration (#234), Issues (#258)
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");   // + Configuration (#234), Issues (#258), Stereo Pan Control (#285)
 
         // The toggle is checked by default; clicking it flips the setting and
         // persists it to the store file immediately.
@@ -4444,7 +4444,7 @@ const int kNumPanels = 10;
 
         const int wIdx = windowMenuIndex (*win);
         juce::PopupMenu wm = win->getMenuForIndex (wIdx, "Window");
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");   // + Music Sheet (#225), Configuration (#234), Issues (#258)
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");   // + Music Sheet (#225), Configuration (#234), Issues (#258), Stereo Pan Control (#285)
 
         // Reopening a closed panel from the Window menu works after restart too.
         win->menuItemSelected (MainWindow::MenuIDs::WindowPanelBase + 4, wIdx);   // tables
@@ -16519,9 +16519,9 @@ static void testSplitSpectralSelectionApp()
         // Menu bar order: File Edit Selection Transport Effects View Window Help.
         const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-        CHECK (fxMenu.getNumItems() == 26, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Stereo Pan Control (#247)
+        CHECK (fxMenu.getNumItems() == 25, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238); Stereo Pan Control moved to the Window menu (#285)
 #else
-        CHECK (fxMenu.getNumItems() == 25, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Stereo Pan Control (#247)
+        CHECK (fxMenu.getNumItems() == 24, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238); Stereo Pan Control moved to the Window menu (#285)
 #endif
     }
     app.settings.splitConfig = { { 0, 1 } };   // ch1 -> new ch2 (the old F12 behaviour)
@@ -26177,9 +26177,9 @@ static void testTrackAxisPlacement()
     CHECK (editMenu.getNumItems() == 13, "Edit menu includes the Resample item");
     const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-    CHECK (fxMenu.getNumItems() == 26, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Stereo Pan Control (#247)
+    CHECK (fxMenu.getNumItems() == 25, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238); Stereo Pan Control moved to the Window menu (#285)
 #else
-    CHECK (fxMenu.getNumItems() == 25, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Stereo Pan Control (#247)
+    CHECK (fxMenu.getNumItems() == 24, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238); Stereo Pan Control moved to the Window menu (#285)
 #endif
 
     app.settings.trackAxisOnRight = false;
@@ -32119,6 +32119,7 @@ static void testWriteDataToNewChannels()
 #include "regression/record_237.inc"        // Record into the open file from the playhead, one undo step (#237)
 #include "regression/music_233.inc"         // Music Sheet: no track without notes, play button on the left, Alt = pitch only (#233)
 #include "regression/stereo_pan_247.inc"    // Effects > Stereo Pan Control: the map, keyframes, moving the sound (#247)
+#include "regression/stereo_pan_285.inc"   // Stereo Pan Control: a panel, the level follows the angle, the map's menu, presets (#285)
 #include "regression/view_menu_235.inc"     // View > Show All Channels just above Channel 1, 2, ... (#235)
 #include "regression/window_menu_261.inc"   // Window menu: the panels in alphabetical order (#261)
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
@@ -32443,6 +32444,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("recording: into the open file from the playhead, one undo step (#237)", testRecordIntoFile237);
     SC_RUN_TEST ("stereo pan control: the model, locating, moving (#247)", testStereoPanModel247);
     SC_RUN_TEST ("stereo pan control: the window, keyframes, Apply, undo (#247)", testStereoPanWindow247);
+    SC_RUN_TEST ("stereo pan control: the level follows the angle, copy / paste, presets (#285)", testStereoPanModel285);
+    SC_RUN_TEST ("stereo pan control: the panel and its map's menu (#285)", testStereoPanPanel285);
     SC_RUN_TEST ("music sheet: no track without notes, play button left, Alt drags the pitch only (#233)", testMusicSheet233);
     SC_RUN_TEST ("view menu: Show All Channels just above Channel 1 (#235)", testViewMenuShowAllChannels235);
     SC_RUN_TEST ("window menu: the panels in alphabetical order (#261)", testWindowMenuAlphabetical261);

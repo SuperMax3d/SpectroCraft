@@ -170,8 +170,9 @@ const std::vector<Topic>& topics()
         { "e-extract", "effects", "Directionality, Coherence, Stereo Pan Control, Blind Source Separation",
           "- **Directionality Extractor**: the sound from chosen directions of a stereo file.\n"
           "- **Coherence Extractor**: the steady tones (coherent) apart from the noise (incoherent).\n"
-          "- **Stereo Pan Control**: a map of where the selected sound is (blue at the start, red at the end); "
-          "keyframes move it, only the spectral selection's frequencies when there is one.\n"
+          "- **Stereo Pan Control** (Window menu): a map of where the selected sound is (blue at the start, red at "
+          "the end); keyframes move it, only the spectral selection's frequencies when there is one. Right-click the "
+          "map to copy the data or the keyframes (they paste into a spreadsheet), paste keyframes or store presets.\n"
           "- **Blind Source Separation**: separates sources recorded by several microphones.", {} },
         { "e-generate", "effects", "Generate",
           "Silence, noise and tones; **Generate AI** makes sound effects or music from a description; "

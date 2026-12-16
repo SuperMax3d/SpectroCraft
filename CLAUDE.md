@@ -436,14 +436,21 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `src/CoherenceExtract.cpp` (`sc::cohx::extract`, `coherentShare`), the window `include/CoherenceWindow.h` (weight curve in
   the map's hues, Measure); the result goes through `Application::applyStemSeparationResult` (modes 1 and 3). Keep the stray
   in step with `computeCoherenceFrames`. Tests `tests/regression/coherence_236.inc` (`SC_COH236_SNAPSHOT=<folder>`).
-- Stereo Pan Control (issue #247; Effects menu, just under Coherence Extractor, stereo files only): a map of where the
-  selected sound is (two microphones 20 cm apart: angle from the phase difference by GCC-PHAT, distance from the level
-  difference; `sc::panctl::locate` matches both on a grid), moments coloured blue -> green -> red, keyframes (a moment
-  picked on the colour bar, a place on the map; held before the first / after the last) that move the selected cells
-  (`process`: energy kept, own phase, the model's time difference and level ratio; out = in + istft (change)). DSP
-  headless in `include/PanControl.h` + `src/PanControl.cpp`, the window `include/PanControlWindow.h`, the edit
+- Stereo Pan Control (issue #247; a dock panel since issue #285: Window > Stereo Pan Control, dock id `stereopan`, closed by
+  default, floats the first time, `MainWindow::showStereoPanControlPanel`; stereo files only): a map of where the
+  selected sound is (two cardioid microphones 20 cm apart pointing left and right, since #285: the level difference
+  follows the angle, the Stereo Pan maps' pan is sin (angle) far away; angle from the phase difference by GCC-PHAT and
+  the level difference, distance from the nearer side's extra level; `sc::panctl::locate` matches both on a grid),
+  moments coloured blue -> green -> red, keyframes (a moment picked on the colour bar, a place on the map; held before
+  the first / after the last) that move the selected cells (`process`: energy kept, own phase, the model's time
+  difference and level ratio; out = in + istft (change)). The map's right-click menu (`PanControlView::buildMapMenu` /
+  `runMapMenuItem`): Copy Data / Copy Keyframes / Paste Keyframes as tab-separated text (`framesToTsv`,
+  `keyframesToTsv`, `keyframesFromText`), Store Preset... / Presets (`Preset`, settings key `pan_control_presets`;
+  tests answer through `presetNameForTests`), Clear Keyframes, Apply. The panel locates only while shown. DSP
+  headless in `include/PanControl.h` + `src/PanControl.cpp`, the panel `include/PanControlWindow.h`, the edit
   `Application::applyStereoPanControl` (one undo step) over `panControlRange()`. Tests
-  `tests/regression/stereo_pan_247.inc` (`SC_PAN247_SNAPSHOT=<folder>`).
+  `tests/regression/stereo_pan_247.inc` (`SC_PAN247_SNAPSHOT=<folder>`) and `stereo_pan_285.inc`. Keep source text
+  7-bit ASCII (the degree sign is `juce::String::charToString (0x00B0)`: MSVC read a UTF-8 literal as two characters).
 - Music Sheet panel (issue #225; Window > Music Sheet, closed by default, dock id `musicsheet`): notes found in the audio
   and written on a staff. The model is headless in `include/MusicSheet.h` + `src/MusicSheet.cpp` (`sc::music`: `Sheet`
   with its JSON, `BarMap` / `moveBarLine` for the tempo map, `estimateTempo`, `detect`, `buildScore`; the mobile app

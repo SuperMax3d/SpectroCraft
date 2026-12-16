@@ -573,6 +573,13 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     // Window > Issues (issue #258): the active file's issues.
     issuesPanel_ = std::make_unique<IssuesPanel> (app);
     issuesPanel_->onCloseRequested = [this] { setPanelVisible ("issues", false); };
+    // Window > Stereo Pan Control (issue #285; a window under Effects until
+    // then): Apply is an edit of the active file (a streamed one is loaded first).
+    panCtlPanel_ = std::make_unique<sc::panctl::PanControlView> (app);
+    panCtlPanel_->onApply = [this] (const std::vector<sc::panctl::Keyframe>& keys, int fftSize)
+    {
+        runDestructiveEdit ([this, keys, fftSize] (std::string* e) { return app.applyStereoPanControl (keys, fftSize, e); });
+    };
     fileInfoPanel  = std::make_unique<FileInfoPanel> (app);   // issue #67
     fileInfoPanel->onEdited = [this] { updateTitle (); };
     fileInfoPanel->onCloseRequested = [this] { setPanelVisible ("fileinfo", false); };
@@ -768,8 +775,9 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
             const bool map = (juce::String (e.id) == "soundmap");   // a 3D view and a list: room
             const bool help = (juce::String (e.id) == "help");      // its lists and the topic's text
             const bool config = (juce::String (e.id) == "config");  // its rows, no scrolling
-            dock_->registerPanel ({ e.id, e.name, c, true, map ? 900 : wide ? 780 : (help || config) ? 440 : 340,
-                                    map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
+            const bool pan = (juce::String (e.id) == "stereopan");  // its map (issue #285)
+            dock_->registerPanel ({ e.id, e.name, c, true, pan ? 640 : map ? 900 : wide ? 780 : (help || config) ? 440 : 340,
+                                    pan ? 600 : map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
         }
     dock_->setClosedByDefault ("fileinfo");   // issue #67: also in layouts saved before it existed
     dock_->setClosedByDefault ("markersfolder");   // #93: floats on demand from the Folder... button
@@ -778,6 +786,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     dock_->setClosedByDefault ("help");   // #238: off for new users, opened from the Help menu
     dock_->setClosedByDefault ("config");   // #234: off for new users, opened from the Window menu
     dock_->setClosedByDefault ("issues");   // #258: off for new users; the first time, in the top-left group
+    dock_->setClosedByDefault ("stereopan");   // #285: off for new users, opened from the Window menu
     // A panel with no remembered place joins its default group (the one of
     // Frequency Analysis or Spectral Controls).
     for (const auto& e : leftPanelEntries ())
@@ -785,8 +794,8 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         const juce::String id (e.id);
         if (id == "soundmap" || id == "help")
             continue;   // no buddy: the first time it floats, centred on the main window (#146, #238)
-        if (id == "soundmap" || id == "config")
-            continue;   // no buddy: the first time it floats, centred on the main window (#146, #234)
+        if (id == "soundmap" || id == "config" || id == "stereopan")
+            continue;   // no buddy: the first time it floats, centred on the main window (#146, #234, #285)
         dock_->setDefaultBuddy (id, e.defaultTop ? (id == "fft" ? "history" : "fft")
                                                  : (id == "controls" ? "markers" : "controls"));
     }
@@ -2030,6 +2039,7 @@ const char* MainWindow::panelIdFor (juce::Component* c) const
     if (c == helpPanel_.get())          return "help";
     if (c == configPanel_.get())        return "config";
     if (c == issuesPanel_.get())        return "issues";
+    if (c == panCtlPanel_.get())        return "stereopan";
     return nullptr;
 }
 
@@ -2076,6 +2086,9 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         // Issues (issue #258): closed everywhere until opened from the Window
         // menu; the first time it joins the top-left group (Frequency Analysis').
         { "issues",      "Issues",             true  },
+        // Stereo Pan Control (issue #285; was a window under Effects): closed
+        // everywhere until opened from the Window menu; floats the first time.
+        { "stereopan",   "Stereo Pan Control", true  },
     };
 }
 
@@ -2115,6 +2128,7 @@ juce::Component* MainWindow::panelForId (const juce::String& id) const
     if (id == "help")        return helpPanel_.get ();
     if (id == "config")      return configPanel_.get ();
     if (id == "issues")      return issuesPanel_.get ();
+    if (id == "stereopan")   return panCtlPanel_.get ();
     return nullptr;
 }
 
@@ -2366,7 +2380,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockGroup ({ "tables", "video" }), 0.26 } }), 0.57 },
             { dockSplit (false, {
                   { dockGroup ({ "controls", "drawing" }), 0.55 },
-                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues" });
+                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan" });
 
     if (id == "analysis")
         // A wide Frequency Analysis beside the Editor, three groups below.
@@ -2377,7 +2391,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
             { dockSplit (true, {
                   { dockGroup ({ "controls", "selection", "drawing" }), 0.34 },
                   { dockGroup ({ "markers", "transcription", "history" }), 0.33 },
-                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues" });
+                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan" });
 
     if (id == "video")
         // The picture large above the Editor.
@@ -2389,7 +2403,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockSplit (true, {
                         { dockGroup ({ "video" }), 0.55 },
                         { dockGroup ({ "controls", "fft" }), 0.45 } }), 0.46 },
-                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues" });
+                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan" });
 
     // "default": the classic arrangement - a left column with two groups
     // beside the Editor. Frequency Analysis is the selected tab, Model sits
@@ -2399,7 +2413,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
         { dockSplit (false, {
               { dockGroup ({ "fft", "python", "tables", "model", "video" }, "fft"), 0.52 },
               { dockGroup ({ "controls", "markers", "transcription", "selection", "drawing" }), 0.48 } }), 0.245 },
-        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues" });
+        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan" });
 }
 
 std::vector<sc::dock::Workspaces::Entry> MainWindow::builtInWorkspaces() const
@@ -2441,6 +2455,7 @@ juce::var MainWindow::legacyLeftLayout() const
     closed.addIfNotAlreadyThere ("help");
     closed.addIfNotAlreadyThere ("config");
     closed.addIfNotAlreadyThere ("issues");
+    closed.addIfNotAlreadyThere ("stereopan");
     juce::StringArray top = ids (sep < 0 ? saved : saved.substring (0, sep));
     juce::StringArray bottom = ids (sep < 0 ? juce::String () : saved.substring (sep + 1));
     for (const auto& id : closed)
@@ -6673,7 +6688,6 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case ToolsBlindSeparation: showBlindSeparationWindow(); break;
         case ToolsDirectionality: showDirectionalityWindow(); break;
         case ToolsCoherence: showCoherenceWindow(); break;
-        case ToolsStereoPanControl: showStereoPanControlWindow(); break;
         case ToolsReverberation: showReverbWindow(); break;
         case ToolsSuperResolve: showSuperResolutionWindow(); break;
         case ToolsGenerateAi:   showGenerateWindow(); break;
@@ -10941,23 +10955,12 @@ void MainWindow::showDirectionalityWindow()
     dirWin_->onCloseRequested = [this] { dirWin_.reset(); };
 }
 
-void MainWindow::showStereoPanControlWindow()
+void MainWindow::showStereoPanControlPanel()
 {
-    if (! app.audioEngine().isFileLoaded() || app.audioEngine().numChannels() != 2)
-        return;
-    if (panCtlWin_ != nullptr)
-    {
-        panCtlWin_->view().analyseNow();
-        panCtlWin_->toFront (true);
-        return;
-    }
-    panCtlWin_ = std::make_unique<PanControlWindow> (app);
-    panCtlWin_->onCloseRequested = [this] { panCtlWin_.reset(); };
-    // Apply: an edit of the active file (a streamed one is loaded first).
-    panCtlWin_->view().onApply = [this] (const std::vector<sc::panctl::Keyframe>& keys, int fftSize)
-    {
-        runDestructiveEdit ([this, keys, fftSize] (std::string* e) { return app.applyStereoPanControl (keys, fftSize, e); });
-    };
+    // Issue #285: a dock panel (it floats the first time); it locates the
+    // sound again when it shows.
+    setPanelVisible ("stereopan", true);
+    if (panCtlPanel_ != nullptr) panCtlPanel_->analyseNow();
 }
 
 void MainWindow::showCoherenceWindow()
@@ -12649,9 +12652,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
                       app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2, false);
         // Issue #236: the coherent / incoherent parts, by the Coherence maps' measure.
         menu.addItem (ToolsCoherence, "Coherence Extractor...", app.audioEngine().isFileLoaded(), false);
-        // Issue #247: where the selected sound is on a map, and moving it with keyframes.
-        menu.addItem (ToolsStereoPanControl, "Stereo Pan Control...",
-                      app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2, false);
+        // Stereo Pan Control (issue #247) is a panel since issue #285: Window menu.
 
         // Generation: replaces the spectral selection region if one is active,
         // else the time selection; with neither present a dialog asks for a

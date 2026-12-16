@@ -1,9 +1,10 @@
-// Issue #247 (Max): Effects > Stereo Pan Control... - a map of where the
-// selected sound is (angle from the channels' phase difference, distance from
-// their level difference), its moments coloured blue (start) -> green
-// (middle) -> red (end), and keyframes that move it (the spectral selection's
-// frequencies only when there is one). The DSP: include/PanControl.h
-// (sc::panctl), the window include/PanControlWindow.h,
+// Issue #247 (Max): Stereo Pan Control (a window under Effects, a panel in
+// the Window menu since issue #285) - a map of where the selected sound is
+// (angle from the channels' phase and level differences, distance from the
+// extra level of the nearer side; cardioid microphones since #285), its
+// moments coloured blue (start) -> green (middle) -> red (end), and keyframes
+// that move it (the spectral selection's frequencies only when there is one).
+// The DSP: include/PanControl.h (sc::panctl), the panel include/PanControlWindow.h,
 // Application::applyStereoPanControl. Included by tests/UnitTests.cpp (uses
 // CHECK, makeTempFile, writeWav, mkMouse).
 
@@ -112,13 +113,14 @@ static void testStereoPanModel247()
         const auto m = sp247Median (frames);
         CHECK (sp247Near (m, p0, 8.0, 0.2), "#247: a source at " + sp247Text (p0) + " is located at " + sp247Text (m));
     }
-    // Sound in the left channel only: next to the left microphone.
+    // Sound in the left channel only: hard left (issue #285: the cardioids'
+    // level difference says the angle; it used to land near the left microphone).
     {
         std::vector<std::vector<float>> lr { noise, std::vector<float> (noise.size(), 0.0f) };
         std::vector<pc::Frame> frames;
         pc::analyse (lr, rate, 0.0, whole, nullptr, ap, frames);
         const auto m = sp247Median (frames);
-        CHECK (m.x < -0.03 && pc::distanceOf (m) < 0.3, "#247: the left channel only: near the left microphone, " + sp247Text (m));
+        CHECK (m.x < -1.0 && pc::angleOf (m) < -60.0, "#247: the left channel only: hard left, " + sp247Text (m));
     }
 
     // Moving: a centred sound (the same in both channels) to one keyframe.
@@ -203,7 +205,7 @@ static void testStereoPanModel247()
 static void testStereoPanWindow247()
 {
     namespace pc = sc::panctl;
-    progress ("regression #247: Effects > Stereo Pan Control");
+    progress ("regression #247: the Stereo Pan Control panel");
     const int assertsBefore = scAssertCounter().count.load();
     const double rate = 16000.0;
     const pc::Geometry g;
@@ -220,34 +222,26 @@ static void testStereoPanWindow247()
         CHECK (app.openFile (mono), "#247: mono open");
         std::unique_ptr<MainWindow> win (new MainWindow (app, "pan247"));
         win->setSize (1200, 800);
-        const int fxIdx = win->getMenuBarNames().indexOf ("Effects");
-        auto itemState = [&] (juce::StringArray& items) -> bool
+        // Issue #285: a panel in the Window menu, no longer under Effects.
+        auto menuTexts = [&] (const juce::String& name)
         {
-            items.clear();
-            bool enabled = false;
-            const auto m = win->getMenuForIndex (fxIdx, "Effects");
-            for (juce::PopupMenu::MenuItemIterator it (m); it.next();)
-            {
-                items.add (it.getItem().text);
-                if (it.getItem().itemID == MainWindow::ToolsStereoPanControl) enabled = it.getItem().isEnabled;
-            }
-            return enabled;
+            juce::StringArray items;
+            const auto m = win->getMenuForIndex (win->getMenuBarNames().indexOf (name), name);
+            for (juce::PopupMenu::MenuItemIterator it (m, true); it.next();)
+                items.add (it.getItem().text.upToFirstOccurrenceOf ("\t", false, false));
+            return items;
         };
-        juce::StringArray items;
-        CHECK (! itemState (items) && items.contains ("Stereo Pan Control..."), "#247: off for a mono file");
-        win->showStereoPanControlWindow();
-        CHECK (win->stereoPanControlWindow() == nullptr, "#247: no window for a mono file");
+        CHECK (! menuTexts ("Effects").contains ("Stereo Pan Control...") && menuTexts ("Window").contains ("Stereo Pan Control"),
+               "#285: Window > Stereo Pan Control, not under Effects");
+        CHECK (! win->isPanelOpen ("stereopan"), "#285: closed by default");
+        win->showStereoPanControlPanel();
+        auto* w = win->stereoPanControlPanel();
+        CHECK (w != nullptr && win->isPanelOpen ("stereopan") && w->rangeText().startsWith ("Needs a stereo file"),
+               "#285: the panel opens; a mono file: it says it needs a stereo file");
+        if (w == nullptr) { win.reset(); wav.deleteFile(); mono.deleteFile(); store.deleteFile(); return; }
 
         CHECK (app.openFile (wav), "#247: stereo open");
-        const bool on = itemState (items);
-        const int at = items.indexOf ("Stereo Pan Control...");
-        CHECK (on && at > 0 && items[at - 1] == "Coherence Extractor...",
-               "#247: Effects > Stereo Pan Control..., just under Coherence Extractor..., on for a stereo file");
-        win->menuItemSelected (MainWindow::ToolsStereoPanControl, fxIdx);
-        auto* w = win->stereoPanControlWindow();
-        CHECK (w != nullptr, "#247: the window opens");
-        if (w == nullptr) { win.reset(); wav.deleteFile(); mono.deleteFile(); store.deleteFile(); return; }
-        auto& v = w->view();
+        auto& v = *w;
         v.setSize (640, 600);
         v.analyseNow();
         CHECK (v.rangeText().startsWith ("Whole file"), "#247: the whole file without a selection: " + v.rangeText());
@@ -323,10 +317,19 @@ static void testStereoPanWindow247()
         CHECK (app.undo().undoSize() == stepsBefore + 1 && app.undo().undoAt (app.undo().undoSize() - 1).description == "Stereo Pan Control",
                "#247: Apply is one undo step \"Stereo Pan Control\"");
         v.analyseNow();
-        const auto start = sp247Median (v.frames(), 0.0, 0.08), middle = sp247Median (v.frames(), 0.46, 0.54),
-                   end = sp247Median (v.frames(), 0.92, 1.0);
-        CHECK (sp247Near (start, pStart, 10.0, 0.2) && std::abs (pc::angleOf (middle)) < 12.0 && pc::angleOf (end) < -35.0,
-               "#247: after Apply: start " + sp247Text (start) + ", middle " + sp247Text (middle) + ", end " + sp247Text (end));
+        // Measured clear of the range's ends, where the output blends with the
+        // sound as it was over half a window (64 ms here): since issue #285 the
+        // level differences are large, so that blend shows. Each part is
+        // compared with where the keyframes put it at its middle.
+        const auto& keysNow = v.keyframes();
+        const auto start = sp247Median (v.frames(), 0.13, 0.2), middle = sp247Median (v.frames(), 0.46, 0.54),
+                   end = sp247Median (v.frames(), 0.8, 0.87);
+        const auto wantStart = pc::targetAt (keysNow, 0.165), wantEnd = pc::targetAt (keysNow, 0.835);
+        CHECK (std::abs (pc::angleOf (start) - pc::angleOf (wantStart)) < 10.0 && pc::angleOf (start) > 20.0
+                   && std::abs (pc::angleOf (middle)) < 12.0
+                   && std::abs (pc::angleOf (end) - pc::angleOf (wantEnd)) < 10.0 && pc::angleOf (end) < -15.0,
+               "#247: after Apply: start " + sp247Text (start) + " (" + sp247Text (wantStart) + "), middle " + sp247Text (middle)
+                   + ", end " + sp247Text (end) + " (" + sp247Text (wantEnd) + ")");
         // Outside the selection the sound has not moved.
         app.setSelection ({ 1.7, 1.95 });
         v.analyseNow();
@@ -340,8 +343,8 @@ static void testStereoPanWindow247()
 
         v.clearKeyframes();
         CHECK (v.keyframes().empty() && ! v.applyButton().isEnabled(), "#247: Clear Keyframes");
-        w->closeButtonPressed();
-        CHECK (win->stereoPanControlWindow() == nullptr, "#247: closed");
+        win->setPanelVisible ("stereopan", false);
+        CHECK (! win->isPanelOpen ("stereopan"), "#285: the panel closes like the others");
         win.reset();
     }
     CHECK (scAssertCounter().count.load() == assertsBefore, "#247: no JUCE assertion");

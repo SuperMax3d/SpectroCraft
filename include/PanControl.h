@@ -1,25 +1,34 @@
 #pragma once
-// SpectroCraft - Effects > Stereo Pan Control... (issue #247; stereo files):
-// where the selected sound is, on a map in front of the listener, and moving
-// it with keyframes. Headless (no Application, no component): the window is
-// include/PanControlWindow.h.
+// SpectroCraft - the Stereo Pan Control panel (issue #247; Window > Stereo Pan
+// Control since issue #285; stereo files): where the selected sound is, on a
+// map in front of the listener, and moving it with keyframes. Headless (no
+// Application, no component): the panel is include/PanControlWindow.h.
 //
-// The model: the two channels are two microphones `spacing` apart (20 cm, about
-// a head's width), left at x = -spacing / 2, right at +spacing / 2, looking
-// towards +y. A source at P = (x, y) metres reaches each microphone after its
-// distance over the speed of sound and with a level in 1 / distance:
+// The model: the two channels are two cardioid microphones `spacing` apart
+// (20 cm, about a head's width), left at x = -spacing / 2 pointing left, right
+// at +spacing / 2 pointing right, like a head's ears (issue #285: a sound on
+// the left is much louder in the left channel, so the Stereo Pan colour maps
+// show it on the left). A source at P = (x, y) metres reaches each microphone
+// after its distance over the speed of sound, with a level in 1 / distance
+// times the microphone's pickup, 0.5 (1 + cos a) for a source at the angle a
+// from its axis:
 //
-//     itd = (dR - dL) / c         > 0: it reaches the left channel first
-//     ild = 20 log10 (dR / dL)    > 0: it is louder in the left channel
+//     itd = (dR - dL) / c                          > 0: it reaches the left channel first
+//     ild = 20 log10 ((gL / dL) / (gR / dR))       > 0: it is louder in the left channel
+//
+// Far away the level difference follows the angle alone: the Stereo Pan pan
+// (R - L) / (R + L) is sin (angle), hard left (-90 degrees) fully left. Near
+// the microphones the nearer one is louder still: that extra level gives the
+// distance.
 //
 // Locating (the map's points): per STFT frame, over the selected cells, the
 // time difference comes from the phase difference of the two channels (the
 // peak of their phase-only cross-correlation, GCC-PHAT, within +-spacing / c)
 // and the level difference from their energies. The point of the map whose
-// model itd and ild best match them is the frame's place: the phase mostly
-// sets the angle, the level difference the distance (far away, the levels
-// barely differ). A sound panned by level only (no time difference) lands
-// near the louder side's microphone, the nearer the louder that side.
+// model itd and ild best match them is the frame's place: both set the angle,
+// the level difference beyond what the angle explains the distance (far
+// away, nothing does). A sound panned by level only (no time difference)
+// lands between the angle its level says and the centre its phase says.
 // Straight ahead the two channels are the same at any distance: such a sound
 // is shown at the map's far edge.
 //
@@ -146,8 +155,47 @@ bool process (const std::vector<std::vector<float>>& lr, double rate, double t0,
     model's check. */
 std::vector<std::vector<float>> placeSource (const std::vector<float>& mono, double rate, Point p, const Geometry& g);
 
-/** Keyframes as JSON and back (the window remembers them); broken text gives none. */
+/** Keyframes as JSON and back (the panel remembers them); broken text gives none. */
 juce::String serialise (const std::vector<Keyframe>& keys);
 std::vector<Keyframe> parse (const juce::String& json);
+
+// ---- The map's right-click menu (issue #285) --------------------------------
+// Copy Data / Copy Keyframes write tab-separated text with a header row (a
+// spreadsheet such as Excel pastes it into cells); Paste Keyframes reads it
+// back. Numbers use a decimal point.
+
+/** Copy Data: the located moments, one row each: Time (s), Position (0 =
+    start .. 1 = end), Angle (deg), Distance (m), X (m), Y (m), Level (dB, 0 =
+    the loudest), Time difference (ms), Level difference (dB). Silent moments
+    are left out. */
+juce::String framesToTsv (const std::vector<Frame>& frames);
+/** Copy Keyframes: Position, Time (s) (in `range`), Angle (deg), Distance (m),
+    X (m), Y (m). */
+juce::String keyframesToTsv (const std::vector<Keyframe>& keys, Range range);
+/** Paste Keyframes: rows of tab-, semicolon- or comma-separated values (a
+    decimal comma is read too when the values are separated by tabs or
+    semicolons). The columns are found by their titles (Position, Time, Angle,
+    Distance, X, Y; the title row is optional): a place is X and Y, else Angle
+    and Distance; a moment is Position, else Time within `range`. Without
+    titles, Copy Keyframes' order, or Position, Angle, Distance for three
+    columns. Rows that say no moment or no place are skipped. Empty (with
+    *why) when nothing could be read. */
+std::vector<Keyframe> keyframesFromText (const juce::String& text, Range range, const Geometry& g,
+                                         juce::String* why = nullptr);
+
+/** A named set of keyframes (Store Preset; the Presets submenu). Their moments
+    are fractions of the range, so a preset fits any range. */
+struct Preset
+{
+    juce::String name;
+    std::vector<Keyframe> keys;
+};
+/** Presets as JSON and back (kept in the settings, key "pan_control_presets"),
+    sorted by name; broken text gives none. */
+juce::String serialisePresets (const std::vector<Preset>& presets);
+std::vector<Preset> parsePresets (const juce::String& json);
+/** Adds a preset, or replaces the one with the same name (case ignored).
+    False for an empty name or no keyframe. */
+bool storePreset (std::vector<Preset>& presets, const juce::String& name, const std::vector<Keyframe>& keys);
 
 } // namespace sc::panctl

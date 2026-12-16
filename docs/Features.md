@@ -1591,50 +1591,74 @@ right; `SC_DIR185_SNAPSHOT=<folder>` writes a picture of the window).
 
 ## Stereo Pan Control
 
-**Effects > Stereo Pan Control...** (issue #247; stereo files only, just under
-Coherence Extractor) shows where the selected sound is and moves it.
+**Window > Stereo Pan Control** (issue #247; a window under Effects until issue
+#285, now a panel: closed for a new user, it floats the first time and docks
+like the others; stereo files) shows where the selected sound is and moves it.
 
 - **The range** is the time selection (a spectral selection's time span), or
   the whole file without one. With a spectral selection only its frequencies
-  are looked at and moved.
+  are looked at and moved. The panel looks again by itself while it is shown.
 - **The map** is the half plane in front of the listener: left / right and
   distance, rings every half metre up to 2 m, rays every 30 degrees. The two
-  channels are taken as two microphones 20 cm apart (the dots at the bottom).
-  Each moment of the range is a point, coloured by time: **blue** at the
-  start, **green** in the middle, **red** at the end (louder moments more
-  opaque). The **angle** comes from the **phase difference** of the channels
-  (the time one reaches before the other, read by a phase-only
-  cross-correlation within +-0.58 ms), the **distance** from their **level
-  difference** (a near sound is much louder in the nearer microphone, a far one
-  nearly the same in both): the point of the map whose model differences best
-  match the measured ones. A sound panned by level only (no time difference)
-  lands near the louder side's microphone; a sound that is the same in both
-  channels (straight ahead) has no distance to read and shows at the far edge.
-  The angle and distance under the mouse are shown at the top right.
+  channels are taken as two cardioid microphones 20 cm apart pointing left and
+  right, like a head's ears (the dots at the bottom; issue #285). Each moment
+  of the range is a point, coloured by time: **blue** at the start, **green**
+  in the middle, **red** at the end (louder moments more opaque). The **angle**
+  comes from the **phase difference** of the channels (the time one reaches
+  before the other, read by a phase-only cross-correlation within +-0.58 ms)
+  and from their **level difference** (a sound on the left is much louder in
+  the left microphone); the **distance** from how much louder the nearer side
+  is than the angle alone explains (a near sound is louder still in the nearer
+  microphone, a far one is not): the point of the map whose model differences
+  best match the measured ones. A sound panned by level only (no time
+  difference) lands between the angle its level says and the centre its phase
+  says; a sound that is the same in both channels (straight ahead) has no
+  distance to read and shows at the far edge. The angle and distance under the
+  mouse are shown at the top right.
 - **Keyframes**: a click on the **colour bar** (the time axis, in the map's
   colours) picks a moment - blue for the start, green for the middle, red for
   the end; a click on the **map** then puts the sound there at that moment
   instead of where it was (a ring shows where it was). Keyframes are coloured
   by their time, with a mark under the colour bar. A drag moves a keyframe on
-  the map or in time on the bar; a right-click removes it; **Clear Keyframes**
-  removes them all. Before the first keyframe the sound stays at the first
-  one's place, after the last one at the last one's, and between two it goes
-  in a straight line. The keyframes are remembered (`pan_control_keys`).
+  the map or in time on the bar; a right-click on its mark removes it;
+  **Clear Keyframes** removes them all. Before the first keyframe the sound
+  stays at the first one's place, after the last one at the last one's, and
+  between two it goes in a straight line. The keyframes are remembered
+  (`pan_control_keys`).
 - **Apply** renders every selected time-frequency cell again at its moment's
   place: its energy kept, its own phase, then the model's time difference and
-  level ratio. One undo step "Stereo Pan Control"; the map then shows the
-  sound where the keyframes put it. Cells outside the range and the spectral
-  selection are left as they were (only the change is added back), so only the
-  window's last half length around the range's ends blends.
+  level ratio. Far away the level difference follows the angle (the Stereo Pan
+  colour maps' pan is the sine of the angle), so a sound moved from the left to
+  the right goes from blue to red on those maps (issue #285: with two omni
+  microphones 20 cm apart it barely changed level and stayed green). One undo
+  step "Stereo Pan Control"; the map then shows the sound where the keyframes
+  put it. Cells outside the range and the spectral selection are left as they
+  were (only the change is added back), so only the window's last half length
+  around the range's ends blends.
+- **Right-click the map** (issue #285): **Remove Keyframe** (on a keyframe),
+  **Copy Data** (the located moments: time, position 0 - 1 in the range,
+  angle, distance, x, y, level, time and level differences), **Copy
+  Keyframes** (position, time, angle, distance, x, y), **Paste Keyframes**,
+  **Store Preset...** (asks for a name; the same name replaces it),
+  **Presets** (the stored ones, by name: a click loads its keyframes; Delete
+  Preset), **Clear Keyframes** and **Apply**. The copies are tab-separated
+  text with a title row, which a spreadsheet such as Excel pastes into cells;
+  Paste Keyframes reads such rows back (tabs, semicolons or commas; a decimal
+  comma too with tabs or semicolons), finding the columns by their titles - a
+  place is X and Y, or Angle and Distance; a moment is Position, or Time in
+  the range. A preset keeps the keyframes' positions in the range, so it fits
+  any range (settings key `pan_control_presets`).
 - **FFT size** (1024 - 8192, default 2048): the analysis window.
 
 Code: `include/PanControl.h` + `src/PanControl.cpp` (headless, `sc::panctl`:
 the model `itdOf` / `ildOf`, `locate`, `analyse`, `process`, `targetAt`,
-`placeSource` for test signals), the window `include/PanControlWindow.h`
-(`MapView`, `TimeBar`, `PanControlView`, `PanControlWindow`), the edit
+`placeSource` for test signals, the copies `framesToTsv` / `keyframesToTsv` /
+`keyframesFromText`, the presets), the panel `include/PanControlWindow.h`
+(`MapView`, `TimeBar`, `PanControlView`; dock id `stereopan`,
+`MainWindow::showStereoPanControlPanel`), the edit
 `Application::applyStereoPanControl` / `panControlRange`; tests
 `tests/regression/stereo_pan_247.inc` (`SC_PAN247_SNAPSHOT=<folder>` writes a
-picture of the window).
+picture of the panel) and `stereo_pan_285.inc`.
 
 ---
 
