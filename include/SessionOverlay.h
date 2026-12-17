@@ -38,6 +38,20 @@ juce::Rectangle<int> boxFor (const Session& s, const ViewGeometry& g, int clip, 
 /** Lane of the row under y, or -1. */
 int laneAtY (const Session& s, const ViewGeometry& g, int y);
 
+/** Issue #296: the time under x for the drags, past the plot's edges too.
+    The views' xToTime stops at the plot; beyond it the time goes on at the
+    scale of that edge, so a drag past the end of the tracks (the last file
+    of a session) extends by the mouse's movement. */
+double timeAtX (const ViewGeometry& g, int x);
+/** Issue #296: -1 / +1 when x is left / right of the plot, 0 inside it. */
+int pastPlot (const ViewGeometry& g, int x);
+/** Issue #296: the time window after a drag released past the plot's right
+    (`past` > 0) or left (< 0) edge: widened to show where file `clip` ended
+    up (its end, or its start), so the next drag can reach it. The window is
+    unchanged otherwise. */
+juce::Range<double> revealedWindow (const Session& s, int clip, int past, double rate,
+                                    juce::Range<double> window);
+
 /** Outlines and file names over the views (View > Show File Borders; the
     caller decides whether they are shown). */
 void paintBorders (juce::Graphics& gr, const Session& s, const ViewGeometry& g);
@@ -59,6 +73,7 @@ public:
         int clip = -1, lane = 0;
         int64_t offset = 0;
         bool valid = false;   // the lane has the file's channel count and the place is free
+        int past = 0;         // issue #296: the mouse past the plot's left (-1) / right (+1) edge
     };
 
     /** Starts a drag when p is on a file (the main one only moves along
@@ -89,7 +104,11 @@ private:
     a move (Alt turns it off). The main file too (issue #273).
     Issue #273: with `repeat` (Shift held) the edge goes past the file's ends
     and the file repeats there; a repeated file's edges always do that (at
-    least one whole copy stays). */
+    least one whole copy stays). Issue #296: the edge follows the mouse past
+    the plot's edges too (timeAtX), so the last file of a session repeats
+    past the end of the tracks; the views let the mouse go on past the
+    screen's edge (unbounded movement) and the preview writes where the edge
+    is while it is out of sight. */
 class TrimGesture
 {
 public:
@@ -99,6 +118,7 @@ public:
         int64_t offset = 0, length = 0;
         bool valid = false;
         bool repeat = false;   // the result repeats the file (Application::repeatSessionFile)
+        int past = 0;          // issue #296: the mouse past the plot's left (-1) / right (+1) edge
     };
 
     /** The file whose left or right edge is within 4 pixels of p (-1 when

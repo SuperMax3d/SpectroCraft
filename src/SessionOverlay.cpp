@@ -1,4 +1,5 @@
 #include "SessionOverlay.h"
+#include "TimeFormat.h"   // formatClockTime: where an edge out of sight is (issue #296)
 
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,33 @@ int laneAtY (const Session& s, const ViewGeometry& g, int y)
         if (y >= g.rows[i].getY() && y < g.rows[i].getBottom())
             return s.laneOfChannel (g.rowChannel[i]);
     return -1;
+}
+
+double timeAtX (const ViewGeometry& g, int x)
+{
+    if (g.xToTime == nullptr) return 0.0;
+    const int l = g.plot.getX(), r = g.plot.getRight();
+    const int side = pastPlot (g, x);
+    if (side == 0 || g.plot.getWidth() < 2) return g.xToTime (x);
+    // The scale of the edge it is past (8 pixels in, or the whole plot when narrower).
+    const int edge = side > 0 ? r : l;
+    const int in = side > 0 ? std::max (l, r - 8) : std::min (r, l + 8);
+    const double perPx = (g.xToTime (edge) - g.xToTime (in)) / (double) (edge - in);
+    return g.xToTime (edge) + (double) (x - edge) * perPx;
+}
+
+int pastPlot (const ViewGeometry& g, int x)
+{
+    return x > g.plot.getRight() ? 1 : x < g.plot.getX() ? -1 : 0;
+}
+
+juce::Range<double> revealedWindow (const Session& s, int clip, int past, double rate, juce::Range<double> window)
+{
+    if (past == 0 || rate <= 0.0 || clip < 0 || clip >= (int) s.clips.size()) return window;
+    const auto& c = s.clips[(size_t) clip];
+    if (past > 0)
+        return { window.getStart(), std::max (window.getEnd(), (double) c.end() / rate) };
+    return { std::min (window.getStart(), (double) c.offset / rate), window.getEnd() };
 }
 
 namespace
@@ -135,7 +163,7 @@ void MoveGesture::drag (const Session& s, const ViewGeometry& g, juce::Point<int
 {
     if (!active() || clip_ >= (int) s.clips.size()) return;
     const auto& c = s.clips[(size_t) clip_];
-    const double t = g.xToTime (p.x);
+    const double t = timeAtX (g, p.x);   // past the end of the tracks too (issue #296)
     int64_t off = std::max<int64_t> (0, startOffset_ + (int64_t) std::llround ((t - grabTime_) * g.rate));
     int lane = laneAtY (s, g, p.y);
     if (lane < 0 || clip_ == 0) lane = cur_.lane;   // the main file keeps its own track
@@ -154,7 +182,7 @@ void MoveGesture::drag (const Session& s, const ViewGeometry& g, juce::Point<int
                                || (lane != c.lane && s.laneEmpty (lane)));
     // On another file it is not refused any more: it goes in front of it or
     // after it (placeWithInsert), which the preview shows.
-    cur_ = { clip_, lane, off, sameShape };
+    cur_ = { clip_, lane, off, sameShape, pastPlot (g, p.x) };
 }
 
 MoveGesture::Target MoveGesture::end()
@@ -230,7 +258,9 @@ void TrimGesture::drag (const Session& s, const ViewGeometry& g, juce::Point<int
 {
     if (!active() || clip_ >= (int) s.clips.size()) return;
     const auto& c = s.clips[(size_t) clip_];
-    int64_t e = (int64_t) std::llround (g.xToTime (p.x) * g.rate);
+    // Past the plot's edges too (issue #296): the last file repeats past the
+    // end of the tracks by the mouse's movement.
+    int64_t e = (int64_t) std::llround (timeAtX (g, p.x) * g.rate);
     snapped_ = false;
     if (snap)
     {
@@ -261,13 +291,38 @@ void TrimGesture::drag (const Session& s, const ViewGeometry& g, juce::Point<int
         // Repeating: one whole copy stays before the right edge.
         const int64_t most = repeat ? repeatLeftLimit (c, c.end()) : c.end() - 1;
         const int64_t start = std::clamp<int64_t> (e, std::max<int64_t> (0, lo), std::max<int64_t> (std::max<int64_t> (0, lo), most));
-        cur_ = { clip_, start, c.end() - start, true, repeat };
+        cur_ = { clip_, start, c.end() - start, true, repeat, pastPlot (g, p.x) };
     }
     else
     {
         const int64_t least = repeat ? repeatRightLimit (c, c.offset) : c.offset + 1;
         const int64_t end = std::clamp<int64_t> (e, least, std::max (least, hi));
-        cur_ = { clip_, c.offset, end - c.offset, true, repeat };
+        cur_ = { clip_, c.offset, end - c.offset, true, repeat, pastPlot (g, p.x) };
+    }
+}
+
+namespace
+{
+    /** Issue #296: while the dragged edge is out of sight (past the plot),
+        a tag at the plot's edge says where it is. */
+    void paintEdgeOutOfSight (juce::Graphics& gr, const ViewGeometry& g, juce::Rectangle<int> box,
+                              int64_t edge, bool left, juce::Colour col)
+    {
+        if (g.timeToX == nullptr || g.rate <= 0.0 || box.isEmpty()) return;
+        const double x = g.timeToX ((double) edge / g.rate);
+        const bool hidden = left ? x < (double) g.plot.getX() - 0.5 : x > (double) g.plot.getRight() + 0.5;
+        if (! hidden) return;
+        const juce::String text = (left ? juce::String ("Start ") : juce::String ("End "))
+                                  + formatClockTime ((double) edge / g.rate, 3);
+        gr.setFont (tagFont());
+        const int w = juce::GlyphArrangement::getStringWidthInt (tagFont(), text) + 10;
+        const int y = box.getY() + std::max (0, box.getHeight() / 2 - 8);
+        const juce::Rectangle<int> tag (left ? box.getX() + 2 : box.getRight() - w - 2, y, w, 16);
+        gr.setColour (juce::Colours::black.withAlpha (0.7f));
+        gr.fillRect (tag);
+        gr.setColour (col);
+        gr.drawRect (tag, 1);
+        gr.drawText (text, tag.reduced (5, 0), juce::Justification::centred, false);
     }
 }
 
@@ -304,6 +359,8 @@ void TrimGesture::paint (juce::Graphics& gr, const Session& s, const ViewGeometr
                 for (int y = box.getY(); y < box.getBottom(); y += 6)
                     gr.drawVerticalLine (x, (float) y, (float) std::min (y + 3, box.getBottom()));
         }
+        paintEdgeOutOfSight (gr, g, box, left_ ? cur_.offset : cur_.offset + cur_.length, left_,
+                             juce::Colour (0xffffb050));
         return;
     }
     // The whole file faintly, the part kept clearly.
@@ -326,6 +383,8 @@ void TrimGesture::paint (juce::Graphics& gr, const Session& s, const ViewGeometr
         const int x = left_ ? box.getX() : box.getRight() - 1;
         gr.drawVerticalLine (x, (float) g.plot.getY(), (float) g.plot.getBottom());
     }
+    paintEdgeOutOfSight (gr, g, box, left_ ? cur_.offset : cur_.offset + cur_.length, left_,
+                         juce::Colour (0xff7fff7f));
 }
 
 void paintRepeats (juce::Graphics& gr, const Session& s, const ViewGeometry& g)

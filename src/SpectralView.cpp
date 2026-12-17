@@ -387,6 +387,16 @@ sc::session::ViewGeometry SpectralView::sessionGeometry() const
     return g;
 }
 
+void SpectralView::revealSessionDrop (int clip, int past)
+{
+    const FileDoc* d = app.doc();
+    if (d == nullptr || past == 0) return;
+    const auto w = sc::session::revealedWindow (d->session, clip, past, app.audioEngine().sampleRate(),
+                                                { viewStart, viewEnd });
+    if (w.getStart() != viewStart || w.getEnd() != viewEnd)
+        setWindow (w.getStart(), w.getEnd());   // onChange: both views and MainWindow follow
+}
+
 void SpectralView::paintOverChildren (juce::Graphics& g)
 {
     const FileDoc* d = app.doc ();
@@ -636,6 +646,9 @@ void SpectralView::mouseDown (const juce::MouseEvent& e)
             }
             if (app.moveTool && sessionTrim_.begin (d->session, geo, e.getPosition()))
             {
+                // Issue #296: the edge follows the mouse past the screen's edge too
+                // (the cursor hides there), so the last file repeats as far as wanted.
+                e.source.enableUnboundedMouseMovement (true, true);
                 repaint();
                 return;
             }
@@ -1120,8 +1133,9 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
         repaint();
         if (t.clip >= 0 && t.valid)
         {
-            if (t.repeat) app.repeatSessionFile (t.clip, t.offset, t.length);   // issue #273
-            else          app.trimSessionFile (t.clip, t.offset, t.length);
+            const bool done = t.repeat ? app.repeatSessionFile (t.clip, t.offset, t.length)   // issue #273
+                                       : app.trimSessionFile (t.clip, t.offset, t.length);
+            if (done) revealSessionDrop (t.clip, t.past);   // issue #296
         }
         return;
     }
@@ -1129,8 +1143,8 @@ void SpectralView::mouseUp (const juce::MouseEvent& e)
     {
         const auto t = sessionMove_.end();
         repaint();
-        if (t.clip >= 0 && t.valid)
-            app.moveSessionFile (t.clip, t.lane, t.offset);
+        if (t.clip >= 0 && t.valid && app.moveSessionFile (t.clip, t.lane, t.offset))
+            revealSessionDrop (t.clip, t.past);   // issue #296
         return;
     }
     // Finish a move or resize of the selected drawings: one undoable step.

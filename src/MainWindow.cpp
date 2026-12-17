@@ -6558,6 +6558,13 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
             break;
         case FileReload: handleReloadFile(); break;
         case FileOpenSoundMap: showSoundMapPanel(); break;
+        case FileTransformToSession:   // issue #296
+        {
+            std::string err;
+            if (! app.transformToSession (&err) && app.onSessionSaveProblem)
+                app.onSessionSaveProblem (juce::String (err));
+            break;
+        }
         case FileSave: handleFileSave(); break;
         case FileSaveAs: handleFileSaveAs(); break;
         case MetaEmbedded:
@@ -12414,6 +12421,8 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addSeparator();
         menu.addItem (FileSave, "Save\tCtrl+S", app.audioEngine().isFileLoaded(), false);
         menu.addItem (FileSaveAs, "Save As...\tCtrl+Shift+S", app.audioEngine().isFileLoaded(), false);
+        // Issue #296: the open file alone becomes a session (its border, trims and repeats).
+        menu.addItem (FileTransformToSession, "Transform to Session", app.canTransformToSession (), false);
 
         // Metadata storage: where this file's markers/selections/transcription/
         // calibrations live - inside the WAV or in a .meta.json sidecar.

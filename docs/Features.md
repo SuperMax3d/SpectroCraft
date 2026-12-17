@@ -1522,7 +1522,10 @@ open file is saved. With Move, dragging a file's edge trims it - the open (main)
 file too since issue #273 - and **Shift + dragging an edge repeats the file**
 past its end or start (its visible part, end to end; a dashed line where each
 copy starts, and an indicator at the end of the copy in place that sets how much
-of the file repeats over the same range; edits of any copy go to every copy). Channels are named and played by track (two stereo tracks:
+of the file repeats over the same range; edits of any copy go to every copy). The
+edge follows the mouse past the end of the tracks, so the last file repeats as far
+as the mouse goes (issue #296), and **File > Transform to Session** makes the open
+file alone a session, to trim or repeat it. Channels are named and played by track (two stereo tracks:
 L, R, L, R). See [sessions.md](sessions.md) for the details and the limits of
 this version.
 

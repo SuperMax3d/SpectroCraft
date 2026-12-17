@@ -420,6 +420,8 @@ juce::var toVar (const Session& s, const juce::File& baseDir)
     }
     if (s.referencedSave != Session::SaveMode::ask)
         root->setProperty ("referencedSave", s.referencedSave == Session::SaveMode::copies ? "copies" : "overwrite");
+    if (s.transformed)
+        root->setProperty ("transformed", true);   // File > Transform to Session (issue #296)
     juce::Array<juce::var> files;
     for (size_t i = 1; i < s.clips.size(); ++i)
     {
@@ -478,6 +480,7 @@ Session fromVar (const juce::var& v, const juce::File& baseDir, const juce::File
         s.referencedSave = mode == "copies" ? Session::SaveMode::copies
                          : mode == "overwrite" ? Session::SaveMode::overwrite : Session::SaveMode::ask;
     }
+    s.transformed = (bool) v.getProperty ("transformed", false);   // issue #296
     if (const auto* lanes = v.getProperty ("lanes", {}).getArray())
         for (int i = 1; i < lanes->size(); ++i)   // lane 0 is the main file's own layout
             s.laneChannels.push_back (std::clamp ((int) (*lanes)[i], 1, 64));

@@ -92,13 +92,19 @@ struct Session
         in the main file's metadata. */
     enum class SaveMode { ask = 0, overwrite = 1, copies = 2 };
     SaveMode referencedSave = SaveMode::ask;
+    /** File > Transform to Session (issue #296): the main file alone is a
+        session - its border shows and its edges trim or repeat it - even
+        before anything else changes. Saved as "transformed". */
+    bool transformed = false;
 
     /** True when the document references at least one other file, has a
         track besides the main file's (an empty track added with Add Track),
-        or its main file was moved away from 0. */
+        its main file was moved away from 0, or it was transformed into a
+        session. */
     bool active() const noexcept
     {
         return clips.size() > 1 || laneChannels.size() > 1
+            || (transformed && ! clips.empty())   // issue #296
             || (! clips.empty() && (clips[0].offset != 0 || clips[0].headLength > 0 || clips[0].tailLength > 0
                                     || clips[0].repeats()));   // the main file trimmed or repeated (#273)
     }
@@ -117,7 +123,8 @@ struct Session
 
     bool operator== (const Session& o) const
     {
-        return laneChannels == o.laneChannels && clips == o.clips && referencedSave == o.referencedSave;
+        return laneChannels == o.laneChannels && clips == o.clips && referencedSave == o.referencedSave
+            && transformed == o.transformed;
     }
     bool operator!= (const Session& o) const { return !(*this == o); }
 };
