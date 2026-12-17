@@ -114,7 +114,7 @@ juce::Rectangle<int> WaveformView::sectionStrip() const
 {
     if (! showTimeRuler) return {};
     const auto pr = plotRect();
-    return sc::axes::timeStrip (0, pr.getX(), pr.getWidth(), pr.getY(), pr.getBottom(),
+    return sc::axes::timeStrip (0, pr.getX(), pr.getWidth(), rulerAnchorTop(), pr.getBottom(),
                                 app.rulerStackHeight(), rulerAtBottom());
 }
 
@@ -2042,13 +2042,16 @@ void WaveformView::drawRuler (juce::Graphics& g)
     // there via the View menu; ticks point from the plot edge into it. Extra
     // time axes are narrower strips stacked between the main ruler and the
     // plot, with a smaller font so the main one stays the obvious one.
+    // At the top the stack hangs above the dedicated tracks' strip, when there
+    // is one (issue #295).
     const int stackH = app.rulerStackHeight();
+    const int anchorTop = rulerAnchorTop();
     const auto mainStrip = sc::axes::timeStrip (0, pr.getX(), pr.getWidth(),
-                                                pr.getY(), pr.getBottom(), stackH,
+                                                anchorTop, pr.getBottom(), stackH,
                                                 rulerAtBottom());
     const int rulerTop = mainStrip.getY();
     const int rulerHgt = mainStrip.getHeight();
-    const float sepY   = rulerAtBottom() ? (float) (rulerTop + 1) : (float) (pr.getY() - 1);
+    const float sepY   = rulerAtBottom() ? (float) (rulerTop + 1) : (float) (anchorTop - 1);
     const float tickEnd   = rulerAtBottom() ? sepY + 7.0f : sepY - 7.0f;
     const float minorEnd  = rulerAtBottom() ? sepY + 3.0f : sepY - 3.0f;
 
@@ -2124,7 +2127,7 @@ void WaveformView::drawRuler (juce::Graphics& g)
     for (const auto& e : sc::axes::extras (app.axisEntries, sc::axes::Kind::Time))
     {
         const auto strip = sc::axes::timeStrip (index, pr.getX(), pr.getWidth(),
-                                                pr.getY(), pr.getBottom(), stackH,
+                                                anchorTop, pr.getBottom(), stackH,
                                                 rulerAtBottom());
         sc::axes::drawExtraTimeAxis (g, e, strip, ticks, rate);
         ++index;

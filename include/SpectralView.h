@@ -450,6 +450,15 @@ public:
     juce::Rectangle<int> sectionStrip() const;
     std::vector<sc::csec::view::Item> sectionItems() const;
 
+    /** The strip kept under the top time ruler for the dedicated tracks (Music
+        Sheet, Tables; setTablesTopInset): 0 unless this view draws the ruler at
+        the top, and never in an export. */
+    int topTracksInset() const;
+    /** The y the top ruler stack hangs from: the top of that strip, the plot's
+        top without one. Issue #295: the stack was drawn just above the plot,
+        under the tracks, and its own band at the top stayed black. */
+    int rulerAnchorTop() const;
+
     // Axis/ruler placement (View menu): the frequency axis sits on the left by
     // default and can be moved to the right; the time ruler sits at the top
     // by default and can be moved to the bottom. Both apply to both tracks.
