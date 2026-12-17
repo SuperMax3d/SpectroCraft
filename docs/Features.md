@@ -124,8 +124,13 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     window above it, so noise, whose pan is random, stays grey. A stereo file
     with one channel hidden is drawn with Classic. The two Stereo Pan items are
     greyed out in **Color Map:** for a file that does not have 2 channels (issue
-    #128). A Stereo Pan choice made on a stereo file is kept, but another file
-    is drawn with Classic, and the box and legend then show Classic. With a
+    #128). The choice is remembered between sessions (issue #293): a Stereo
+    Pan map picked on a stereo file is the map of the stereo files, while
+    files of any other channel count keep the map last picked for them
+    (Classic for a new user), and the box and legend show it. Any other map
+    (Coherence included) picked on a stereo file is the map of every file
+    again, stereo files included (settings keys `colour_map` and
+    `colour_map_stereo`, by name). With a
     Stereo Pan map the legend under **Color Map:** in Spectral Controls is two
     thinner bars: the level from black to white (the dB window) over the pan
     from left (L) to right (R) in the map's hues.

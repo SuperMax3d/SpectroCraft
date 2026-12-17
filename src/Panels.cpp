@@ -5492,8 +5492,8 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     }
 
     colourMapCombo.onChange = [this] {
-        app.colourMap = (ColourMap) (colourMapCombo.getSelectedId() - 1);
-        app.spectralEngine.setColourMap (app.colourMap);
+        // Issue #293: remembered (per channel count for the Stereo Pan maps) and saved.
+        app.chooseColourMap ((ColourMap) (colourMapCombo.getSelectedId() - 1));
         preview.repaint();
         syncPanSensControls();   // the sensitivity row only exists for the pan maps
         resized();
@@ -5613,8 +5613,7 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
         app.settings.readability = false;
         app.settings.freqBalance = 0.7f;
         app.settings.timeBalance = 0.0f;
-        app.colourMap = ColourMap::Classic;
-        app.spectralEngine.setColourMap (app.colourMap);
+        app.resetColourMapChoice();   // Classic for every file, no Stereo Pan (issue #293)
 
         // Sync every control back to the defaults.
         colourMapCombo.setSelectedId (1, juce::dontSendNotification);
@@ -5863,8 +5862,9 @@ void SpectralControlsPanel::refresh()
 {
     // The Stereo Pan maps exist for files of 2 channels only (issue #128):
     // their items are greyed out for any other file. A Stereo Pan choice made
-    // on a stereo file is kept, but another file is drawn with Classic, so
-    // the box and the legend show Classic for it.
+    // on a stereo file is kept for the stereo files; another file is drawn
+    // with the map chosen for every file (issue #293: app.colourMap is
+    // already that one; Classic should a Stereo Pan map be set by hand).
     const bool stereo = app.audioEngine().isFileLoaded() && app.audioEngine().numChannels() == 2;
     colourMapCombo.setItemEnabled ((int) ColourMap::PanPalette + 1, stereo);
     colourMapCombo.setItemEnabled ((int) ColourMap::PanRGB + 1, stereo);

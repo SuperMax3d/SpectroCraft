@@ -393,8 +393,9 @@ struct Settings
 
 enum class ColourMap : int
 {
-    // Magma and Inferno were removed (issue #220: too close to the others);
-    // the colour map is not saved, so the values could move.
+    // Magma and Inferno were removed (issue #220: too close to the others).
+    // The choice is saved by name (colourMapKey, issue #293), never by value,
+    // so the values may still move.
     Classic = 0, Viridis, Plasma, Hot, Cool, Grayscale,
     // Blue Green Red (issue #220): black, then blue -> green -> red as the
     // level rises (the hues of PanRGB).
@@ -418,6 +419,36 @@ enum class ColourMap : int
 
 inline bool isStereoPanMap (ColourMap m) { return m == ColourMap::PanPalette || m == ColourMap::PanRGB; }
 inline bool isCoherenceMap (ColourMap m) { return m == ColourMap::CoherencePalette || m == ColourMap::CoherenceRGB; }
+
+/** Every colour map with the name it is saved under (issue #293: the settings
+    keys `colour_map` / `colour_map_stereo`). Names, not values: a map added,
+    removed or moved in the enum leaves the saved choices readable. */
+inline const std::array<std::pair<ColourMap, const char*>, 11>& colourMapNames()
+{
+    static const std::array<std::pair<ColourMap, const char*>, 11> names { {
+        { ColourMap::Classic, "classic" }, { ColourMap::Viridis, "viridis" }, { ColourMap::Plasma, "plasma" },
+        { ColourMap::Hot, "hot" }, { ColourMap::Cool, "cool" }, { ColourMap::Grayscale, "grayscale" },
+        { ColourMap::BlueGreenRed, "blueGreenRed" }, { ColourMap::PanPalette, "panPalette" },
+        { ColourMap::PanRGB, "panRGB" }, { ColourMap::CoherencePalette, "coherencePalette" },
+        { ColourMap::CoherenceRGB, "coherenceRGB" },
+    } };
+    return names;
+}
+
+inline juce::String colourMapKey (ColourMap m)
+{
+    for (const auto& [map, name] : colourMapNames())
+        if (map == m) return name;
+    return "classic";
+}
+
+/** The map saved under `key`; `fallback` for an empty or unknown name. */
+inline ColourMap colourMapFromKey (const juce::String& key, ColourMap fallback)
+{
+    for (const auto& [map, name] : colourMapNames())
+        if (key == name) return map;
+    return fallback;
+}
 /** The Stereo Pan map whose hues a pan or Coherence map uses. */
 inline ColourMap panHuesOf (ColourMap m)
 {

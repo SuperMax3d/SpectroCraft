@@ -139,8 +139,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `computeCoherenceFrames`: per bin, the reassigned frequency's stray over five looks and against the neighbouring
   bins, method in `include/SpectralEngine.h`), drawn through `renderCoherenceError` (same sampling and
   multi-resolution blend as `renderToDb`, via `renderField`); readout `probeCoherence`. Spectral Controls' Coh. Sens
-  and Coh. FFT rows are synced by `syncPanSensControls`. The colour map is not saved, so `ColourMap` values may move
-  (Magma / Inferno removed, `BlueGreenRed` added in #220). Tests `tests/regression/coherence_220.inc` (`SC_COH220_SNAPSHOT=<folder>`
+  and Coh. FFT rows are synced by `syncPanSensControls`. The colour map is saved by name, so `ColourMap` values may move
+  (Magma / Inferno removed, `BlueGreenRed` added in #220): issue #293, `colourMapKey` / `colourMapFromKey`
+  (`include/Settings.h`), settings keys `colour_map` and `colour_map_stereo`. `Application::colourMap` is the active
+  file's map; the user's choices are `colourMapForAll` (never a Stereo Pan map) and `stereoPanMap` (stereo files),
+  set by `chooseColourMap` (the Color Map box) / `resetColourMapChoice`, applied by `activate` and, for a channel
+  count changed in place, `syncColourMapToFile` (from `MainWindow::syncSharedState`). Tests
+  `tests/regression/colour_map_293.inc`. Tests `tests/regression/coherence_220.inc` (`SC_COH220_SNAPSHOT=<folder>`
   writes pictures).
 - Files changed on disk (issue #70): `include/FileWatch.h` + `src/FileWatch.cpp` (`DiskStamp`, the pure
   `diskStateFor`, `ScopedWrite` around every write of an open file by the app - `AudioEngine::saveFile`
