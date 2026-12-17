@@ -310,12 +310,24 @@ public:
                      std::max (1, getHeight()) };
         // When the ruler is at the top and a dedicated tables track sits
         // below it, that strip's height is reserved inside this view.
-        const int inset = (!rulerAtBottom() && showTimeRuler) ? tablesTopInset : 0;
+        const int inset = topTracksInset();
         const int ruY = rulerAtBottom() ? 0 : rh + inset;
         return { x0, ruY,
                  std::max (1, getWidth() - w),
                  std::max (1, getHeight() - rh - inset) };
     }
+
+    /** The strip kept under the top time ruler for the dedicated tracks (Music
+        Sheet, Tables; setTablesTopInset): 0 unless this view draws the ruler at
+        the top. */
+    int topTracksInset() const
+    {
+        return (!rulerAtBottom() && showTimeRuler) ? tablesTopInset : 0;
+    }
+    /** The y the top ruler stack hangs from: the top of that strip, the plot's
+        top without one. Issue #295: the stack was drawn just above the plot,
+        under the tracks, and its own band at the top stayed empty. */
+    int rulerAnchorTop() const { return plotRect().getY() - topTracksInset(); }
 
     /** Reserves `px` pixels below the top time ruler for the dedicated tables
         track (MainWindow places it there when the ruler is at the top). */

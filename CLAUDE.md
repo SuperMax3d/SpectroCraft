@@ -99,7 +99,10 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
 - Scale form (per-file axes: units, offset, scale, order, visibility): the model is
   `include/AxisScale.h` + `src/AxisScale.cpp`, the dialog `include/ScaleForm.h` +
   `src/ScaleForm.cpp`, applied through `Application::setAxisEntries`; behaviour and
-  limits: `docs/scale-form.md`, tests `tests/regression/axes.inc`.
+  limits: `docs/scale-form.md`, tests `tests/regression/axes.inc`. The time ruler stack is laid out by
+  `sc::axes::timeStrip`; a view that draws it at the top hangs it from `rulerAnchorTop()`, above the dedicated
+  tracks' strip it keeps under the ruler (`setTablesTopInset`: Music Sheet, Tables; issue #295, tests
+  `tests/regression/ruler_295.inc`).
 - Sessions (issue #21, experimental; other WAV files on the open file's timeline): the model is
   `include/Session.h` + `src/Session.cpp`, the views' overlay and Move (V) drag
   `include/SessionOverlay.h`, wired in `Application::addSessionFilesAt` (drops on the tracks,

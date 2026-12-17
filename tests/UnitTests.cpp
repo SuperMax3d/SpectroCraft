@@ -32132,6 +32132,7 @@ static void testWriteDataToNewChannels()
 #include "regression/analysis_pan_278.inc"  // Frequency Analysis: the axis drags pan step by step at half speed (#278)
 #include "regression/dblclick_284.inc"     // A double-click on the waveform / spectrogram selects all, the zoom stays (#284)
 #include "regression/colour_map_293.inc"   // Spectral Controls > Color Map remembered, per channel count for Stereo Pan (#293)
+#include "regression/ruler_295.inc"        // The top time ruler above the Music Sheet / Tables tracks, not under them (#295)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32447,6 +32448,8 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("double-click selects all and keeps the zoom (#284)", testDoubleClickKeepsZoom284);
     SC_RUN_TEST ("colour map: names (#293)", testColourMapNames293);
     SC_RUN_TEST ("colour map: remembered per channel count, across restarts (#293)", testColourMapRemembered293);
+    SC_RUN_TEST ("top ruler: above the dedicated tracks' strip (#295)", testRuler295Views);
+    SC_RUN_TEST ("top ruler: the window with the Music Sheet track (#295)", testRuler295Window);
     SC_RUN_TEST ("colour map: follows the open file's channel count (#293)", testColourMapFollowsChannels293);
     SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);
     SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);

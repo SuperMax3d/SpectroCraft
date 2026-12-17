@@ -82,11 +82,22 @@ juce::Rectangle<int> SpectralView::plotRect() const
     const int x0 = axisOnRight() ? 0 : axisW();
     // When the ruler is at the top and a dedicated tables track sits below it,
     // that strip's height is reserved inside this view.
-    const int inset = (showOwnTimeRuler && !rulerAtBottom()) ? tablesTopInset : 0;
+    const int inset = topTracksInset();
     const int ruY = (showOwnTimeRuler && rulerAtBottom()) ? 0 : rulerH() + inset;
     return { x0, ruY,
              std::max (1, getWidth() - axisW()),
              std::max (1, getHeight() - rulerH() - inset) };
+}
+
+int SpectralView::topTracksInset() const
+{
+    if (haveExportLayout_) return 0;   // an export has no tracks above its plot
+    return (showOwnTimeRuler && !rulerAtBottom()) ? tablesTopInset : 0;
+}
+
+int SpectralView::rulerAnchorTop() const
+{
+    return plotRect().getY() - topTracksInset();
 }
 
 void SpectralView::setShowOwnTimeRuler (bool show)
@@ -193,7 +204,7 @@ juce::Rectangle<int> SpectralView::sectionStrip() const
 {
     if (rulerH() <= 0) return {};
     const auto pr = plotRect();
-    return sc::axes::timeStrip (0, pr.getX(), pr.getWidth(), pr.getY(), pr.getBottom(), rulerH(),
+    return sc::axes::timeStrip (0, pr.getX(), pr.getWidth(), rulerAnchorTop(), pr.getBottom(), rulerH(),
                                 rulerAtBottom());
 }
 
@@ -2668,14 +2679,17 @@ void SpectralView::drawTimeRuler (juce::Graphics& g)
     // there via the View menu; ticks point from the plot edge into it.
     // Relative to the plot rect so offscreen exports lay out identically. The
     // stack holds the main ruler plus one narrower strip per extra time axis.
+    // At the top it hangs above the dedicated tracks' strip, when there is one
+    // (issue #295).
     const int stackH = rulerH();
+    const int anchorTop = rulerAnchorTop();
     const auto mainStrip = sc::axes::timeStrip (0, pr.getX(), pr.getWidth(),
-                                                pr.getY(), pr.getBottom(), stackH,
+                                                anchorTop, pr.getBottom(), stackH,
                                                 rulerAtBottom());
     const int rulerTop = mainStrip.getY();
     const int rulerHgt = mainStrip.getHeight();
     const float sepY   = rulerAtBottom() ? (float) (mainStrip.getY() + 1)
-                                         : (float) (pr.getY() - 1);
+                                         : (float) (anchorTop - 1);
     const float tickEnd   = rulerAtBottom() ? sepY + 7.0f : sepY - 7.0f;
     const float minorEnd  = rulerAtBottom() ? sepY + 3.0f : sepY - 3.0f;
 
@@ -2685,7 +2699,7 @@ void SpectralView::drawTimeRuler (juce::Graphics& g)
     // plotTop - stackH in the bottom case covered the top of the spectrogram
     // and left the ruler area unpainted (a black bar).
     const int stackTop = rulerAtBottom() ? pr.getBottom()
-                                         : pr.getY() - stackH;
+                                         : anchorTop - stackH;
     g.setColour (sc::axes::axisStripFill());
     g.fillRect (pr.getX(), stackTop, pr.getWidth(), stackH);
     // Issue #283: the expanded collapsible sections' grey bands, under the ticks.
@@ -2786,7 +2800,7 @@ void SpectralView::drawTimeRuler (juce::Graphics& g)
     for (const auto& e : sc::axes::extras (app.axisEntries, sc::axes::Kind::Time))
     {
         const auto strip = sc::axes::timeStrip (index, pr.getX(), pr.getWidth(),
-                                                pr.getY(), pr.getBottom(), stackH,
+                                                anchorTop, pr.getBottom(), stackH,
                                                 rulerAtBottom());
         sc::axes::drawExtraTimeAxis (g, e, strip, axisTicks, rate);
         ++index;
