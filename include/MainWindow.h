@@ -1097,6 +1097,7 @@ public:
         ExpFilenameHeader,   // after FileQuit: the existing ids keep their values
         FileReload,          // File > Reload File (issue #70)
         FileOpenSoundMap,    // File > Open Sound Map... (a phone's sound map in 3D)
+        FileTransformToSession,   // File > Transform to Session (issue #296)
         EditUndo = 2000, EditRedo, EditCut, EditCopy, EditPaste, EditDelete,
         EditTrimSelection,
         EditSelectAll, EditSnapToZeroCrossings, EditCopyToNewFile, EditPasteMix,

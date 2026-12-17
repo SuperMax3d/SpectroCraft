@@ -118,6 +118,12 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `setSessionLoopLength`, the copies kept identical by `syncRepeat` in `syncLinkedSessionFiles`); the indicator and
   the dashed copy starts are `sc::session::paintRepeats` / `LoopGesture`; `onSessionLayoutChanged` makes MainWindow
   refresh as after an edit (the time window follows a shorter session). Tests `tests/regression/sessions_273.inc`.
+  Issue #296: the views' `xToTime` stops at the plot, so the drags read `sc::session::timeAtX` (past the plot, at the
+  scale of its edge; `pastPlot`), the edge drag turns on JUCE's unbounded mouse movement, the preview tags an edge out
+  of sight, and a drop past the plot widens the window (`revealedWindow`, the views' `revealSessionDrop`). File >
+  Transform to Session (`Application::transformToSession`, a step carrying only the layouts) sets
+  `Session::transformed` (JSON `transformed`), which makes the main file alone a session. Tests
+  `tests/regression/sessions_296.inc`.
 - Model panel (issue #40; Window > Model, a tab next to Tables in the default workspace since #51): the sound model is
   `include/SoundModel.h` + `src/SoundModel.cpp` (analysis, synthesis, JSON; no UI dependency),
   kept in `FileDoc::soundModel` (metadata key `soundModel`), driven by `src/ApplicationModel.cpp`

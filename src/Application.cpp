@@ -7066,6 +7066,39 @@ bool Application::addSessionTrack (int channels, std::string* errOut)
     return true;
 }
 
+bool Application::canTransformToSession () const
+{
+    const FileDoc* d = doc ();
+    return d != nullptr && d->engine.isFileLoaded () && ! d->session.active ();
+}
+
+bool Application::transformToSession (std::string* errOut)
+{
+    auto fail = [errOut] (const juce::String& m) { if (errOut != nullptr) *errOut = m.toStdString (); return false; };
+    FileDoc* d = doc ();
+    if (d == nullptr || !d->engine.isFileLoaded ())
+        return fail ("No file is open.");
+    if (d->session.active ())
+        return fail ("This file is a session already.");
+    auto next = mainOnlySession (*d);
+    next.transformed = true;
+    // The audio does not change: the step carries only the layouts (like an
+    // edit of the Scale form), so undo makes it a plain file again.
+    Patch p;
+    p.description = "Transform to Session";
+    p.hasSessionState = true;
+    p.oldSession = d->session;
+    p.newSession = next;
+    d->session = std::move (next);
+    d->undo.record (std::move (p));
+    d->applySessionSaveRegion ();
+    d->metaDirty = true;
+    syncActiveDoc ();
+    if (onStateChange) onStateChange ();
+    if (onSessionLayoutChanged) onSessionLayoutChanged ();   // the views draw its border
+    return true;
+}
+
 bool Application::removeSessionTrack (int lane, std::string* errOut)
 {
     auto fail = [errOut] (const juce::String& m) { if (errOut != nullptr) *errOut = m.toStdString (); return false; };

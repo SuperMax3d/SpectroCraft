@@ -538,6 +538,13 @@ public:
     bool addSessionTrack (int channels, std::string* errOut = nullptr);
     /** Right-click > Remove Track: removes an empty track (not the main one). */
     bool removeSessionTrack (int lane, std::string* errOut = nullptr);
+    /** File > Transform to Session (issue #296): the active file, alone,
+        becomes a session - its border shows and, with Move, its edges trim it
+        or (Shift) repeat it. The audio is unchanged; one undoable step. False
+        when no file is open or it is a session already. */
+    bool transformToSession (std::string* errOut = nullptr);
+    /** True when File > Transform to Session can run on the active file. */
+    bool canTransformToSession () const;
     /** Resample (issue #48): the channel count the Resample dialog converts
         from. A session's tracks are converted one by one, so it is their
         channel count when they all have the same, -1 when they differ (then

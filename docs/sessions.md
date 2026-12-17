@@ -79,6 +79,18 @@ or go away.
     from a whole copy. Saving writes the file once (not repeated). The main
     file repeats the same way. Stored as `loop` / `loopPhase` (a file) and
     `mainLoop` / `mainLoopPhase` / `mainLength` (the main file).
+  - **Past the end of the tracks** (issue #296): an edge, or a file being
+    moved, follows the mouse past the edge of the view, so the last file of
+    the session (or the main file alone) repeats, or moves, by the mouse's
+    movement. Dragging an edge, the mouse goes on past the screen's edge too
+    (the cursor hides there); while the edge is out of sight, a tag at the
+    edge of the view gives its time. Dropped there, the view widens to show
+    where the file ends.
+- **File > Transform to Session** (issue #296) makes the open file, alone, a
+  session: its border shows and, with Move, its edges trim it or (Shift)
+  repeat it. The audio does not change; one undo makes it a plain file again.
+  It stays a session when it is saved (`"transformed": true`). The item is
+  greyed when the file is a session already.
 - **Dragging a file's name** (the tag in its top-left corner) moves it
   whatever the selection tool.
 - **View > Show File Borders** outlines each file over its rows and writes
@@ -166,7 +178,8 @@ folder, with the absolute path as a fallback:
 ```
 
 Offsets and lengths are in samples; `ownCopy` marks a copy the session made
-(Save as Copies); `trimStart` / `trimEnd` are the samples
+(Save as Copies); `transformed` marks a file made a session by File >
+Transform to Session (issue #296); `trimStart` / `trimEnd` are the samples
 hidden at a file's start / end (only when trimmed), and `mainOffset` the main
 file's place when it was moved (only when not 0). `lanes` lists every track's channel
 count, empty ones included (here a third, empty stereo track). When the main

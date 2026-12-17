@@ -32042,6 +32042,7 @@ static void testWriteDataToNewChannels()
 #include "regression/axes.inc"           // per-file axis entries behind the Scale form (docs/scale-form.md)
 #include "regression/sessions.inc"       // sessions: referenced files on the timeline (issue #21)
 #include "regression/sessions_273.inc"     // sessions: the waveform after a move, the main file trimmed, files repeated (#273)
+#include "regression/sessions_296.inc"     // sessions: the last file repeated past the end, File > Transform to Session (#296)
 #include "regression/updates.inc"       // automatic updates: Ed25519/SHA, manifest, staging (docs/updates.md)
 #include "regression/model.inc"         // Model panel: sound model analysis / rendering (issue #40)
 #include "regression/tables_155_160.inc" // Tables: Set As Time, Align menu, Tied to data, Align Data (#155), folding (#160)
@@ -32535,6 +32536,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("sessions #273: the waveform after a trimmed file is moved", testSessionsWaveformAfterMove273);
     SC_RUN_TEST ("sessions #273: the main file trimmed", testSessionsMainTrim273);
     SC_RUN_TEST ("sessions #273: a file repeated, its indicator", testSessionsRepeat273);
+    SC_RUN_TEST ("sessions #296: edges and moves past the end of the tracks", testSessions296Gestures);
+    SC_RUN_TEST ("sessions #296: the last file repeated past the end, in both views", testSessions296Views);
+    SC_RUN_TEST ("sessions #296: File > Transform to Session", testSessions296Transform);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
     SC_RUN_TEST ("regression #126: spectrogram frames far apart read only their windows", testSpectrogramSparseReads);

@@ -42,6 +42,9 @@ public:
     void paintOverChildren (juce::Graphics& g) override;
     /** This view's rows, plot and time axis, for the session overlay. */
     sc::session::ViewGeometry sessionGeometry() const;
+    /** Issue #296: after a session drag released past the plot's edge, the
+        window widens to show where file `clip` ended up (past: -1 / +1). */
+    void revealSessionDrop (int clip, int past);
 
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseDrag (const juce::MouseEvent& e) override;
