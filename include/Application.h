@@ -21,6 +21,7 @@
 #include <vector>
 #include <memory>
 #include <functional>
+#include <optional>
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -78,7 +79,33 @@ public:
     std::unique_ptr<juce::AudioDeviceManager> audioDevice;
 
     Settings settings;
+    /** The spectrogram's colour map for the active file (what the engine,
+        the views and the legend use). It follows the user's choices below:
+        set by chooseColourMap, by activate() and, when the active file's
+        channel count changes, by syncColourMapToFile. */
     ColourMap colourMap = ColourMap::Classic;
+
+    /** Issue #293: the remembered colour map choices, saved between sessions
+        (settings keys `colour_map` / `colour_map_stereo`, by name).
+        colourMapForAll is the map of every file (never a Stereo Pan map);
+        stereoPanMap, when set, the Stereo Pan map stereo files take instead. */
+    ColourMap colourMapForAll = ColourMap::Classic;
+    std::optional<ColourMap> stereoPanMap;
+    /** The map a file of `numChannels` channels is drawn with (0: no file). */
+    ColourMap colourMapFor (int numChannels) const
+    {
+        return numChannels == 2 && stereoPanMap ? *stereoPanMap : colourMapForAll;
+    }
+    /** The user picked `m` in Spectral Controls > Color Map. A Stereo Pan map
+        becomes the stereo files' map; any other map (Coherence included) the
+        map of the files of every other channel count, and of the stereo ones
+        too when it was picked on a stereo file. Saves the choice. */
+    void chooseColourMap (ColourMap m);
+    /** Spectral Controls > Reset: Classic for every file, no Stereo Pan. */
+    void resetColourMapChoice();
+    /** Sets colourMap for the active file when its channel count went over
+        or under 2 since the last call (an edit, the last file closed). */
+    void syncColourMapToFile();
 
     // Descriptions remembered between open/close cycles of the Stem Separation
     // window (see StemSeparationWindow::rememberDescs()). Anchors are absolute
@@ -1686,6 +1713,14 @@ private:
     bool writeRecFrames (FileDoc* d, const float* data, int64_t frames);
 
     void loadSettings();   // restore persisted session settings from recentStore
+    /** The channel count colourMap was last set for (syncColourMapToFile,
+        issue #293): 2 for a stereo file, 0 for any other or none, -1 before
+        the first time. */
+    int colourMapStereo_ = -1;
+    /** Whether the active file has 2 channels (the Stereo Pan maps' files). */
+    bool activeFileIsStereo();
+    /** colourMap and the engine's map for the active file. */
+    void applyColourMapForFile();
 
     // Restores the non-audio state recorded in a patch (see Patch::hasSideState).
     void restorePatchSideState (FileDoc* d, const Patch& p, bool isRedo);

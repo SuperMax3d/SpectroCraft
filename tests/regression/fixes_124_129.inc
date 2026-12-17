@@ -214,17 +214,19 @@ static void testStereoPanOnlyForStereo()
     CHECK (app.openFile (four) && ! panEnabled (), "#128: 4 channels: greyed out");
     CHECK (app.openFile (stereo) && panEnabled (), "#128: stereo: offered");
 
-    // Chosen on the stereo file, kept for it; another file shows Classic.
+    // Chosen on the stereo file, kept for the stereo files; another file shows
+    // the map chosen for every file, Classic here (issue #293).
     box.setSelectedId (rgb, juce::sendNotificationSync);
     CHECK (app.colourMap == ColourMap::PanRGB, "#128: Stereo Pan chosen on the stereo file");
     CHECK (app.openFile (mono), "#128: back to a mono file");
     panel.refresh ();
-    CHECK (box.getSelectedId () == classic && app.colourMap == ColourMap::PanRGB,
+    CHECK (box.getSelectedId () == classic && app.colourMap == ColourMap::Classic
+               && app.stereoPanMap == ColourMap::PanRGB,
            "#128: the mono file shows Classic (what it is drawn with); the choice is kept");
     CHECK (app.openFile (stereo), "#128: the stereo file again");
     panel.refresh ();
     CHECK (box.getSelectedId () == rgb, "#128: the stereo file shows Stereo Pan again");
-    app.colourMap = ColourMap::Classic;
+    app.resetColourMapChoice ();
 
     mono.deleteFile ();
     stereo.deleteFile ();

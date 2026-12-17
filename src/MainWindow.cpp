@@ -3554,6 +3554,9 @@ void MainWindow::syncSharedState()
         // (e.g. a changed scale calibration) must not rely on the setters.
         waveformView->repaint();
     }
+    // Issue #293: a file whose channel count went over or under 2 (an edit,
+    // a reload) takes the colour map chosen for its channel count.
+    app.syncColourMapToFile();
     if (spectralView)
     {
         spectralView->setSelection (app.selection);

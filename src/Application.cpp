@@ -374,6 +374,18 @@ void Application::loadSettings ()
 
     // Recorded actions survive restarts via the same store.
     actions.loadFromJson (recentStore->getValue ("actions_json"));
+
+    // Spectral Controls > Color Map (issue #293), saved by name: the map of
+    // every file (never a Stereo Pan map), and the Stereo Pan map stereo
+    // files take instead, if one was picked on a stereo file.
+    colourMapForAll = colourMapFromKey (recentStore->getValue ("colour_map"), ColourMap::Classic);
+    if (isStereoPanMap (colourMapForAll))
+        colourMapForAll = ColourMap::Classic;
+    const ColourMap stereoMap = colourMapFromKey (recentStore->getValue ("colour_map_stereo"), ColourMap::Classic);
+    stereoPanMap.reset();
+    if (isStereoPanMap (stereoMap))
+        stereoPanMap = stereoMap;
+    applyColourMapForFile();
 }
 
 void Application::saveSettings ()
@@ -489,7 +501,55 @@ void Application::saveSettings ()
     recentStore->setValue ("rec_mode", (int) recording.mode);
     recentStore->setValue ("rec_duration", juce::String (recording.durationSecs));
     recentStore->setValue ("rec_new_file", recording.newFile ? 1 : 0);
+    recentStore->setValue ("colour_map", colourMapKey (colourMapForAll));   // issue #293
+    if (stereoPanMap)
+        recentStore->setValue ("colour_map_stereo", colourMapKey (*stereoPanMap));
+    else
+        recentStore->removeValue ("colour_map_stereo");
     recentStore->save ();
+}
+
+// ---- Spectral Controls > Color Map (issue #293) ----------------------------
+
+bool Application::activeFileIsStereo()
+{
+    return audioEngine().isFileLoaded() && audioEngine().numChannels() == 2;
+}
+
+void Application::applyColourMapForFile()
+{
+    const bool stereo = activeFileIsStereo();
+    colourMapStereo_ = stereo ? 2 : 0;
+    colourMap = colourMapFor (stereo ? 2 : 0);
+    spectralEngine.setColourMap (colourMap);
+}
+
+void Application::syncColourMapToFile()
+{
+    if (colourMapStereo_ != (activeFileIsStereo() ? 2 : 0))
+        applyColourMapForFile();
+}
+
+void Application::chooseColourMap (ColourMap m)
+{
+    if (isStereoPanMap (m))
+        stereoPanMap = m;   // the stereo files' map (the box offers it on them only)
+    else
+    {
+        colourMapForAll = m;
+        if (activeFileIsStereo())
+            stereoPanMap.reset();   // a normal map picked on a stereo file: every file takes it
+    }
+    applyColourMapForFile();
+    saveSettings();
+}
+
+void Application::resetColourMapChoice()
+{
+    colourMapForAll = ColourMap::Classic;
+    stereoPanMap.reset();
+    applyColourMapForFile();
+    saveSettings();
 }
 
 void Application::recordActionStep (const juce::String& type, const juce::var& params)
@@ -842,6 +902,7 @@ void Application::activate (int index)
     d->engine.setPosition (d->playhead);
     spectralEngine.clearCache();   // tiles are keyed by sample position only
     selectedDrawings.clear ();     // drawing indices belong to the previous document
+    applyColourMapForFile();       // issue #293: a stereo file may take the Stereo Pan map
 
     if (onActiveDocChanged) onActiveDocChanged ();
 }
@@ -1287,6 +1348,7 @@ void Application::closeDoc (int index)
         visibleChannels.clear();
         viewStart = 0; viewEnd = 10;
         sourcePlayer.setSource (&emptyEngine);
+        applyColourMapForFile();   // issue #293: no file, the map of every file
         if (onActiveDocChanged) onActiveDocChanged ();
     }
 }
