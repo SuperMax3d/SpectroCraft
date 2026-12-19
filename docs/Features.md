@@ -4422,8 +4422,9 @@ delays the window from appearing.
     zero-length and programmatic selections are never snapped. The analysis
     view's combos write their axis mode / FFT size back to the shared settings.
   - **Recording** (plugin ABI + host): a deterministic fake recorder plugin
-    (`tests/plugins/fake_rec/`; two of its devices run in real time, to check that
-    nothing is lost while the interface is busy) drives the full session — configure/start,
+    (`tests/plugins/fake_rec/`; three of its devices run in real time, to check that
+    nothing is lost while the interface is busy and that a capture without data is
+    reported) drives the full session — configure/start,
     pulling interleaved float32 through `AudioEngine::appendSamples` until stop,
     phase-recovered sine content checks on the recorded document, re-engagement
     after a stop; the follow-end window state machine is tested statically

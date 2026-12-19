@@ -207,7 +207,9 @@ public:
         double durationSecs = 0.0;         // configured length for Loop/Timed (>0)
         int64_t loopCapFrames = 0;         // set at start: max doc length in frames (Loop)
         int64_t timedTargetFrames = 0;     // set at start: auto-stop after this many frames
-        juce::Time startTime;              // session start (zero-data watchdog)
+        // Session start on the monotonic counter (getMillisecondCounterHiRes): the
+        // computer's time of day can be set during a take (time synchronisation).
+        double startedMs = 0.0;
 
         // Issue #237: a take goes into the open file, from the playhead, in
         // the file's channels and rate (Record into a New File: the old way).

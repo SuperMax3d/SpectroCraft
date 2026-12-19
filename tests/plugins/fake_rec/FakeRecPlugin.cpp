@@ -10,12 +10,13 @@
 // (the former version produced without pause into an 8 MB vector and erased
 // its head on every 256-frame block).
 //
-// Two more devices behave like real ones (issue #299): "live2ch" and "tiny2ch"
+// Three more devices behave like real ones (issue #299): "live2ch" and "tiny2ch"
 // produce 48 kHz in real time, 10 ms at a time, whether the host reads or not.
 // Channel 1 counts the frames (n % 4096 / 4096, exact in a float; channel 2 is
 // its negative), so a hole in what was read shows. "live2ch" keeps its audio
 // like the WASAPI plugin (FloatRing, captureRingSize); "tiny2ch" has 40 ms of
-// room and loses the rest.
+// room and loses the rest. "mute2ch" runs and never delivers a frame (a broken
+// capture).
 //
 // Portable (std::thread / std::condition_variable, C ABI): built and loaded
 // by dlopen on macOS / Linux as well as by LoadLibrary on Windows.
@@ -53,6 +54,7 @@ struct FakeDevice
     // (0: as the WASAPI plugin).
     bool live = false;
     size_t roomFrames = 0;
+    bool mute = false;   // live, but nothing ever comes in
 };
 
 // Ring capacity in frames: ~4 s at 8 kHz, ~2 s at 16 kHz. Larger than what
@@ -143,6 +145,7 @@ std::vector<FakeDevice> g_devices = {
     { "dev4ch", "Fake 4 ch @ 16 kHz", 4, 16000.0, { 100.0, 200.0, 300.0, 400.0 } },
     { "live2ch", "Fake live 2 ch @ 48 kHz", 2, 48000.0, {}, true, 0 },
     { "tiny2ch", "Fake live 2 ch @ 48 kHz, 40 ms of room", 2, 48000.0, {}, true, 1920 },
+    { "mute2ch", "Fake live 2 ch @ 48 kHz, no data", 2, 48000.0, {}, true, 0, true },
 };
 
 Ring g_ring;
@@ -175,7 +178,7 @@ void genLoop(int index)
 
 // A device's clock: 480 frames every 10 ms, all those due when this thread was
 // late (what a real endpoint's own buffer is for).
-void liveLoop(int channels, double rate)
+void liveLoop(int channels, double rate, bool mute)
 {
     constexpr int kPacket = 480;
     std::vector<float> packet((size_t) kPacket * (size_t) channels);
@@ -192,7 +195,7 @@ void liveLoop(int channels, double rate)
                     const float v = (float) ((made + f) % 4096) / 4096.0f;
                     packet[(size_t) (f * channels + c)] = c == 0 ? v : -v;
                 }
-            g_liveRing.append(packet.data(), packet.size());
+            if (! mute) g_liveRing.append(packet.data(), packet.size());
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -300,7 +303,7 @@ SC_REC_EXPORT int sc_rec_start(void)
         const auto size = d.roomFrames > 0 ? sc::rec::CaptureRingSize { d.roomFrames * ch, d.roomFrames * ch }
                                            : sc::rec::captureRingSize(d.rate, ch);
         g_liveRing.init(size.start, ch, size.max);
-        g_thread = std::thread(liveLoop, d.channels, d.rate);
+        g_thread = std::thread(liveLoop, d.channels, d.rate, d.mute);
     }
     else
     {

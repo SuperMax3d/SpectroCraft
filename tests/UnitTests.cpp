@@ -26830,7 +26830,7 @@ static void testRecorderPluginApi()
     const Plugin* fake = scFakeRecorderOrSkip ("recorder plugin API");
     if (fake == nullptr) return;
 
-    CHECK (fake->devices.size () == 4, "fake plugin exposes four devices (two of them in real time, issue #299)");
+    CHECK (fake->devices.size () == 5, "fake plugin exposes five devices (three of them in real time, issue #299)");
     if (fake->devices.size () < 2) return;
     CHECK (fake->devices[0].id == "dev2ch", "device 1 id");
     CHECK (fake->devices[0].name == "Fake 2 ch @ 8 kHz", "device 1 name");
@@ -32549,6 +32549,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("recording #299: nothing lost while the interface is busy", testRecordWhileDrawing299);
     SC_RUN_TEST ("recording #299: the views wait for the take", testViewsWaitForTheTake299);
     SC_RUN_TEST ("recording #299: in the window, with the spectrogram and the Stereo Pan Control", testRecordInWindow299);
+    SC_RUN_TEST ("recording #299: how long the take lasted, a device that sends nothing", testTakeLength299);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
     SC_RUN_TEST ("regression #126: spectrogram frames far apart read only their windows", testSpectrogramSparseReads);

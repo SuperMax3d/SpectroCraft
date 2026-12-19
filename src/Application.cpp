@@ -1687,7 +1687,7 @@ bool Application::startRecording (std::string* errOut)
     const double docRate = target != nullptr ? fileRate : neg.rate;
 
     // Mode-specific limits (Transport > Recording Options), in the document's frames.
-    recording.startTime = juce::Time::getCurrentTime ();
+    recording.startedMs = juce::Time::getMillisecondCounterHiRes ();
     if (recording.mode == RecordingState::Mode::Timed && recording.durationSecs > 0.0)
         recording.timedTargetFrames = (int64_t) std::llround (recording.durationSecs * docRate);
     else
@@ -1833,8 +1833,7 @@ void Application::stopRecording ()
     // session, the endpoint died, ...): report it instead of leaving an empty
     // document behind. Stopping within the first second keeps the document -
     // the ring may simply not have filled yet.
-    const double elapsedSecs = (juce::Time::getCurrentTime ().getMilliseconds ()
-                                - recording.startTime.getMilliseconds ()) / 1000.0;
+    const double elapsedSecs = (juce::Time::getMillisecondCounterHiRes () - recording.startedMs) / 1000.0;
     const bool zeroData = recording.framesRecorded == 0 && elapsedSecs >= 1.0;
     juce::String lastErr;
     if (zeroData)
@@ -1976,9 +1975,8 @@ void Application::timerCallback ()
     // Zero-data watchdog: a capture that delivers nothing for ~3 s is almost
     // certainly broken. Stop and report instead of leaving an empty document
     // behind (stopRecording() shows the failure itself).
-    if (recording.framesRecorded == 0 &&
-        (juce::Time::getCurrentTime ().getMilliseconds ()
-         - recording.startTime.getMilliseconds ()) / 1000.0 > 3.0)
+    if (recording.framesRecorded == 0
+        && juce::Time::getMillisecondCounterHiRes () - recording.startedMs > 3000.0)
     {
         stopRecording ();
         return;

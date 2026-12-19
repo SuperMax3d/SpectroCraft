@@ -5,7 +5,8 @@
 // the views follow at the pace they can be drawn at (sc::rec::RefreshPacer,
 // Application::recordingViewsHeld). Uses the fake plugin's real-time devices
 // (tests/plugins/fake_rec): "live2ch" keeps its audio like the WASAPI plugin,
-// "tiny2ch" has 40 ms of room. Included by tests/UnitTests.cpp.
+// "tiny2ch" has 40 ms of room, "mute2ch" sends nothing. Included by
+// tests/UnitTests.cpp after diagnostics.inc (uses its helpers).
 
 namespace rec299
 {
@@ -316,4 +317,65 @@ static void testRecordInWindow299()
                && app.audioEngine().numSamples() >= (int64_t) ((ms / 1000.0 - 0.5) * 48000.0),
            "#299: window: nothing is missing: " + juce::String (app.audioEngine().duration(), 2) + " s of " + juce::String (ms / 1000.0, 2)
                + ", at most " + juce::String ((double) app.recording.maxWaiting / 48.0, 0) + " ms waiting");
+}
+
+// A log Max sent had "durS":-0.3 for a take of 19.6 s: the length was measured
+// with the computer's time of day, which had been set back meanwhile. Same clock
+// for the check that stops a capture without data after 3 s.
+static void testTakeLength299()
+{
+    using namespace rec299;
+    if (scFakeRecorderOrSkip ("the length of a take in the log (#299)") == nullptr) return;
+    const int assertsBefore = scAssertCounter().count.load();
+    const scdiagtest::SuiteLogGuard guard;
+    const juce::File dir = scdiagtest::freshDir ("diag_recording_299");
+    CHECK (sc::diag::start (scdiagtest::config (dir)), "#299: log: start");
+    auto lastTake = [&dir]
+    {
+        sc::diag::flush();
+        return scdiagtest::last (scdiagtest::readAll (dir), "record.end");
+    };
+
+    // 1. The log says how long the take lasted.
+    {
+        Application app;
+        useDevice (app, "live2ch");
+        std::string err;
+        const double before = juce::Time::getMillisecondCounterHiRes();
+        CHECK (app.startRecording (&err), "#299: log: take: " + err);
+        const double began = juce::Time::getMillisecondCounterHiRes();
+        CHECK (app.recording.startedMs >= before && app.recording.startedMs <= began, "#299: log: the start is on the monotonic counter");
+        draw (600);
+        app.timerCallback();
+        const double least = (juce::Time::getMillisecondCounterHiRes() - began) / 1000.0;
+        app.stopRecording();
+        const double most = (juce::Time::getMillisecondCounterHiRes() - before) / 1000.0;
+        const auto ev = lastTake();
+        const double secs = ev.getProperty ("durS", -1.0);
+        CHECK (ev.isObject() && secs >= least - 0.011 && secs <= most + 0.011,
+               "#299: log: durS " + juce::String (secs, 2) + ", the take lasted " + juce::String (least, 2) + " to " + juce::String (most, 2) + " s");
+        CHECK ((juce::int64) ev.getProperty ("frames", 0) == (juce::int64) app.recording.framesRecorded
+                   && (juce::int64) ev.getProperty ("lostFrames", -1) == 0 && (int) ev.getProperty ("maxWaitMs", 0) > 400
+                   && ! ev.hasProperty ("lvl"),
+               "#299: log: the frames, none lost, how late the interface was: " + juce::JSON::toString (ev, true));
+    }
+
+    // 2. Nothing comes in: waits 3 s, then stops and says so.
+    {
+        Application app;
+        useDevice (app, "mute2ch");
+        std::string err;
+        sc::alert::clearSuppressedMessages();
+        CHECK (app.startRecording (&err), "#299: no data: start: " + err);
+        app.timerCallback();
+        CHECK (app.recording.active, "#299: no data: not given up at once");
+        app.recording.startedMs -= 3100.0;   // three seconds later
+        app.timerCallback();
+        const auto said = sc::alert::suppressedMessages().joinIntoString ("|");
+        CHECK (! app.recording.active && said.contains ("No audio data was received"), "#299: no data: stopped, and said: " + said);
+        CHECK ((double) lastTake().getProperty ("durS", -1.0) >= 3.1, "#299: no data: the log has it too");
+        sc::alert::clearSuppressedMessages();
+    }
+    sc::diag::stop();
+    CHECK (scAssertCounter().count.load() == assertsBefore, "#299: no JUCE assertion (length)");
 }
