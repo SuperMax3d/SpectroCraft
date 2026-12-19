@@ -461,6 +461,7 @@ juce::String PanControlView::currentStateKey() const
 void PanControlView::analyseNow()
 {
     stateKey_ = currentStateKey();
+    ++analyses_;
     std::vector<Frame> frames;
     if (hasStereoFile())
     {
@@ -532,8 +533,18 @@ void PanControlView::timerCallback()
     // the spacing set elsewhere (Spectral Controls): the same value here
     if (app.settings.micSpacingCm != seenSpacing_)
         setMicSpacing ((double) app.settings.micSpacingCm);
-    if (isShowing() && currentStateKey() != stateKey_)
-        analyseNow();
+    if (! isShowing() || currentStateKey() == stateKey_)
+        return;
+    // Issue #299: a file being recorded changes all the time, and locating its
+    // sound again and again left no time to write the take. It is then done at
+    // the pace it can be: a fifth of the time at most.
+    const bool live = app.recording.active && app.recDoc() == app.doc();
+    const double t0 = juce::Time::getMillisecondCounterHiRes();
+    if (live && (app.recordingViewsHeld() || t0 < nextLiveAnalysisMs_))
+        return;
+    analyseNow();
+    const double t1 = juce::Time::getMillisecondCounterHiRes();
+    nextLiveAnalysisMs_ = t1 + 4.0 * (t1 - t0);
 }
 
 void PanControlView::visibilityChanged()

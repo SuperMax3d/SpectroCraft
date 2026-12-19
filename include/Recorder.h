@@ -40,6 +40,7 @@ struct Plugin
     std::function<int()> isRunning;
     std::function<long long()> availableFrames;
     std::function<int(float*, int, long long)> read;
+    std::function<long long()> droppedFrames;   // optional export (empty without it)
     std::function<const char*()> lastError;
 
     std::vector<DeviceInfo> devices;   // filled by scanPlugins()
@@ -84,6 +85,9 @@ public:
     long long availableFrames() const;
     /** Pulls up to maxFrames frames (interleaved float32) into dest. */
     int read(float* dest, int channels, long long maxFrames);
+    /** Frames the active plugin lost since start() because they were not read
+        in time (0 when it does not say). */
+    long long droppedFrames() const;
 
 private:
     RecorderHost() = default;

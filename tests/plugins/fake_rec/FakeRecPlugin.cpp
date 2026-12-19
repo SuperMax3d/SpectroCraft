@@ -10,6 +10,13 @@
 // (the former version produced without pause into an 8 MB vector and erased
 // its head on every 256-frame block).
 //
+// Two more devices behave like real ones (issue #299): "live2ch" and "tiny2ch"
+// produce 48 kHz in real time, 10 ms at a time, whether the host reads or not.
+// Channel 1 counts the frames (n % 4096 / 4096, exact in a float; channel 2 is
+// its negative), so a hole in what was read shows. "live2ch" keeps its audio
+// like the WASAPI plugin (FloatRing, captureRingSize); "tiny2ch" has 40 ms of
+// room and loses the rest.
+//
 // Portable (std::thread / std::condition_variable, C ABI): built and loaded
 // by dlopen on macOS / Linux as well as by LoadLibrary on Windows.
 // ============================================================================
@@ -30,6 +37,7 @@
 #include <vector>
 
 #include "RecorderPlugin.h"
+#include "RecorderRing.h"
 
 namespace {
 
@@ -41,6 +49,10 @@ struct FakeDevice
     double rate = 8000.0;
     // One sine per channel: frequency in Hz (0 = silence).
     std::vector<double> freqs;
+    // Real time (see the top of the file), with room for this many frames
+    // (0: as the WASAPI plugin).
+    bool live = false;
+    size_t roomFrames = 0;
 };
 
 // Ring capacity in frames: ~4 s at 8 kHz, ~2 s at 16 kHz. Larger than what
@@ -129,9 +141,12 @@ struct Ring
 std::vector<FakeDevice> g_devices = {
     { "dev2ch", "Fake 2 ch @ 8 kHz", 2, 8000.0, { 440.0, 0.0 } },
     { "dev4ch", "Fake 4 ch @ 16 kHz", 4, 16000.0, { 100.0, 200.0, 300.0, 400.0 } },
+    { "live2ch", "Fake live 2 ch @ 48 kHz", 2, 48000.0, {}, true, 0 },
+    { "tiny2ch", "Fake live 2 ch @ 48 kHz, 40 ms of room", 2, 48000.0, {}, true, 1920 },
 };
 
 Ring g_ring;
+sc::rec::FloatRing g_liveRing;   // the live devices' capture
 std::atomic<bool> g_stop{ false };
 std::atomic<int> g_running{ 0 };
 std::thread g_thread;
@@ -158,12 +173,42 @@ void genLoop(int index)
     }
 }
 
+// A device's clock: 480 frames every 10 ms, all those due when this thread was
+// late (what a real endpoint's own buffer is for).
+void liveLoop(int channels, double rate)
+{
+    constexpr int kPacket = 480;
+    std::vector<float> packet((size_t) kPacket * (size_t) channels);
+    const auto t0 = std::chrono::steady_clock::now();
+    long long made = 0;
+    while (!g_stop.load())
+    {
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        for (; (double) (made + kPacket) <= secs * rate && !g_stop.load(); made += kPacket)
+        {
+            for (int f = 0; f < kPacket; ++f)
+                for (int c = 0; c < channels; ++c)
+                {
+                    const float v = (float) ((made + f) % 4096) / 4096.0f;
+                    packet[(size_t) (f * channels + c)] = c == 0 ? v : -v;
+                }
+            g_liveRing.append(packet.data(), packet.size());
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+}
+
 const FakeDevice* find(const char* id)
 {
     if (id == nullptr) return nullptr;
     for (const auto& d : g_devices)
         if (d.id == id) return &d;
     return nullptr;
+}
+
+bool activeIsLive()
+{
+    return g_activeIndex >= 0 && g_devices[(size_t) g_activeIndex].live;
 }
 
 int activeChannels()
@@ -247,9 +292,21 @@ SC_REC_EXPORT int sc_rec_start(void)
     if (g_running.load()) { g_lastError = "already running"; return 1; }
     if (g_activeIndex < 0) { g_lastError = "no device configured"; return 2; }
     if (g_thread.joinable()) { g_stop.store(true); g_ring.wakeAll(); g_thread.join(); }
-    g_ring.reset(activeChannels(), kRingFrames);
     g_stop.store(false);
-    g_thread = std::thread(genLoop, g_activeIndex);
+    if (activeIsLive())
+    {
+        const FakeDevice& d = g_devices[(size_t) g_activeIndex];
+        const size_t ch = (size_t) d.channels;
+        const auto size = d.roomFrames > 0 ? sc::rec::CaptureRingSize { d.roomFrames * ch, d.roomFrames * ch }
+                                           : sc::rec::captureRingSize(d.rate, ch);
+        g_liveRing.init(size.start, ch, size.max);
+        g_thread = std::thread(liveLoop, d.channels, d.rate);
+    }
+    else
+    {
+        g_ring.reset(activeChannels(), kRingFrames);
+        g_thread = std::thread(genLoop, g_activeIndex);
+    }
     // The generator produces immediately; the session counts as running as
     // soon as its thread exists.
     g_running.store(1);
@@ -273,12 +330,18 @@ SC_REC_EXPORT int sc_rec_is_running(void)
 
 SC_REC_EXPORT long long sc_rec_available_frames(void)
 {
-    return g_ring.available();
+    return activeIsLive() ? g_liveRing.availableFrames() : g_ring.available();
+}
+
+SC_REC_EXPORT long long sc_rec_dropped_frames(void)
+{
+    return activeIsLive() ? g_liveRing.droppedFrames() : 0;
 }
 
 SC_REC_EXPORT int sc_rec_read(float* dest, int channels, long long maxFrames)
 {
     if (g_activeIndex < 0 && channels <= 0) return 0;
+    if (activeIsLive()) return (int) g_liveRing.readFrames(dest, channels, maxFrames);
     return g_ring.read(dest, maxFrames);
 }
 

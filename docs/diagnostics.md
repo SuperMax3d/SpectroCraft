@@ -124,6 +124,7 @@ build). `std::terminate` adds a `terminate: <what>` line first.
 | `ui.hang` | error | Written while the freeze is still going on (after 2 s, up to 10 min), in case the app is force-quit. Same fields. |
 | `audio.device` | info | `dev`, `type`, `sr`, `block`, `out` channels, `latencyMs`, `xruns` (`reported` or `not reported` by the driver). |
 | `audio.xrun` | warn | `n` new dropouts, `total`, `block`, `sr`, `load`, `playing`. |
+| `record.end` | info, warn if frames were lost | A recording: `doc`, `dev` (`cap` or `loopback`), `sr`, `ch`, `durS` it lasted, `frames` written (in the document's rate), `lostFrames` the plugin dropped, `maxWaitMs`: the most audio found waiting to be read (how late the interface was), `msg` the plugin's last message. |
 | `audio.load` | info, warn if p95 > 0.8 | Per minute while playing: `n` samples, `p50`, `p95`, `max` of the audio callback load (0–1). |
 | `spectral.tiles` | info, warn if p95 > 200 ms | Per minute with activity: `n` tiles computed, `batches`, `hit` cache hit ratio, `p50Ms`, `p95Ms`, `maxMs` per batch, `fft`. |
 | `spectral.batch` | debug | One batch slower than 50 ms. |

@@ -127,6 +127,8 @@ public:
     /** Locates the sound again now (the panel also does it by itself, while
         it is shown, when the file, the selection or the audio changes). */
     void analyseNow();
+    /** How many times the sound was located so far. */
+    int analysisCount() const noexcept { return analyses_; }
     const std::vector<Frame>& frames() const noexcept { return map_.frames(); }
 
     /** The keyframes (sorted by time) and the chosen one (-1). */
@@ -204,6 +206,8 @@ private:
     int selected_ = -1;
     double moment_ = 0.0;
     juce::String stateKey_;   // what the last analysis was made for
+    int analyses_ = 0;
+    double nextLiveAnalysisMs_ = 0.0;   // while recording: not before this (issue #299)
     float seenSpacing_ = 0.0f;   // Settings::micSpacingCm as the panel last took it
     void timerCallback() override;
     juce::String currentStateKey() const;
