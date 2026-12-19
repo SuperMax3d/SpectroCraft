@@ -327,6 +327,13 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`panBy`). A frequency drag (`SpectralView::panFrequencyByCursorY`, the analysis graph's log axis) stops at 1 Hz /
   Nyquist keeping the zoom. Tests `tests/regression/wheel_211.inc`, `wheel_216.inc` and the tracks panel part of
   `video.inc`.
+- Recording (issues #237, #299; `Application::startRecording` / `timerCallback` / `stopRecording`, plugins through
+  `include/Recorder.h`, the Windows one `plugins/wasapi/`): the message thread reads the plugin's ring and also draws, so
+  the ring must outlast any drawing (`include/RecorderRing.h`: `captureRingSize`, it grows, `droppedFrames`), a tick
+  reads all there is before anything else, and the views get half of the thread at most (`sc::rec::RefreshPacer`,
+  `include/RecordTake.h`). A panel that recomputes when the file's content changes must wait while
+  `Application::recordingViewsHeld()` (see `PanControlView::timerCallback`). Tests `tests/regression/record_237.inc`,
+  `tests/regression/recording_299.inc` (the fake plugin's `live2ch` / `tiny2ch` / `mute2ch` run in real time).
 - Window > Configuration (issue #234; dock panel `config`, closed by default, floats the first time like `soundmap`): the
   tracks' colours and opacities in `include/Appearance.h` + `src/Appearance.cpp` (`sc::look::get()`, a process-wide
   struct the views read while they paint: waveform, track background, selection colour / opacity, the spectral

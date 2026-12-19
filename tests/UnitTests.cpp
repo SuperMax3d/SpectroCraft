@@ -26830,8 +26830,8 @@ static void testRecorderPluginApi()
     const Plugin* fake = scFakeRecorderOrSkip ("recorder plugin API");
     if (fake == nullptr) return;
 
-    CHECK (fake->devices.size () == 2, "fake plugin exposes two devices");
-    if (fake->devices.size () != 2) return;
+    CHECK (fake->devices.size () == 5, "fake plugin exposes five devices (three of them in real time, issue #299)");
+    if (fake->devices.size () < 2) return;
     CHECK (fake->devices[0].id == "dev2ch", "device 1 id");
     CHECK (fake->devices[0].name == "Fake 2 ch @ 8 kHz", "device 1 name");
     CHECK (fake->devices[0].minChannels == 2 && fake->devices[0].maxChannels == 2,
@@ -27037,6 +27037,10 @@ static void testRecordingSession()
     app.recording.channels = 2;
     app.recording.rate     = 8000.0;
     app.recording.bitDepth = 32;
+
+    // Ticks exactly on time, however loaded the machine is: a late one would
+    // leave the views for later (issue #299, tests/regression/recording_299.inc).
+    app.recordingClockForTests = [ms = 0.0] () mutable { return ms += 40.0; };
 
     std::string err;
     CHECK (app.startRecording (&err), "start recording: " + err);
@@ -32043,6 +32047,7 @@ static void testWriteDataToNewChannels()
 #include "regression/sessions.inc"       // sessions: referenced files on the timeline (issue #21)
 #include "regression/sessions_273.inc"     // sessions: the waveform after a move, the main file trimmed, files repeated (#273)
 #include "regression/sessions_296.inc"     // sessions: the last file repeated past the end, File > Transform to Session (#296)
+#include "regression/recording_299.inc"    // recording while the interface is busy drawing (#299)
 #include "regression/updates.inc"       // automatic updates: Ed25519/SHA, manifest, staging (docs/updates.md)
 #include "regression/model.inc"         // Model panel: sound model analysis / rendering (issue #40)
 #include "regression/tables_155_160.inc" // Tables: Set As Time, Align menu, Tied to data, Align Data (#155), folding (#160)
@@ -32539,6 +32544,12 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("sessions #296: edges and moves past the end of the tracks", testSessions296Gestures);
     SC_RUN_TEST ("sessions #296: the last file repeated past the end, in both views", testSessions296Views);
     SC_RUN_TEST ("sessions #296: File > Transform to Session", testSessions296Transform);
+    SC_RUN_TEST ("recording #299: the capture ring grows instead of losing audio", testCaptureRing299);
+    SC_RUN_TEST ("recording #299: how often the views follow a take", testRefreshPacer299);
+    SC_RUN_TEST ("recording #299: nothing lost while the interface is busy", testRecordWhileDrawing299);
+    SC_RUN_TEST ("recording #299: the views wait for the take", testViewsWaitForTheTake299);
+    SC_RUN_TEST ("recording #299: in the window, with the spectrogram and the Stereo Pan Control", testRecordInWindow299);
+    SC_RUN_TEST ("recording #299: how long the take lasted, a device that sends nothing", testTakeLength299);
     SC_RUN_TEST ("stereo pan only for files of 2 channels (#128)", testStereoPanOnlyForStereo);
     SC_RUN_TEST ("Ctrl+N and Y / N in the Save changes? question (#129)", testShortcuts129);
     SC_RUN_TEST ("regression #126: spectrogram frames far apart read only their windows", testSpectrogramSparseReads);

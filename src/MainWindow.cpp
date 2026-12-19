@@ -2798,7 +2798,9 @@ void MainWindow::timerCallback()
     }
 
     // The Frequency Analysis panel follows the playhead while playing.
-    if (fftPanel) { fftPanel->setFollowPlayhead (app.audioEngine().isPlaying()); fftPanel->repaint(); }
+    // While recording, only when the views take the new audio in (issue #299).
+    if (fftPanel) fftPanel->setFollowPlayhead (app.audioEngine().isPlaying());
+    if (fftPanel && ! app.recordingViewsHeld()) fftPanel->repaint();
     // The Music Sheet's notes played: over when the transport stopped or passed them.
     app.updateMusicPlayback();
 

@@ -19,6 +19,10 @@
 //   * The plugin must be thread-safe for the pull calls: sc_rec_read() and
 //     sc_rec_available_frames() may be called from any thread while a capture
 //     thread is producing data.
+//   * The host pulls from its message thread, which can be busy drawing for
+//     seconds: capture on a thread of your own at the audio priority, and keep
+//     what was captured until it is read (sc::rec::FloatRing sized by
+//     captureRingSize, RecorderRing.h, does it).
 //   * sc_rec_read() is a CONSUMING read: every sample is handed out exactly
 //     once, so sc_rec_available_frames() drops by the number of frames read.
 // ============================================================================
@@ -102,6 +106,10 @@ SC_REC_EXPORT long long sc_rec_available_frames(void);
 /** Reads up to maxFrames frames into dest (which must hold
     channels * maxFrames floats). @return number of frames actually read. */
 SC_REC_EXPORT int sc_rec_read(float* dest, int channels, long long maxFrames);
+
+/** Optional (the host loads a plugin without it): frames lost since
+    sc_rec_start() because the host did not read them in time. */
+SC_REC_EXPORT long long sc_rec_dropped_frames(void);
 
 /** Human-readable description of the last error ("", if none). */
 SC_REC_EXPORT const char* sc_rec_last_error(void);

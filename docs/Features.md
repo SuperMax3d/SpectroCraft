@@ -1969,7 +1969,8 @@ switches back to it once it is plugged in again.
   on the "loop" at that instant.
 - **Timed** — clicking it asks for a recording duration and updates the menu to
   e.g. *"Timed (10s)"*. Recording starts as usual and stops automatically when
-  the requested amount has been captured; the finished document stays open.
+  the requested amount has been captured; the finished document stays open and
+  the take is exactly as long as asked for.
 
 Into an open file, Loop Mode loops over that duration from the playhead
 (lengthening the file if the loop runs past its end) and Timed stops after it.
@@ -2001,7 +2002,8 @@ gives a human-readable message):
 | `sc_rec_count_devices`, `sc_rec_get_device` | enumerate devices with their capabilities: min/max channels, supported sample rates and bit depths (16/24/32) — arbitrary channel counts are fine (e.g. a 16-channel ASIO card) |
 | `sc_rec_configure(deviceId, wantChans, wantRate, wantDepth, actual)` | select device + desired format; the plugin clamps to what the hardware supports and reports the real values back in `actual` |
 | `sc_rec_start` / `sc_rec_stop` / `sc_rec_is_running` | begin/end capture (stop joins the capture thread) |
-| `sc_rec_available_frames`, `sc_rec_read(dest, channels, maxFrames)` | **pull model**: the host polls these at 25 Hz; data is always interleaved float32 in [-1, 1] in device channel order. Reads are *consuming* — each frame is delivered exactly once (the plugin's ring buffer advances on read). The plugin must keep a bounded internal buffer (drop-oldest when full) so a stalled host never blocks the capture thread |
+| `sc_rec_available_frames`, `sc_rec_read(dest, channels, maxFrames)` | **pull model**: the host polls these at 25 Hz; data is always interleaved float32 in [-1, 1] in device channel order. Reads are *consuming* — each frame is delivered exactly once (the plugin's ring buffer advances on read). The host can be busy drawing for seconds: the plugin must keep what it captured meanwhile, in a buffer that never blocks the capture thread and drops the oldest only as a last resort (`sc::rec::FloatRing` sized by `captureRingSize`, `include/RecorderRing.h`: 4 s, growing up to 5 minutes or 256 MB) |
+| `sc_rec_dropped_frames` | optional: frames lost since `sc_rec_start` because the host did not read them in time. When there are any, the host says so at the end of the take |
 | `sc_rec_last_error` | last error message (`""` if none) |
 
 Strings are UTF-8 NUL-terminated; pointers returned by the plugin stay valid only
@@ -2062,20 +2064,32 @@ Notes:
   endpoint that pumps silence) is started before capture begins: WASAPI
   loopback only delivers packets while the endpoint's audio engine is actively
   rendering, so without it an idle endpoint yields no frames at all.
+- **Recording comes before drawing** (issue #299). Windows keeps up to one second
+  for the plugin (the requested endpoint buffer; a stack that refuses it gives its
+  own, about 20 ms). The capture thread runs at the audio priority (the multimedia
+  class scheduler's "Pro Audio" task, else time critical) and sleeps between
+  packets. Its ring holds 4 s and grows up to 5 minutes until the host reads it.
 
 ### How the host drives it
 
 `src/Recorder.cpp` (`sc::rec::RecorderHost`) loads/unloads plugins, caches each
 plugin's device list, and forwards configure/start/stop. While recording,
-a 25 Hz `juce::Timer` in `Application` pulls up to one second of audio per tick
+a 25 Hz `juce::Timer` in `Application` first pulls everything the plugin holds
 through `AudioEngine::appendSamples()` (which resizes the in-memory buffer under
-a race guard against the playback thread) and steps the follow-end window
-(`stepRecordingWindow`). In **Loop Mode** the pull switches to
+a race guard against the playback thread), then steps the follow-end window
+(`stepRecordingWindow`) and refreshes the views. Drawing runs on the same thread,
+so it gets half of the time at most (`sc::rec::RefreshPacer`, issue #299): after a
+refresh that held the next tick up, the views keep their picture for as long again
+(two seconds at most) while the ticks go on writing the take. During that time
+`Application::recordingViewsHeld()` is true, and what repaints on its own (the
+spectrogram, Frequency Analysis, Stereo Pan Control) does not take the new audio
+in; the Stereo Pan Control, which locates the whole file's sound, does it a fifth
+of the time at most. In **Loop Mode** the pull switches to
 `AudioEngine::overwriteSamples()` once the document reaches its configured
 length — writing in place at a wrapping position without ever growing the
 buffer. Mipmaps are rebuilt throttled during recording (only while the file is
 small enough that it matters) and once more on stop. The spectrogram also
-re-renders every tick even when the view window does not move: its paint path
+re-renders at each refresh even when the view window does not move: its paint path
 invalidates the cached image whenever the engine's content version changes —
 appended *and* loop-mode overwritten samples both bump it — so a fixed-window
 view shows new data as it arrives (only the newly recorded tiles are computed;
@@ -4408,7 +4422,9 @@ delays the window from appearing.
     zero-length and programmatic selections are never snapped. The analysis
     view's combos write their axis mode / FFT size back to the shared settings.
   - **Recording** (plugin ABI + host): a deterministic fake recorder plugin
-    (`tests/plugins/fake_rec/`) drives the full session — configure/start,
+    (`tests/plugins/fake_rec/`; three of its devices run in real time, to check that
+    nothing is lost while the interface is busy and that a capture without data is
+    reported) drives the full session — configure/start,
     pulling interleaved float32 through `AudioEngine::appendSamples` until stop,
     phase-recovered sine content checks on the recorded document, re-engagement
     after a stop; the follow-end window state machine is tested statically
@@ -4419,8 +4435,8 @@ delays the window from appearing.
     to `All`), and the Transport menu structure itself is verified (Record +
     Recording Device present with correct item counts). The thread-safe
     recorder ring buffer (`sc::rec::FloatRing`) is tested directly: consuming
-    read order, partial reads, wrap-around with drop-oldest when full, and
-    stride reads into wider channel layouts.
+    read order, partial reads, growth, wrap-around with drop-oldest when full at
+    its maximum, and stride reads into wider channel layouts.
   - **Content Aware Time Scale**: on a silence/tone/silence buffer the onset
     and offset show up as large frame-to-frame changes and their gaps are
     protected, while stable regions score stability ≈1; reduce-gaps edits

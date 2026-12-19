@@ -207,7 +207,9 @@ public:
         double durationSecs = 0.0;         // configured length for Loop/Timed (>0)
         int64_t loopCapFrames = 0;         // set at start: max doc length in frames (Loop)
         int64_t timedTargetFrames = 0;     // set at start: auto-stop after this many frames
-        juce::Time startTime;              // session start (zero-data watchdog)
+        // Session start on the monotonic counter (getMillisecondCounterHiRes): the
+        // computer's time of day can be set during a take (time synchronisation).
+        double startedMs = 0.0;
 
         // Issue #237: a take goes into the open file, from the playhead, in
         // the file's channels and rate (Record into a New File: the old way).
@@ -216,8 +218,20 @@ public:
         int64_t startFrame = 0;            // where the take starts in the document (frames)
         int64_t origLength = 0;            // the document's length when the take started
         double deviceRate = 0.0;           // what the device delivers (resampled to the file's rate)
+
+        // Issue #299: how the take went (the diagnostic log's record.end).
+        int64_t lostFrames = 0;            // device frames the plugin dropped (nobody read them in time)
+        int64_t maxWaiting = 0;            // most device frames found waiting by a tick
     };
     RecordingState recording;
+
+    /** Issue #299: while recording, drawing must not hold the take up. True on
+        the ticks where the views keep the picture they have (RefreshPacer):
+        what repaints on its own (the spectrogram, the analysis panels) then
+        leaves the new audio for a later tick. Never true when not recording. */
+    bool recordingViewsHeld() const { return recording.active && recViewsHeld_; }
+    /** Tests: the clock of the recording ticks, in ms (empty: the real one). */
+    std::function<double()> recordingClockForTests;
 
     /** Pulls up to `cap` frames of audio from the active plugin into the
         recording document, honouring a single-channel selection. Returns
@@ -242,10 +256,12 @@ public:
 
     /** Follow-end state machine: when the window's right edge sits at the end
         of the data it slides to newDur keeping its width; otherwise the
-        window is left exactly where the user put it. Pure function so tests
-        can drive it directly. */
+        window is left exactly where the user put it. prevDur: the end of the
+        data at the last step (negative: unknown); a window that was there is
+        at the end however much came in since (issue #299). Pure function so
+        tests can drive it directly. */
     static void stepRecordingWindow (double& t0, double& t1, bool& followEnd,
-                                     double newDur);
+                                     double newDur, double prevDur = -1.0);
     static constexpr double kRecFollowMinWidthSecs = 5.0;
 
     void timerCallback() override;
@@ -1715,6 +1731,14 @@ private:
     std::vector<float> recPending_;
     std::vector<std::vector<float>> recSaved_;
     int64_t recSavedFrames_ = 0;
+    // Issue #299: the views follow the take at the pace they can be drawn at.
+    sc::rec::RefreshPacer recPacer_ { 1000.0 / kRecTicksPerSec };
+    bool recViewsHeld_ = false;
+    bool recNotDrawn_ = false;       // audio written since the views were last refreshed
+    double recFollowEdge_ = 0.0;     // where the take was up to at the last window step (s)
+    static constexpr int kRecTicksPerSec = 25;
+    /** Where the take is up to in the document, in seconds. */
+    double recordingEdge (const AudioEngine& eng) const;
     /** Writes `frames` frames (the document's layout) where the take is up
         to; false when the engine refused (the rest stays in recPending_). */
     bool writeRecFrames (FileDoc* d, const float* data, int64_t frames);
