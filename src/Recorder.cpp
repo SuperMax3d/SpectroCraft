@@ -25,6 +25,7 @@ using FnIsRunning    = int (*)(void);
 using FnAvailable    = long long (*)(void);
 using FnRead         = int (*)(float*, int, long long);
 using FnLastError    = const char* (*)(void);
+using FnDropped      = long long (*)(void);
 
 static juce::String fromUtf8Ptr(const char* s)
 {
@@ -173,6 +174,7 @@ bool RecorderHost::loadOne(const juce::File& dll)
         if (!sym ("sc_rec_available_frames", &s))  return false; p.availableFrames = (FnAvailable) s;
         if (!sym ("sc_rec_read", &s))              return false; p.read = (FnRead) s;
         if (!sym ("sc_rec_last_error", &s))        return false; p.lastError = (FnLastError) s;
+        if (sym ("sc_rec_dropped_frames", &s))     p.droppedFrames = (FnDropped) s;   // optional
         return true;
     };
 
@@ -324,6 +326,13 @@ int RecorderHost::read(float* dest, int channels, long long maxFrames)
     if (active_ == nullptr || !active_->read)
         return 0;
     return active_->read (dest, channels, maxFrames);
+}
+
+long long RecorderHost::droppedFrames() const
+{
+    if (active_ == nullptr || !active_->droppedFrames)
+        return 0LL;
+    return active_->droppedFrames ();
 }
 
 }   // namespace rec

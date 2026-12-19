@@ -9,6 +9,7 @@
 //  - StreamResampler: the device's rate to the file's, a block at a time
 //    (cubic Catmull-Rom interpolation between the input frames; the state
 //    carries over between blocks, so a take is resampled as one stream).
+//  - RefreshPacer: how often the views follow the take (issue #299).
 //
 // No Application, no JUCE GUI: tests drive them directly.
 #include <cstdint>
@@ -44,6 +45,27 @@ private:
     double pos_ = 1.0;           // next output's position in hist_, in frames
     std::vector<float> hist_;    // input frames not used up yet (one leading frame)
     void emit (int64_t usableFrames, std::vector<float>& out);
+};
+
+/** Issue #299: the frames are written into the file by the thread that also
+    draws it. Drawing gets half of that thread at most: after a refresh that
+    held the next tick up by some time, the views keep their picture for as long
+    again (maxHoldMs at most) while the ticks go on writing. Quick drawing (a
+    refresh that holds nothing up) follows every tick. */
+class RefreshPacer
+{
+public:
+    explicit RefreshPacer (double periodMs = 40.0) : period_ (periodMs) {}
+    static constexpr double maxHoldMs = 2000.0;
+
+    void reset() { started_ = refreshed_ = false; holdUntil_ = 0.0; }
+    /** A tick at `nowMs` (any steady clock): true when the views may be drawn
+        again on this one. */
+    bool due (double nowMs);
+
+private:
+    double period_, lastTick_ = 0.0, holdUntil_ = 0.0;
+    bool started_ = false, refreshed_ = false;
 };
 
 } // namespace sc::rec

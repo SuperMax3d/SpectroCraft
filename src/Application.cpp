@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <thread>
+#include <utility>
 
 // Monotonic time warps for edits that insert / delete / stretch timeline
 // data. The live playhead and selection are warped with the same functions
@@ -1414,14 +1415,17 @@ bool Application::reloadDoc (int index, std::string* errOut)
 // ============================================================================
 
 void Application::stepRecordingWindow (double& t0, double& t1, bool& followEnd,
-                                       double newDur)
+                                       double newDur, double prevDur)
 {
     // "At the end" = right edge within epsBehind behind / epsAhead ahead of
-    // the data. A single tick can append up to one second of audio (the
-    // per-tick read cap), so epsBehind must be wider than that or following
-    // would disengage on every big tick.
+    // the data, or where the data ended at the last step: what came in since
+    // can be any length when drawing held the ticks up (issue #299).
     const double epsBehind = 1.5, epsAhead = 0.1;
-    const auto atEnd = [&] (double d) { return t1 >= d - epsBehind && t1 <= d + epsAhead; };
+    const auto atEnd = [&] (double d)
+    {
+        return t1 <= d + epsAhead
+               && (t1 >= d - epsBehind || (prevDur >= 0.0 && t1 >= prevDur - epsAhead));
+    };
 
     if (followEnd)
     {
@@ -1496,6 +1500,10 @@ bool Application::writeRecFrames (FileDoc* d, const float* data, int64_t frames)
     auto& eng = d->engine;
     const int ch = eng.numChannels ();
     const int64_t cap = (recording.mode == RecordingState::Mode::Loop) ? recording.loopCapFrames : 0;
+    // Timed: exactly the length asked for. What was captured after it, before
+    // a tick came to stop the take, is left out.
+    if (recording.mode == RecordingState::Mode::Timed && recording.timedTargetFrames > 0)
+        frames = std::min (frames, recording.timedTargetFrames - recording.framesRecorded);
     int64_t done = 0;
     while (done < frames)
     {
@@ -1737,6 +1745,11 @@ bool Application::startRecording (std::string* errOut)
     recording.active = true;
     recording.framesRecorded = 0;
     recording.followEnd = true;
+    recording.lostFrames = 0;
+    recording.maxWaiting = 0;
+    recPacer_.reset ();
+    recViewsHeld_ = recNotDrawn_ = false;
+    recFollowEdge_ = recordingEdge (d->engine);
     if (! recording.intoFile)
     {
         viewStart = 0.0;
@@ -1744,9 +1757,20 @@ bool Application::startRecording (std::string* errOut)
                                                            // tick snaps to the end
     }
     recTmpBuf_.clear ();
-    startTimerHz (25);
+    startTimerHz (kRecTicksPerSec);
     if (onStateChange) onStateChange ();
     return true;
+}
+
+double Application::recordingEdge (const AudioEngine& eng) const
+{
+    // Into a file (issue #237) the edge is where the take is up to; a new
+    // document ends there.
+    if (! recording.intoFile)
+        return eng.duration ();
+    const int64_t cap = recording.mode == RecordingState::Mode::Loop ? recording.loopCapFrames : 0;
+    const int64_t rel = cap > 0 ? recording.framesRecorded % cap : recording.framesRecorded;
+    return (double) (recording.startFrame + rel) / eng.sampleRate ();
 }
 
 void Application::stopRecording ()
@@ -1759,14 +1783,25 @@ void Application::stopRecording ()
 
     FileDoc* d = recDoc_;
 
-    // Drain whatever the plugin still has buffered.
+    // Everything the plugin still holds: a busy interface can leave minutes of
+    // it (issue #299). It has stopped, so there is an end to it. A busy audio
+    // thread (playing meanwhile) is waited for; a second without any progress
+    // means the document takes no more.
+    recording.maxWaiting = std::max<int64_t> (recording.maxWaiting, host.availableFrames ());
     if (d != nullptr)
     {
         auto& eng = d->engine;
-        // Up to ~1 s of audio per pass keeps the drain quick.
-        for (int guard = 0; guard < 100 && host.availableFrames () > 0; ++guard)
-            if (!pullRecFrames (d, eng.sampleRate ()))
-                break;   // nothing left or audio thread busy - rest stays in ring
+        const long long pass = std::max (1LL, (long long) std::llround (recording.deviceRate));
+        double progressAt = juce::Time::getMillisecondCounterHiRes ();
+        while (host.availableFrames () > 0 || ! recPending_.empty ())
+        {
+            if (pullRecFrames (d, pass))
+                progressAt = juce::Time::getMillisecondCounterHiRes ();
+            else if (juce::Time::getMillisecondCounterHiRes () - progressAt > 1000.0)
+                break;
+            else
+                juce::Thread::sleep (2);
+        }
         // The resampler's last frames, then anything a busy audio thread refused.
         std::vector<float> tail;
         recResampler_.flush (tail);
@@ -1804,6 +1839,19 @@ void Application::stopRecording ()
     juce::String lastErr;
     if (zeroData)
         lastErr = host.lastError ();
+
+    recording.lostFrames = host.droppedFrames ();
+    const double deviceRate = recording.deviceRate > 0.0 ? recording.deviceRate : 48000.0;
+    const double lostSecs = (double) recording.lostFrames / deviceRate;
+    if (sc::diag::enabled ())
+        sc::diag::event ("record.end", recording.lostFrames > 0 ? sc::diag::Level::warn : sc::diag::Level::info,
+                         { { "doc", d != nullptr ? d->id : -1 },
+                           { "dev", recording.deviceId.upToFirstOccurrenceOf (":", false, false) },
+                           { "sr", recording.deviceRate }, { "ch", recording.srcChannels },
+                           { "durS", juce::roundToInt (elapsedSecs * 100.0) / 100.0 },
+                           { "frames", (juce::int64) recording.framesRecorded }, { "lostFrames", (juce::int64) recording.lostFrames },
+                           { "maxWaitMs", juce::roundToInt ((double) recording.maxWaiting / deviceRate * 1000.0) },
+                           { "msg", host.lastError () } });
 
     recording.active = false;
     recDoc_ = nullptr;
@@ -1867,6 +1915,12 @@ void Application::stopRecording ()
     }
 
     if (onStateChange) onStateChange ();
+
+    // A recording with a hole in it must not pass for a whole one.
+    if (recording.lostFrames > 0 && ! zeroData)
+        sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Recording",
+                                   juce::String (lostSecs, 2) + " s of the sound was lost while recording: "
+                                   "the computer could not keep up with the device.");
 }
 
 void Application::timerCallback ()
@@ -1886,17 +1940,29 @@ void Application::timerCallback ()
     if (ch <= 0)
         return;
 
-    // Pull whatever the plugin has produced. Skip this tick while the audio
-    // thread is inside the buffer - the data stays in the plugin's ring and
-    // is picked up next tick, so nothing is lost.
-    bool appended = false;
+    // Before anything else, the take: everything the plugin holds at this
+    // point, a second at a time (the capture goes on meanwhile, so the amount
+    // is fixed first). One second per tick, as it was, never caught up with the
+    // device once drawing took longer than that (issue #299). Skip this tick
+    // while the audio thread is inside the buffer - the data stays in the
+    // plugin's ring and is picked up next tick, so nothing is lost.
     if (!eng.audioThreadInBuffer ())
     {
         auto& host = sc::rec::RecorderHost::instance ();
-        // Up to ~1 s of audio per tick keeps the UI responsive.
-        if (host.availableFrames () > 0)
-            appended = pullRecFrames (d, eng.sampleRate ());
+        long long left = host.availableFrames ();
+        recording.maxWaiting = std::max<int64_t> (recording.maxWaiting, left);
+        const long long pass = std::max (1LL, (long long) std::llround (recording.deviceRate));
+        while (left > 0 && pullRecFrames (d, std::min (left, pass)))
+        {
+            recNotDrawn_ = true;
+            left -= pass;
+        }
     }
+
+    // Then the views, as often as they can be drawn without holding the next
+    // ticks up (see recordingViewsHeld).
+    recViewsHeld_ = ! recPacer_.due (recordingClockForTests ? recordingClockForTests ()
+                                                            : juce::Time::getMillisecondCounterHiRes ());
 
     // Timed mode: stop automatically once the requested amount is recorded.
     if (recording.mode == RecordingState::Mode::Timed
@@ -1920,21 +1986,17 @@ void Application::timerCallback ()
 
     // Follow-end logic + view updates. Only push the window while the recorded
     // document is the active one; otherwise data keeps accumulating silently.
-    if (doc () == d)
+    if (doc () == d && ! recViewsHeld_)
     {
-        // Into a file (issue #237) the edge is where the take is up to, which
-        // the playhead follows (unless the transport is playing).
-        double edge = eng.duration ();
-        if (recording.intoFile)
-        {
-            const int64_t cap = recording.mode == RecordingState::Mode::Loop ? recording.loopCapFrames : 0;
-            const int64_t rel = cap > 0 ? recording.framesRecorded % cap : recording.framesRecorded;
-            edge = (double) (recording.startFrame + rel) / eng.sampleRate ();
-            if (! eng.isPlaying () && std::abs (playhead - edge) > 1e-9)
-                setPlayhead (edge);
-        }
+        // Into a file (issue #237) the playhead follows the edge (unless the
+        // transport is playing).
+        const double edge = recordingEdge (eng);
+        if (recording.intoFile && ! eng.isPlaying () && std::abs (playhead - edge) > 1e-9)
+            setPlayhead (edge);
         const double oldT0 = viewStart, oldT1 = viewEnd;
-        stepRecordingWindow (viewStart, viewEnd, recording.followEnd, edge);
+        stepRecordingWindow (viewStart, viewEnd, recording.followEnd, edge, recFollowEdge_);
+        recFollowEdge_ = edge;
+        const bool appended = std::exchange (recNotDrawn_, false);
         if (viewStart != oldT0 || viewEnd != oldT1)
         {
             if (onSetTimeWindow) onSetTimeWindow (viewStart, viewEnd);

@@ -14,6 +14,14 @@
  * read() at ~25 Hz. Data is always delivered as interleaved float32 in
  * [-1, 1] regardless of the endpoint's native format (PCM 16/24/32 or IEEE
  * float are converted on the fly).
+ *
+ * Nothing is lost while the host is busy drawing (issue #299), at each step:
+ *   - Windows keeps up to a second for us (kEndpointBuffer), in case this
+ *     process gets no CPU at all;
+ *   - the capture thread runs at the audio priority (AudioPriority) and sleeps
+ *     between packets, so threads drawing on every core do not hold it up;
+ *   - the ring holds seconds of audio and grows to minutes
+ *     (captureRingSize, RecorderRing.h) until the host reads it.
  * ========================================================================== */
 
 #define WIN32_LEAN_AND_MEAN
@@ -212,6 +220,8 @@ struct CaptureState {
     // Ring buffer of interleaved float32 frames (thread-safe FIFO; reads
     // consume). See RecorderRing.h.
     sc::rec::FloatRing ring;
+    std::vector<float> convBuf;      // one packet converted to float32 (capture thread)
+    UINT32             bufFrames = 0;   // what the endpoint buffer holds
 
     std::string lastError;
 };
@@ -613,6 +623,60 @@ static void startKeepAlive(CaptureState* st)
     st->keepAlive->GetBufferSize (&st->keepAliveBufFrames);
 }
 
+// What Windows keeps for us when the capture thread gets no CPU, in 100 ns
+// units: one second. (0, the engine's own choice, is about 20 ms.)
+static const REFERENCE_TIME kEndpointBuffer = 10000000;
+
+// Opens the endpoint's audio client. Again after a failed Initialize: the
+// client it was called on may refuse every later call.
+static HRESULT activateClient(CaptureState* st)
+{
+    if (st->client != nullptr) { st->client->Release (); st->client = nullptr; }
+    return st->endpoint->Activate (IID_IAudioClient, CLSCTX_ALL, nullptr, (void**) &st->client);
+}
+
+// Runs the calling thread at the priority Windows gives to audio (the
+// multimedia class scheduler's "Pro Audio" task), or time critical without the
+// scheduler, for as long as the object lives. avrt.dll is loaded by name: the
+// plugin then needs neither its header nor its import library.
+struct AudioPriority
+{
+    AudioPriority()
+    {
+        dll = LoadLibraryExW (L"avrt.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (dll != nullptr)
+        {
+            using SetFn = HANDLE (WINAPI*) (LPCWSTR, LPDWORD);
+            const auto set = reinterpret_cast<SetFn> (reinterpret_cast<void*> (GetProcAddress (dll, "AvSetMmThreadCharacteristicsW")));
+            DWORD taskIndex = 0;
+            if (set != nullptr)
+                task = set (L"Pro Audio", &taskIndex);
+        }
+        if (task == nullptr)
+            SetThreadPriority (GetCurrentThread (), THREAD_PRIORITY_TIME_CRITICAL);
+    }
+
+    ~AudioPriority()
+    {
+        if (task != nullptr)
+        {
+            using RevertFn = BOOL (WINAPI*) (HANDLE);
+            const auto revert = reinterpret_cast<RevertFn> (reinterpret_cast<void*> (GetProcAddress (dll, "AvRevertMmThreadCharacteristics")));
+            if (revert != nullptr)
+                revert (task);
+        }
+        if (dll != nullptr)
+            FreeLibrary (dll);
+    }
+
+    AudioPriority(const AudioPriority&) = delete;
+    AudioPriority& operator=(const AudioPriority&) = delete;
+
+private:
+    HMODULE dll = nullptr;
+    HANDLE  task = nullptr;
+};
+
 // Activates the whole capture pipeline synchronously on the calling thread.
 static int setupCapture(CaptureState* st)
 {
@@ -630,7 +694,7 @@ static int setupCapture(CaptureState* st)
     if (FAILED (hr)) { st->lastError = "device disappeared before start"; cleanupCapture (st); return 3; }
 
     const DWORD flags = kStreamFlagsAutoConvert | (st->dev.loopback ? kStreamFlagsLoopback : 0);
-    hr = st->endpoint->Activate (IID_IAudioClient, CLSCTX_ALL, nullptr, (void**) &st->client);
+    hr = activateClient (st);
     if (FAILED (hr)) { st->lastError = "IAudioClient activation failed"; cleanupCapture (st); return 4; }
 
     // This machine's audio engine is picky about formats: try the mix format
@@ -666,10 +730,15 @@ static int setupCapture(CaptureState* st)
     // default - works on every endpoint that supports WASAPI at all.
 
     HRESULT lastHr = E_FAIL;
-    for (size_t ti = 0; ti < tries.size (); ++ti)
+    // Each attempt asks for a one second buffer first, then takes the engine's
+    // own (about 20 ms) from a stack that refuses it.
+    for (size_t ti = 0; ti < tries.size () * 2; ++ti)
     {
-        const Attempt& t = tries[ti];
-        hr = st->client->Initialize ((AUDCLNT_SHAREMODE) t.shareMode, t.fl, 0, 0, t.fmt, nullptr);
+        const Attempt& t = tries[ti / 2];
+        if (ti > 0 && FAILED (hr = activateClient (st)))
+        { st->lastError = "IAudioClient activation failed"; cleanupCapture (st); return 4; }
+        hr = st->client->Initialize ((AUDCLNT_SHAREMODE) t.shareMode, t.fl,
+                                     ti % 2 == 0 ? kEndpointBuffer : 0, 0, t.fmt, nullptr);
         if (SUCCEEDED (hr))
         {
             // GetBuffer will deliver data in the format we requested - make
@@ -677,8 +746,8 @@ static int setupCapture(CaptureState* st)
             if (t.fmt == &pcm16)
                 st->dev.fmt = pcm16;
             // Event-callback mode requires a registered event handle before
-            // Start. We still poll GetBuffer in the worker loop; the engine
-            // only needs the handle to exist.
+            // Start. The worker loop waits on it between packets, with a
+            // timeout: some engines never signal a loopback session's event.
             if ((t.fl & kStreamFlagsEventCallbackAlt) != 0)
             {
                 st->captureEvent = CreateEventW (nullptr, FALSE, FALSE, nullptr);
@@ -718,18 +787,21 @@ static int setupCapture(CaptureState* st)
         st->useLocalCapture = true;
     }
 
+    // The ring is there before the first packet. Sized in seconds: four of the
+    // endpoint's default buffers held 90 ms, less than one heavy redraw of the
+    // host, and the recording lost the rest (issue #299).
+    st->bufFrames = 0;
+    st->client->GetBufferSize (&st->bufFrames);
+    const size_t chN = (size_t) st->dev.fmt.nChannels > 0 ? (size_t) st->dev.fmt.nChannels : 1;
+    const auto ringSize = sc::rec::captureRingSize ((double) st->dev.fmt.nSamplesPerSec, chN, st->bufFrames);
+    st->ring.init (ringSize.start, chN, ringSize.max);
+
     hr = st->client->Start ();
     if (FAILED (hr))
     {
         st->lastError = "IAudioClient::Start failed";
         cleanupCapture (st); return 7;
     }
-
-    UINT32 bufFrames = 0;
-    st->client->GetBufferSize (&bufFrames);
-    const size_t capFrames = (size_t) std::max<UINT32> (1u, bufFrames * 4);   // ~4s of headroom
-    const size_t chN = (size_t) st->dev.fmt.nChannels > 0 ? (size_t) st->dev.fmt.nChannels : 1;
-    st->ring.init (chN * capFrames, chN);
     return 0;
 }
 
@@ -739,9 +811,20 @@ static void appendFrames(CaptureState* st, const void* data, size_t frames)
 {
     if (frames == 0 || data == nullptr) return;
     const size_t chN = (size_t) st->dev.fmt.nChannels > 0 ? (size_t) st->dev.fmt.nChannels : 1;
-    std::vector<float> tmp ((size_t) frames * chN);
-    convertToFloat (data, st->dev.fmt, tmp.data (), frames);
-    st->ring.append (tmp.data (), tmp.size ());
+    st->convBuf.resize (frames * chN);   // keeps its storage from packet to packet
+    convertToFloat (data, st->dev.fmt, st->convBuf.data (), frames);
+    st->ring.append (st->convBuf.data (), st->convBuf.size ());
+}
+
+// Nothing to read yet: gives the CPU back until the next packet (the engine
+// makes one every 10 ms). The loop used to call GetBuffer again at once and
+// kept a whole core busy, at the same priority as the threads drawing.
+static void waitForPacket(CaptureState* st)
+{
+    if (st->useEventMode && st->captureEvent != nullptr)
+        WaitForSingleObject (st->captureEvent, 5);
+    else
+        Sleep (st->bufFrames > st->dev.fmt.nSamplesPerSec / 10 ? 5 : 1);
 }
 
 // Polls the capture client until stopped, converting each packet to
@@ -754,8 +837,16 @@ static void pollLoop(CaptureState* st)
     // ReleaseBuffer consumes them.
     static const UINT32 kLocalChunk = 192;   // ~4 ms at 48 kHz
 
-    while (!st->stopFlag.load ())
+    // After a stop, what the endpoint still holds is part of the recording:
+    // read until it is empty, one buffer at most.
+    size_t leftAfterStop = st->bufFrames;
+    int failedReads = 0;   // in a row
+    for (;;)
     {
+        const bool stopping = st->stopFlag.load ();
+        if (stopping && (st->useLocalCapture || leftAfterStop == 0))
+            break;
+
         // Keep the endpoint's audio engine alive so loopback delivers a
         // continuous stream even when nothing else is playing on it: fill one
         // chunk of our silent render stream and hand it back.
@@ -814,9 +905,15 @@ static void pollLoop(CaptureState* st)
             // running and we simply lost that packet's data. Some engines
             // also return a "no data yet" error instead of blocking; treat
             // any failure other than a hard device fault as retryable after
-            // a short pause.
-            static const HRESULT kBufferOverflow = MAKE_HRESULT (1, 0x889, 1);
-            if (hrGb == kBufferOverflow)
+            // a short pause, for a second at most.
+            static const HRESULT kDeviceInvalidated    = MAKE_HRESULT (1, 0x889, 0x004);
+            static const HRESULT kServiceNotRunning    = MAKE_HRESULT (1, 0x889, 0x010);
+            static const HRESULT kResourcesInvalidated = MAKE_HRESULT (1, 0x889, 0x026);
+            const bool deviceGone = hrGb == kDeviceInvalidated || hrGb == kServiceNotRunning
+                                    || hrGb == kResourcesInvalidated;
+            if (stopping)
+                break;
+            if (!deviceGone && ++failedReads <= 200)
                 Sleep (5);
             else
             {
@@ -832,6 +929,7 @@ static void pollLoop(CaptureState* st)
             continue;
         }
 
+        failedReads = 0;
         appendFrames (st, data, frames);
 
         // Release the buffer so the next GetBuffer call is in order -
@@ -840,6 +938,15 @@ static void pollLoop(CaptureState* st)
         const auto releaseBuffer = (ReleaseBufFn) capVt[4];
         if (releaseBuffer != nullptr)
             releaseBuffer (st->capture, frames);
+
+        if (stopping)
+        {
+            if (frames == 0)
+                break;
+            leftAfterStop -= std::min<size_t> (leftAfterStop, frames);
+        }
+        else if (frames == 0)
+            waitForPacket (st);
     }
 }
 
@@ -856,7 +963,10 @@ DWORD WINAPI captureWorker(LPVOID param)
         SetEvent (st->setupEvent);
 
     if (rc == 0)
+    {
+        const AudioPriority priority;
         pollLoop (st);
+    }
 
     cleanupCapture (st);
     return 0;
@@ -896,7 +1006,7 @@ SC_REC_EXPORT int sc_rec_get_plugin_info(sc_rec_plugin_info* out)
     std::memset (out, 0, sizeof (*out));
     out->id      = "wasapi";
     out->name    = "WASAPI (Windows Audio)";
-    out->version = "1.0";
+    out->version = "1.1";
     return 0;
 }
 
@@ -1082,6 +1192,12 @@ SC_REC_EXPORT long long sc_rec_available_frames()
     CaptureState* st = g_state;
     if (st == nullptr) return 0;
     return st->ring.availableFrames ();
+}
+
+SC_REC_EXPORT long long sc_rec_dropped_frames()
+{
+    CaptureState* st = g_state;
+    return st != nullptr ? st->ring.droppedFrames () : 0;
 }
 
 SC_REC_EXPORT int sc_rec_read(float* dest, int channels, long long maxFrames)

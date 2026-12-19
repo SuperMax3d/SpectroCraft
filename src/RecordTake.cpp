@@ -89,4 +89,15 @@ void StreamResampler::flush (std::vector<float>& out)
     pos_ = 1.0;
 }
 
+bool RefreshPacer::due (double nowMs)
+{
+    // What the last refresh took: how late this tick is.
+    if (started_ && refreshed_)
+        holdUntil_ = nowMs + std::clamp (nowMs - lastTick_ - period_, 0.0, maxHoldMs);
+    started_ = true;
+    lastTick_ = nowMs;
+    refreshed_ = nowMs >= holdUntil_;
+    return refreshed_;
+}
+
 } // namespace sc::rec

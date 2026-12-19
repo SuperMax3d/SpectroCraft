@@ -2402,8 +2402,11 @@ void SpectralView::paint (juce::Graphics& g)
     // Re-render the spectral image when the view range, size or the audio
     // content itself changed: a recording mutates the doc in place (append,
     // or loop-mode overwrite at constant length), which must refresh the
-    // picture even though the time window did not move.
-    const int64_t cvNow = app.audioEngine().contentVersion();
+    // picture even though the time window did not move. Between two refreshes
+    // of a take (issue #299) a repaint for another reason - the mouse moving
+    // over the view - keeps the picture: rendering holds the recording's ticks up.
+    const bool heldByTake = haveImage && app.recordingViewsHeld() && app.recDoc() == app.doc();
+    const int64_t cvNow = heldByTake ? imgContentVer : app.audioEngine().contentVersion();
     const auto* foldNow = foldFor (app, viewStart, viewEnd);   // collapsed sections (issue #283)
     const auto& gapsNow = foldNow != nullptr ? foldNow->gaps : std::vector<std::pair<double, double>> {};
     if (imageDirty || !haveImage || w != imgW || h != imgH
