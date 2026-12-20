@@ -1636,8 +1636,10 @@ like the others; stereo files) shows where the selected sound is and moves it.
   the whole file without one. With a spectral selection only its frequencies
   are looked at and moved. The panel looks again by itself while it is shown.
 - **How to use it** is in the tooltips of the map and of the colour bar (issue
-  #303). A file that is not stereo is said in red over the map. The range and
-  the last action's message share the line at the top.
+  #303). A file that is not stereo, or a range with nothing to locate, is said in
+  red over the map. The range's times are on the colour bar; the message of a
+  copy, a paste or a preset shows over the map's corner for a few seconds (no
+  line of text of their own since issue #308).
 - **The map** is the half plane in front of the listener: left / right and
   distance, rings every half metre up to 2 m, rays every 30 degrees. The two
   channels are taken as two cardioid microphones pointing left and right, like
@@ -1672,7 +1674,10 @@ like the others; stereo files) shows where the selected sound is and moves it.
 - **Keyframes**: a click on the **colour bar** (the time axis, in the map's
   colours) picks a moment - blue for the start, green for the middle, red for
   the end; a click on the **map** then puts the sound there at that moment
-  instead of where it was (a ring shows where it was). Keyframes are coloured
+  instead of where it was (a **ring**, in the moment's colour, shows where the
+  sound is at the chosen moment; the mouse on it says so, with the time, the
+  angle and the distance). The mouse on a keyframe shows its time, angle and
+  distance above it, also while it is dragged (issue #308). Keyframes are coloured
   by their time, with a mark under the colour bar. A drag moves a keyframe on
   the map or in time on the bar; a right-click on its mark removes it;
   **Clear Keyframes** removes them all. Before the first keyframe the sound
@@ -1712,7 +1717,8 @@ the model `itdOf` / `ildOf`, `locate`, `analyse`, `process`, `targetAt`,
 `MainWindow::showStereoPanControlPanel`), the edit
 `Application::applyStereoPanControl` / `panControlRange`; tests
 `tests/regression/stereo_pan_247.inc` (`SC_PAN247_SNAPSHOT=<folder>` writes a
-picture of the panel) and `stereo_pan_285.inc`.
+picture of the panel), `stereo_pan_285.inc`, `stereo_pan_303.inc` and
+`stereo_pan_308.inc`.
 
 ---
 

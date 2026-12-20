@@ -7,13 +7,21 @@ namespace
 {
 const juce::Colour kBg (45, 45, 48), kInk (225, 225, 230), kFaint (150, 154, 162), kMapBg (28, 28, 31),
                    kWarning (255, 92, 92);
-constexpr float kKeyRadius = 7.0f;
+constexpr float kKeyRadius = 7.0f, kRingRadius = 9.0f;
+constexpr double kStatusMs = 6000.0;   // how long a message stays
 
 juce::String metres (double d) { return juce::String (d, d < 1.0 ? 2 : 1) + " m"; }
 
 // The degree sign, from its code point: a literal in the source came out as
 // two other characters on Windows (issue #285).
 juce::String degrees() { return juce::String::charToString ((juce::juce_wchar) 0x00B0); }
+
+// A point's place: its angle and distance, as the map's rays and rings.
+juce::String placeText (sc::panctl::Point p)
+{
+    const double a = std::round (sc::panctl::angleOf (p) * 10.0) / 10.0;
+    return juce::String (a == 0.0 ? 0.0 : a, 1) + degrees() + ", " + juce::String (sc::panctl::distanceOf (p), 2) + " m";
+}
 } // namespace
 
 namespace sc::panctl
@@ -26,7 +34,7 @@ MapView::MapView()
     setComponentID ("pan-control-map");
     setTooltip ("Where the selected sound is, one point per moment: blue at the start, green in the middle, red at the "
                 "end. The angle comes from the phase and level differences of the channels, the distance from how much "
-                "louder the nearer side is.\n\n"
+                "louder the nearer side is. The ring: the sound at the chosen moment.\n\n"
                 "Pick a moment on the color bar, then click here: the sound will be there at that moment. Drag a "
                 "keyframe to move it. With a spectral selection, only its frequencies move.\n\n"
                 "Right-click: copy the data or the keyframes, paste keyframes, presets, remove a keyframe.");
@@ -78,6 +86,62 @@ int MapView::frameNear (double u) const
             best = i;
         }
     return best;
+}
+
+juce::String MapView::timeText (double u) const
+{
+    return juce::String (range_.start + u * (range_.end - range_.start), 2) + " s";
+}
+
+int MapView::hoveredKeyframe() const
+{
+    if (dragKey_ >= 0 && dragKey_ < (int) keys_.size()) return dragKey_;
+    return keyframeAt (hover_);
+}
+
+juce::String MapView::keyframeText (int index) const
+{
+    if (index < 0 || index >= (int) keys_.size()) return {};
+    const auto& k = keys_[(size_t) index];
+    return timeText (k.u) + "\n" + placeText (k.p);
+}
+
+juce::Rectangle<float> MapView::keyframeBubble (int index) const
+{
+    if (index < 0 || index >= (int) keys_.size()) return {};
+    const juce::Font font (juce::FontOptions (11.5f));
+    float w = 0.0f;
+    const auto lines = juce::StringArray::fromLines (keyframeText (index));
+    for (const auto& l : lines)
+        w = std::max (w, juce::GlyphArrangement::getStringWidth (font, l));
+    const auto s = toScreen (keys_[(size_t) index].p);
+    const float gap = kKeyRadius + 5.0f;
+    auto r = juce::Rectangle<float> (std::ceil (w) + 14.0f, 14.0f * (float) lines.size() + 6.0f)
+                 .withCentre ({ s.x, 0.0f });
+    r.setY (s.y - gap - r.getHeight());
+    if (r.getY() < 1.0f) r.setY (s.y + gap);   // at the map's top: under the point
+    r.setX (juce::jlimit (1.0f, std::max (1.0f, (float) getWidth() - 1.0f - r.getWidth()), r.getX()));
+    return r;
+}
+
+bool MapView::ringAt (juce::Point<float>& centre) const
+{
+    const int i = frameNear (moment_);
+    if (i < 0) return false;
+    centre = toScreen (frames_[(size_t) i].p);
+    return true;
+}
+
+juce::String MapView::tooltipAt (juce::Point<float> s)
+{
+    if (dragKey_ >= 0 || keyframeAt (s) >= 0) return {};
+    if (juce::Point<float> c; ringAt (c) && c.getDistanceFrom (s) <= kRingRadius + 3.0f)
+        return "The ring is where the selected sound is at the chosen moment (" + timeText (moment_)
+               + ", the line on the color bar): " + placeText (frames_[(size_t) frameNear (moment_)].p)
+               + ". It has that moment's color: pick another moment on the color bar and it goes there.\n\n"
+                 "The small dots are the sound's places over the whole range. Where they are all at one place, the last "
+                 "ones (red) hide the others.";
+    return juce::SettableTooltipClient::getTooltip();
 }
 
 void MapView::paint (juce::Graphics& g)
@@ -155,11 +219,10 @@ void MapView::paint (juce::Graphics& g)
     }
 
     // Where the sound was at the chosen moment: a ring in that moment's colour.
-    if (const int i = frameNear (moment_); i >= 0)
+    if (juce::Point<float> s; ringAt (s))
     {
-        const auto s = toScreen (frames_[(size_t) i].p);
         g.setColour (timeColour (moment_));
-        g.drawEllipse (s.x - 9.0f, s.y - 9.0f, 18.0f, 18.0f, 1.5f);
+        g.drawEllipse (s.x - kRingRadius, s.y - kRingRadius, 2.0f * kRingRadius, 2.0f * kRingRadius, 1.5f);
     }
 
     // The keyframes' path and the keyframes.
@@ -193,8 +256,20 @@ void MapView::paint (juce::Graphics& g)
                           juce::Justification::centred, 3);
     }
 
-    // The place under the mouse.
-    if (pb.expanded (2.0f).contains (hover_))
+    // The keyframe under the mouse: its time and place (issue #308).
+    if (const int k = hoveredKeyframe(); k >= 0)
+    {
+        const auto r = keyframeBubble (k);
+        g.setColour (juce::Colour (20, 20, 23).withAlpha (0.94f));
+        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (timeColour (keys_[(size_t) k].u));
+        g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
+        g.setColour (kInk);
+        g.setFont (juce::FontOptions (11.5f));
+        g.drawFittedText (keyframeText (k), r.toNearestInt().reduced (4, 2), juce::Justification::centred, 2, 1.0f);
+    }
+    // Elsewhere: the place under the mouse.
+    else if (pb.expanded (2.0f).contains (hover_))
     {
         const Point p = toMap (hover_);
         g.setColour (kInk);
@@ -234,7 +309,11 @@ void MapView::mouseDrag (const juce::MouseEvent& e)
     repaint();
 }
 
-void MapView::mouseUp (const juce::MouseEvent&) { dragKey_ = -1; }
+void MapView::mouseUp (const juce::MouseEvent&)
+{
+    dragKey_ = -1;
+    repaint();
+}
 
 void MapView::mouseMove (const juce::MouseEvent& e)
 {
@@ -373,9 +452,6 @@ PanControlView::PanControlView (Application& a) : app (a)
         l.setColour (juce::Label::textColourId, c);
         addAndMakeVisible (l);
     };
-    label (range_, {}, 12.5f, kInk);
-    label (status_, {}, 12.5f, kFaint);
-    status_.setJustificationType (juce::Justification::centredRight);
     label (fftLabel_, "FFT size", 12.5f, kInk);
     for (int n = 1024; n <= 8192; n *= 2)
         fft_.addItem (juce::String (n), n);
@@ -412,6 +488,10 @@ PanControlView::PanControlView (Application& a) : app (a)
     bar_.onRemoveKeyframe = [this] (int i) { removeKeyframe (i); };
     addAndMakeVisible (map_);
     addAndMakeVisible (bar_);
+    // The last action's message, over the map (issue #308).
+    label (status_, {}, 12.5f, kInk);
+    status_.setColour (juce::Label::backgroundColourId, kBg);
+    status_.setVisible (false);
 
     clear_.setTooltip ("Removes every keyframe.");
     clear_.onClick = [this] { clearKeyframes(); };
@@ -492,30 +572,19 @@ void PanControlView::analyseNow()
         if (r.end > r.start)
             analyse (read, eng.sampleRate(), r, d->spectralSel.empty() ? nullptr : &d->spectralSel, p, frames);
     }
+    nothingLocated_ = hasStereoFile() && std::none_of (frames.begin(), frames.end(), [] (const Frame& f) { return f.valid; });
     map_.setFrames (std::move (frames));
     refreshLabels();
 }
 
 void PanControlView::refreshLabels()
 {
-    // A file that is not stereo: said over the map (issue #303), and nothing
-    // without a file.
+    // A file that is not stereo, or nothing found in the range: said over the
+    // map (issue #303). The range's times are on the color bar (issue #308).
     const bool notStereo = ! hasStereoFile() && app.doc() != nullptr && app.doc()->engine.isFileLoaded();
-    map_.setWarning (notStereo ? "Needs a stereo file (two channels)" : "");
-    juce::String r;
-    if (hasStereoFile())
-    {
-        const FileDoc* d = app.doc();
-        const auto rg = range();
-        r = (app.selection.getLength() > 1e-6 ? "Selection " : "Whole file ") + juce::String (rg.start, 2) + " s - "
-            + juce::String (rg.end, 2) + " s" + (d->spectralSel.empty() ? juce::String() : juce::String (", spectral selection"));
-        int located = 0;
-        for (const auto& f : frames())
-            if (f.valid) ++located;
-        if (located == 0) r += ": nothing to locate (silent?)";
-    }
-    range_.setText (r, juce::dontSendNotification);
-    layoutHeader();
+    map_.setWarning (notStereo ? "Needs a stereo file (two channels)"
+                               : hasStereoFile() && nothingLocated_ ? "Nothing to locate (silent?)" : "");
+    map_.setRange (range());
     bar_.setRange (range());
     apply_.setEnabled (hasStereoFile() && ! keys_.empty() && range().end > range().start);
 }
@@ -524,6 +593,9 @@ void PanControlView::setStatus (const juce::String& s)
 {
     status_.setText (s, juce::dontSendNotification);
     status_.setTooltip (s);   // whole when the panel is too narrow for it
+    status_.setVisible (s.isNotEmpty());
+    statusUntilMs_ = s.isEmpty() ? 0.0 : juce::Time::getMillisecondCounterHiRes() + kStatusMs;
+    layoutStatus();
 }
 
 void PanControlView::setMicSpacing (double cm)
@@ -547,6 +619,8 @@ double PanControlView::micSpacingCm() const { return spacing_.getValue(); }
 
 void PanControlView::timerCallback()
 {
+    if (statusUntilMs_ > 0.0 && juce::Time::getMillisecondCounterHiRes() > statusUntilMs_)
+        setStatus ({});
     // the spacing set elsewhere (Spectral Controls): the same value here
     if (app.settings.micSpacingCm != seenSpacing_)
         setMicSpacing ((double) app.settings.micSpacingCm);
@@ -828,15 +902,14 @@ void PanControlView::apply()
     if (onApply)
     {
         onApply (keys_, fftSize());
-        setStatus ("Moved (" + juce::String ((int) keys_.size()) + (keys_.size() == 1 ? " keyframe)." : " keyframes)."));
-        analyseNow();
+        analyseNow();   // the dots go to the new places (no message: issue #308)
     }
 }
 
 namespace
 {
 // The other panels' margin (issue #303).
-constexpr int kMargin = 4, kHeaderH = 18, kButtonH = 26;
+constexpr int kMargin = 4, kStatusH = 18, kButtonH = 26;
 
 int labelWidth (const juce::Label& l)
 {
@@ -844,18 +917,16 @@ int labelWidth (const juce::Label& l)
 }
 } // namespace
 
-void PanControlView::layoutHeader()
+void PanControlView::layoutStatus()
 {
-    auto line = getLocalBounds().reduced (kMargin).removeFromTop (kHeaderH);
-    range_.setBounds (line.removeFromLeft (std::min (range_.getText().isEmpty() ? 0 : labelWidth (range_), line.getWidth())));
-    status_.setBounds (line);
+    const auto line = getLocalBounds().reduced (kMargin).removeFromTop (kStatusH);
+    status_.setBounds (line.withWidth (std::min (labelWidth (status_), line.getWidth())));
 }
 
 void PanControlView::resized()
 {
-    layoutHeader();
+    layoutStatus();
     auto b = getLocalBounds().reduced (kMargin);
-    b.removeFromTop (kHeaderH);
 
     // No Close button in the panel (issue #285): Apply at the right edge. Two
     // rows when the panel is too narrow for one.

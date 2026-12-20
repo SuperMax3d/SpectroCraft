@@ -528,8 +528,11 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `tests/regression/stereo_pan_247.inc` (`SC_PAN247_SNAPSHOT=<folder>`), `stereo_pan_285.inc`, `stereo_pan_290.inc` and
   `stereo_pan_290b.inc` (the map after Apply with near keyframes; `SC_PAN290B_VERBOSE=1` prints each moment).
   Layout (issue #303; `PanControlView::resized`, 4 px margins like the other panels): the instructions are the map's and
-  the colour bar's tooltips, a file that is not stereo is `MapView::setWarning` (red over the map), the range and the
-  status share the first line; tests `stereo_pan_303.inc` (`SC_PAN303_SNAPSHOT=<folder>` writes pictures).
+  the colour bar's tooltips, a file that is not stereo is `MapView::setWarning` (red over the map); tests
+  `stereo_pan_303.inc` (`SC_PAN303_SNAPSHOT=<folder>` writes pictures). Issue #308: no line of text at the top
+  (`setStatus`'s message lies over the map for 6 s), a keyframe under the mouse shows its time and place in a bubble
+  (`MapView::keyframeText` / `keyframeBubble`), `MapView::tooltipAt` explains the ring; tests `stereo_pan_308.inc`
+  (`SC_PAN308_SNAPSHOT=<folder>`).
   The Stereo Pan maps' Time Diff. (PR #290; `Settings::panTimeDiff`, off by default; Spectral Controls' `panTimeBtn` /
   `micSpacingSlider`): `TileKind::PanDelay` tiles of a channel pair (key `SpectralEngine::panPairChannel`,
   `computePanDelayFrames`: the phase of L conj (R) over omega, same frames as the levels) read through `renderField`;

@@ -244,7 +244,8 @@ static void testStereoPanWindow247()
         auto& v = *w;
         v.setSize (640, 600);
         v.analyseNow();
-        CHECK (v.rangeText().startsWith ("Whole file"), "#247: the whole file without a selection: " + v.rangeText());
+        CHECK (v.range().start == 0.0 && std::abs (v.range().end - app.audioEngine().duration()) < 1e-9,
+               "#247: the whole file without a selection: " + juce::String (v.range().start, 3) + " - " + juce::String (v.range().end, 3));
         const auto m0 = sp247Median (v.frames());
         CHECK (sp247Near (m0, p0, 8.0, 0.2), "#247: the map shows the sound at " + sp247Text (m0) + " (placed at " + sp247Text (p0) + ")");
         CHECK (! v.applyButton().isEnabled(), "#247: Apply waits for a keyframe");
@@ -252,7 +253,8 @@ static void testStereoPanWindow247()
         // A selection: the range follows (the window looks again by itself too).
         app.setSelection ({ 0.5, 1.5 });
         v.analyseNow();
-        CHECK (v.rangeText().startsWith ("Selection 0.50 s - 1.50 s"), "#247: the selection's range: " + v.rangeText());
+        CHECK (std::abs (v.range().start - 0.5) < 1e-3 && std::abs (v.range().end - 1.5) < 1e-3,
+               "#247: the selection's range: " + juce::String (v.range().start, 3) + " - " + juce::String (v.range().end, 3));
         const auto& fr = v.frames();
         CHECK (! fr.empty() && std::abs (fr.front().t - app.selection.getStart()) < 1e-9
                    && std::abs (fr.back().t - app.selection.getEnd()) < 1e-9 && std::abs (app.selection.getStart() - 0.5) < 1e-3,

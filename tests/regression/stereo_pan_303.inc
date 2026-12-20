@@ -51,17 +51,17 @@ static void testStereoPanLayout303()
 
         // ---- The message: only for a file that is not stereo ----------------------
         v.analyseNow();
-        CHECK (v.map().warning().isEmpty() && v.rangeText().isEmpty(), "#303: no file open: no message");
+        CHECK (v.map().warning().isEmpty(), "#303: no file open: no message");
         CHECK (app.openFile (mono), "#303: open the mono file");
         v.analyseNow();
-        CHECK (v.map().warning() == "Needs a stereo file (two channels)" && v.rangeText().isEmpty() && v.statusText().isEmpty(),
+        CHECK (v.map().warning() == "Needs a stereo file (two channels)" && v.statusText().isEmpty(),
                "#303: a mono file: the message is over the map only: " + v.map().warning());
         const int redMono = redPixels (v);
         CHECK (redMono > 100, "#303: ... in red (" + juce::String (redMono) + " pixels)");
         snapshot (v, "pan303_mono");
         CHECK (app.openFile (stereo), "#303: open the stereo file");
         v.analyseNow();
-        CHECK (v.map().warning().isEmpty() && v.rangeText().startsWith ("Whole file"), "#303: a stereo file: no message: " + v.rangeText());
+        CHECK (v.map().warning().isEmpty(), "#303: a stereo file: no message: " + v.map().warning());
 
         // ---- The instructions are in the tooltips ---------------------------------
         const auto mapTip = v.map().getTooltip(), barTip = v.timeBar().getTooltip();
@@ -110,7 +110,6 @@ static void testStereoPanLayout303()
             CHECK (low.size() == 6 && (float) top - grad.getBottom() <= 17.0f, "#303: the buttons follow the color bar" + at + ": "
                                                                                   + juce::String ((float) top - grad.getBottom(), 1) + " px");
             CHECK (v.getHeight() - bottom == 4, "#303: the other panels' margin under the buttons" + at);
-            v.setStatus ("Moved (2 keyframes).");
             snapshot (v, "pan303_" + juce::String (w));
         }
     }
