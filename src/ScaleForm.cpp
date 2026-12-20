@@ -8,6 +8,7 @@
 #include "ScaleForm.h"
 #include "Application.h"
 #include "AxisScale.h"
+#include "FileDoc.h"
 #include "Panels.h"          // EyeButton: the same visibility icon as the tables
 
 #include <algorithm>
@@ -20,6 +21,7 @@ constexpr int kBlockPad  = 6;     // padding inside a block
 constexpr int kBlockGap  = 10;    // between two blocks of a column
 constexpr int kColGap    = 10;    // between two columns
 constexpr int kMargin    = 8;     // around the whole form
+const juce::Colour kBackground (0xff232323);
 constexpr int kTopPad    = 6;
 constexpr int kNewBtnH   = 24;
 constexpr int kBottomBarH = 36;   // Close / Cancel at the bottom of the form
@@ -32,6 +34,8 @@ constexpr int kBtnGap    = 4;     // eye and remove sit together, not apart
 constexpr int kRightPad  = 4;     // every row ends here: fields and buttons alike
 constexpr int kPickW     = 24;    // a crosshair button next to a field
 constexpr int kSameW     = 52;    // the "SAME" button next to a Scale field
+
+constexpr int kMinColW   = 188;   // a column's narrowest width: a secondary axis' Scale next to SAME and the crosshair
 
 constexpr int kDragThreshold = 6; // pixels of vertical movement before a drag
 
@@ -54,7 +58,7 @@ int blockHeightFor (sc::axes::Kind k)
    drag only becomes a reorder when it clearly goes up/down (more vertically
    than horizontally, past a few pixels), so selecting text inside the field
    keeps working. */
-struct ScaleFormWindow::NameField : public juce::TextEditor
+struct ScaleFormPanel::NameField : public juce::TextEditor
 {
     NameField() { setMultiLine (false); }
 
@@ -103,9 +107,9 @@ private:
 
 /* The six dots left of a name: a real widget, so you can grab it and drag the
    axis up or down inside its column. */
-struct ScaleFormWindow::Grip : public juce::Component
+struct ScaleFormPanel::Grip : public juce::Component
 {
-    explicit Grip (ScaleFormWindow& o) : owner (o) {}
+    explicit Grip (ScaleFormPanel& o) : owner (o) {}
 
     std::function<void (const juce::MouseEvent&)> onDragMoved;
     std::function<void (const juce::MouseEvent&)> onDragEnded;
@@ -145,13 +149,13 @@ struct ScaleFormWindow::Grip : public juce::Component
     }
 
     bool dragging = false;
-    ScaleFormWindow& owner;
+    ScaleFormPanel& owner;
 };
 
 // ----------------------------------------------------------------------- block
 /* A crosshair button: it asks the app to take a position from the track (the
    playhead, a selection, a clicked reference) instead of typing a number. */
-struct ScaleFormWindow::Crosshair : public juce::Button
+struct ScaleFormPanel::Crosshair : public juce::Button
 {
     explicit Crosshair (const juce::String& nameIn) : Button (nameIn) {}
 
@@ -176,9 +180,9 @@ struct ScaleFormWindow::Crosshair : public juce::Button
     }
 };
 
-struct ScaleFormWindow::Block : public juce::Component
+struct ScaleFormPanel::Block : public juce::Component
 {
-    Block (ScaleFormWindow& o, int entryIndexIn, sc::axes::Kind k)
+    Block (ScaleFormPanel& o, int entryIndexIn, sc::axes::Kind k)
         : owner (o), entryIndex (entryIndexIn), kind (k)
     {
         // Typing commits live without rebuilding the blocks: a rebuild
@@ -232,7 +236,7 @@ struct ScaleFormWindow::Block : public juce::Component
         {
             offsetPick.setTooltip ("Set offset based on Playhead");
             offsetPick.onClick = [this]
-            { owner.onPickRequest (entryIndex, ScaleFormWindow::PickAction::OffsetFromPlayhead); };
+            { owner.onPickRequest (entryIndex, ScaleFormPanel::PickAction::OffsetFromPlayhead); };
             addAndMakeVisible (offsetPick);
         }
         scalePick.setTooltip (kind == sc::axes::Kind::Time
@@ -242,8 +246,8 @@ struct ScaleFormWindow::Block : public juce::Component
         {
             owner.onPickRequest (entryIndex,
                                  kind == sc::axes::Kind::Time
-                                     ? ScaleFormWindow::PickAction::TimeScaleFromSelection
-                                     : ScaleFormWindow::PickAction::Reference);
+                                     ? ScaleFormPanel::PickAction::TimeScaleFromSelection
+                                     : ScaleFormPanel::PickAction::Reference);
         };
         addAndMakeVisible (scalePick);
 
@@ -374,7 +378,7 @@ struct ScaleFormWindow::Block : public juce::Component
         fieldRow (typeLabel, type, rowRight);
     }
 
-    ScaleFormWindow& owner;
+    ScaleFormPanel& owner;
     int entryIndex;
     sc::axes::Kind kind;
     int previousUnits = 0;
@@ -392,11 +396,11 @@ struct ScaleFormWindow::Block : public juce::Component
 };
 
 // ------------------------------------------------------------------- the body
-/* The content component: it paints the three column titles and their rules,
-   plus the line that shows where a dragged name would land. */
-struct ScaleFormWindow::FormBody : public juce::Component
+/* The scrolled content: it paints the column titles and their rules, plus the
+   line that shows where a dragged name would land. */
+struct ScaleFormPanel::FormBody : public juce::Component
 {
-    explicit FormBody (ScaleFormWindow& f) : form (f)
+    explicit FormBody (ScaleFormPanel& f) : form (f)
     {
         for (int i = 0; i < 3; ++i)
         {
@@ -407,21 +411,18 @@ struct ScaleFormWindow::FormBody : public juce::Component
             newBtn[i].onClick = [this, i] { form.addAxis ((sc::axes::Kind) i); };
             addAndMakeVisible (newBtn[i]);
         }
-
-        // Every change already applies live: Close only closes; Cancel puts
-        // back the axes the file had when the form was opened (issue #54).
-        closeBtn.setButtonText ("Close");
-        closeBtn.setTooltip ("Close the form; the changes are already applied");
-        closeBtn.onClick = [this] { form.closeForm(); };
-        addAndMakeVisible (closeBtn);
-        cancelBtn.setButtonText ("Cancel");
-        cancelBtn.setTooltip ("Undo every change made since the form was opened, then close it");
-        cancelBtn.onClick = [this] { form.cancelChanges(); };
-        addAndMakeVisible (cancelBtn);
     }
 
     void paint (juce::Graphics& g) override
     {
+        if (! form.shownForDoc)
+        {
+            g.setColour (juce::Colours::lightgrey);
+            g.setFont (juce::Font { juce::FontOptions (13.0f) });
+            g.drawText ("Open a file to edit its axes.", getLocalBounds().reduced (kMargin),
+                        juce::Justification::centred, true);
+            return;
+        }
         for (int col = 0; col < 3; ++col)
         {
             const auto c = form.columnRect (col);
@@ -430,79 +431,66 @@ struct ScaleFormWindow::FormBody : public juce::Component
             g.setColour (juce::Colours::white);
             g.setFont (juce::Font (12.5f, juce::Font::bold));
             g.drawText (sc::axes::kindName ((sc::axes::Kind) col),
-                        c.getX() + 2, 2, c.getWidth() - 4, kHeadH - 8,
+                        c.getX() + 2, c.getY() + 2, c.getWidth() - 4, kHeadH - 8,
                         juce::Justification::centredLeft, false);
 
+            const float rule = (float) (c.getY() + kHeadH) - 2.0f;
             g.setColour (juce::Colour::fromRGB (70, 70, 78));
-            g.drawLine (c.getX(), (float) kHeadH - 2.0f,
-                        (float) c.getRight(), (float) kHeadH - 2.0f);
+            g.drawLine ((float) c.getX(), rule, (float) c.getRight(), rule);
         }
 
         // Where the dragged name would be inserted.
-        if (form.dropIndex >= 0)
+        if (form.dropIndex >= 0 && form.blocksInColumn (form.dragKind) > 0)
         {
             const auto c = form.columnRect ((int) form.dragKind);
-            const int blocks = form.blocksInColumn (form.dragKind);
             const int h = blockHeightFor (form.dragKind);
-            const int y = kTopPad + kHeadH + form.dropIndex * (h + kBlockGap) - kBlockGap / 2;
-            if (blocks > 0 && y > kTopPad)
-            {
-                g.setColour (juce::Colour::fromRGB (0, 212, 170));
-                g.drawLine ((float) c.getX(), (float) y, (float) c.getRight(), (float) y);
-            }
+            const int y = c.getY() + kTopPad + kHeadH + form.dropIndex * (h + kBlockGap) - kBlockGap / 2;
+            g.setColour (juce::Colour::fromRGB (0, 212, 170));
+            g.drawLine ((float) c.getX(), (float) y, (float) c.getRight(), (float) y);
         }
     }
 
     juce::TextButton newBtn[3];
-    juce::TextButton closeBtn, cancelBtn;
-    ScaleFormWindow& form;
+    ScaleFormPanel& form;
 };
 
 // ---------------------------------------------------------------- construction
-ScaleFormWindow::ScaleFormWindow (Application& appIn)
-    : DocumentWindow ("Scale", juce::Colour (0xff232323),
-                      DocumentWindow::allButtons),
-      app (appIn)
+ScaleFormPanel::ScaleFormPanel (Application& appIn) : app (appIn)
 {
-    /* A normal OS window: a real title bar with a close button, and the app's
-       dark window colour as background (the fields are ordinary JUCE widgets
-       and take their colours from the shared LookAndFeel). */
-    setUsingNativeTitleBar (true);
-    body = new FormBody (*this);
-    /* Owned by this window (deleted in the destructor), not by the peer: with
-       "delete on exit" the peer frees it too and the window dies on close. */
-    setContentNonOwned (body, false);
-    setAlwaysOnTop (true);              // stays reachable while you click in the tracks
-    setResizable (true, true);
-    // 30 % narrower than it was (980): the three columns still show every
-    // label and field in full; the narrowest field is a secondary axis' Scale,
-    // next to its SAME and crosshair buttons. Minimise / maximise like any
-    // window (issue #54).
-    setResizeLimits (600, 260, 2400, 1600);
+    setComponentID ("scale-form");
+    body = std::make_unique<FormBody> (*this);
+    scroll.setViewedComponent (body.get(), false);
+    scroll.setScrollBarThickness (10);
+    addAndMakeVisible (scroll);
 
-    centreWithSize (690, 400);
+    // Every change already applies live: Close only closes; Cancel puts back
+    // the axes the file had when the form was opened (issue #54).
+    closeBtn.setButtonText ("Close");
+    closeBtn.setTooltip ("Close the form; the changes are already applied");
+    closeBtn.onClick = [this] { closeForm(); };
+    addAndMakeVisible (closeBtn);
+    cancelBtn.setButtonText ("Cancel");
+    cancelBtn.setTooltip ("Undo every change made to this file's axes since the form was opened, then close it");
+    cancelBtn.onClick = [this] { cancelChanges(); };
+    addAndMakeVisible (cancelBtn);
+
     rebuild();
 }
 
-ScaleFormWindow::~ScaleFormWindow()
-{
-    /* The body is a child component: take it out of the parent's child list
-       before freeing it, or both the parent and this destructor delete it. */
-    if (body != nullptr)
-    {
-        removeChildComponent (body);
-        delete body;
-        body = nullptr;
-    }
-}
+ScaleFormPanel::~ScaleFormPanel() = default;
+
+void ScaleFormPanel::paint (juce::Graphics& g) { g.fillAll (kBackground); }
 
 // -------------------------------------------------------------------- rebuild
-void ScaleFormWindow::rebuild()
+void ScaleFormPanel::rebuild()
 {
     blocks.clear();
+    noteOpenedAxes();
 
-    const auto list = app.axisEntries;
-    shown = list;
+    // Without a file there is nothing to edit: no block, the body says so.
+    shown = app.axisEntries;
+    shownForDoc = app.doc() != nullptr;
+    const auto list = shownForDoc ? app.axisEntries : sc::axes::List();
     // How many axes each column holds: the remove button only appears where
     // there is something to remove - a column's single axis is removed by
     // adding another one first.
@@ -525,130 +513,120 @@ void ScaleFormWindow::rebuild()
     }
 
     resized();
-
-    // Grow the window so every column fits (never shrink it: the user may have
-    // sized it on purpose).
-    int need = kTopPad + kHeadH;
-    for (int col = 0; col < 3; ++col)
-    {
-        int count = 0;
-        for (const auto& e : list)
-            if (e.kind == (sc::axes::Kind) col) ++count;
-        need = std::max (need, kTopPad + kHeadH
-                              + count * (blockHeightFor ((sc::axes::Kind) col) + kBlockGap)
-                              + kNewBtnH + kMargin + kBottomBarH);
-    }
-    if (body->getHeight() < need)
-        setSize (getWidth(), need + (getHeight() - body->getHeight()));
 }
 
 // --------------------------------------------------------------------- layout
-void ScaleFormWindow::resized()
+int ScaleFormPanel::columnsAcross() const
 {
-    /* The base class is what gives the content component its size; skipping it
-       leaves the body at 0 x 0 and every block invisible. */
-    juce::DocumentWindow::resized();
+    return std::clamp ((body->getWidth() - 2 * kMargin + kColGap) / (kMinColW + kColGap), 1, 3);
+}
 
-    // The base class can call resized() while the window is still being built,
-    // before the body exists.
-    if (body == nullptr) return;
+int ScaleFormPanel::layoutColumns (int width)
+{
+    body->setSize (std::max (width, kMinColW + 2 * kMargin), std::max (1, body->getHeight()));
+    const int across = columnsAcross();
+    const int colW = (body->getWidth() - 2 * kMargin - (across - 1) * kColGap) / across;
 
-    const auto b = body->getLocalBounds();
-    const int colW = std::max (120, (b.getWidth() - 2 * kColGap - 2 * kMargin) / 3);
-
-    layoutOrder.clear();
+    int top = 0, rowBottom = 0;   // the row of columns being laid out
     for (int col = 0; col < 3; ++col)
     {
-        int y = kTopPad + kHeadH;
+        if (col > 0 && col % across == 0) top = rowBottom + kBlockGap;
+        const int x = kMargin + (col % across) * (colW + kColGap);
+        int y = top + kTopPad + kHeadH;
         for (auto& blk : blocks)
         {
             if ((int) blk->kind != col) continue;
-            blk->setBounds (kMargin + col * (colW + kColGap), y, colW,
-                            blockHeightFor (blk->kind));
+            blk->setBounds (x, y, colW, blockHeightFor (blk->kind));
             y += blockHeightFor (blk->kind) + kBlockGap;
-            layoutOrder.push_back (blk->entryIndex);
         }
-        body->newBtn[col].setBounds (kMargin + col * (colW + kColGap) + 2, y,
-                                     std::min (90, colW - 4), kNewBtnH);
+        body->newBtn[col].setBounds (x + 2, y, std::min (90, colW - 4), kNewBtnH);
+        body->newBtn[col].setVisible (shownForDoc);
+        columnArea[col] = { x, top, colW, y + kNewBtnH - top };
+        rowBottom = std::max (rowBottom, columnArea[col].getBottom());
     }
+    return shownForDoc ? rowBottom + kMargin : 1;
+}
 
-    // Close / Cancel, bottom right.
-    const int by = b.getBottom() - kMargin - kNewBtnH;
-    body->cancelBtn.setBounds (b.getRight() - kMargin - kBottomBtnW, by, kBottomBtnW, kNewBtnH);
-    body->closeBtn.setBounds (body->cancelBtn.getX() - 8 - kBottomBtnW, by, kBottomBtnW, kNewBtnH);
+void ScaleFormPanel::resized()
+{
+    // Close / Cancel, bottom right, under the scrolled columns.
+    const int by = getHeight() - kMargin - kNewBtnH;
+    cancelBtn.setBounds (getWidth() - kMargin - kBottomBtnW, by, kBottomBtnW, kNewBtnH);
+    closeBtn.setBounds (cancelBtn.getX() - 8 - kBottomBtnW, by, kBottomBtnW, kNewBtnH);
 
+    const auto area = getLocalBounds().withTrimmedBottom (kBottomBarH);
+    scroll.setBounds (area);
+    int h = layoutColumns (area.getWidth());
+    if (h > area.getHeight())
+        h = layoutColumns (area.getWidth() - scroll.getScrollBarThickness());
+    body->setSize (body->getWidth(), std::max (h, area.getHeight()));
     body->repaint();
 }
 
-void ScaleFormWindow::visibilityChanged()
+void ScaleFormPanel::panelOpened (bool open)
 {
-    juce::DocumentWindow::visibilityChanged();
-    // What Cancel goes back to: the file's axes when the form was opened.
-    if (isVisible())
+    if (open && ! isOpen)
     {
-        openedWith = app.axisEntries;
-        openedDoc = (const void*) app.doc();
+        openedWith.clear();
+        noteOpenedAxes();
     }
+    isOpen = open;
 }
 
-void ScaleFormWindow::closeForm()
+void ScaleFormPanel::noteOpenedAxes()
 {
-    setVisible (false);
+    if (const auto* d = app.doc())
+        openedWith.emplace (d->id, app.axisEntries);   // kept as it was when it is there already
 }
 
-void ScaleFormWindow::cancelChanges()
+void ScaleFormPanel::closeForm()
 {
-    // Only for the file the form was opened on (a document switch since then
-    // leaves both files as they are), and never an empty list.
-    if ((const void*) app.doc() == openedDoc && ! openedWith.empty()
-        && app.axisEntries != openedWith)
-    {
-        app.setAxisEntries (openedWith, "Scale (cancelled)");
-        shown = app.axisEntries;
-        if (app.onStateChange) app.onStateChange ();
-        rebuild();
-    }
-    setVisible (false);
+    if (onCloseRequested) onCloseRequested();
 }
 
-juce::Rectangle<int> ScaleFormWindow::bottomButtonBounds (bool cancel) const
+void ScaleFormPanel::cancelChanges()
 {
-    if (body == nullptr) return {};
-    return cancel ? body->cancelBtn.getBounds() : body->closeBtn.getBounds();
+    // The active file's only (the others keep theirs), and never an empty list.
+    if (const auto* d = app.doc())
+        if (const auto it = openedWith.find (d->id);
+            it != openedWith.end() && ! it->second.empty() && app.axisEntries != it->second)
+        {
+            app.setAxisEntries (sc::axes::List (it->second), "Scale (cancelled)");
+            shown = app.axisEntries;
+            if (app.onStateChange) app.onStateChange ();
+            rebuild();
+        }
+    closeForm();
 }
 
-juce::Rectangle<int> ScaleFormWindow::columnRect (int columnIndex) const
+juce::Rectangle<int> ScaleFormPanel::bottomButtonBounds (bool cancel) const
 {
-    if (body == nullptr) return {};
-    const auto b = body->getLocalBounds();
-    const int colW = std::max (120, (b.getWidth() - 2 * kColGap - 2 * kMargin) / 3);
-    int bottom = kTopPad + kHeadH;
-    for (auto& blk : blocks)
-        if ((int) blk->kind == columnIndex)
-            bottom = std::max (bottom, blk->getBottom() + kBlockGap + kNewBtnH);
-    return { kMargin + columnIndex * (colW + kColGap), kTopPad, colW,
-             std::max (kHeadH, bottom - kTopPad) };
+    return cancel ? cancelBtn.getBounds() : closeBtn.getBounds();
 }
+
+juce::Rectangle<int> ScaleFormPanel::columnRect (int columnIndex) const
+{
+    return columnArea[std::clamp (columnIndex, 0, 2)];
+}
+
+bool ScaleFormPanel::contentScrolls() const { return body->getHeight() > scroll.getHeight(); }
 
 // ------------------------------------------------------------------ accessors
-juce::Rectangle<int> ScaleFormWindow::contentBounds() const
-{
-    return body != nullptr ? body->getLocalBounds() : juce::Rectangle<int>();
-}
+juce::Rectangle<int> ScaleFormPanel::contentBounds() const { return body->getLocalBounds(); }
 
-int ScaleFormWindow::numRows() const
+int ScaleFormPanel::numRows() const
 {
     return (int) blocks.size();
 }
 
-juce::Rectangle<int> ScaleFormWindow::rowBounds (int entryIndex) const
+juce::Rectangle<int> ScaleFormPanel::rowBounds (int entryIndex) const
 {
     for (auto& blk : blocks)
         if (blk->entryIndex == entryIndex) return blk->getBounds();
     return {};
 }
 
-int ScaleFormWindow::blocksInColumn (sc::axes::Kind kind) const
+int ScaleFormPanel::blocksInColumn (sc::axes::Kind kind) const
 {
     int n = 0;
     for (auto& blk : blocks)
@@ -656,7 +634,7 @@ int ScaleFormWindow::blocksInColumn (sc::axes::Kind kind) const
     return n;
 }
 
-int ScaleFormWindow::columnIndexOf (int entryIndex) const
+int ScaleFormPanel::columnIndexOf (int entryIndex) const
 {
     for (auto& blk : blocks)
         if (blk->entryIndex == entryIndex) return (int) blk->kind;
@@ -664,7 +642,7 @@ int ScaleFormWindow::columnIndexOf (int entryIndex) const
 }
 
 // -------------------------------------------------------------------- commit
-void ScaleFormWindow::commit (bool rebuildAfter)
+void ScaleFormPanel::commit (bool rebuildAfter)
 {
     const auto before = app.axisEntries;
     sc::axes::List out = before;
@@ -686,7 +664,7 @@ void ScaleFormWindow::commit (bool rebuildAfter)
     if (rebuildAfter) rebuild();
 }
 
-void ScaleFormWindow::addAxis (sc::axes::Kind kind)
+void ScaleFormPanel::addAxis (sc::axes::Kind kind)
 {
     auto list = app.axisEntries;
     const int n = sc::axes::countKind (list, kind) + 1;
@@ -700,7 +678,7 @@ void ScaleFormWindow::addAxis (sc::axes::Kind kind)
     rebuild();
 }
 
-void ScaleFormWindow::removeAxis (int entryIndex)
+void ScaleFormPanel::removeAxis (int entryIndex)
 {
     auto list = app.axisEntries;
     if (entryIndex < 0 || entryIndex >= (int) list.size()) return;
@@ -714,7 +692,7 @@ void ScaleFormWindow::removeAxis (int entryIndex)
 
 /* Copy the column's main axis onto this one: same units, same offset, same
    scale. The button only appears on the blocks that are not the main one. */
-void ScaleFormWindow::copyFromMain (int entryIndex)
+void ScaleFormPanel::copyFromMain (int entryIndex)
 {
     auto list = app.axisEntries;
     if (entryIndex < 0 || entryIndex >= (int) list.size()) return;
@@ -733,19 +711,16 @@ void ScaleFormWindow::copyFromMain (int entryIndex)
 }
 
 // ---------------------------------------------------------------- drag/reorder
-void ScaleFormWindow::nameDragMoved (Block* block, const juce::Point<int>& screenPos)
+void ScaleFormPanel::nameDragMoved (Block* block, const juce::Point<int>& screenPos)
 {
     dragBlock = block;
     dragKind  = block->kind;
-    const auto c = columnRect ((int) dragKind);
-    dropIndex = dropIndexFor (dragKind, c.getX () == 0 ? 0
-                        : body->getLocalPoint (nullptr, screenPos).getY());
+    dropIndex = dropIndexFor (dragKind, body->getLocalPoint (nullptr, screenPos).getY());
     body->repaint();
 }
 
-void ScaleFormWindow::nameDragEnded (Block* block, const juce::Point<int>& screenPos)
+void ScaleFormPanel::nameDragEnded (Block* block, const juce::Point<int>& screenPos)
 {
-    const auto c = columnRect ((int) block->kind);
     const int target = dropIndexFor (block->kind,
                                      body->getLocalPoint (nullptr, screenPos).getY());
     dragBlock = nullptr;
@@ -755,16 +730,16 @@ void ScaleFormWindow::nameDragEnded (Block* block, const juce::Point<int>& scree
 }
 
 /* Which position in the column the given y falls in. */
-int ScaleFormWindow::dropIndexFor (sc::axes::Kind kind, int yInBody) const
+int ScaleFormPanel::dropIndexFor (sc::axes::Kind kind, int yInBody) const
 {
     const int h = blockHeightFor (kind);
-    const int first = kTopPad + kHeadH;
+    const int first = columnRect ((int) kind).getY() + kTopPad + kHeadH;
     if (yInBody < first) return 0;
     int pos = (yInBody - first) / (h + kBlockGap);
     return std::clamp (pos, 0, std::max (0, blocksInColumn (kind) - 1));
 }
 
-bool ScaleFormWindow::moveBlockInColumn (int entryIndex, int newPositionInColumn)
+bool ScaleFormPanel::moveBlockInColumn (int entryIndex, int newPositionInColumn)
 {
     auto list = app.axisEntries;
     if (entryIndex < 0 || entryIndex >= (int) list.size()) return false;
@@ -795,13 +770,13 @@ bool ScaleFormWindow::moveBlockInColumn (int entryIndex, int newPositionInColumn
 
 /* Test hooks: press a block's own eye / remove button, exactly as a click
    does. Used to check that a control acts on its own axis. */
-void ScaleFormWindow::clickEyeFor (int entryIndex)
+void ScaleFormPanel::clickEyeFor (int entryIndex)
 {
     for (auto& blk : blocks)
         if (blk->entryIndex == entryIndex) { blk->eye.onClick(); return; }
 }
 
-ScaleFormWindow::Controls ScaleFormWindow::controlsFor (int entryIndex) const
+ScaleFormPanel::Controls ScaleFormPanel::controlsFor (int entryIndex) const
 {
     Controls c;
     for (auto& blk : blocks)
@@ -823,20 +798,20 @@ ScaleFormWindow::Controls ScaleFormWindow::controlsFor (int entryIndex) const
     return c;
 }
 
-juce::String ScaleFormWindow::eyeTooltipFor (int entryIndex) const
+juce::String ScaleFormPanel::eyeTooltipFor (int entryIndex) const
 {
     for (auto& blk : blocks)
         if (blk->entryIndex == entryIndex) return blk->eye.getTooltip();
     return {};
 }
 
-void ScaleFormWindow::clickRemoveFor (int entryIndex)
+void ScaleFormPanel::clickRemoveFor (int entryIndex)
 {
     for (auto& blk : blocks)
         if (blk->entryIndex == entryIndex && blk->del.isVisible()) { blk->del.onClick(); return; }
 }
 
-bool ScaleFormWindow::removeButtonVisibleFor (int entryIndex) const
+bool ScaleFormPanel::removeButtonVisibleFor (int entryIndex) const
 {
     for (auto& blk : blocks)
         if (blk->entryIndex == entryIndex) return blk->del.isVisible();
@@ -846,8 +821,9 @@ bool ScaleFormWindow::removeButtonVisibleFor (int entryIndex) const
 /* Re-read the document. A no-op when the blocks already mirror it: the form is
    refreshed from the shared-state callback, and refreshing while the user is
    typing would throw their edit away. */
-void ScaleFormWindow::refreshFromApp()
+void ScaleFormPanel::refreshFromApp()
 {
-    if (app.axisEntries == shown) return;
+    noteOpenedAxes();
+    if (app.axisEntries == shown && shownForDoc == (app.doc() != nullptr)) return;
     rebuild();
 }

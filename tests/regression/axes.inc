@@ -264,9 +264,7 @@ static void testAxisMigrationAndPersistence()
 
 // ------------------------------------------- A4: the form lays its columns out
 // Three columns (Time / Amplitude / Frequency), one block per axis, its
-// settings under its name, reordered by dragging the name. A DocumentWindow
-// whose resized() skips the base class leaves its content component at 0 x 0:
-// the form opens as an empty frame, which is what it used to do.
+// settings under its name, reordered by dragging the name.
 static void testScaleFormLaysOutRows()
 {
     progress ("regression axes#A4: the Scale form lays out its three columns");
@@ -280,7 +278,7 @@ static void testScaleFormLaysOutRows()
     CHECK (app.openFile (wav), "axes: open wav for the form");
     if (app.doc() == nullptr) return;
 
-    ScaleFormWindow form (app);
+    ScaleFormPanel form (app);
     form.setVisible (true);
     form.setBounds (0, 0, 1000, 420);
 
@@ -535,7 +533,7 @@ static void testAxisPickArithmeticAndControls()
                                  sc::axes::Type::AddAxis));
     CHECK (app.setAxisEntries (l2, "Scale"), "a second amplitude axis is accepted");
 
-    ScaleFormWindow form (app);
+    ScaleFormPanel form (app);
     form.setVisible (true);
     form.setBounds (0, 0, 1000, 460);
 
@@ -723,7 +721,7 @@ static void testAxisIssue54()
     // one character), Cancel puts the opening state back, Close keeps it.
     {
         const auto opened = app.axisEntries;
-        ScaleFormWindow form (app);
+        ScaleFormPanel form (app);
         form.setVisible (true);
         form.setBounds (0, 0, 700, 520);
 
@@ -752,25 +750,27 @@ static void testAxisIssue54()
         }
 
         const auto cancelR = form.bottomButtonBounds (true), closeR = form.bottomButtonBounds (false);
-        CHECK (! cancelR.isEmpty() && ! closeR.isEmpty() && form.contentBounds().contains (cancelR)
-                   && form.contentBounds().contains (closeR) && closeR.getRight() <= cancelR.getX(),
+        CHECK (! cancelR.isEmpty() && ! closeR.isEmpty() && form.getLocalBounds().contains (cancelR)
+                   && form.getLocalBounds().contains (closeR) && closeR.getRight() <= cancelR.getX(),
                "Close and Cancel sit at the bottom of the form");
         bool overlap = false;
         for (int i = 0; i < form.numRows(); ++i)
             overlap = overlap || form.rowBounds (i).intersects (cancelR) || form.rowBounds (i).intersects (closeR);
         CHECK (! overlap, "...below the axis blocks");
 
+        int closed = 0;
+        form.onCloseRequested = [&closed, &form] { ++closed; form.panelOpened (false); };
         form.cancelChanges();
-        CHECK (app.axisEntries == opened && ! form.isVisible(), "Cancel puts the axes back and closes the form");
+        CHECK (app.axisEntries == opened && closed == 1, "Cancel puts the axes back and closes the form");
 
-        form.setVisible (true);
+        form.panelOpened (true);
         auto changed = app.axisEntries;
         for (auto& e : changed) if (e.name == "Rel") e.scale = 0.005;
         CHECK (app.setAxisEntries (changed, "Scale"), "a change while the form is open");
         form.closeForm();
         bool kept = false;
         for (const auto& e : app.axisEntries) kept = kept || (e.name == "Rel" && regrAxes_near (e.scale, 0.005));
-        CHECK (kept && ! form.isVisible(), "Close keeps the changes");
+        CHECK (kept && closed == 2, "Close keeps the changes");
     }
 
     win.reset();

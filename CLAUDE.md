@@ -97,9 +97,12 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   condition holds. To drive a `TextEditor`'s link to another field, prefer `setText (t, false)` plus a
   direct `onTextChange()` call over waiting for the posted change message (flaky on loaded runners).
 - Scale form (per-file axes: units, offset, scale, order, visibility): the model is
-  `include/AxisScale.h` + `src/AxisScale.cpp`, the dialog `include/ScaleForm.h` +
-  `src/ScaleForm.cpp`, applied through `Application::setAxisEntries`; behaviour and
-  limits: `docs/scale-form.md`, tests `tests/regression/axes.inc`. The time ruler stack is laid out by
+  `include/AxisScale.h` + `src/AxisScale.cpp`, the panel `include/ScaleForm.h` +
+  `src/ScaleForm.cpp` (`ScaleFormPanel`, dock id `scale` since issue #307, closed by default, floats the first
+  time, `MainWindow::openScaleForm`), applied through `Application::setAxisEntries`; behaviour and
+  limits: `docs/scale-form.md`, tests `tests/regression/axes.inc`, `scale_307.inc` (`SC_SCALE307_SNAPSHOT=<folder>`).
+  A desktop time ruler's label is `formatRulerTime (displayed, mode, step)` (`include/TimeFormat.h`): the axis' unit at
+  every zoom, the step's decimals; an extra time axis' labels are `sc::axes::timeTickLabels`. The time ruler stack is laid out by
   `sc::axes::timeStrip`; a view that draws it at the top hangs it from `rulerAnchorTop()`, above the dedicated
   tracks' strip it keeps under the ruler (`setTablesTopInset`: Music Sheet, Tables; issue #295, tests
   `tests/regression/ruler_295.inc`).

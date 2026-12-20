@@ -83,6 +83,55 @@ juce::String formatClockTime (double t, int maxDecimals)
     return neg ? "-" + s : s;
 }
 
+int decimalsForStep (double step)
+{
+    if (! std::isfinite (step) || step <= 0.0) return 0;
+    double scaled = step;
+    for (int d = 0; d < 9; ++d, scaled *= 10.0)
+    {
+        const double nearest = std::round (scaled);
+        if (nearest >= 1.0 && std::abs (scaled - nearest) < 1e-6 * nearest) return d;
+    }
+    return 9;
+}
+
+juce::String formatClockFixed (double t, int decimals)
+{
+    if (! std::isfinite (t)) t = 0.0;
+    decimals = std::clamp (decimals, 0, 9);
+    int64_t unit = 1;
+    for (int i = 0; i < decimals; ++i) unit *= 10;
+
+    // Rounded as a whole, so that a fraction that rounds up carries over.
+    const int64_t total = std::llround (std::abs (t) * (double) unit);
+    const int64_t whole = total / unit;
+    const int64_t h = whole / 3600, m = (whole % 3600) / 60, sec = whole % 60;
+
+    juce::String s;
+    if (t < 0.0 && total != 0) s << "-";
+    if (h > 0)
+        s << h << ":" << juce::String (m).paddedLeft ('0', 2);
+    else
+        s << m;
+    s << ":" << juce::String (sec).paddedLeft ('0', 2);
+    if (decimals > 0)
+        s << "." << juce::String (total % unit).paddedLeft ('0', decimals);
+    return s;
+}
+
+juce::String formatRulerTime (double d, TimeAxisMode m, double step)
+{
+    if (m == TimeAxisMode::Sample)
+        return juce::String ((int64_t) std::llround (d));
+
+    const int decimals = decimalsForStep (step);
+    if (m != TimeAxisMode::Seconds)
+        return formatClockFixed (d, decimals);
+
+    if (step > 0.0 && std::abs (d) < step * 1e-6) d = 0.0;   // rounding noise at the origin: no "-0.0"
+    return decimals > 0 ? juce::String (d, decimals) : juce::String ((int64_t) std::llround (d));
+}
+
 juce::String formatFooterTime (double t)
 {
     if (!std::isfinite (t) || t < 0.0) t = 0.0;

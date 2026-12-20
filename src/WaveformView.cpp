@@ -2016,6 +2016,7 @@ juce::String WaveformView::zeroLineLabel (int waveVScaleMode)
 
 void WaveformView::drawRuler (juce::Graphics& g)
 {
+    rulerLabels_.clearQuick();
     if (!showTimeRuler) return;   // stacked dual view: the other view draws it
     const auto pr = plotRect();
     const double w = shownSpan();   // the collapsed sections take no room (issue #283)
@@ -2116,14 +2117,9 @@ void WaveformView::drawRuler (juce::Graphics& g)
                                 timeToX (tm), std::max (sepY, minorEnd), 1.0f);
                 }
 
-            juce::String label;
-            switch (mode)
-            {
-                case TimeAxisMode::Sample:     label = juce::String ((int64_t) std::llround (d)); break;
-                case TimeAxisMode::Seconds:    label = juce::String (d, 4); break;
-                case TimeAxisMode::TimeOffset: label = formatClockTime (d, 4); break;
-                default:                       label = formatTimeTickLabel (d, major, w); break;
-            }
+            // In the axis' own unit at every zoom (issue #307).
+            const juce::String label = formatRulerTime (d, mode, major);
+            rulerLabels_.add (label);
 
             g.setColour (sc::axes::axisLabelColour());
             // Below the ticks when the ruler hangs under the plot (its ticks point

@@ -3289,7 +3289,8 @@ cursor probes and the marker panel) until changed again and are not persisted
 across restarts.
 
 - **Time Axis** (both views):
-  - **Time** (default): seconds, with clock-style labels past a minute.
+  - **Time** (default): a clock (`m:ss`, `h:mm:ss` from one hour on) at every
+    zoom, with the decimals the tick step needs (issue #307).
   - **Time Offset...**: a dialog asks for the time that should appear at the
     playhead position — plain seconds (`-123.5`) or clock style
     (`hh:mm:ss.xxxx`, negative and multi-hour values both work); from then on
@@ -3301,8 +3302,9 @@ across restarts.
     zoom (samples-per-pixel), so numbers stay visible at every magnification,
     and footer/marker fields accept integer or decimal sample counts (the
     length field is a duration in samples).
-- **Scale...** (both views): the **Scale form**, one modeless dialog in its own
-  window (title bar with a close button) that stays above the main window: three
+- **Scale...** (both views, also **Window > Scale**): the **Scale form**, a dock
+  panel since issue #307 (it floats over the main window the first time, docks
+  like the others, and comes back where it was): three
   columns (Time / Amplitude / Frequency), one block per axis with its settings
   stacked under its name, **New** at the bottom of each column, **SAME** to copy
   the column's main axis, and reordering by **dragging a name** inside its
@@ -3321,7 +3323,9 @@ across restarts.
   `hh:mm:ss.xxxx` / `ss.xxxx` / `samples` for time, `dB` / `None` / `Volt` /
   `Pascal` / `g` for amplitude (a physical unit calibrates the file, as the old
   "Set Unit and Scale" did, with one scale value per channel), and `Hz` / `%`
-  (of Nyquist) / `None` for frequency.
+  (of Nyquist) / `None` for frequency. The time rulers keep the unit at every
+  zoom (issue #307): a clock, or plain seconds, with no decimals when zoomed
+  out and more as one zooms in, the same number on every label.
 - **Crosshair buttons take a value from the track instead of the keyboard.**
   Next to a time axis's **Offset**: the time the playhead should show, which
   sets the offset. Next to a time axis's **Scale**: the times the selection's
@@ -3343,8 +3347,8 @@ across restarts.
   left side), a secondary axis uses the same smaller type as the extra time
   axes, and its strip is narrower (38 px against the main 60). A frequency axis is always shared by
   every channel row (the engine renders one frequency window per spectrogram).
-  The form is modeless and stays on top on purpose: the tracks and the readouts
-  update live while you move the playhead or click a reference.
+  The tracks and the readouts update live while the form is open and you move
+  the playhead or click a reference.
 - **Every axis of a track reserves the same space**: all three tracks share one
   axis-strip width (the widest label set wins) and one ruler stack height (the
   normal 24 px ruler plus a narrower 18 px strip per extra time axis, the main
