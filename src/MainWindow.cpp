@@ -574,6 +574,12 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     // Window > Issues (issue #258): the active file's issues.
     issuesPanel_ = std::make_unique<IssuesPanel> (app);
     issuesPanel_->onCloseRequested = [this] { setPanelVisible ("issues", false); };
+    // Window > Scale (issue #307; a window of its own until then): the active
+    // file's axes.
+    scalePanel_ = std::make_unique<ScaleFormPanel> (app);
+    scalePanel_->onCloseRequested = [this] { setPanelVisible ("scale", false); };
+    scalePanel_->onPickRequest = [this] (int entryIndex, ScaleFormPanel::PickAction action)
+    { handleScalePick (entryIndex, action); };
     // Window > Stereo Pan Control (issue #285; a window under Effects until
     // then): Apply is an edit of the active file (a streamed one is loaded first).
     panCtlPanel_ = std::make_unique<sc::panctl::PanControlView> (app);
@@ -777,8 +783,9 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
             const bool help = (juce::String (e.id) == "help");      // its lists and the topic's text
             const bool config = (juce::String (e.id) == "config");  // its rows, no scrolling
             const bool pan = (juce::String (e.id) == "stereopan");  // its map (issue #285)
-            dock_->registerPanel ({ e.id, e.name, c, true, pan ? 640 : map ? 900 : wide ? 780 : (help || config) ? 440 : 340,
-                                    pan ? 490 : map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
+            const bool scale = (juce::String (e.id) == "scale");    // its three columns, as the window it was (issue #307)
+            dock_->registerPanel ({ e.id, e.name, c, true, scale ? 690 : pan ? 640 : map ? 900 : wide ? 780 : (help || config) ? 440 : 340,
+                                    scale ? 400 + sc::dock::style::kTabStripH : pan ? 490 : map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
         }
     dock_->setClosedByDefault ("fileinfo");   // issue #67: also in layouts saved before it existed
     dock_->setClosedByDefault ("markersfolder");   // #93: floats on demand from the Folder... button
@@ -788,6 +795,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     dock_->setClosedByDefault ("config");   // #234: off for new users, opened from the Window menu
     dock_->setClosedByDefault ("issues");   // #258: off for new users; the first time, in the top-left group
     dock_->setClosedByDefault ("stereopan");   // #285: off for new users, opened from the Window menu
+    dock_->setClosedByDefault ("scale");   // #307: off for new users, opened from the Scale... menu items or the Window menu
     // A panel with no remembered place joins its default group (the one of
     // Frequency Analysis or Spectral Controls).
     for (const auto& e : leftPanelEntries ())
@@ -795,8 +803,8 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         const juce::String id (e.id);
         if (id == "soundmap" || id == "help")
             continue;   // no buddy: the first time it floats, centred on the main window (#146, #238)
-        if (id == "soundmap" || id == "config" || id == "stereopan")
-            continue;   // no buddy: the first time it floats, centred on the main window (#146, #234, #285)
+        if (id == "soundmap" || id == "config" || id == "stereopan" || id == "scale")
+            continue;   // no buddy: the first time it floats, centred on the main window (#146, #234, #285, #307)
         dock_->setDefaultBuddy (id, e.defaultTop ? (id == "fft" ? "history" : "fft")
                                                  : (id == "controls" ? "markers" : "controls"));
     }
@@ -1514,7 +1522,6 @@ MainWindow::~MainWindow()
     dirWin_.reset ();
     cohWin_.reset ();
     stemWin_.reset ();
-    scaleForm.reset ();
 
     // The Application outlives this window (tests reuse it; shutdown resets
     // the window first): uninstall every callback that captured `this`.
@@ -2063,6 +2070,7 @@ const char* MainWindow::panelIdFor (juce::Component* c) const
     if (c == configPanel_.get())        return "config";
     if (c == issuesPanel_.get())        return "issues";
     if (c == panCtlPanel_.get())        return "stereopan";
+    if (c == scalePanel_.get())         return "scale";
     return nullptr;
 }
 
@@ -2112,6 +2120,9 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         // Stereo Pan Control (issue #285; was a window under Effects): closed
         // everywhere until opened from the Window menu; floats the first time.
         { "stereopan",   "Stereo Pan Control", true  },
+        // Scale (issue #307; was a window): closed everywhere until opened from
+        // a Scale... menu item or the Window menu; floats the first time.
+        { "scale",       "Scale",              true  },
     };
 }
 
@@ -2152,6 +2163,7 @@ juce::Component* MainWindow::panelForId (const juce::String& id) const
     if (id == "config")      return configPanel_.get ();
     if (id == "issues")      return issuesPanel_.get ();
     if (id == "stereopan")   return panCtlPanel_.get ();
+    if (id == "scale")       return scalePanel_.get ();
     return nullptr;
 }
 
@@ -2260,6 +2272,8 @@ void MainWindow::handlePanelOpenChanged (const juce::String& id, bool open)
 {
     if (id == "fft" || id == "musicsheet")
         repaintTracks();   // its stored curves' ranges / the notes show only while it is open (#171, #225)
+    if (id == "scale" && scalePanel_ != nullptr)
+        scalePanel_->panelOpened (open);   // what its Cancel goes back to
     if (id == "video" && ! dockLoading_)
     {
         if (open)
@@ -2403,7 +2417,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockGroup ({ "tables", "video" }), 0.26 } }), 0.57 },
             { dockSplit (false, {
                   { dockGroup ({ "controls", "drawing" }), 0.55 },
-                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan" });
+                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale" });
 
     if (id == "analysis")
         // A wide Frequency Analysis beside the Editor, three groups below.
@@ -2414,7 +2428,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
             { dockSplit (true, {
                   { dockGroup ({ "controls", "selection", "drawing" }), 0.34 },
                   { dockGroup ({ "markers", "transcription", "history" }), 0.33 },
-                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan" });
+                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale" });
 
     if (id == "video")
         // The picture large above the Editor.
@@ -2426,7 +2440,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockSplit (true, {
                         { dockGroup ({ "video" }), 0.55 },
                         { dockGroup ({ "controls", "fft" }), 0.45 } }), 0.46 },
-                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan" });
+                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale" });
 
     // "default": the classic arrangement - a left column with two groups
     // beside the Editor. Frequency Analysis is the selected tab, Model sits
@@ -2436,7 +2450,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
         { dockSplit (false, {
               { dockGroup ({ "fft", "python", "tables", "model", "video" }, "fft"), 0.52 },
               { dockGroup ({ "controls", "markers", "transcription", "selection", "drawing" }), 0.48 } }), 0.245 },
-        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan" });
+        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale" });
 }
 
 std::vector<sc::dock::Workspaces::Entry> MainWindow::builtInWorkspaces() const
@@ -2479,6 +2493,7 @@ juce::var MainWindow::legacyLeftLayout() const
     closed.addIfNotAlreadyThere ("config");
     closed.addIfNotAlreadyThere ("issues");
     closed.addIfNotAlreadyThere ("stereopan");
+    closed.addIfNotAlreadyThere ("scale");
     juce::StringArray top = ids (sep < 0 ? saved : saved.substring (0, sep));
     juce::StringArray bottom = ids (sep < 0 ? juce::String () : saved.substring (sep + 1));
     for (const auto& id : closed)
@@ -3561,7 +3576,7 @@ void MainWindow::syncSharedState()
     // them (an undo, another session), it has to follow, or its controls would
     // act on the state they were built from. refreshFromApp() does nothing when
     // nothing changed, so typing in a field is never thrown away.
-    if (scaleForm) scaleForm->refreshFromApp();
+    if (scalePanel_) scalePanel_->refreshFromApp();
     // Window > Configuration > View (issue #260) shows the current states.
     if (configPanel_) configPanel_->refreshView();
 
@@ -8051,9 +8066,9 @@ void MainWindow::armRefClick (Application::RefClickTarget target)
     if (statusBar) statusBar->setModeText ("Place the reference point in the spectrogram...");
 }
 
-/* Open (or raise) the Scale form. Modeless and always on top on purpose: the
-   form stays usable while the playhead moves and while references are clicked
-   in the tracks, which is how the old alternative-scale flow was used. */
+/* Open (or raise) the Scale form, a dock panel since issue #307: it stays
+   usable while the playhead moves and while references are clicked in the
+   tracks, which is how the old alternative-scale flow was used. */
 void MainWindow::openScaleForm (int axisKind)
 {
     if (app.doc() == nullptr)
@@ -8062,16 +8077,10 @@ void MainWindow::openScaleForm (int axisKind)
         return;
     }
 
-    if (scaleForm == nullptr)
-        scaleForm = std::make_unique<ScaleFormWindow> (app);
-
-    scaleForm->setKindForNewAxis ((sc::axes::Kind) std::clamp (axisKind, 0, 2));
-    scaleForm->onPickRequest = [this] (int entryIndex, ScaleFormWindow::PickAction action)
-    { handleScalePick (entryIndex, action); };
-    scaleForm->refreshFromApp();
-    scaleForm->setVisible (true);
-    scaleForm->toFront (false);
-    scaleForm->setAlwaysOnTop (true);
+    scalePanel_->setKindForNewAxis ((sc::axes::Kind) std::clamp (axisKind, 0, 2));
+    scalePanel_->refreshFromApp();
+    setPanelVisible ("scale", true);   // where it was last, else floating over this window
+    dock_->showPanel ("scale");
 }
 
 // Footer "View:" / "Sel:" double-click (issue #110): select exactly the time
@@ -8641,7 +8650,7 @@ void MainWindow::openActiveDocFolder()
    axis and on the action: an offset that makes the playhead read a given time,
    an offset + scale that make a selection's two ends read the typed times, or a
    reference point placed by clicking in the track. */
-void MainWindow::handleScalePick (int entryIndex, ScaleFormWindow::PickAction action)
+void MainWindow::handleScalePick (int entryIndex, ScaleFormPanel::PickAction action)
 {
     auto list = app.axisEntries;
     if (entryIndex < 0 || entryIndex >= (int) list.size()) return;
@@ -8649,7 +8658,7 @@ void MainWindow::handleScalePick (int entryIndex, ScaleFormWindow::PickAction ac
     const double rate = app.audioEngine().sampleRate();
     const bool clockUnits = (e.kind == sc::axes::Kind::Time && e.units == 0);
 
-    if (action == ScaleFormWindow::PickAction::OffsetFromPlayhead)
+    if (action == ScaleFormPanel::PickAction::OffsetFromPlayhead)
     {
         if (! app.audioEngine().isFileLoaded()) return;
         double v = 0.0;
@@ -8660,7 +8669,7 @@ void MainWindow::handleScalePick (int entryIndex, ScaleFormWindow::PickAction ac
             return;
         e.offset = sc::axes::offsetForDisplayedValue (e, app.playhead, v, rate);
     }
-    else if (action == ScaleFormWindow::PickAction::TimeScaleFromSelection)
+    else if (action == ScaleFormPanel::PickAction::TimeScaleFromSelection)
     {
         const auto sel = app.selection;
         if (sel.getLength() <= 1e-9)
@@ -8717,7 +8726,7 @@ void MainWindow::handleScalePick (int entryIndex, ScaleFormWindow::PickAction ac
     }
 
     if (! app.setAxisEntries (list, "Scale")) return;
-    if (scaleForm) scaleForm->refreshFromApp();
+    if (scalePanel_) scalePanel_->refreshFromApp();
     syncSharedState();
 }
 
@@ -8815,7 +8824,7 @@ void MainWindow::handleRefClickPlaced (double tSecs, double fHz)
         const int entry = pendingScaleEntry;
         pendingScaleEntry = -1;
         if (entry >= 0) applyScaleReference (entry, fHz, v);
-        if (scaleForm) scaleForm->refreshFromApp();
+        if (scalePanel_) scalePanel_->refreshFromApp();
         return;
     }
 

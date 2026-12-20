@@ -2,6 +2,7 @@
 #include "AxisScale.h"
 #include "TimeFormat.h"   // formatClockTime / parseTimeText
 
+#include <algorithm>
 #include <cmath>
 
 namespace sc::axes
@@ -661,6 +662,40 @@ void drawExtraVerticalAxis (juce::Graphics& g, const Entry& e,
     }
 }
 
+juce::StringArray timeTickLabels (const Entry& e, const Ticks& ticks, double rate)
+{
+    juce::StringArray out;
+    if (e.units == 2)
+    {
+        for (const auto& tk : ticks) out.add (formatTime (e, tk.second, rate));
+        return out;
+    }
+
+    // Four decimals, or as many as tell two neighbours apart at a deep zoom,
+    // less the zeros that end every label.
+    int decimals = 4;
+    if (ticks.size() > 1)
+        if (const double gap = std::abs (displayValueTime (e, ticks[1].second, rate)
+                                         - displayValueTime (e, ticks[0].second, rate)); gap > 0.0)
+            decimals = std::clamp ((int) std::ceil (-std::log10 (gap)) + 1, 4, 9);
+    std::vector<int64_t> units;
+    for (const auto& tk : ticks)
+        units.push_back (std::llround (displayValueTime (e, tk.second, rate) * std::pow (10.0, decimals)));
+    while (decimals > 0 && std::all_of (units.begin(), units.end(), [] (int64_t u) { return u % 10 == 0; }))
+    {
+        for (auto& u : units) u /= 10;
+        --decimals;
+    }
+
+    for (const int64_t u : units)
+    {
+        const double v = (double) u / std::pow (10.0, decimals);
+        out.add (e.units == 0 ? formatClockFixed (v, decimals)
+                              : decimals > 0 ? juce::String (v, decimals) : juce::String (u));
+    }
+    return out;
+}
+
 void drawExtraTimeAxis (juce::Graphics& g, const Entry& e,
                         juce::Rectangle<int> strip, const Ticks& ticks, double rate)
 {
@@ -676,13 +711,14 @@ void drawExtraTimeAxis (juce::Graphics& g, const Entry& e,
 
     g.setFont (juce::Font { juce::FontOptions (8.5f) });
     g.setColour (axisMinorLabelColour());
-    for (const auto& tk : ticks)
+    const auto labels = timeTickLabels (e, ticks, rate);
+    for (int i = 0; i < (int) ticks.size(); ++i)
     {
-        const int x = (int) std::lround (tk.first);
+        const int x = (int) std::lround (ticks[(size_t) i].first);
         if (x < strip.getX() || x >= strip.getRight()) continue;
         g.drawLine ((float) x + 0.5f, (float) strip.getY(),
                     (float) x + 0.5f, (float) strip.getY() + 3.0f, 1.0f);
-        g.drawText (formatTime (e, tk.second, rate),
+        g.drawText (labels[i],
                     juce::Rectangle<int> (x + 3, strip.getY() + 3,
                                          std::max (1, strip.getRight() - x - 6),
                                          strip.getHeight() - 5),

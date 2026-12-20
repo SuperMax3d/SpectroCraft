@@ -10,7 +10,7 @@
 #include "Appearance.h"   // Window > Configuration (issue #234)
 #include "MusicNotation.h"   // the Music Sheet's notes over the spectrogram (issue #225)
 #include "Diagnostics.h"
-#include "WaveformView.h"   // niceTimeStep / formatTimeTickLabel (shared ruler style)
+#include "WaveformView.h"   // niceTimeStep / formatRulerTime (shared ruler style)
 #include "AudioEngine.h"
 #include "MarkerManager.h"
 #include "TrackIndicators.h"
@@ -2687,6 +2687,7 @@ bool SpectralView::renderSpectralRows (SpectralEngine& spectral, AudioEngine& au
 // (F9 "spectrogram only" mode).
 void SpectralView::drawTimeRuler (juce::Graphics& g)
 {
+    rulerLabels_.clearQuick();
     const auto pr = plotRect();
     const double w = shownSpan();   // the collapsed sections take no room (issue #283)
     if (w <= 0 || pr.getWidth() <= 0 || rulerH() <= 0)
@@ -2792,14 +2793,9 @@ void SpectralView::drawTimeRuler (juce::Graphics& g)
                                 timeToX (tm), std::max (sepY, minorEnd), 1.0f);
                 }
 
-            juce::String label;
-            switch (mode)
-            {
-                case TimeAxisMode::Sample:     label = juce::String ((int64_t) std::llround (d)); break;
-                case TimeAxisMode::Seconds:    label = juce::String (d, 4); break;
-                case TimeAxisMode::TimeOffset: label = formatClockTime (d, 4); break;
-                default:                       label = formatTimeTickLabel (d, major, w); break;
-            }
+            // In the axis' own unit at every zoom (issue #307).
+            const juce::String label = formatRulerTime (d, mode, major);
+            rulerLabels_.add (label);
 
             g.setColour (sc::axes::axisLabelColour());
             // Below the ticks when the ruler hangs under the plot (its ticks point

@@ -331,6 +331,8 @@ public:
         top without one. Issue #295: the stack was drawn just above the plot,
         under the tracks, and its own band at the top stayed empty. */
     int rulerAnchorTop() const { return plotRect().getY() - topTracksInset(); }
+    /** The main time ruler's labels as last drawn, left to right (tests). */
+    const juce::StringArray& rulerLabels() const noexcept { return rulerLabels_; }
 
     /** Reserves `px` pixels below the top time ruler for the dedicated tables
         track (MainWindow places it there when the ruler is at the top). */
@@ -440,6 +442,7 @@ private:
         the row's height (issue #155). */
     float overlayY (double v, bool tied, float center, float rowH) const;
     void drawRuler (juce::Graphics& g);
+    juce::StringArray rulerLabels_;
     /** The amplitude grid lines alone, drawn BEFORE the waveforms so they sit
         behind the signal (the labels stay in drawAmplitudeAxis). */
     void drawAmplitudeGrid (juce::Graphics& g, const std::vector<juce::Rectangle<int>>& rows,

@@ -461,6 +461,8 @@ public:
         top without one. Issue #295: the stack was drawn just above the plot,
         under the tracks, and its own band at the top stayed black. */
     int rulerAnchorTop() const;
+    /** The main time ruler's labels as last drawn, left to right (tests). */
+    const juce::StringArray& rulerLabels() const noexcept { return rulerLabels_; }
 
     // Axis/ruler placement (View menu): the frequency axis sits on the left by
     // default and can be moved to the right; the time ruler sits at the top
@@ -865,6 +867,7 @@ private:
     Settings effectiveSettingsForRender (const Settings& base, int widthPx, int rowHeightPx) const;
 
     void drawTimeRuler (juce::Graphics& g);
+    juce::StringArray rulerLabels_;
     void drawFrequencyRuler (juce::Graphics& g);
 
     // 1/3 octave band overlay (View > Show 1/3 Octave Grid): thin white

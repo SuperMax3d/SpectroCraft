@@ -1,6 +1,6 @@
 # The Scale form
 
-One dialog for every axis of a file. It replaces the waveform/spectrogram
+One panel for every axis of a file. It replaces the waveform/spectrogram
 context-menu **Scale** submenu and the **Alternative Scale** submenu, and the
 the old Files panel's **Set Unit and Scale** dialog (that panel is gone; the
 document list is now **File > Loaded Files**).
@@ -10,10 +10,13 @@ Opened from:
 - right-click on the waveform or the spectrogram → **Scale...**
 - **File > Loaded Files > Scale...**
 - right-click on the Editor's tab or its header menu → **Scale...**
+- **Window > Scale**
 
-The window is a **normal window** (its own title bar with a close button) that
-is **modeless and stays above the other windows**: the tracks keep reacting
-while you move the playhead or click a reference, which is how the
+It is a **dock panel** (id `scale`, issue #307; a window of its own until then):
+closed for a new user, it floats over the main window the first time, with the
+size its window had, and can be docked like the other panels. Its place is
+remembered with the workspace, closed or not, across restarts. The tracks keep
+reacting while you move the playhead or click a reference, which is how the
 alternative-scale flow was used. Every change applies immediately (live
 preview).
 
@@ -80,6 +83,9 @@ axes as a vertical stack:
   clearly goes vertically, so selecting text keeps working. A green line shows
   where the block will land.
 - **New** at the bottom of a column adds an axis of that kind.
+- A panel narrower than three columns (188 px each, the width a secondary axis'
+  fields need) puts them in two, or in one, under each other; what does not fit
+  in its height scrolls above **Close** and **Cancel**.
 - Only time axes have an **Offset**; amplitude and frequency axes are
   multipliers.
 
@@ -174,8 +180,19 @@ digit of the tick value (`sc::axes::formatTickNumber`): the main axis used to
 round to one decimal of kHz and an extra axis labelled the main axis' positions
 in its own unit, rounded, so a line at 1605 Hz read "1.6 kHz". Extra strips
 spell the unit out (`sc::axes::formatFrequencyTick`: `1.25 kHz`, `12.5 %`).
-The time rulers already tick at nice displayed values, and the amplitude axes
-label fixed dB levels with their exact converted value.
+The time rulers tick at nice displayed values, and the amplitude axes label
+fixed dB levels with their exact converted value.
+
+**A time ruler keeps its axis' unit at every zoom** (issue #307):
+`hh:mm:ss.xxxx` is a clock (`2:40`, `0:07.25`, `1:02:35.5`, the hours from one
+hour on) and `ss.xxxx` plain seconds (`160`, `160.5`). Both show the decimals
+the tick step needs, the same for every label: none when zoomed out, more as
+one zooms in, past four at the deepest zooms (`formatRulerTime` in
+`include/TimeFormat.h`). The clock used to turn into plain seconds with less
+than a minute in view, then into `380.5ms`, and `ss.xxxx` always showed four
+decimals. An extra time axis labels the main ruler's ticks, with the fewest
+decimals that write them all exactly (`sc::axes::timeTickLabels`). The mobile
+app's ruler, which has no unit setting, keeps its short labels.
 
 A Footer Only axis adds no strip.
 
@@ -239,14 +256,16 @@ chooses which axis labels its graphs: Hz or any frequency axis (ticks at nice
 values of that unit, as above; the 1/3-octave mode keeps its band centres), and
 the file's calibration or any amplitude axis.
 
-## The window
+## Close and Cancel
 
 **Close** and **Cancel** sit at the bottom right. Every change applies live, so
-Close only closes; Cancel puts back the axes the file had when the form was
-opened (one undoable step) and closes. Typing in a name, offset or scale field
-applies live without rebuilding the form, so the field keeps the keyboard focus
-(it was rebuilt after every character). The window opens 690 px wide (it was
-980), is resizable down to 600 px, and can be minimised and maximised.
+Close only closes the panel; Cancel puts back the axes the active file had when
+the panel was opened (one undoable step) and closes it. With several files open,
+each has its own starting point - its axes when the panel was opened, or when
+the file was opened after that - and Cancel touches the active one only. Typing
+in a name, offset or scale field applies live without rebuilding the form, so the
+field keeps the keyboard focus (it was rebuilt after every character). Without a
+file, the panel says so and has nothing to edit.
 
 ## Tests
 
@@ -254,7 +273,10 @@ applies live without rebuilding the form, so the field keeps the keyboard focus
 default one-axis-per-kind state, the shared strip width and ruler stack growing
 with an added axis and shrinking again on undo, strip/ruler geometry, footer
 readouts and Go to Time parsing, the main axis' offset and scale, migration of
-the legacy state, and the metadata round trip.
+the legacy state, and the metadata round trip. `tests/regression/scale_307.inc`
+covers the rulers' labels at every zoom and the panel (its first place, docking,
+restarts, Cancel per file, narrow widths; `SC_SCALE307_SNAPSHOT=<folder>` writes
+pictures).
 
 ## Not done yet
 

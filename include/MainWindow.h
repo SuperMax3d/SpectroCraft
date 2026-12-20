@@ -9,7 +9,7 @@
 #include "ScrollBars.h"
 #include "TablesTrack.h"
 #include "Panels.h"
-#include "ScaleForm.h"   // ScaleFormWindow::PickAction in handleScalePick
+#include "ScaleForm.h"   // ScaleFormPanel::PickAction in handleScalePick
 #include "Docking.h"   // Adobe-style docking workspace (panel groups, floating windows)
 #include "MainToolbar.h"   // the toolbar in the menu bar row (issue #43)
 #include "BlindSeparationWindow.h"   // Effects > Blind Source Separation (issue #68)
@@ -106,7 +106,7 @@ private:
     juce::Label* resultLabel_ = nullptr;
 };
 
-class ScaleFormWindow;   // the Scale form (include/ScaleForm.h)
+class ScaleFormPanel;   // the Scale form (include/ScaleForm.h)
 
 class MainWindow : public juce::DocumentWindow,
                    private juce::KeyListener,
@@ -512,12 +512,12 @@ public:
     /* A Scale form crosshair button: work out an axis entry's offset / scale
        from the track - the playhead, a selection's ends, or a reference point
        the user is about to click in the waveform or spectrogram. */
-    void handleScalePick (int entryIndex, ScaleFormWindow::PickAction action);
+    void handleScalePick (int entryIndex, ScaleFormPanel::PickAction action);
     void applyScaleReference (int entryIndex, double mainValue, double typedValue);
     int pendingScaleEntry = -1;   // the axis a reference click is being placed for
     /** Opens (or raises) the Scale form for the given axis kind
-        (sc::axes::Kind): the modeless, always-on-top dialog that replaces the
-        old Scale / Alternative Scale submenus. */
+        (sc::axes::Kind): the dock panel "scale" (issue #307; a window that
+        replaced the old Scale / Alternative Scale submenus until then). */
     void openScaleForm (int axisKind);
     /** Reveal the active document's file in the file browser. */
     void openActiveDocFolder();
@@ -913,8 +913,7 @@ public:
         non-empty, parseable field (main axis mode or an alternative time
         reference). Ctrl+G. */
     void showGoToTimeDialog();
-    /** The Scale form, kept open while the tracks keep reacting. */
-    std::unique_ptr<ScaleFormWindow> scaleForm;
+    ScaleFormPanel* scaleFormPanel() const noexcept { return scalePanel_.get(); }
     /** Shows every channel in both views (View > All Channels; also the
         solo-off half of the Ctrl/Shift+click and Ctrl+Shift+N toggles). */
     void showEveryChannel();
@@ -1338,6 +1337,7 @@ private:
     std::unique_ptr<BlindSeparationWindow> bssWin_;   // Effects > Blind Source Separation (issue #68)
     std::unique_ptr<DirectionalityWindow> dirWin_;    // Effects > Directionality Extractor (issue #185)
     std::unique_ptr<CoherenceWindow> cohWin_;         // Effects > Coherence Extractor (issue #236)
+    std::unique_ptr<ScaleFormPanel> scalePanel_;   // Window > Scale, the Scale... menu items (issue #307)
     std::unique_ptr<sc::panctl::PanControlView> panCtlPanel_;   // Window > Stereo Pan Control (issues #247, #285)
     std::unique_ptr<ReverbWindow> reverbWin_;         // Effects > Reverberation Analysis
 

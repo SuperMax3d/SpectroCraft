@@ -16,12 +16,27 @@
     1h/2h/5h/...). */
 double niceTimeStep (double pxPerSec);
 
-/** Formats a ruler tick value for the chosen step. When the visible range
-    `span` exceeds one minute the labels switch to clock style - m:ss above a
+/** The mobile app's ruler label (the desktop's rulers follow the axis' unit:
+    formatRulerTime). When the visible range `span` exceeds one minute the labels switch to clock style - m:ss above a
     minute, h:mm:ss above an hour (fractional seconds only if the step is
     sub-second). Below that: whole seconds when coarse ("45"), and ms/us at
     deep zooms ("2ms", "500us"). */
 juce::String formatTimeTickLabel (double t, double step, double span);
+
+/** How many decimals write every multiple of `step` exactly: 0 for whole
+    seconds, 1 for 0.5, 2 for 0.02, 4 for 0.0005 (at most 9). */
+int decimalsForStep (double step);
+
+/** The clock units' text with exactly `decimals` digits after the seconds:
+    "2:40", "0:07.250", "1:02:35.5" (hours only from one hour on). */
+juce::String formatClockFixed (double t, int decimals);
+
+/** A time ruler's label for the displayed value `d` (seconds, or a sample
+    count) of an axis in mode `m`, ticks every `step`. The axis' unit decides
+    the form at every zoom (issue #307): clock for hh:mm:ss.xxxx, plain seconds
+    for ss.xxxx. The decimals are those the step needs, the same for every
+    label of the ruler: none when zoomed out, more as one zooms in. */
+juce::String formatRulerTime (double d, TimeAxisMode m, double step);
 
 /** Clock-style formatting of an absolute time or duration:
     m:ss[.dddd] below one hour, h:mm:ss[.dddd] above it, with up to

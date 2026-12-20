@@ -241,6 +241,11 @@ juce::Colour axisMinorLabelColour();
 juce::Colour axisGridColour();
 juce::Colour axisStripFill();
 
+/** An extra time axis' labels at the main ruler's ticks, in the axis' own
+    unit: the fewest decimals that write them all exactly, the same for every
+    label (issue #307). */
+juce::StringArray timeTickLabels (const Entry& e, const Ticks& ticks, double rate);
+
 /** Labels one extra axis strip for the collected ticks. `mainIsTime` selects
     the value conversion (seconds / normalised amplitude / Hz). */
 void drawExtraVerticalAxis (juce::Graphics& g, const Entry& e,
