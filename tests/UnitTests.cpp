@@ -2237,6 +2237,14 @@ static juce::File findTestDataFile (const juce::String& name)
 static void testScrollBars()
 {
     // ---- Time scrollbar: track = whole file, thumb = view window.
+    {   // An empty document (duration 0) shown after another one: the thumb stays in the bar.
+        TimeScrollBar empty;
+        empty.setSize (400, 18);
+        empty.setWindow (0.0, 10.0);
+        empty.setDuration (0.0);
+        const auto r = empty.thumbRect();
+        CHECK (r.getWidth() > 0 && empty.getLocalBounds().contains (r), "the time bar's thumb of an empty document: " + r.toString());
+    }
     TimeScrollBar bar;
     bar.setSize (400, 18);
     bar.setDuration (10.0);

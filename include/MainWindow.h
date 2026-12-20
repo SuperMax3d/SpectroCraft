@@ -215,6 +215,8 @@ public:
         the Mixdown dialog. */
     std::function<void (sc::session::RelinkView&)> relinkViewForTests;
     std::function<juce::File (const juce::File& suggested)> mixdownFileForTests;
+    /** ... and Bundle's question about the videos (1 yes, 2 no, 0 cancel). */
+    std::function<int (const juce::String& question)> bundleVideosForTests;
     /** Tests answer the Save as Session dialog (given its suggestion) here. */
     std::function<juce::File (const juce::File& suggested)> sessionFileForTests;
     void handleSaveMetadataOnly();

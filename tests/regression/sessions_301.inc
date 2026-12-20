@@ -677,6 +677,49 @@ static void testSessions301Menu()
         app.closeFile();
     }
 
+    {   // With a video: the user is asked; it follows the same folder rule.
+        const juce::File vid = dir.getChildFile ("src").getChildFile ("film").getChildFile ("clip.mp4"), vses = dir.getChildFile ("vid.json");
+        vid.getParentDirectory().createDirectory();
+        vid.replaceWithText ("not really a movie");
+        juce::StringArray asked;
+        int answer = 0;
+        win->bundleVideosForTests = [&] (const juce::String& q) { asked.add (q); return answer; };
+        win->openFile (fb);
+        sc::VideoTrackData track;
+        track.file = vid;
+        track.offsetSecs = 0.25;
+        app.doc()->setVideoTracks ({ track, track });
+        CHECK (app.saveDocument (*app.doc(), vses, true, &err) && app.sessionVideosToBundle().size() == 1, "#301: a session with a video");
+        win->menuItemSelected (MainWindow::SessionBundleFiles, fileIdx);
+        const juce::File vf = dir.getChildFile ("vid");
+        CHECK (asked.size() == 1 && asked[0].startsWith ("Do you want to bundle the video file as well?") && asked[0].contains ("clip.mp4") && ! vf.exists(),
+               "#301: the question, cancelled: " + asked.joinIntoString ("|"));
+        answer = 2;
+        win->menuItemSelected (MainWindow::SessionBundleFiles, fileIdx);
+        auto bundled = [&] { return sc::WorkProgressDialog::numActive() <= jobs && ! app.docIsUnsaved (*app.doc()) && app.doc()->session.clips[0].file.isAChildOf (vf); };
+        CHECK (scPumpUntil (bundled) && app.doc()->session.clips[0].file == vf.getChildFile ("b.wav") && app.doc()->videoTracks[0].file == vid
+                   && vf.getNumberOfChildFiles (juce::File::findFiles) == 1, "#301: No: the WAV alone");
+        answer = 1;
+        win->menuItemSelected (MainWindow::SessionBundleFiles, fileIdx);
+        CHECK (scPumpUntil ([&] { return bundled() && app.doc()->videoTracks[0].file != vid; }) && asked.size() == 3
+                   && app.doc()->videoTracks[0].file == vf.getChildFile ("clip.mp4") && app.doc()->videoTracks[1].file == vf.getChildFile ("clip.mp4")
+                   && app.doc()->videoTracks[1].offsetSecs == 0.25 && vid.existsAsFile() && vf.getChildFile ("clip.mp4").existsAsFile(),
+               "#301: Yes: the video too, every track of it follows, the original stays");
+        win->menuItemSelected (MainWindow::SessionBundleFiles, fileIdx);
+        CHECK (asked.size() == 3, "#301: nothing left to ask");
+        app.closeFile();
+        // Both from the start: one folder rule for sounds and videos.
+        win->openFile (fb);
+        app.doc()->setVideoTracks ({ track });
+        CHECK (app.saveDocument (*app.doc(), dir.getChildFile ("vid2.json"), true, &err), "#301: another one");
+        Application::SessionBundle both;
+        CHECK (app.planSessionBundle (both, &err, true) && both.items.size() == 2 && both.foldersKept
+                   && both.items[0].to == dir.getChildFile ("vid2").getChildFile ("b.wav")
+                   && both.items[1].to == dir.getChildFile ("vid2").getChildFile ("film").getChildFile ("clip.mp4") && both.items[1].clip == -1,
+               "#301: the video's sub-folder is recreated like the WAVs'");
+        app.closeFile();
+    }
+
     // Relink: the bundle's folder moved, found by a new root, by folder, by scan.
     app.closeFile();
     const juce::File movedTo = dir.getChildFile ("elsewhere").getChildFile ("sounds");

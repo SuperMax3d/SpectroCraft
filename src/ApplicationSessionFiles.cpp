@@ -10,7 +10,33 @@
 #include <cmath>
 #include <limits>
 
-bool Application::planSessionBundle (SessionBundle& out, std::string* errOut) const
+namespace
+{
+    /** The movies the document shows: its tracks, or the one it was opened from. */
+    std::vector<juce::File> videoFilesOf (const FileDoc& d)
+    {
+        std::vector<juce::File> out;
+        auto add = [&out] (const juce::File& f)
+        {
+            if (f != juce::File() && std::find (out.begin(), out.end(), f) == out.end()) out.push_back (f);
+        };
+        for (const auto& t : d.videoTracks) add (t.file);
+        if (d.videoTracks.empty()) add (d.videoFile);
+        return out;
+    }
+}
+
+std::vector<juce::File> Application::sessionVideosToBundle() const
+{
+    std::vector<juce::File> out;
+    SessionBundle with;
+    if (planSessionBundle (with, nullptr, true))
+        for (const auto& item : with.items)
+            if (item.clip < 0) out.push_back (item.from);
+    return out;
+}
+
+bool Application::planSessionBundle (SessionBundle& out, std::string* errOut, bool withVideos) const
 {
     out = {};
     auto fail = [errOut] (const juce::String& m) { if (errOut != nullptr) *errOut = m.toStdString(); return false; };
@@ -35,11 +61,29 @@ bool Application::planSessionBundle (SessionBundle& out, std::string* errOut) co
             clips.push_back (i);
         }
     }
+    std::vector<char> edits;
+    for (int i : clips) edits.push_back (sessionFileEdited (*d, i) ? 1 : 0);
+    if (withVideos)
+        for (const auto& video : videoFilesOf (*d))
+        {
+            // A movie that is also a sound file of the session goes once -
+            // unless its sound was edited: that becomes a WAV.
+            const auto same = std::find (files.begin(), files.end(), video);
+            if (same != files.end() && edits[(size_t) (same - files.begin())] == 0) continue;
+            if (! video.existsAsFile())
+                out.missing.addIfNotAlreadyThere (video.getFileName());
+            else
+            {
+                files.push_back (video);   // the same folder rules as the sound files
+                clips.push_back (-1);
+                edits.push_back (0);
+            }
+        }
     const auto targets = sc::session::bundleTargets (files, out.folder, &out.foldersKept);
     for (size_t k = 0; k < files.size(); ++k)
     {
         if (targets[k] == files[k]) continue;
-        const bool edited = sessionFileEdited (*d, clips[k]);
+        const bool edited = edits[k] != 0;
         out.items.push_back ({ clips[k], files[k],
                                edited && ! sc::session::canWriteBack (files[k]) ? targets[k].withFileExtension (".wav").getNonexistentSibling()
                                                                                 : targets[k],

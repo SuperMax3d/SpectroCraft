@@ -7979,6 +7979,15 @@ bool Application::finishSessionBundle (const SessionBundle& bundle, std::string*
     {
         if (item.clip >= (int) d->session.clips.size ())
             continue;
+        if (!item.edited && item.from != juce::File ())
+        {
+            // The movie follows (a video, or a sound file that is one too).
+            for (auto& t : d->videoTracks)
+                if (t.file == item.from) { t.file = item.to; d->metaDirty = true; }
+            if (d->videoFile == item.from) { d->videoFile = item.to; d->metaDirty = true; }
+        }
+        if (item.clip < 0)
+            continue;   // a video
         if (item.edited)
         {
             item.to.getParentDirectory ().createDirectory ();

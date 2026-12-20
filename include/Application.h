@@ -669,13 +669,17 @@ public:
         references changed, the session file saved). */
     struct SessionBundle
     {
-        struct Item { int clip = 0; juce::File from, to; bool edited = false; };
+        struct Item { int clip = 0; juce::File from, to; bool edited = false; };   // clip -1: a video
         juce::File folder;
         std::vector<Item> items;       // files already in the folder are left out
         juce::StringArray missing;     // stay where they were
         bool foldersKept = false;
     };
-    bool planSessionBundle (SessionBundle& out, std::string* errOut = nullptr) const;
+    bool planSessionBundle (SessionBundle& out, std::string* errOut = nullptr, bool withVideos = false) const;
+    /** The session's videos that Bundle Data Files would only take with
+        `withVideos` (Max's answer on PR #302: the user is asked): on disk, not
+        in the bundle's folder yet, and not copied as one of the sound files. */
+    std::vector<juce::File> sessionVideosToBundle () const;
     /** While true, saving a session file leaves its WAV files alone and asks
         nothing: the bundle that follows writes the edited ones. */
     bool sessionAudioLater = false;

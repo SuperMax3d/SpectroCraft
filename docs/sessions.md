@@ -69,7 +69,9 @@ The usual way:
   `D:\temp\something\file2.wav` go to `mysession\test\folder\file1.wav` and
   `mysession\something\file2.wav`. Otherwise, or on different disks, they go
   side by side (`name (2).wav` when two have the same name). A `.meta.json`
-  beside a WAV goes with it; videos and missing files stay where they are. A
+  beside a WAV goes with it; missing files stay where they are. When the session
+  has videos, the app asks whether to bundle them as well: they follow the same
+  folder rule, and the session shows the copies. A
   document that is not a session file yet is saved as one first.
 - **Relink Data Files...** lists the files with where each one is. For the files
   picked in the list: **New Root...** (the folder they moved to, with their

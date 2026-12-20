@@ -14,8 +14,10 @@
 juce::Rectangle<int> TimeScrollBar::thumbRect() const
 {
     const int w = std::max (1, getWidth());
-    float x0 = (float) (winT0 / duration * w);
-    float x1 = (float) (winT1 / duration * w);
+    // Inside the bar: an empty document's duration is next to nothing, and the
+    // window kept from before would give a width no int holds.
+    float x0 = (float) (std::clamp (winT0 / duration, 0.0, 1.0) * w);
+    float x1 = (float) (std::clamp (winT1 / duration, 0.0, 1.0) * w);
     if (x1 - x0 < 8.0f) // keep the thumb grabbable when zoomed in far
     {
         const float c = 0.5f * (x0 + x1);
@@ -134,8 +136,9 @@ juce::Rectangle<int> ValueScrollBar::thumbRect() const
 {
     const int h = std::max (1, getHeight());
     const double uMax = toU (rangeMax), range = uMax - toU (rangeMin);
-    float y0 = (float) ((uMax - toU (winHi)) / range * h); // maximum value at the top
-    float y1 = (float) ((uMax - toU (winLo)) / range * h);
+    auto inBar = [&] (double u) { return range > 0.0 ? std::clamp ((uMax - u) / range, 0.0, 1.0) : 0.0; };
+    float y0 = (float) (inBar (toU (winHi)) * h); // maximum value at the top
+    float y1 = (float) (inBar (toU (winLo)) * h);
     if (y1 - y0 < 8.0f)
     {
         const float c = 0.5f * (y0 + y1);

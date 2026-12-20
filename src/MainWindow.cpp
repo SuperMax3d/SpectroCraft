@@ -5486,9 +5486,32 @@ void MainWindow::handleBundleDataFiles()
         return;
     }
     const juce::String title ("Bundle Data Files");
+    // The videos only when the user wants them (Max's answer on PR #302).
+    bool withVideos = false;
+    if (const auto videos = app.sessionVideosToBundle(); ! videos.empty())
+    {
+        juce::StringArray names;
+        for (const auto& f : videos) names.add (f.getFileName());
+        const juce::String question = (videos.size() == 1 ? juce::String ("Do you want to bundle the video file as well?")
+                                                          : "Do you want to bundle the " + juce::String ((int) videos.size()) + " video files as well?")
+                                      + "\n\n" + names.joinIntoString ("\n");
+        int answer = 2;   // 1 = yes, 2 = no, 0 = cancel
+        if (bundleVideosForTests)
+            answer = bundleVideosForTests (question);
+        else if (! sc::alert::isHeadless())
+        {
+            juce::AlertWindow dlg (title, question, juce::AlertWindow::QuestionIcon, this);
+            dlg.addButton ("Yes", 1, juce::KeyPress (juce::KeyPress::returnKey), juce::KeyPress ('y'));
+            dlg.addButton ("No", 2, juce::KeyPress ('n'));
+            dlg.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            answer = dlg.runModalLoop();
+        }
+        if (answer == 0) return;
+        withVideos = answer == 1;
+    }
     auto bundle = std::make_shared<Application::SessionBundle>();
     std::string err;
-    if (! app.planSessionBundle (*bundle, &err))
+    if (! app.planSessionBundle (*bundle, &err, withVideos))
     {
         sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, title, juce::String (err), "", this);
         return;
@@ -5527,6 +5550,7 @@ void MainWindow::handleBundleDataFiles()
                                                + ".\nThe session uses the copies; the originals stay as they are." + missing, "", self);
             else if (! e.empty())   // empty = cancelled
                 sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, title, juce::String (e), "", self);
+            self->syncVideoWindow();   // its movies may have moved
             self->updateTitle();
         });
     }).detach();
