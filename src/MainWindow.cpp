@@ -43,6 +43,7 @@
 #endif
 #include "IconData.h"
 #include "ScaleForm.h"
+#include "SessionFiles.h"   // which document a .json file opens (issue #301)
 #include "FileDialogs.h"   // system file dialogs everywhere (issue #71)
 #include "Version.h"   // auto-generated: SC_VERSION_STRING (bumped on every build)
 #include <algorithm>
@@ -777,7 +778,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
             const bool config = (juce::String (e.id) == "config");  // its rows, no scrolling
             const bool pan = (juce::String (e.id) == "stereopan");  // its map (issue #285)
             dock_->registerPanel ({ e.id, e.name, c, true, pan ? 640 : map ? 900 : wide ? 780 : (help || config) ? 440 : 340,
-                                    pan ? 600 : map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
+                                    pan ? 490 : map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
         }
     dock_->setClosedByDefault ("fileinfo");   // issue #67: also in layouts saved before it existed
     dock_->setClosedByDefault ("markersfolder");   // #93: floats on demand from the Folder... button
@@ -1073,6 +1074,8 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         for (const auto& e : juce::StringArray::fromTokens (allOpenableExtensions (), " ", ""))
             exts.addIfNotAlreadyThere (e.toLowerCase ());
         app.favorites.setExtensions (exts);
+        // Of the .json files, only the sessions (issue #301).
+        app.favorites.setFilter ([] (const juce::File& f) { return ! f.hasFileExtension ("json") || sc::session::startsLikeSession (f); });
         refreshFavoriteFoldersAsync ();
     }
 
@@ -1332,8 +1335,11 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     app.onSessionOpenWarnings = [this] (const juce::StringArray& w)
     {
         sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Session",
-                                   "Some files of the session were left out:\n" + w.joinIntoString ("\n"), "", this);
+                                   "Some files of the session were not opened as they were saved:\n" + w.joinIntoString ("\n")
+                                       + "\n\nFile > Session > Relink Data Files... finds files that moved.", "", this);
     };
+    // Locate File... on a missing file's place (issue #301).
+    app.onRelinkSessionFiles = [this] (const juce::File& file) { showRelinkDialog (file); };
     app.onSessionSaveProblem = [this] (const juce::String& m)
     {
         sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Session", m, "", this);
@@ -1533,6 +1539,7 @@ MainWindow::~MainWindow()
     app.onActiveDocChanged = nullptr;
     app.onBeforeActiveDocChange = nullptr;
     app.onSessionOpenWarnings = nullptr;
+    app.onRelinkSessionFiles = nullptr;
     app.onSessionSaveProblem = nullptr;
     app.onConfirmSessionConversion = nullptr;
     app.onAskReferencedSaveMode = nullptr;
@@ -2855,7 +2862,8 @@ static const juce::String& allOpenableExtensions()
     // Trailing space: the video list starts with its own extension, so without
     // it the last native and first video token would glue together (.m4a.mp4).
     static const juce::String exts =
-        ".wav .aiff .aif .flac .mp3 .ogg .m4a " + sc::videoContainerExtensions();
+        ".wav .aiff .aif .flac .mp3 .ogg .m4a " + juce::String (sc::session::kSessionFileExtension) + " "
+        + sc::videoContainerExtensions();
     return exts;
 }
 
@@ -2927,6 +2935,17 @@ void MainWindow::filesDropped (const juce::StringArray& files, int x, int y)
         showSoundMapPanel ({}, false);
         soundMapPanel_->addModelFiles (models);
         valid.erase (std::remove_if (valid.begin (), valid.end (), [] (const juce::File& f) { return sc::model3d::isModelFile (f); }), valid.end ());
+        if (valid.empty ()) return;
+    }
+
+    // Session files (issue #301), and the metadata of a WAV, open as documents wherever they are dropped.
+    {
+        const auto firstSession = std::stable_partition (valid.begin (), valid.end (),
+                                                         [] (const juce::File& f) { return ! f.hasFileExtension ("json"); });
+        const std::vector<juce::File> sessions (firstSession, valid.end ());
+        valid.erase (firstSession, valid.end ());
+        for (const auto& f : sessions)
+            openFile (f);
         if (valid.empty ()) return;
     }
 
@@ -3693,8 +3712,18 @@ void MainWindow::refreshPanels()
 // dialog so the UI stays responsive during I/O + mipmap construction.
 static const int64_t kLargeFileBytes = 200ll * 1024 * 1024;
 
-void MainWindow::openFile (const juce::File& file, std::function<void (bool)> done)
+void MainWindow::openFile (const juce::File& asked, std::function<void (bool)> done)
 {
+    // A .json file is a session, or the metadata of a WAV: that WAV opens (issue #301).
+    juce::String why;
+    const juce::File file = sc::session::documentFileFor (asked, &why);
+    if (file == juce::File ())
+    {
+        sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Open failed", why, "", this);
+        if (done) done (false);
+        return;
+    }
+
     // A worker still uses the active document (e.g. a file handed over by a
     // second instance during a long edit): activating another one now would
     // retarget it. Open the file once the job has finished.
@@ -3714,7 +3743,9 @@ void MainWindow::openFile (const juce::File& file, std::function<void (bool)> do
             return;
         }
 
-    if (file.getSize() > kLargeFileBytes)
+    // A session file (issue #301) is small, the main WAV it refers to may not be.
+    const auto bytes = sc::session::isSessionFile (file) ? sc::session::mainFileOf (file).getSize() : file.getSize();
+    if (bytes > kLargeFileBytes)
     {
         openFileWithProgress (file, std::move (done));
         return;
@@ -5328,7 +5359,9 @@ void MainWindow::runSaveAsync (const juce::File& file, bool saveAs, std::functio
             if (doc != nullptr)
             {
                 const bool metaWritten = app.completeSave (*doc, file, saveAs, metaSnapshot);
-                saved = metaWritten;   // markers etc. still unsaved: not "saved" for a close
+                // Markers etc., or audio of a session's files (issue #301), still
+                // unsaved: not "saved" for a close.
+                saved = metaWritten && ! doc->sessionAudioUnsaved;
                 if (saveAs)
                 {
                     if (mw->statusBar && doc == app.doc ())
@@ -5359,18 +5392,273 @@ void MainWindow::handleFileSave()
         handleFileSaveAs();
 }
 
+// What Save As writes: the extension chooses the format, a session file
+// (issue #301) included. Sessions come first when a session is open.
+static juce::String saveAsWildcard (bool session)
+{
+    const juce::String audio = "*.wav;*.aiff;*.aif;*.flac;*.ogg", ses = juce::String ("*") + sc::session::kSessionFileExtension;
+    return session ? ses + ";" + audio : audio + ";" + ses;
+}
+
 void MainWindow::handleFileSaveAs()
 {
+    const bool session = app.doc() != nullptr && app.doc()->isSessionFile();
     // Start in the current file's folder when one is loaded, so saving a
     // copy / exporting to another format begins where the user expects.
-    juce::FileChooser chooser ("Save Audio File As",
-        app.audioEngine().isFileLoaded() ? app.audioEngine().getFile().getParentDirectory()
-                                         : juce::File::getSpecialLocation (juce::File::userHomeDirectory),
-        "*.wav;*.aiff;*.aif;*.flac;*.ogg",
+    juce::FileChooser chooser (session ? "Save Session As" : "Save Audio File As",
+        session ? app.doc()->file
+        : app.audioEngine().isFileLoaded() ? app.audioEngine().getFile().getParentDirectory()
+                                           : juce::File::getSpecialLocation (juce::File::userHomeDirectory),
+        saveAsWildcard (session),
         sc::files::useNativeDialogs ());
 
+    if (! chooser.browseForFileToSave (true))
+        return;
+    const juce::File target = chooser.getResult();
+    if (session && target.getFileExtension().isEmpty())   // a name alone: still a session
+        saveSessionTo (target);
+    else
+        runSaveAsync (target, true);
+}
+
+// File > Save as Session... (issue #301): the open file becomes a session
+// file that refers to it; the WAV itself is only written when it was edited.
+void MainWindow::handleFileSaveAsSession (std::function<void (bool)> onDone)
+{
+    if (! app.canSaveAsSession())
+        return;
+    const FileDoc& d = *app.doc();
+    const bool hasPath = d.file.getFullPathName().isNotEmpty();
+    const juce::String name = juce::File::createLegalFileName (d.name.isNotEmpty() ? d.name : juce::String ("Untitled"));
+    const juce::File start = hasPath ? d.file.withFileExtension (sc::session::kSessionFileExtension)
+                                     : juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+                                           .getChildFile (name).withFileExtension (sc::session::kSessionFileExtension);
+    if (sessionFileForTests)
+    {
+        saveSessionTo (sessionFileForTests (start), std::move (onDone));
+        return;
+    }
+    juce::FileChooser chooser ("Save as Session", start, juce::String ("*") + sc::session::kSessionFileExtension,
+                               sc::files::useNativeDialogs ());
     if (chooser.browseForFileToSave (true))
-        runSaveAsync (chooser.getResult(), true);
+        saveSessionTo (chooser.getResult(), std::move (onDone));
+}
+
+void MainWindow::saveSessionTo (const juce::File& chosen, std::function<void (bool)> onDone)
+{
+    if (chosen.getFullPathName().isEmpty())
+        return;
+    const juce::File target = sc::session::withSessionExtension (chosen);
+    // The dialog asked about the name as it was typed, not about this one.
+    if (target != chosen && target.existsAsFile())
+    {
+        juce::AlertWindow dlg ("Save as Session", target.getFileName() + " already exists.\n\nReplace it?",
+                               juce::AlertWindow::WarningIcon, this);
+        dlg.addButton ("Replace", 1);
+        dlg.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        if (sc::alert::isHeadless() || dlg.runModalLoop() != 1)
+            return;
+    }
+    runSaveAsync (target, true, std::move (onDone));
+}
+
+// ---------------------------------------------------------------------------
+// File > Session (issue #301, Max's review of PR #302)
+// ---------------------------------------------------------------------------
+
+void MainWindow::handleBundleDataFiles()
+{
+    const FileDoc* d = app.doc();
+    if (d == nullptr || ! d->engine.isFileLoaded() || isBackgroundJobRunning())
+        return;
+    if (! d->isSessionFile())
+    {
+        // The folder is named after the session file: there must be one.
+        juce::Component::SafePointer<MainWindow> self (this);
+        app.sessionAudioLater = true;   // the bundle writes the edited files
+        handleFileSaveAsSession ([self] (bool)
+        {
+            if (self != nullptr && self->app.doc() != nullptr && self->app.doc()->isSessionFile())
+                juce::MessageManager::callAsync ([self] { if (self != nullptr) self->handleBundleDataFiles(); });
+        });
+        app.sessionAudioLater = false;
+        return;
+    }
+    const juce::String title ("Bundle Data Files");
+    // The videos only when the user wants them (Max's answer on PR #302).
+    bool withVideos = false;
+    if (const auto videos = app.sessionVideosToBundle(); ! videos.empty())
+    {
+        juce::StringArray names;
+        for (const auto& f : videos) names.add (f.getFileName());
+        const juce::String question = (videos.size() == 1 ? juce::String ("Do you want to bundle the video file as well?")
+                                                          : "Do you want to bundle the " + juce::String ((int) videos.size()) + " video files as well?")
+                                      + "\n\n" + names.joinIntoString ("\n");
+        int answer = 2;   // 1 = yes, 2 = no, 0 = cancel
+        if (bundleVideosForTests)
+            answer = bundleVideosForTests (question);
+        else if (! sc::alert::isHeadless())
+        {
+            juce::AlertWindow dlg (title, question, juce::AlertWindow::QuestionIcon, this);
+            dlg.addButton ("Yes", 1, juce::KeyPress (juce::KeyPress::returnKey), juce::KeyPress ('y'));
+            dlg.addButton ("No", 2, juce::KeyPress ('n'));
+            dlg.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            answer = dlg.runModalLoop();
+        }
+        if (answer == 0) return;
+        withVideos = answer == 1;
+    }
+    auto bundle = std::make_shared<Application::SessionBundle>();
+    std::string err;
+    if (! app.planSessionBundle (*bundle, &err, withVideos))
+    {
+        sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, title, juce::String (err), "", this);
+        return;
+    }
+    const juce::String missing = bundle->missing.isEmpty() ? juce::String()
+        : "\n\nMissing, left where they were (Relink Data Files... first): " + bundle->missing.joinIntoString (", ") + ".";
+    if (bundle->items.empty())
+    {
+        sc::alert::showMessageBox (juce::AlertWindow::InfoIcon, title,
+                                   "Every file is in " + bundle->folder.getFullPathName() + " already." + missing, "", this);
+        return;
+    }
+    auto* dlg = new WorkProgressDialog (title, "Copying " + juce::String ((int) bundle->items.size()) + " files to "
+                                                   + bundle->folder.getFileName() + " ...", true, this);
+    dlg->setProgress (0.0);
+    dlg->beginModal();
+    juce::Component::SafePointer<MainWindow> self (this);
+    std::thread ([self, dlg, bundle, title, missing]
+    {
+        std::string problem;
+        const bool ok = Application::copySessionBundle (*bundle, [dlg] (double p)
+        {
+            juce::MessageManager::callAsync ([dlg, p] { dlg->setProgress (p); });
+            return ! dlg->cancelled.load();
+        }, &problem);
+        juce::MessageManager::callAsync ([self, dlg, bundle, title, missing, ok, problem]
+        {
+            if (self == nullptr) return;
+            delete dlg;
+            std::string e = problem;
+            const bool done = ok && self->app.finishSessionBundle (*bundle, &e);
+            if (done)
+                sc::alert::showMessageBox (juce::AlertWindow::InfoIcon, title,
+                                           juce::String ((int) bundle->items.size()) + " files copied to\n" + bundle->folder.getFullPathName()
+                                               + (bundle->foldersKept ? "\nwith their sub-folders" : "")
+                                               + ".\nThe session uses the copies; the originals stay as they are." + missing, "", self);
+            else if (! e.empty())   // empty = cancelled
+                sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, title, juce::String (e), "", self);
+            self->syncVideoWindow();   // its movies may have moved
+            self->updateTitle();
+        });
+    }).detach();
+}
+
+std::unique_ptr<sc::session::RelinkView> MainWindow::createRelinkView (const juce::File& picked)
+{
+    auto view = std::make_unique<sc::session::RelinkView> (app);
+    for (const auto& path : juce::StringArray::fromLines (app.recentStore->getValue ("relink_scan_folders", {})))
+        if (juce::File::isAbsolutePath (path)) view->addScanFolder (juce::File (path));
+    view->onScanFoldersChanged = [this, raw = view.get()]
+    {
+        juce::StringArray paths;
+        for (const auto& f : raw->scanFolders()) paths.add (f.getFullPathName());
+        app.recentStore->setValue ("relink_scan_folders", paths.joinIntoString ("\n"));
+    };
+    if (picked != juce::File())
+        view->pick (picked);
+    return view;
+}
+
+void MainWindow::showRelinkDialog (const juce::File& picked)
+{
+    const FileDoc* d = app.doc();
+    if (d == nullptr || ! d->session.active() || isBackgroundJobRunning())
+        return;
+    auto view = createRelinkView (picked);
+    if (relinkViewForTests)
+    {
+        relinkViewForTests (*view);
+        return;
+    }
+    OwningAlertWindow w ("Relink Data Files",
+                         "Pick files in the list, then say where they are now: a new root (their sub-folders are kept), "
+                         "a folder, or let Scan find them.",
+                         juce::AlertWindow::NoIcon, this);
+    w.setColour (juce::AlertWindow::backgroundColourId, juce::Colour::fromRGB (45, 45, 48));
+    view->onDone = [&w] { w.exitModalState (1); };
+    w.addCustomComponent (view.release());   // the window owns it (OwningAlertWindow)
+    w.addButton ("Close", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w.runModalLoop();
+    updateTitle();
+}
+
+void MainWindow::handleMixdown()
+{
+    const FileDoc* d = app.doc();
+    if (d == nullptr || ! d->session.active() || isBackgroundJobRunning())
+        return;
+    const juce::String title ("Mixdown");
+    const juce::String stem = (d->file.getFullPathName().isNotEmpty() ? d->file.getFileNameWithoutExtension()
+                                                                      : juce::File::createLegalFileName (d->name)) + " mixdown.wav";
+    const juce::File start = (d->file.getFullPathName().isNotEmpty() ? d->file.getParentDirectory()
+                                                                     : juce::File::getSpecialLocation (juce::File::userHomeDirectory)).getChildFile (stem);
+    juce::File target;
+    if (mixdownFileForTests)
+        target = mixdownFileForTests (start);
+    else
+    {
+        juce::FileChooser chooser (title, start, "*.wav", sc::files::useNativeDialogs());
+        if (! chooser.browseForFileToSave (true)) return;
+        target = chooser.getResult();
+    }
+    if (target.getFullPathName().isEmpty()) return;
+    if (! target.hasFileExtension ("wav"))
+        target = target.getSiblingFile (target.getFileName() + ".wav").getNonexistentSibling();   // not the name the dialog asked about
+
+    auto* dlg = new WorkProgressDialog (title, "Mixing to " + target.getFileName() + " ...", true, this);
+    dlg->setProgress (0.0);
+    dlg->beginModal();
+    juce::Component::SafePointer<MainWindow> self (this);
+    Application* a = &app;
+    std::thread ([self, a, d, dlg, target, title]   // the modal dialog keeps the document open and unchanged
+    {
+        Application::SessionMixdown info;
+        std::string err;
+        const bool ok = a->mixdownSession (*d, target, [dlg] (double p)
+        {
+            juce::MessageManager::callAsync ([dlg, p] { dlg->setProgress (p); });
+            return ! dlg->cancelled.load();
+        }, &info, &err);
+        juce::MessageManager::callAsync ([self, dlg, target, title, ok, info, err]
+        {
+            if (self == nullptr) return;
+            delete dlg;
+            if (! ok)
+            {
+                if (! err.empty())   // empty = cancelled
+                    sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, title, juce::String (err), "", self);
+                return;
+            }
+            self->app.addRecentFile (target);
+            const juce::String text = "Written to\n" + target.getFullPathName() + "\n\n" + juce::String (info.channels)
+                + (info.channels == 1 ? " channel" : " channels") + ", peak "
+                + juce::String (juce::Decibels::gainToDecibels (info.peak, -144.0), 1) + " dBFS"
+                + (info.peak > 1.0 ? " (above 0 dBFS: kept as it is in this 32-bit float file, but it clips when played)" : "") + "."
+                + (info.someMuted ? "\nThe muted channels were left out." : "");
+            if (sc::alert::isHeadless())
+            {
+                sc::alert::showMessageBox (juce::AlertWindow::InfoIcon, title, text, "", self);
+                return;
+            }
+            juce::AlertWindow box (title, text, juce::AlertWindow::InfoIcon, self);
+            box.addButton ("Open It", 1);
+            box.addButton ("OK", 0, juce::KeyPress (juce::KeyPress::returnKey), juce::KeyPress (juce::KeyPress::escapeKey));
+            if (box.runModalLoop() == 1)
+                self->openFile (target);
+        });
+    }).detach();
 }
 
 void MainWindow::handleSaveMetadataOnly()
@@ -5609,7 +5897,7 @@ void MainWindow::saveDocThen (FileDoc& d, std::function<void (bool)> done)
     juce::FileChooser chooser ("Save Audio File As",
                                juce::File::getSpecialLocation (juce::File::userHomeDirectory)
                                    .getChildFile (d.name.isNotEmpty () ? d.name : juce::String ("Untitled.wav")),
-                               "*.wav;*.aiff;*.aif;*.flac;*.ogg", sc::files::useNativeDialogs ());
+                               saveAsWildcard (false), sc::files::useNativeDialogs ());
     if (! chooser.browseForFileToSave (true))
     {
         if (done) done (false);
@@ -6568,6 +6856,10 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         }
         case FileSave: handleFileSave(); break;
         case FileSaveAs: handleFileSaveAs(); break;
+        case FileSaveAsSession: handleFileSaveAsSession(); break;   // issue #301
+        case SessionBundleFiles: handleBundleDataFiles(); break;    // File > Session
+        case SessionRelinkFiles: showRelinkDialog(); break;
+        case SessionMixdown: handleMixdown(); break;
         case MetaEmbedded:
         case MetaExternal:
         {
@@ -12422,8 +12714,20 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addSeparator();
         menu.addItem (FileSave, "Save\tCtrl+S", app.audioEngine().isFileLoaded(), false);
         menu.addItem (FileSaveAs, "Save As...\tCtrl+Shift+S", app.audioEngine().isFileLoaded(), false);
+        // Issue #301: a session file of its own, every WAV file a reference.
+        menu.addItem (FileSaveAsSession, "Save as Session...", app.canSaveAsSession (), false);
         // Issue #296: the open file alone becomes a session (its border, trims and repeats).
         menu.addItem (FileTransformToSession, "Transform to Session", app.canTransformToSession (), false);
+        {
+            // Issue #301 (Max's review of PR #302).
+            const FileDoc* d = app.doc ();
+            const bool active = d != nullptr && d->session.active ();
+            juce::PopupMenu sessionMenu;
+            sessionMenu.addItem (SessionBundleFiles, "Bundle Data Files", d != nullptr && d->engine.isFileLoaded (), false);
+            sessionMenu.addItem (SessionRelinkFiles, "Relink Data Files...", active, false);
+            sessionMenu.addItem (SessionMixdown, "Mixdown...", active, false);
+            menu.addSubMenu ("Session", sessionMenu);
+        }
 
         // Metadata storage: where this file's markers/selections/transcription/
         // calibrations live - inside the WAV or in a .meta.json sidecar.
@@ -12442,11 +12746,13 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             // With no file open the two choices set the default of new files
             // and of files opened without metadata (issue #119).
             const auto shown = hasDoc ? d->metaMode : app.defaultMetaMode();
+            // A session file (issue #301) holds its metadata itself.
+            const bool sessionFile = hasDoc && d->isSessionFile();
             metaMenu.addItem (MetaEmbedded, flacFile ? "Embedded into Flac" : "Embedded into Wav",
                               ! hasDoc || embeds,
-                              shown == sc::MetaMode::Embedded);
-            metaMenu.addItem (MetaExternal, "External Json file", true,
-                              shown == sc::MetaMode::External);
+                              ! sessionFile && shown == sc::MetaMode::Embedded);
+            metaMenu.addItem (MetaExternal, "External Json file", ! sessionFile,
+                              ! sessionFile && shown == sc::MetaMode::External);
             menu.addSubMenu ("Metadata", metaMenu);
         }
 

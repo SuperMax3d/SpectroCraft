@@ -124,6 +124,19 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   Transform to Session (`Application::transformToSession`, a step carrying only the layouts) sets
   `Session::transformed` (JSON `transformed`), which makes the main file alone a session. Tests
   `tests/regression/sessions_296.inc`.
+  Issue #301: a session file `<name>.json` (`sc::session::isSessionFile`, by its name; File > Save as Session..., or any
+  save to that extension) is the metadata bundle plus references to every WAV. `FileDoc::file` and the engine's file are
+  then the session file, the main WAV is `session.clips[0].file`. Saving: `beginSave` makes the document one
+  (`becomeSessionFile`) and writes the WAVs whose audio changed, clips[0] included (`saveSessionFiles`), then
+  `AudioEngine::saveFile` calls `FileDoc::writeSessionFile`; `FileDoc::sessionAudioUnsaved` = a WAV was not written.
+  After a file is written, `noteSessionFileSaved` also amends the layouts held by the undo steps. Opening: every open
+  path asks `sc::session::documentFileFor` first (a WAV's `.meta.json` opens the WAV), then `FileDoc::loadSessionFile`
+  and `openSessionOf`, which keeps an unreadable file's place (`Clip::missing`). `fitLoneMainFile` keeps a session of the
+  main file alone on the whole document. File > Session: the rules are the headless `include/SessionFiles.h`
+  (`bundleTargets`, `findUnderRoot`, `scanForFiles`, `mixGains`), the actions `Application::planSessionBundle` /
+  `copySessionBundle` / `finishSessionBundle`, `relinkSessionFiles`, `mixdownSession` (`src/ApplicationSessionFiles.cpp`
+  and Application.cpp), the dialog `include/RelinkDialog.h`. Do not assume
+  `FileDoc::file` is an audio file. Tests `tests/regression/sessions_301.inc`.
 - Model panel (issue #40; Window > Model, a tab next to Tables in the default workspace since #51): the sound model is
   `include/SoundModel.h` + `src/SoundModel.cpp` (analysis, synthesis, JSON; no UI dependency),
   kept in `FileDoc::soundModel` (metadata key `soundModel`), driven by `src/ApplicationModel.cpp`
@@ -506,6 +519,9 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `Application::applyStereoPanControl` (one undo step) over `panControlRange()`. Tests
   `tests/regression/stereo_pan_247.inc` (`SC_PAN247_SNAPSHOT=<folder>`), `stereo_pan_285.inc`, `stereo_pan_290.inc` and
   `stereo_pan_290b.inc` (the map after Apply with near keyframes; `SC_PAN290B_VERBOSE=1` prints each moment).
+  Layout (issue #303; `PanControlView::resized`, 4 px margins like the other panels): the instructions are the map's and
+  the colour bar's tooltips, a file that is not stereo is `MapView::setWarning` (red over the map), the range and the
+  status share the first line; tests `stereo_pan_303.inc` (`SC_PAN303_SNAPSHOT=<folder>` writes pictures).
   The Stereo Pan maps' Time Diff. (PR #290; `Settings::panTimeDiff`, off by default; Spectral Controls' `panTimeBtn` /
   `micSpacingSlider`): `TileKind::PanDelay` tiles of a channel pair (key `SpectralEngine::panPairChannel`,
   `computePanDelayFrames`: the phase of L conj (R) over omega, same frames as the levels) read through `renderField`;

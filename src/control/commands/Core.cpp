@@ -1,4 +1,5 @@
 // SpectroCraft - AI control: core commands (app.*, doc.*, selection.*, journal.*, debug.*).
+#include "SessionFiles.h"
 #include "control/CommandRegistry.h"
 #include "control/ControlState.h"
 #include "control/StateJson.h"
@@ -70,6 +71,14 @@ Outcome docOpenCmd (Context& ctx)
     {
         const auto chk = checkPath (ctx.app, f, false, ctx.confirmed());
         if (!chk.ok) return chk;
+    }
+    {
+        // A .json file: a session, or the metadata of a WAV (that WAV opens).
+        juce::String why;
+        const juce::File document = sc::session::documentFileFor (f, &why);
+        if (document == juce::File())
+            return Outcome::failure (err::failed, why, obj ({ { "path", f.getFullPathName() } }));
+        f = document;
     }
 
     Application& app = ctx.app;
@@ -158,6 +167,8 @@ Outcome saveImpl (Context& ctx, const juce::File& target, bool saveAs)
 {
     FileDoc& d = *ctx.doc;
     const juce::String meta = ctx.str ("meta", "auto");
+    if (meta != "auto" && sc::session::isSessionFile (target))
+        return invalid ("meta", "\"auto\" for a session file", "a session file holds its metadata itself");
     if (meta == "sidecar") d.metaMode = sc::MetaMode::External;
     else if (meta == "embedded")
     {
@@ -410,8 +421,8 @@ void registerCoreCommands (CommandRegistry& r)
 
     r.add ({ "doc.list", "Open documents (stable ids)", "doc", {}, {}, Query, {}, docListCmd });
 
-    r.add ({ "doc.open", "Open an audio file (or activate it when already open)", "doc",
-             { P ("path", PType::String).req().describe ("Absolute path of the audio file"),
+    r.add ({ "doc.open", "Open an audio or session file (or activate it when already open)", "doc",
+             { P ("path", PType::String).req().describe ("Absolute path of the audio file, of a session (.json), or of a WAV's metadata (.json: the WAV opens)"),
                P ("activate", PType::Boolean).def (true).describe ("Make it the active document") },
              {}, NoDocSwitch | LongRunning, {}, docOpenCmd });
 
@@ -440,7 +451,8 @@ void registerCoreCommands (CommandRegistry& r)
              {}, NeedsDoc | Query, {}, docMetaCmd });
 
     r.add ({ "doc.saveAs", "Save the document to a new path (audio + metadata)", "doc",
-             { P ("path", PType::String).req().describe ("Absolute target path (.wav keeps embedded metadata)"),
+             { P ("path", PType::String).req().describe ("Absolute target path (.wav keeps embedded metadata; .json: a session file "
+                                                                         "that refers to the WAV files, edited ones written as copies)"),
                P ("meta", PType::String).oneOf ({ "auto", "embedded", "sidecar" }).def ("auto")
                    .describe ("Metadata storage: keep (auto), RIFF chunks (embedded) or .meta.json (sidecar)"),
                P ("confirm", PType::Boolean).describe ("Required when the target exists") },

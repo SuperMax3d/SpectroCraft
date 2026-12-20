@@ -1,11 +1,117 @@
 # Sessions (experimental)
 
 A session puts other WAV files on the timeline of the file you have open (the
-*main file*): one after the other, or in parallel. Audacity and Audition keep
-this in a project file; SpectroCraft keeps it in the main file's own metadata
-(the `SCMD` chunk, or the `.meta.json` sidecar in external mode), so the main
-file *is* the session. Issue #21; the feature is experimental and may change
-or go away.
+*main file*): one after the other, or in parallel. It is kept in one of two
+places:
+
+- **in the main file's own metadata** (the `SCMD` chunk, or the `.meta.json`
+  sidecar in external mode): the main file *is* the session. Nothing to do,
+  Save writes it;
+- **in a session file of its own**, `<name>.json` (issue #301), as
+  Audacity and Audition do: it holds all the metadata and refers to every WAV
+  file, the main one included. See [Session files](#session-files).
+
+Issue #21; the feature is experimental and may change or go away.
+
+## Session files
+
+**File > Save as Session...** (or Save As with the name `<name>.json`)
+makes one from the open file, whether other files are on its timeline or not.
+The usual way:
+
+1. open the first file, or make a new one (Ctrl+N) and record into it;
+2. File > Save as Session...;
+3. drop the other files on the tracks, edit, add markers;
+4. **Save** (Ctrl+S) writes the session file. A WAV file is written only when
+   its audio changed.
+
+- **What it holds:** markers, stored selections, drawings, tables, videos,
+  transcription, scales, Music Sheet, issues, collapsible sections, the File
+  Info texts, and the place, trims and repeats of every file. Everything the
+  `.meta.json` sidecar holds, for the whole timeline.
+- **The WAV files stay ordinary files.** They keep the metadata they had; what
+  is added to the session is written to the session file only. The same WAV can
+  be in several sessions, and opens on its own as a document beside them.
+- **Edited audio:** the first save that has to write a WAV asks how, the main
+  file included: **Save as Copies** (`<name>_copy.wav` beside the original),
+  **Overwrite Originals**, or **Not Now** (the session file is saved, the
+  document stays unsaved). The choice is remembered with the session. A file in
+  a format SpectroCraft does not write (MP3, a movie, ...) is always saved as a
+  WAV copy. Without a window (AI control, command line), copies. A new
+  document's audio goes to `<session name>.wav` beside the session file (another
+  name when that one is taken).
+- **Opening:** File > Open, Open Recent, favorites, or a drop anywhere on the
+  window. A `.json` file that holds a WAV's metadata (`main.wav.meta.json`, or
+  `main.json` beside `main.wav`) opens that WAV; any other `.json` file is
+  refused with the reason. Each file of a session is looked for at its place
+  relative to the session file, then at its absolute path, then beside the
+  session file: a folder that holds everything can be moved or copied.
+- **Missing files:** a file that cannot be read keeps its place, silent, with
+  its border in red and "(missing)" after its name; the app lists them when the
+  session opens. Saving keeps the reference. Relink Data Files (below) finds
+  them; a right-click on the place, **Locate File...**, opens it with that file
+  picked. Audio put over a missing file's place cannot be saved; the app says so.
+- **A file that became longer** outside the app and would run over the next one
+  of its track keeps the length it had: the rest is hidden (drag its end with
+  Move).
+- **Back to a WAV:** Save As `<name>.wav` writes the main file with the session
+  in its metadata, as before.
+- **File > Metadata** has no storage choice for a session file; Save Metadata
+  writes the session file without touching any WAV.
+
+### File > Session
+
+- **Bundle Data Files** copies every WAV of the session to a folder with the
+  session's name beside the session file, and the session uses the copies from
+  then on (the originals stay as they are; edited audio is written to the
+  copies). When every file is at most 4 folders below the folder they share,
+  their sub-folders are recreated: `D:\temp\test\folder\file1.wav` and
+  `D:\temp\something\file2.wav` go to `mysession\test\folder\file1.wav` and
+  `mysession\something\file2.wav`. Otherwise, or on different disks, they go
+  side by side (`name (2).wav` when two have the same name). A `.meta.json`
+  beside a WAV goes with it; missing files stay where they are. When the session
+  has videos, the app asks whether to bundle them as well: they follow the same
+  folder rule, and the session shows the copies. A
+  document that is not a session file yet is saved as one first.
+- **Relink Data Files...** lists the files with where each one is. For the files
+  picked in the list: **New Root...** (the folder they moved to, with their
+  sub-folders: each one is looked for at the longest end of its former path),
+  **Folder...** (the folder that holds them directly), **File...** (one file that
+  was renamed), or **Scan**, which searches any number of folders and disks by
+  name; with several of the same name, the one whose folders match best is
+  proposed. Nothing changes until **Relink**, and one undo takes it back. Files
+  that are not missing can be relinked too: their audio is read from the new
+  place, over unsaved edits of them. The scanned folders are remembered. In a session kept in a
+  WAV, the main file is the WAV itself and is not listed.
+- **Mixdown...** writes one flat 32-bit float WAV: left channels to the left,
+  right channels to the right, mono tracks to both. The tracks add up, nothing is
+  divided, so levels stay true; the sum can pass 0 dBFS (the app says so).
+  Tracks with different calibrations are brought to the same one first. Muted
+  channels are left out. The markers, selections, drawings, tables, videos,
+  transcription, scales, Music Sheet, issues, sections and File Info texts go
+  with it, the session itself does not.
+
+The file is JSON, the same document as a `.meta.json` sidecar with `format`,
+`formatVersion` and `info` (the File Info texts) in front. Its `session` entry
+(below) also has `sampleRate` and the main file:
+
+```json
+{
+  "format": "SpectroCraft session",
+  "formatVersion": 1,
+  "markers": [],
+  "session": {
+    "sampleRate": 48000,
+    "main": { "path": "audio/take1.wav", "abs": "/data/audio/take1.wav",
+              "channels": 2, "wholeLength": 960000, "length": 960000 },
+    "lanes": [2, 1],
+    "files": [ { "path": "audio/room.wav", "abs": "/data/audio/room.wav", "lane": 1, "offset": 0, "length": 360000 } ],
+    "transformed": true
+  }
+}
+```
+
+(The bundle's other keys are left out here.)
 
 ## Using it
 
@@ -141,7 +247,8 @@ referenced file has to be written a window asks how: **Save as Copies**
 writes `<name>_copy.wav` (then `_copy2`, ...) next to the original, which
 stays as it is, and the session refers to the copy from then on (later saves
 write the copy in place); **Overwrite Originals** writes the files where they
-are; **Not Now** saves only the main file and asks again next time. The choice
+are; **Not Now** saves only the main file (the document stays unsaved) and
+asks again next time. The choice
 is remembered with the session, in the main file's metadata
 (`"referencedSave": "copies"` or `"overwrite"`). Without a window (AI control,
 command line) the files are overwritten.
@@ -210,5 +317,11 @@ was.
 Code: `include/Session.h` (model: lanes, placement, warps, composite, JSON),
 `include/SessionOverlay.h` (outlines and the Move drag in both views),
 `Application::addSessionFile` / `moveSessionFile` / `removeSessionFile` /
-`openSessionOf` / `saveSessionFiles`, `AudioEngine::setSaveRegion`. Tests:
-`tests/regression/sessions.inc`.
+`openSessionOf` / `saveSessionFiles`, `AudioEngine::setSaveRegion`. Session
+files: `sc::session::isSessionFile` / `mainReferenceOf`,
+`FileDoc::writeSessionFile` / `loadSessionFile`,
+`Application::becomeSessionFile` / `noteSessionFileSaved` / `relinkSessionFiles`;
+File > Session: `include/SessionFiles.h` (the rules), `src/ApplicationSessionFiles.cpp`,
+`include/RelinkDialog.h`.
+Tests: `tests/regression/sessions.inc`, `sessions_273.inc`, `sessions_296.inc`,
+`sessions_301.inc`.

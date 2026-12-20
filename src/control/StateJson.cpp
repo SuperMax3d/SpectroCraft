@@ -61,6 +61,7 @@ juce::var helloInfo (Application& app, bool hasUi)
 
 juce::String metaModeName (const FileDoc& d)
 {
+    if (d.isSessionFile()) return "session";   // a session file holds it (issue #301)
     return d.metaMode == sc::MetaMode::External ? "external" : "embedded";
 }
 
@@ -82,7 +83,7 @@ juce::var docSummary (Application& app, const FileDoc& d)
                   { "channels", e.numChannels() },
                   { "sampleRate", e.sampleRate() },
                   { "unsaved", app.docIsUnsaved (d) },
-                  { "audioUnsaved", e.hasUnsavedChanges() },
+                  { "audioUnsaved", e.hasUnsavedChanges() || d.sessionAudioUnsaved },
                   { "fullyInMemory", e.fullyInMemory() },
                   { "undoDepth", (int) d.undo.undoSize() },
                   { "redoDepth", (int) d.undo.redoSize() },

@@ -25,6 +25,7 @@
 #include <thread>
 
 #include "WorkProgress.h"
+#include "RelinkDialog.h"        // File > Session > Relink Data Files (issue #301)
 #include "ContentAwareTimeScale.h"
 #include "control/UiBridge.h"   // AI control: what commands may ask of this window
 #include "ModelPanel.h"
@@ -199,6 +200,25 @@ public:
     void handleFileOpen();
     void handleFileSave();
     void handleFileSaveAs();
+    /** File > Save as Session... (issue #301), and its save: the extension is
+        added when it was not typed. */
+    void handleFileSaveAsSession (std::function<void (bool)> onDone = {});
+    void saveSessionTo (const juce::File& chosen, std::function<void (bool)> onDone = {});
+    /** File > Session (issue #301): Bundle Data Files (asks for a session file
+        first when the document is not one), Relink Data Files (with one file
+        picked: Locate File...) and Mixdown. */
+    void handleBundleDataFiles();
+    void showRelinkDialog (const juce::File& picked = {});
+    std::unique_ptr<sc::session::RelinkView> createRelinkView (const juce::File& picked = {});
+    void handleMixdown();
+    /** Tests get the Relink Data Files view instead of its window, and answer
+        the Mixdown dialog. */
+    std::function<void (sc::session::RelinkView&)> relinkViewForTests;
+    std::function<juce::File (const juce::File& suggested)> mixdownFileForTests;
+    /** ... and Bundle's question about the videos (1 yes, 2 no, 0 cancel). */
+    std::function<int (const juce::String& question)> bundleVideosForTests;
+    /** Tests answer the Save as Session dialog (given its suggestion) here. */
+    std::function<juce::File (const juce::File& suggested)> sessionFileForTests;
     void handleSaveMetadataOnly();
     void handleCloseAll();
     /** Ctrl+W / Ctrl+F4 / File > Close: closes the active document, asking
@@ -1098,6 +1118,8 @@ public:
         FileReload,          // File > Reload File (issue #70)
         FileOpenSoundMap,    // File > Open Sound Map... (a phone's sound map in 3D)
         FileTransformToSession,   // File > Transform to Session (issue #296)
+        FileSaveAsSession,        // File > Save as Session... (issue #301)
+        SessionBundleFiles, SessionRelinkFiles, SessionMixdown,   // File > Session (issue #301)
         EditUndo = 2000, EditRedo, EditCut, EditCopy, EditPaste, EditDelete,
         EditTrimSelection,
         EditSelectAll, EditSnapToZeroCrossings, EditCopyToNewFile, EditPasteMix,

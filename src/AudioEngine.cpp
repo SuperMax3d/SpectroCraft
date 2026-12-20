@@ -3045,6 +3045,21 @@ bool AudioEngine::saveFileImpl (const juce::File& file) const
     if (!hasFile)
         return false;
 
+    // A session file (issue #301) holds references and metadata, no audio:
+    // the WAV files were written before (Application::saveSessionFiles).
+    if (sc::session::isSessionFile (file))
+    {
+        const bool ok = saveSessionFile != nullptr && saveSessionFile (file);
+        if (ok)
+        {
+            unsaved = false;
+            currentFile = file;
+        }
+        return ok;
+    }
+    if (file.hasFileExtension ("json"))
+        return false;   // an audio file's metadata is never written over with audio
+
     // Session composite (issue #21): write only the main file's own region.
     // The other files of the session live in the other channels and after
     // the main file's end; they are saved to their own files by

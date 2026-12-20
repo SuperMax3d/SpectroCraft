@@ -199,7 +199,7 @@ static void testStereoPanPanel285()
         bool closeBtn = false;
         for (auto* c : v.getChildren())
             if (auto* b = dynamic_cast<juce::Button*> (c); b != nullptr && b->getButtonText() == "Close") closeBtn = true;
-        CHECK (! closeBtn && v.applyButton().getRight() == v.getWidth() - 12
+        CHECK (! closeBtn && v.applyButton().getRight() == v.getWidth() - 4
                    && v.clearButton().getRight() < v.applyButton().getX(),
                "#285: no Close button; Apply at the right edge, Clear Keyframes on its left");
 

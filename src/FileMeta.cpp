@@ -498,9 +498,12 @@ static bool readMarkerObjects (const juce::var& v, std::vector<Marker>& out)
     return true;
 }
 
-std::string serialiseBundle (const MetaBundle& b, bool includeTranscription)
+std::string serialiseBundle (const MetaBundle& b, bool includeTranscription, const juce::NamedValueSet* header)
 {
     auto root = new juce::DynamicObject();
+    if (header != nullptr)
+        for (const auto& h : *header)
+            root->setProperty (h.name, h.value);
     root->setProperty ("app", "SpectroCraft");
     root->setProperty ("version", 1);
 

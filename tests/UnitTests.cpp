@@ -2238,6 +2238,14 @@ static juce::File findTestDataFile (const juce::String& name)
 static void testScrollBars()
 {
     // ---- Time scrollbar: track = whole file, thumb = view window.
+    {   // An empty document (duration 0) shown after another one: the thumb stays in the bar.
+        TimeScrollBar empty;
+        empty.setSize (400, 18);
+        empty.setWindow (0.0, 10.0);
+        empty.setDuration (0.0);
+        const auto r = empty.thumbRect();
+        CHECK (r.getWidth() > 0 && empty.getLocalBounds().contains (r), "the time bar's thumb of an empty document: " + r.toString());
+    }
     TimeScrollBar bar;
     bar.setSize (400, 18);
     bar.setDuration (10.0);
@@ -32049,6 +32057,8 @@ static void testWriteDataToNewChannels()
 #include "regression/sessions.inc"       // sessions: referenced files on the timeline (issue #21)
 #include "regression/sessions_273.inc"     // sessions: the waveform after a move, the main file trimmed, files repeated (#273)
 #include "regression/sessions_296.inc"     // sessions: the last file repeated past the end, File > Transform to Session (#296)
+#include "SessionFiles.h"
+#include "regression/sessions_301.inc"     // sessions: files of their own, "<name>.json", File > Session (#301)
 #include "regression/recording_299.inc"    // recording while the interface is busy drawing (#299)
 #include "regression/updates.inc"       // automatic updates: Ed25519/SHA, manifest, staging (docs/updates.md)
 #include "regression/model.inc"         // Model panel: sound model analysis / rendering (issue #40)
@@ -32134,6 +32144,7 @@ static void testWriteDataToNewChannels()
 #include "regression/stereo_pan_285.inc"   // Stereo Pan Control: a panel, the level follows the angle, the map's menu, presets (#285)
 #include "regression/stereo_pan_290.inc"   // Max on PR #290: the microphones' spacing, the Stereo Pan maps' time difference
 #include "regression/stereo_pan_290b.inc"  // Max on PR #290: the map after Apply with near keyframes
+#include "regression/stereo_pan_303.inc"   // Stereo Pan Control: margins, instructions in the tooltips, the message over the map (#303)
 #include "regression/view_menu_235.inc"     // View > Show All Channels just above Channel 1, 2, ... (#235)
 #include "regression/window_menu_261.inc"   // Window menu: the panels in alphabetical order (#261)
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
@@ -32472,6 +32483,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("stereo pan control: the microphones' spacing (PR #290)", testStereoPanSpacing290);
     SC_RUN_TEST ("stereo pan: Spectral Controls' Time Diff. and Mic Spacing (PR #290)", testStereoPanControls290);
     SC_RUN_TEST ("stereo pan control: the map after Apply, near keyframes (PR #290)", testStereoPanMapAfterApply290);
+    SC_RUN_TEST ("stereo pan control: the panel's layout (#303)", testStereoPanLayout303);
     SC_RUN_TEST ("music sheet: no track without notes, play button left, Alt drags the pitch only (#233)", testMusicSheet233);
     SC_RUN_TEST ("view menu: Show All Channels just above Channel 1 (#235)", testViewMenuShowAllChannels235);
     SC_RUN_TEST ("window menu: the panels in alphabetical order (#261)", testWindowMenuAlphabetical261);
@@ -32547,6 +32559,13 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("sessions #296: edges and moves past the end of the tracks", testSessions296Gestures);
     SC_RUN_TEST ("sessions #296: the last file repeated past the end, in both views", testSessions296Views);
     SC_RUN_TEST ("sessions #296: File > Transform to Session", testSessions296Transform);
+    SC_RUN_TEST ("sessions #301: session files, the model", testSessions301Model);
+    SC_RUN_TEST ("sessions #301: saved as a session file, edited, saved again", testSessions301Workflow);
+    SC_RUN_TEST ("sessions #301: from and to a WAV, a new file, another rate, damaged files", testSessions301Conversions);
+    SC_RUN_TEST ("sessions #301: missing files, Locate File", testSessions301Missing);
+    SC_RUN_TEST ("sessions #301: File > Save as Session in the window, AI control", testSessions301Window);
+    SC_RUN_TEST ("sessions #301: .json files, where bundled and relinked files are, mixdown gains", testSessions301Tools);
+    SC_RUN_TEST ("sessions #301: File > Session: Bundle, Relink, Mixdown", testSessions301Menu);
     SC_RUN_TEST ("recording #299: the capture ring grows instead of losing audio", testCaptureRing299);
     SC_RUN_TEST ("recording #299: how often the views follow a take", testRefreshPacer299);
     SC_RUN_TEST ("recording #299: nothing lost while the interface is busy", testRecordWhileDrawing299);

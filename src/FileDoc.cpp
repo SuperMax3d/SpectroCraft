@@ -7,6 +7,7 @@
 #include "Diagnostics.h"
 #include <atomic>
 #include <cmath>
+#include <limits>
 
 static int nextFileDocId ()
 {
@@ -39,6 +40,7 @@ FileDoc::FileDoc (int reuseId) : id (reuseId)
     engine.setRiffInfoForSave ([this] () { return sc::riffinfo::buildInfoListPayload (riffInfo); },
                                [this] () { return sc::riffinfo::buildDispPayload (riffInfo); });
     engine.setScmdJsonForSave ([this] () { return buildScmdJson (); });
+    engine.setSessionFileWriter ([this] (const juce::File& target) { return writeSessionFile (target); });
     markers.onChange = [this] { metaDirty = true; };
 }
 
@@ -47,6 +49,9 @@ static double diagMb (juce::int64 bytes) { return std::round ((double) bytes / (
 bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
                     const std::atomic<bool>* cancel)
 {
+    if (sc::session::isSessionFile (f))
+        return loadSessionFile (f, std::move (onProgress), cancel);   // issue #301
+
     // Diagnostic log: the path is written once here (doc.open), later events
     // refer to the document id.
     const double diagT0 = sc::diag::enabled() ? juce::Time::getMillisecondCounterHiRes() : 0.0;
@@ -303,7 +308,7 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
     return true;
 }
 
-std::string FileDoc::buildScmdJson () const
+sc::MetaBundle FileDoc::currentBundle (const juce::File& folder) const
 {
     sc::MetaBundle b;
     b.markers      = markers.markers ();
@@ -318,12 +323,12 @@ std::string FileDoc::buildScmdJson () const
     // it so saving as .wav keeps the reference and the video reappears on reopen.
     if (b.videoTracks.empty() && videoFile != juce::File())
         b.videoTracks.push_back ({ videoFile });
-    sc::fillVideoRelativePaths (b.videoTracks, engine.getFile().getParentDirectory());
+    sc::fillVideoRelativePaths (b.videoTracks, folder);
     b.scale        = scale;
     b.altRef       = altRef;
     b.freqAnalysis = freqAnalysis;
     if (session.active ())
-        b.session = sc::session::toVar (session, engine.getFile ().getParentDirectory ());
+        b.session = sc::session::toVar (session, folder);
     else if (pendingSession.isObject ())
         b.session = pendingSession;   // not opened as a session (files missing): keep the entry
     if (!soundModel.empty ())
@@ -337,7 +342,12 @@ std::string FileDoc::buildScmdJson () const
     b.storedPlots = storedPlots;
     b.soundMapPoint = soundMapPoint;
     b.micCompensation = micCompensation;
+    return b;
+}
 
+std::string FileDoc::buildScmdJson () const
+{
+    const auto b = currentBundle (engine.getFile ().getParentDirectory ());
     if (!b.hasContent ())
         return {};   // nothing worth embedding: omit the SCMD chunk entirely
     return sc::serialiseBundle (b, false);
@@ -345,39 +355,151 @@ std::string FileDoc::buildScmdJson () const
 
 std::string FileDoc::buildMetaJson () const
 {
-    sc::MetaBundle b;
-    b.markers      = markers.markers ();
-    b.selections   = savedSelections;
-    b.drawings     = drawings;
-    b.selectionGroups = selectionGroups.liveSubset (selectionGroupIds ());
-    b.drawingGroups   = drawingGroups.liveSubset (drawingGroupIds ());
-    b.tables       = tables;
-    b.tablesMode   = tablesMode;
-    b.videoTracks  = videoTracks;
-    if (b.videoTracks.empty() && videoFile != juce::File())
-        b.videoTracks.push_back ({ videoFile });
-    sc::fillVideoRelativePaths (b.videoTracks, engine.getFile().getParentDirectory());
-    b.scale        = scale;
-    b.altRef       = altRef;
-    b.freqAnalysis = freqAnalysis;
+    auto b = currentBundle (engine.getFile ().getParentDirectory ());
+    b.transcription = sctt;
+    return sc::serialiseBundle (b, true);
+}
+
+// ---------------------------------------------------------------------------
+// Session files (issue #301): "<name>.json"
+// ---------------------------------------------------------------------------
+
+bool FileDoc::writeSessionFile (const juce::File& target) const
+{
+    const juce::File folder = target.getParentDirectory ();
+    auto b = currentBundle (folder);
     b.transcription = sctt;
     if (session.active ())
-        b.session = sc::session::toVar (session, engine.getFile ().getParentDirectory ());
-    else if (pendingSession.isObject ())
-        b.session = pendingSession;
-    if (!soundModel.empty ())
-        b.soundModel = soundModel.toVar ();
-    if (!musicSheet.isDefault ())
-        b.musicSheet = musicSheet.toVar ();
-    if (!issues.empty ())
-        b.issues = issues.toVar ();   // issue #258
-    if (!sections.empty ())
-        b.sections = sections.toVar ();   // issue #283
-    b.storedPlots = storedPlots;
-    b.soundMapPoint = soundMapPoint;
-    b.micCompensation = micCompensation;
+        b.session = sc::session::toVar (session, folder, engine.sampleRate ());
+    juce::NamedValueSet header;
+    header.set ("format", sc::session::kSessionFileFormat);
+    header.set ("formatVersion", sc::session::kSessionFileVersion);
+    if (!riffInfo.empty ())
+    {
+        auto* info = new juce::DynamicObject ();   // File Info's text fields
+        for (const auto& [id, text] : riffInfo)
+            if (text.isNotEmpty ())
+                info->setProperty (id, text);
+        header.set ("info", juce::var (info));
+    }
+    const std::string json = sc::serialiseBundle (b, true, &header);
+    const sc::files::ScopedWrite own (target);          // never reported as a change on disk (issue #70)
+    return target.replaceWithData (json.data (), json.size ());   // a temporary file, then swapped in
+}
 
-    return sc::serialiseBundle (b, true);
+void FileDoc::copyMetadataTo (FileDoc& o, const juce::File& folder) const
+{
+    auto b = currentBundle (folder);
+    b.session = juce::var ();
+    b.transcription = sctt;
+    b.haveVideoTracks = true;
+    o.applyBundle (b);
+    o.riffInfo = riffInfo;
+    o.axes = axes;
+}
+
+bool FileDoc::loadSessionFile (const juce::File& f, std::function<void(float)> onProgress,
+                               const std::atomic<bool>* cancel)
+{
+    const double stampAtMs = sc::files::nowMs ();
+    const auto stampAtLoad = sc::files::DiskStamp::of (f);
+    auto failed = [&] (const char* why)
+    {
+        if (sc::diag::enabled ())
+            sc::diag::event ("file.load", sc::diag::Level::error,
+                             { { "path", f.getFullPathName () }, { "ok", false }, { "exists", f.existsAsFile () },
+                               { "why", juce::String (why) } });
+        return false;
+    };
+    const juce::String text = f.loadFileAsString ();
+    const juce::var root = juce::JSON::parse (text);
+    sc::MetaBundle b;
+    if (!root.isObject () || root.getProperty ("format", {}).toString () != sc::session::kSessionFileFormat
+        || !sc::parseBundle (text, b))
+        return failed ("not a session file");
+    if ((int) root.getProperty ("formatVersion", 1) > sc::session::kSessionFileVersion)
+        return failed ("written by a newer version");
+    const auto main = sc::session::mainReferenceOf (b.session, f.getParentDirectory ());
+    if (!main.valid)
+        return failed ("no main file entry");
+
+    // The main file's audio; silence of the same length when it cannot be
+    // read (Application::openSessionOf marks it missing).
+    mainFileMissing = !main.file.existsAsFile () || !engine.loadFile (main.file, onProgress, cancel);
+    if (mainFileMissing)
+    {
+        if (cancel != nullptr && cancel->load ())
+            return false;
+        const int64_t len = std::max<int64_t> (1, main.wholeLength);
+        if (len * main.channels > std::numeric_limits<int>::max ())
+            return failed ("the main file is missing and too long to stand in for");
+        const std::vector<std::vector<float>> silent ((size_t) main.channels, std::vector<float> ((size_t) len, 0.0f));
+        if (!engine.initNew (main.channels, main.rate, &silent))
+            return failed ("out of memory");
+    }
+    engine.setFile (f);
+
+    file = f;
+    name = f.getFileName ();
+    videoFile = !mainFileMissing && sc::isVideoPictureCandidate (main.file) ? main.file : juce::File ();
+    diskStamp = stampAtLoad;
+    diskStampAtMs = stampAtMs;
+    diskIgnored.reset ();
+    diskState = sc::files::DiskState::same;
+    metaMode = defaultMetaMode ();   // only used by a Save As to a WAV
+
+    riffInfo.clear ();
+    if (const auto* info = root.getProperty ("info", {}).getDynamicObject ())
+        for (const auto& field : info->getProperties ())
+            riffInfo[field.name.toString ()] = field.value.toString ();
+
+    session = sc::session::Session {};
+    pendingSession = juce::var ();
+    storedPlots = soundMapPoint = micCompensation = juce::var ();
+    videoTracks.clear ();
+    originalBkdkPayload.clear ();   // stays in the main WAV, written back with it
+    applyBundle (b);
+    haveStoredAltRef = b.haveAltRef;
+    haveStoredFreqAnalysis = b.haveFreqAnalysis;
+    sc::resolveVideoTracks (videoTracks, f.getParentDirectory ());
+
+    playhead = 0.0;
+    selection = { 0, 0 };
+    visibleChannels.clear ();
+    for (int i = 0; i < engine.numChannels (); ++i)
+        visibleChannels.push_back (i);
+    undo.clear ();
+    sessionAudioUnsaved = false;
+    metaDirty = false;
+    if (sc::diag::enabled ())
+        sc::diag::event ("doc.open", sc::diag::Level::info,
+                         { { "doc", id }, { "path", f.getFullPathName () }, { "fmt", "session" },
+                           { "ch", engine.numChannels () }, { "sr", engine.sampleRate () },
+                           { "durS", std::round (engine.duration () * 10.0) / 10.0 } });
+    return true;
+}
+
+bool FileDoc::fitLoneMainFile ()
+{
+    if (!session.active () || session.clips.size () != 1 || session.numLanes () != 1)
+        return false;
+    auto& m = session.clips[0];
+    const int ch = engine.numChannels ();
+    const int64_t n = engine.numSamples ();
+    if (m.repeats () || ch <= 0 || n <= 0)
+        return false;
+    const bool hidden = m.headLength > 0 || m.tailLength > 0;
+    const int64_t offset = std::min (m.offset, n - 1);
+    const int64_t length = m.tailLength > 0 ? m.length : n - offset;   // a trimmed end stays where it is
+    if (length == m.length && offset == m.offset && session.laneChannels[0] == ch)
+        return false;
+    if (hidden && session.laneChannels[0] != ch)
+        return false;   // its hidden parts have the former channels
+    m.offset = offset;
+    m.length = length;
+    session.laneChannels[0] = ch;
+    applySessionSaveRegion ();
+    return true;
 }
 
 void FileDoc::applyBundle (const sc::MetaBundle& b)

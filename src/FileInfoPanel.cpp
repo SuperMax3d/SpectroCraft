@@ -201,11 +201,13 @@ MarkdownField* FileInfoPanel::markdownFor (const juce::String& id) const
 void FileInfoPanel::refresh()
 {
     const FileDoc* d = app.doc();
-    const bool holds = d != nullptr && d->engine.isFileLoaded()
-                       && (d->file.getFullPathName().isEmpty() || sc::canEmbedMetadata (d->file));
+    const bool session = d != nullptr && d->engine.isFileLoaded() && d->isSessionFile();
+    const bool holds = session || (d != nullptr && d->engine.isFileLoaded()
+                                   && (d->file.getFullPathName().isEmpty() || sc::canEmbedMetadata (d->file)));
     const bool flac = holds && d->file.hasFileExtension ("flac");
     editable_ = holds;
     note_.setText (d == nullptr ? "No file is open."
+                   : session ? "Saved in the session file, with the next Save or Save Metadata."
                    : flac ? "Saved inside the FLAC file, with the next Save or Save Metadata."
                    : holds ? "Saved inside the WAV file (RIFF INFO), with the next Save or Save Metadata."
                            : "These fields exist in WAV and FLAC files only: Save As one of them to add them.",

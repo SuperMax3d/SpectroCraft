@@ -140,6 +140,8 @@ std::vector<juce::File> Favorites::listFolder (const juce::File& dir) const
             continue;   // hidden files (macOS "._" resource forks too)
         if (! exts_.isEmpty() && ! exts_.contains (f.getFileExtension().toLowerCase()))
             continue;
+        if (filter_ && ! filter_ (f))
+            continue;
         files.push_back (f);
     }
     std::sort (files.begin(), files.end(), lessFile);
