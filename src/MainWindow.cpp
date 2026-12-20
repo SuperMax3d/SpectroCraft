@@ -1332,7 +1332,18 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     app.onSessionOpenWarnings = [this] (const juce::StringArray& w)
     {
         sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Session",
-                                   "Some files of the session were left out:\n" + w.joinIntoString ("\n"), "", this);
+                                   "Some files of the session were not opened as they were saved:\n" + w.joinIntoString ("\n"), "", this);
+    };
+    // Locate File... on a missing file's place (issue #301).
+    app.onLocateSessionFile = [] (const juce::File& missing)
+    {
+        // The nearest folder that still exists.
+        juce::File start = missing.getParentDirectory ();
+        while (! start.isDirectory () && start.getParentDirectory () != start)
+            start = start.getParentDirectory ();
+        juce::FileChooser chooser ("Locate " + missing.getFileName (), start, "*.wav;*.aiff;*.aif;*.flac;*.mp3;*.ogg;*.m4a",
+                                   sc::files::useNativeDialogs ());
+        return chooser.browseForFileToOpen () ? chooser.getResult () : juce::File ();
     };
     app.onSessionSaveProblem = [this] (const juce::String& m)
     {
@@ -1533,6 +1544,7 @@ MainWindow::~MainWindow()
     app.onActiveDocChanged = nullptr;
     app.onBeforeActiveDocChange = nullptr;
     app.onSessionOpenWarnings = nullptr;
+    app.onLocateSessionFile = nullptr;
     app.onSessionSaveProblem = nullptr;
     app.onConfirmSessionConversion = nullptr;
     app.onAskReferencedSaveMode = nullptr;
@@ -2855,7 +2867,8 @@ static const juce::String& allOpenableExtensions()
     // Trailing space: the video list starts with its own extension, so without
     // it the last native and first video token would glue together (.m4a.mp4).
     static const juce::String exts =
-        ".wav .aiff .aif .flac .mp3 .ogg .m4a " + sc::videoContainerExtensions();
+        ".wav .aiff .aif .flac .mp3 .ogg .m4a " + juce::String (sc::session::kSessionFileExtension) + " "
+        + sc::videoContainerExtensions();
     return exts;
 }
 
@@ -2927,6 +2940,17 @@ void MainWindow::filesDropped (const juce::StringArray& files, int x, int y)
         showSoundMapPanel ({}, false);
         soundMapPanel_->addModelFiles (models);
         valid.erase (std::remove_if (valid.begin (), valid.end (), [] (const juce::File& f) { return sc::model3d::isModelFile (f); }), valid.end ());
+        if (valid.empty ()) return;
+    }
+
+    // Session files (issue #301) open as documents, wherever they are dropped.
+    {
+        const auto firstSession = std::stable_partition (valid.begin (), valid.end (),
+                                                         [] (const juce::File& f) { return ! sc::session::isSessionFile (f); });
+        const std::vector<juce::File> sessions (firstSession, valid.end ());
+        valid.erase (firstSession, valid.end ());
+        for (const auto& f : sessions)
+            openFile (f);
         if (valid.empty ()) return;
     }
 
@@ -3714,7 +3738,9 @@ void MainWindow::openFile (const juce::File& file, std::function<void (bool)> do
             return;
         }
 
-    if (file.getSize() > kLargeFileBytes)
+    // A session file (issue #301) is small, the main WAV it refers to may not be.
+    const auto bytes = sc::session::isSessionFile (file) ? sc::session::mainFileOf (file).getSize() : file.getSize();
+    if (bytes > kLargeFileBytes)
     {
         openFileWithProgress (file, std::move (done));
         return;
@@ -5329,7 +5355,9 @@ void MainWindow::runSaveAsync (const juce::File& file, bool saveAs, std::functio
             if (doc != nullptr)
             {
                 const bool metaWritten = app.completeSave (*doc, file, saveAs, metaSnapshot);
-                saved = metaWritten;   // markers etc. still unsaved: not "saved" for a close
+                // Markers etc., or audio of a session's files (issue #301), still
+                // unsaved: not "saved" for a close.
+                saved = metaWritten && ! doc->sessionAudioUnsaved;
                 if (saveAs)
                 {
                     if (mw->statusBar && doc == app.doc ())
@@ -5360,18 +5388,74 @@ void MainWindow::handleFileSave()
         handleFileSaveAs();
 }
 
+// What Save As writes: the extension chooses the format, a session file
+// (issue #301) included. Sessions come first when a session is open.
+static juce::String saveAsWildcard (bool session)
+{
+    const juce::String audio = "*.wav;*.aiff;*.aif;*.flac;*.ogg", ses = juce::String ("*") + sc::session::kSessionFileExtension;
+    return session ? ses + ";" + audio : audio + ";" + ses;
+}
+
 void MainWindow::handleFileSaveAs()
 {
+    const bool session = app.doc() != nullptr && app.doc()->isSessionFile();
     // Start in the current file's folder when one is loaded, so saving a
     // copy / exporting to another format begins where the user expects.
-    juce::FileChooser chooser ("Save Audio File As",
-        app.audioEngine().isFileLoaded() ? app.audioEngine().getFile().getParentDirectory()
-                                         : juce::File::getSpecialLocation (juce::File::userHomeDirectory),
-        "*.wav;*.aiff;*.aif;*.flac;*.ogg",
+    juce::FileChooser chooser (session ? "Save Session As" : "Save Audio File As",
+        session ? app.doc()->file
+        : app.audioEngine().isFileLoaded() ? app.audioEngine().getFile().getParentDirectory()
+                                           : juce::File::getSpecialLocation (juce::File::userHomeDirectory),
+        saveAsWildcard (session),
         sc::files::useNativeDialogs ());
 
+    if (! chooser.browseForFileToSave (true))
+        return;
+    const juce::File target = chooser.getResult();
+    if (session && target.getFileExtension().isEmpty())   // a name alone: still a session
+        saveSessionTo (target);
+    else
+        runSaveAsync (target, true);
+}
+
+// File > Save as Session... (issue #301): the open file becomes a session
+// file that refers to it; the WAV itself is only written when it was edited.
+void MainWindow::handleFileSaveAsSession()
+{
+    if (! app.canSaveAsSession())
+        return;
+    const FileDoc& d = *app.doc();
+    const bool hasPath = d.file.getFullPathName().isNotEmpty();
+    const juce::String name = juce::File::createLegalFileName (d.name.isNotEmpty() ? d.name : juce::String ("Untitled"));
+    const juce::File start = hasPath ? d.file.withFileExtension (sc::session::kSessionFileExtension)
+                                     : juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+                                           .getChildFile (name).withFileExtension (sc::session::kSessionFileExtension);
+    if (sessionFileForTests)
+    {
+        saveSessionTo (sessionFileForTests (start));
+        return;
+    }
+    juce::FileChooser chooser ("Save as Session", start, juce::String ("*") + sc::session::kSessionFileExtension,
+                               sc::files::useNativeDialogs ());
     if (chooser.browseForFileToSave (true))
-        runSaveAsync (chooser.getResult(), true);
+        saveSessionTo (chooser.getResult());
+}
+
+void MainWindow::saveSessionTo (const juce::File& chosen)
+{
+    if (chosen.getFullPathName().isEmpty())
+        return;
+    const juce::File target = sc::session::withSessionExtension (chosen);
+    // The dialog asked about the name as it was typed, not about this one.
+    if (target != chosen && target.existsAsFile())
+    {
+        juce::AlertWindow dlg ("Save as Session", target.getFileName() + " already exists.\n\nReplace it?",
+                               juce::AlertWindow::WarningIcon, this);
+        dlg.addButton ("Replace", 1);
+        dlg.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        if (sc::alert::isHeadless() || dlg.runModalLoop() != 1)
+            return;
+    }
+    runSaveAsync (target, true);
 }
 
 void MainWindow::handleSaveMetadataOnly()
@@ -5610,7 +5694,7 @@ void MainWindow::saveDocThen (FileDoc& d, std::function<void (bool)> done)
     juce::FileChooser chooser ("Save Audio File As",
                                juce::File::getSpecialLocation (juce::File::userHomeDirectory)
                                    .getChildFile (d.name.isNotEmpty () ? d.name : juce::String ("Untitled.wav")),
-                               "*.wav;*.aiff;*.aif;*.flac;*.ogg", sc::files::useNativeDialogs ());
+                               saveAsWildcard (false), sc::files::useNativeDialogs ());
     if (! chooser.browseForFileToSave (true))
     {
         if (done) done (false);
@@ -6569,6 +6653,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         }
         case FileSave: handleFileSave(); break;
         case FileSaveAs: handleFileSaveAs(); break;
+        case FileSaveAsSession: handleFileSaveAsSession(); break;   // issue #301
         case MetaEmbedded:
         case MetaExternal:
         {
@@ -12423,6 +12508,8 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addSeparator();
         menu.addItem (FileSave, "Save\tCtrl+S", app.audioEngine().isFileLoaded(), false);
         menu.addItem (FileSaveAs, "Save As...\tCtrl+Shift+S", app.audioEngine().isFileLoaded(), false);
+        // Issue #301: a session file of its own, every WAV file a reference.
+        menu.addItem (FileSaveAsSession, "Save as Session...", app.canSaveAsSession (), false);
         // Issue #296: the open file alone becomes a session (its border, trims and repeats).
         menu.addItem (FileTransformToSession, "Transform to Session", app.canTransformToSession (), false);
 
@@ -12443,11 +12530,13 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             // With no file open the two choices set the default of new files
             // and of files opened without metadata (issue #119).
             const auto shown = hasDoc ? d->metaMode : app.defaultMetaMode();
+            // A session file (issue #301) holds its metadata itself.
+            const bool sessionFile = hasDoc && d->isSessionFile();
             metaMenu.addItem (MetaEmbedded, "Embedded into Wav",
                               ! hasDoc || wavFile,
-                              shown == sc::MetaMode::Embedded);
-            metaMenu.addItem (MetaExternal, "External Json file", true,
-                              shown == sc::MetaMode::External);
+                              ! sessionFile && shown == sc::MetaMode::Embedded);
+            metaMenu.addItem (MetaExternal, "External Json file", ! sessionFile,
+                              ! sessionFile && shown == sc::MetaMode::External);
             menu.addSubMenu ("Metadata", metaMenu);
         }
 

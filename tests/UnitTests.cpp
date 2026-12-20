@@ -32047,6 +32047,7 @@ static void testWriteDataToNewChannels()
 #include "regression/sessions.inc"       // sessions: referenced files on the timeline (issue #21)
 #include "regression/sessions_273.inc"     // sessions: the waveform after a move, the main file trimmed, files repeated (#273)
 #include "regression/sessions_296.inc"     // sessions: the last file repeated past the end, File > Transform to Session (#296)
+#include "regression/sessions_301.inc"     // sessions: files of their own, "<name>.scsession" (#301)
 #include "regression/recording_299.inc"    // recording while the interface is busy drawing (#299)
 #include "regression/updates.inc"       // automatic updates: Ed25519/SHA, manifest, staging (docs/updates.md)
 #include "regression/model.inc"         // Model panel: sound model analysis / rendering (issue #40)
@@ -32544,6 +32545,11 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("sessions #296: edges and moves past the end of the tracks", testSessions296Gestures);
     SC_RUN_TEST ("sessions #296: the last file repeated past the end, in both views", testSessions296Views);
     SC_RUN_TEST ("sessions #296: File > Transform to Session", testSessions296Transform);
+    SC_RUN_TEST ("sessions #301: session files, the model", testSessions301Model);
+    SC_RUN_TEST ("sessions #301: saved as a session file, edited, saved again", testSessions301Workflow);
+    SC_RUN_TEST ("sessions #301: from and to a WAV, a new file, another rate, damaged files", testSessions301Conversions);
+    SC_RUN_TEST ("sessions #301: missing files, Locate File", testSessions301Missing);
+    SC_RUN_TEST ("sessions #301: File > Save as Session in the window, AI control", testSessions301Window);
     SC_RUN_TEST ("recording #299: the capture ring grows instead of losing audio", testCaptureRing299);
     SC_RUN_TEST ("recording #299: how often the views follow a take", testRefreshPacer299);
     SC_RUN_TEST ("recording #299: nothing lost while the interface is busy", testRecordWhileDrawing299);

@@ -531,6 +531,9 @@ public:
     bool saveDocument (FileDoc& d, const juce::File& file, bool saveAs,
                        std::string* errOut = nullptr, bool* metaWrittenOut = nullptr);
     uint64_t beginSave (FileDoc& d, const juce::File& file);
+    // A "<name>.scsession" target (issue #301) goes through the same calls:
+    // beginSave writes the WAV files whose audio changed and makes the
+    // document a session, the engine's save writes the session file.
     bool completeSave (FileDoc& d, const juce::File& file, bool saveAs, uint64_t metaSnapshot);
 
     // ---- Sessions (issue #21, experimental) --------------------------------
@@ -617,7 +620,8 @@ public:
     /** Builds the composite of the session stored in d's metadata
         (d.pendingSession): reads the referenced files, skipping (and listing
         in *warnings) those that are missing, have another sample rate or do
-        not fit their lane. Called when a document is opened. */
+        not fit their lane. A session file (issue #301) keeps the place of a
+        file it cannot read (Clip::missing). Called when a document is opened. */
     bool openSessionOf (FileDoc& d, juce::StringArray* warnings = nullptr);
     /** The same file added several times stays identical (PR #24 review):
         after an edit changed one copy, the others take its content (each
@@ -627,8 +631,10 @@ public:
     bool syncLinkedSessionFiles ();
     /** Writes back every referenced file whose region of the composite changed
         since it was loaded or last saved (the main file is written by the
-        normal save, limited to its own region). Called by beginSave. */
-    bool saveSessionFiles (FileDoc& d, std::string* errOut = nullptr);
+        normal save, limited to its own region). Called by beginSave.
+        `sessionFile`: the session file being saved (issue #301); the main
+        file is then written here too, when its audio changed. */
+    bool saveSessionFiles (FileDoc& d, std::string* errOut = nullptr, const juce::File& sessionFile = {});
     /** Adding a file at another sample rate or channel count converts to the
         higher of the two (new channels silent); this asks the user to
         confirm the conversions described (false cancels the add). Not set =
@@ -647,14 +653,26 @@ public:
     juce::StringArray lastSessionWarnings;
     /** Called (message thread) when files of a session being opened were skipped. */
     std::function<void (const juce::StringArray&)> onSessionOpenWarnings;
-    /** openSessionOf + the warnings, for the two open paths. */
-    void openSessionOfLoaded (FileDoc& d)
+    /** Issue #301: a file that was missing when the session file was opened
+        is `file`: its audio takes the silent place kept for it (and for its
+        other copies), with its trims and repeats. One undoable step. */
+    bool locateSessionFile (int index, const juce::File& file, std::string* errOut = nullptr);
+    /** True when File > Save as Session... can run on the active file: a file
+        is open and it is not a session file yet (issue #301). */
+    bool canSaveAsSession () const;
+    /** Asks where a missing file is (File() = cancelled): Locate File... */
+    std::function<juce::File (const juce::File& missing)> onLocateSessionFile;
+    /** openSessionOf + the warnings, for the open paths. False when the
+        document is a session file (issue #301) whose session could not be
+        built: it must not open as its main file alone. */
+    bool openSessionOfLoaded (FileDoc& d)
     {
         lastSessionWarnings.clear ();
         if (d.pendingSession.isObject ())
             openSessionOf (d, &lastSessionWarnings);
         if (!lastSessionWarnings.isEmpty () && onSessionOpenWarnings)
             onSessionOpenWarnings (lastSessionWarnings);
+        return !d.isSessionFile () || d.session.active ();
     }
     /** Right-click on the tracks: Add Track, and Remove File / Remove Track
         for the referenced file / empty track under the mouse (clip / lane:
@@ -1687,6 +1705,11 @@ public:
     std::function<void()> onBeforeActiveDocChange;
 
 private:
+    // Session files (issue #301), see saveSessionFiles.
+    void becomeSessionFile (FileDoc& d);
+    void noteSessionFileSaved (FileDoc& d, int index, const juce::File& written, uint64_t hash, bool ownCopy);
+    void noteMainFileSaved (FileDoc& d, const juce::File& written);
+
     // View > Hide Selection (issue #265): what the selection was when it was
     // hidden (document, time range, shapes); a different one shows again.
     std::vector<double> selectionFingerprint() const;

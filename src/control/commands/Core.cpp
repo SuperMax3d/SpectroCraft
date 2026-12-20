@@ -158,6 +158,8 @@ Outcome saveImpl (Context& ctx, const juce::File& target, bool saveAs)
 {
     FileDoc& d = *ctx.doc;
     const juce::String meta = ctx.str ("meta", "auto");
+    if (meta != "auto" && sc::session::isSessionFile (target))
+        return invalid ("meta", "\"auto\" for a session file", "a session file holds its metadata itself");
     if (meta == "sidecar") d.metaMode = sc::MetaMode::External;
     else if (meta == "embedded")
     {
@@ -411,8 +413,8 @@ void registerCoreCommands (CommandRegistry& r)
 
     r.add ({ "doc.list", "Open documents (stable ids)", "doc", {}, {}, Query, {}, docListCmd });
 
-    r.add ({ "doc.open", "Open an audio file (or activate it when already open)", "doc",
-             { P ("path", PType::String).req().describe ("Absolute path of the audio file"),
+    r.add ({ "doc.open", "Open an audio or session file (or activate it when already open)", "doc",
+             { P ("path", PType::String).req().describe ("Absolute path of the audio file, or of a session (.scsession)"),
                P ("activate", PType::Boolean).def (true).describe ("Make it the active document") },
              {}, NoDocSwitch | LongRunning, {}, docOpenCmd });
 
@@ -441,7 +443,8 @@ void registerCoreCommands (CommandRegistry& r)
              {}, NeedsDoc | Query, {}, docMetaCmd });
 
     r.add ({ "doc.saveAs", "Save the document to a new path (audio + metadata)", "doc",
-             { P ("path", PType::String).req().describe ("Absolute target path (.wav keeps embedded metadata)"),
+             { P ("path", PType::String).req().describe ("Absolute target path (.wav keeps embedded metadata; .scsession: a session file "
+                                                                         "that refers to the WAV files, edited ones written as copies)"),
                P ("meta", PType::String).oneOf ({ "auto", "embedded", "sidecar" }).def ("auto")
                    .describe ("Metadata storage: keep (auto), RIFF chunks (embedded) or .meta.json (sidecar)"),
                P ("confirm", PType::Boolean).describe ("Required when the target exists") },

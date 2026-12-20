@@ -124,6 +124,15 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   Transform to Session (`Application::transformToSession`, a step carrying only the layouts) sets
   `Session::transformed` (JSON `transformed`), which makes the main file alone a session. Tests
   `tests/regression/sessions_296.inc`.
+  Issue #301: a session file `<name>.scsession` (`sc::session::isSessionFile`; File > Save as Session..., or any save
+  to that extension) is the metadata bundle plus references to every WAV. `FileDoc::file` and the engine's file are
+  then the session file, the main WAV is `session.clips[0].file`. Saving: `beginSave` makes the document one
+  (`becomeSessionFile`) and writes the WAVs whose audio changed, clips[0] included (`saveSessionFiles`), then
+  `AudioEngine::saveFile` calls `FileDoc::writeSessionFile`; `FileDoc::sessionAudioUnsaved` = a WAV was not written.
+  After a file is written, `noteSessionFileSaved` also amends the layouts held by the undo steps. Opening:
+  `FileDoc::loadSessionFile`, then `openSessionOf`, which keeps an unreadable file's place (`Clip::missing`;
+  `locateSessionFile`). `fitLoneMainFile` keeps a session of the main file alone on the whole document. Do not assume
+  `FileDoc::file` is an audio file. Tests `tests/regression/sessions_301.inc`.
 - Model panel (issue #40; Window > Model, a tab next to Tables in the default workspace since #51): the sound model is
   `include/SoundModel.h` + `src/SoundModel.cpp` (analysis, synthesis, JSON; no UI dependency),
   kept in `FileDoc::soundModel` (metadata key `soundModel`), driven by `src/ApplicationModel.cpp`

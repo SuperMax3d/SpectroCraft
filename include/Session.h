@@ -63,6 +63,10 @@ struct Clip
         that grid. That copy is the file's own audio (saved, hashed); an edit
         of another copy goes to it and every copy follows. 0: no repeat. */
     int64_t loopLength = 0, loopPhase = 0;
+    /** Session files (issue #301): the file could not be read when the
+        session was opened. Its place is kept, silent, with its reference;
+        nothing is written to it. */
+    bool missing = false;
 
     bool repeats() const noexcept { return loopLength > 0; }
     /** The file's visible part, once (all of the clip when it does not repeat). */
@@ -79,7 +83,7 @@ struct Clip
         return file == o.file && lane == o.lane && offset == o.offset && length == o.length
             && savedHash == o.savedHash && headLength == o.headLength && tailLength == o.tailLength
             && head == o.head && tail == o.tail && linkHash == o.linkHash && ownCopy == o.ownCopy
-            && loopLength == o.loopLength && loopPhase == o.loopPhase;
+            && loopLength == o.loopLength && loopPhase == o.loopPhase && missing == o.missing;
     }
 };
 
@@ -201,11 +205,41 @@ int64_t repeatRightLimit (const Clip& c, int64_t start);
 /** The phase of `c` once its clip is [start, ...): the same grid. */
 int64_t phaseFor (const Clip& c, int64_t start);
 
+/** Session files (issue #301): "<name>.scsession", a JSON document that holds
+    the session and all of its metadata and refers to every WAV file, the main
+    one included (which then is a file like the others: written only when its
+    audio changed). */
+inline constexpr const char* kSessionFileExtension = ".scsession";
+inline constexpr const char* kSessionFileFormat = "SpectroCraft session";
+inline constexpr int kSessionFileVersion = 1;
+bool isSessionFile (const juce::File& f);
+/** `f` itself when it is named like a session file, else with the extension added. */
+juce::File withSessionExtension (const juce::File& f);
+
+/** The main file as a session file refers to it. */
+struct MainReference
+{
+    bool valid = false;
+    juce::File file;
+    int channels = 1;
+    int64_t wholeLength = 0;   // samples at `rate`, hidden parts included
+    int64_t length = 0;        // what its clip shows
+    double rate = 0.0;         // the session's sample rate
+    bool ownCopy = false;
+};
+/** Reads the "main" object of a session file's "session" entry. */
+MainReference mainReferenceOf (const juce::var& sessionEntry, const juce::File& baseDir);
+/** The main file a session file refers to (File() when it cannot be read). */
+juce::File mainFileOf (const juce::File& sessionFile);
+
 /** The "session" metadata entry: every referenced file (not the main one)
     with its lane, offset and length, plus the lane layout (empty tracks
     included). Paths are stored relative to `baseDir` (the main file's folder)
-    when possible, with the absolute path as a fallback. */
-juce::var toVar (const Session& s, const juce::File& baseDir);
+    when possible, with the absolute path as a fallback.
+    `sessionFileRate` > 0: the entry of a session file (issue #301) at that
+    sample rate, which also refers to the main file ("main") and holds the
+    rate; `baseDir` is then the session file's folder. */
+juce::var toVar (const Session& s, const juce::File& baseDir, double sessionFileRate = 0.0);
 /** Reads it back; clips[0] (the main file) is filled from `mainFile`,
     `mainChannels` and `mainLength`. Returns an inactive session when `v` is
     not a session entry. */

@@ -219,6 +219,25 @@ public:
     // composite once the referenced files are read.
     sc::session::Session session;
     juce::var pendingSession;
+    /** Session files (issue #301): this document is a "<name>.scsession" file,
+        which holds its metadata and refers to every WAV file. `file` and the
+        engine's file are the session file; the main WAV is
+        session.clips[0].file, written only when its audio changed. */
+    bool isSessionFile () const { return sc::session::isSessionFile (file); }
+    /** Audio of the session's files was left unwritten by the last save (not
+        now, a missing or locked file): the document is still unsaved. */
+    bool sessionAudioUnsaved = false;
+    /** load() of a session file could not read the main WAV: the engine holds
+        silence of its length (Application::openSessionOf marks the clip). */
+    bool mainFileMissing = false;
+    /** Writes the session file `target`: the metadata bundle with every file
+        as a reference, no audio. False when it cannot be written. */
+    bool writeSessionFile (const juce::File& target) const;
+    /** A session of the main file alone covers the document again after an
+        edit made outside the session's layouts: audio pasted or recorded past
+        its end, channels added, or an undo past the moment it became a
+        session file (issue #301). True when something changed. */
+    bool fitLoneMainFile ();
 
     /** Points the engine's save region at the main file's own region while a
         session is active (whole content otherwise), and its playback routing
@@ -339,6 +358,11 @@ public:
                const std::atomic<bool>* cancel = nullptr);
 
 private:
+    /** load() of a session file (issue #301): the main WAV's audio (silence
+        when it is missing) and the session's own metadata. */
+    bool loadSessionFile (const juce::File& f, std::function<void(float)> onProgress, const std::atomic<bool>* cancel);
+    /** The metadata bundle as it is now, with paths relative to `folder`. */
+    sc::MetaBundle currentBundle (const juce::File& folder) const;
     std::string scttJson;              // serialized form for WAV saves (kept in sync)
     void refreshScttJson () { scttJson = sctt.empty () ? std::string() : scttToJson (sctt); }
     mutable sc::csec::SectionList foldFrom_;   // timeFold()'s cache (issue #283)

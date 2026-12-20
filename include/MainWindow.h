@@ -199,6 +199,12 @@ public:
     void handleFileOpen();
     void handleFileSave();
     void handleFileSaveAs();
+    /** File > Save as Session... (issue #301), and its save: the extension is
+        added when it was not typed. */
+    void handleFileSaveAsSession();
+    void saveSessionTo (const juce::File& chosen);
+    /** Tests answer the Save as Session dialog (given its suggestion) here. */
+    std::function<juce::File (const juce::File& suggested)> sessionFileForTests;
     void handleSaveMetadataOnly();
     void handleCloseAll();
     /** Ctrl+W / Ctrl+F4 / File > Close: closes the active document, asking
@@ -1098,6 +1104,7 @@ public:
         FileReload,          // File > Reload File (issue #70)
         FileOpenSoundMap,    // File > Open Sound Map... (a phone's sound map in 3D)
         FileTransformToSession,   // File > Transform to Session (issue #296)
+        FileSaveAsSession,        // File > Save as Session... (issue #301)
         EditUndo = 2000, EditRedo, EditCut, EditCopy, EditPaste, EditDelete,
         EditTrimSelection,
         EditSelectAll, EditSnapToZeroCrossings, EditCopyToNewFile, EditPasteMix,

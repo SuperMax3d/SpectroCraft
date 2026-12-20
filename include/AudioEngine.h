@@ -48,6 +48,9 @@ public:
         from files that are all on disk, issue #21). */
     void markContentSaved() { unsaved = false; }
     const juce::File& getFile() const { return currentFile; }
+    /** Session files (issue #301): the document's own file, when the audio
+        was read from another one (the main WAV the session refers to). */
+    void setFile (const juce::File& f) { currentFile = f; }
     int numChannels() const { return nchans; }
     int64_t numSamples() const { return totalSamples; }
     /** Monotonic version of the audio content: bumped whenever the samples
@@ -420,6 +423,13 @@ public:
         saveScmdBuilder = std::move (builder);
     }
 
+    // Session files (issue #301): a save to "<name>.scsession" writes no audio,
+    // it calls this writer (the save thread; FileDoc::writeSessionFile).
+    void setSessionFileWriter (std::function<bool (const juce::File&)> writer)
+    {
+        saveSessionFile = std::move (writer);
+    }
+
     // Raw payload of the source file's "bkdk" calibration chunk, preserved
     // byte-for-byte in WAV saves. nullptr or empty string = no chunk.
     void setBkdkForSave (const std::string* raw) { saveBkdkPayload = raw; }
@@ -588,6 +598,7 @@ private:
     const std::string* saveScttJson = nullptr;          // for the WAV SCTT chunk
     const sc::MetaMode* saveMetaMode = nullptr;         // for WAV metadata mode
     std::function<std::string()> saveScmdBuilder;       // SCMD bundle JSON builder
+    std::function<bool (const juce::File&)> saveSessionFile;   // session files (issue #301)
     const std::string* saveBkdkPayload = nullptr;       // raw "bkdk" chunk to preserve
     std::function<std::string()> saveInfoListBuilder, saveDispBuilder;   // LIST/INFO, DISP (issue #67)
 

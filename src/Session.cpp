@@ -397,9 +397,82 @@ int64_t phaseFor (const Clip& c, int64_t start)
     return positiveMod (c.unitStart() - start, c.unitLength());
 }
 
-juce::var toVar (const Session& s, const juce::File& baseDir)
+namespace
+{
+    void setPath (juce::DynamicObject& o, const juce::File& f, const juce::File& baseDir)
+    {
+        const bool none = f.getFullPathName().isEmpty();
+        o.setProperty ("path", none ? juce::String() : f.getRelativePathFrom (baseDir).replaceCharacter ('\\', '/'));
+        o.setProperty ("abs", f.getFullPathName());
+    }
+
+    /** The file of a reference written by setPath: where it is from the base
+        folder, at its absolute path, or (moved together with the session
+        into one folder) next to it. When it is nowhere, the absolute path:
+        the last place it was known at. */
+    juce::File resolvePath (const juce::var& ref, const juce::File& baseDir)
+    {
+        const juce::String rel = ref.getProperty ("path", "").toString();
+        const juce::String abs = ref.getProperty ("abs", "").toString();
+        const juce::File byRel = rel.isEmpty() ? juce::File() : baseDir.getChildFile (rel);
+        const juce::File byAbs = juce::File::isAbsolutePath (abs) ? juce::File (abs) : juce::File();
+        if (byRel != juce::File() && byRel.existsAsFile()) return byRel;
+        if (byAbs != juce::File() && byAbs.existsAsFile()) return byAbs;
+        if (rel.isNotEmpty())
+            if (const juce::File beside = baseDir.getChildFile (rel.fromLastOccurrenceOf ("/", false, false)); beside.existsAsFile())
+                return beside;
+        return byAbs != juce::File() ? byAbs : byRel;
+    }
+}
+
+bool isSessionFile (const juce::File& f)
+{
+    return f.getFileExtension().equalsIgnoreCase (kSessionFileExtension);
+}
+
+juce::File withSessionExtension (const juce::File& f)
+{
+    // Added, not swapped: "take 1.2" is a name, ".2" no extension.
+    return isSessionFile (f) ? f : f.getSiblingFile (f.getFileName() + kSessionFileExtension);
+}
+
+MainReference mainReferenceOf (const juce::var& sessionEntry, const juce::File& baseDir)
+{
+    MainReference r;
+    const juce::var m = sessionEntry.getProperty ("main", {});
+    if (! m.isObject()) return r;
+    r.file = resolvePath (m, baseDir);
+    r.channels = std::clamp ((int) m.getProperty ("channels", 1), 1, 64);
+    r.wholeLength = std::max<juce::int64> (0, (juce::int64) m.getProperty ("wholeLength", 0));
+    r.length = std::max<juce::int64> (0, (juce::int64) m.getProperty ("length", 0));
+    r.rate = (double) sessionEntry.getProperty ("sampleRate", 0.0);
+    r.ownCopy = (bool) m.getProperty ("ownCopy", false);
+    r.valid = std::isfinite (r.rate) && r.rate > 0.0;
+    return r;
+}
+
+juce::File mainFileOf (const juce::File& sessionFile)
+{
+    const auto root = juce::JSON::parse (sessionFile.loadFileAsString());
+    return mainReferenceOf (root.getProperty ("session", {}), sessionFile.getParentDirectory()).file;
+}
+
+juce::var toVar (const Session& s, const juce::File& baseDir, double sessionFileRate)
 {
     auto* root = new juce::DynamicObject();
+    if (sessionFileRate > 0.0 && ! s.clips.empty())
+    {
+        // A session file (issue #301): the main file is a reference too.
+        const auto& m = s.clips[0];
+        auto* o = new juce::DynamicObject();
+        setPath (*o, m.file, baseDir);
+        o->setProperty ("channels", s.laneChannels.empty() ? 1 : s.laneChannels[0]);
+        o->setProperty ("wholeLength", (juce::int64) (m.headLength + m.unitLength() + m.tailLength));
+        o->setProperty ("length", (juce::int64) m.length);
+        if (m.ownCopy) o->setProperty ("ownCopy", true);
+        root->setProperty ("sampleRate", sessionFileRate);
+        root->setProperty ("main", juce::var (o));
+    }
     juce::Array<juce::var> lanes;
     for (int c : s.laneChannels) lanes.add (c);
     root->setProperty ("lanes", lanes);
@@ -427,8 +500,7 @@ juce::var toVar (const Session& s, const juce::File& baseDir)
     {
         const auto& c = s.clips[i];
         auto* o = new juce::DynamicObject();
-        o->setProperty ("path", c.file.getRelativePathFrom (baseDir).replaceCharacter ('\\', '/'));
-        o->setProperty ("abs", c.file.getFullPathName());
+        setPath (*o, c.file, baseDir);
         o->setProperty ("lane", c.lane);
         o->setProperty ("offset", (juce::int64) c.offset);
         o->setProperty ("length", (juce::int64) c.length);
@@ -489,12 +561,7 @@ Session fromVar (const juce::var& v, const juce::File& baseDir, const juce::File
         for (const auto& f : *files)
         {
             Clip c;
-            const juce::String rel = f.getProperty ("path", "").toString();
-            const juce::String abs = f.getProperty ("abs", "").toString();
-            const juce::File byRel = rel.isEmpty() ? juce::File() : baseDir.getChildFile (rel);
-            if (byRel != juce::File() && byRel.existsAsFile()) c.file = byRel;
-            else if (juce::File::isAbsolutePath (abs) && juce::File (abs).existsAsFile()) c.file = juce::File (abs);
-            else c.file = byRel != juce::File() ? byRel : juce::File (abs);
+            c.file = resolvePath (f, baseDir);
             c.lane = (int) f.getProperty ("lane", 0);
             c.offset = std::max<juce::int64> (0, (juce::int64) f.getProperty ("offset", 0));
             c.length = std::max<juce::int64> (0, (juce::int64) f.getProperty ("length", 0));

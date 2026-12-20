@@ -199,6 +199,17 @@ public:
     size_t redoSize() const { return redoStack.size(); }
     const Patch& redoAt (size_t i) const { return redoStack[(size_t) i]; }
 
+    /** Calls f (Patch&) for every step of both stacks, to amend what they
+        restore besides the audio: a session's layouts follow a file that was
+        saved under another name (Application::saveSessionFiles). */
+    template <typename Fn>
+    void forEachStep (Fn&& f)
+    {
+        std::lock_guard<std::mutex> l (lock);
+        for (auto& p : undoStack) f (p);
+        for (auto& p : redoStack) f (p);
+    }
+
     /** Moves the most recent step to the redo stack and returns it there
         (nullptr when there is none). No copy is made: apply the returned
         step (AudioEngine::applyPatch) - an in-place step swaps its samples
