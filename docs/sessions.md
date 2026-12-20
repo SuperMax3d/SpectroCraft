@@ -7,7 +7,7 @@ places:
 - **in the main file's own metadata** (the `SCMD` chunk, or the `.meta.json`
   sidecar in external mode): the main file *is* the session. Nothing to do,
   Save writes it;
-- **in a session file of its own**, `<name>.scsession` (issue #301), as
+- **in a session file of its own**, `<name>.json` (issue #301), as
   Audacity and Audition do: it holds all the metadata and refers to every WAV
   file, the main one included. See [Session files](#session-files).
 
@@ -15,7 +15,7 @@ Issue #21; the feature is experimental and may change or go away.
 
 ## Session files
 
-**File > Save as Session...** (or Save As with the name `<name>.scsession`)
+**File > Save as Session...** (or Save As with the name `<name>.json`)
 makes one from the open file, whether other files are on its timeline or not.
 The usual way:
 
@@ -41,15 +41,16 @@ The usual way:
   document's audio goes to `<session name>.wav` beside the session file (another
   name when that one is taken).
 - **Opening:** File > Open, Open Recent, favorites, or a drop anywhere on the
-  window. Each file is looked for at its place relative to the session file,
-  then at its absolute path, then beside the session file: a folder that holds
-  everything can be moved or copied.
+  window. A `.json` file that holds a WAV's metadata (`main.wav.meta.json`, or
+  `main.json` beside `main.wav`) opens that WAV; any other `.json` file is
+  refused with the reason. Each file of a session is looked for at its place
+  relative to the session file, then at its absolute path, then beside the
+  session file: a folder that holds everything can be moved or copied.
 - **Missing files:** a file that cannot be read keeps its place, silent, with
   its border in red and "(missing)" after its name; the app lists them when the
-  session opens. Saving keeps the reference. Right-click its place, **Locate
-  File...**, to choose where it is now: its audio comes back with its trims and
-  repeats (one undoable step). Audio put over a missing file's place cannot be
-  saved; the app says so.
+  session opens. Saving keeps the reference. Relink Data Files (below) finds
+  them; a right-click on the place, **Locate File...**, opens it with that file
+  picked. Audio put over a missing file's place cannot be saved; the app says so.
 - **A file that became longer** outside the app and would run over the next one
   of its track keeps the length it had: the rest is hidden (drag its end with
   Move).
@@ -57,6 +58,36 @@ The usual way:
   in its metadata, as before.
 - **File > Metadata** has no storage choice for a session file; Save Metadata
   writes the session file without touching any WAV.
+
+### File > Session
+
+- **Bundle Data Files** copies every WAV of the session to a folder with the
+  session's name beside the session file, and the session uses the copies from
+  then on (the originals stay as they are; edited audio is written to the
+  copies). When every file is at most 4 folders below the folder they share,
+  their sub-folders are recreated: `D:\temp\test\folder\file1.wav` and
+  `D:\temp\something\file2.wav` go to `mysession\test\folder\file1.wav` and
+  `mysession\something\file2.wav`. Otherwise, or on different disks, they go
+  side by side (`name (2).wav` when two have the same name). A `.meta.json`
+  beside a WAV goes with it; videos and missing files stay where they are. A
+  document that is not a session file yet is saved as one first.
+- **Relink Data Files...** lists the files with where each one is. For the files
+  picked in the list: **New Root...** (the folder they moved to, with their
+  sub-folders: each one is looked for at the longest end of its former path),
+  **Folder...** (the folder that holds them directly), **File...** (one file that
+  was renamed), or **Scan**, which searches any number of folders and disks by
+  name; with several of the same name, the one whose folders match best is
+  proposed. Nothing changes until **Relink**, and one undo takes it back. Files
+  that are not missing can be relinked too: their audio is read from the new
+  place, over unsaved edits of them. The scanned folders are remembered. In a session kept in a
+  WAV, the main file is the WAV itself and is not listed.
+- **Mixdown...** writes one flat 32-bit float WAV: left channels to the left,
+  right channels to the right, mono tracks to both. The tracks add up, nothing is
+  divided, so levels stay true; the sum can pass 0 dBFS (the app says so).
+  Tracks with different calibrations are brought to the same one first. Muted
+  channels are left out. The markers, selections, drawings, tables, videos,
+  transcription, scales, Music Sheet, issues, sections and File Info texts go
+  with it, the session itself does not.
 
 The file is JSON, the same document as a `.meta.json` sidecar with `format`,
 `formatVersion` and `info` (the File Info texts) in front. Its `session` entry
@@ -287,6 +318,8 @@ Code: `include/Session.h` (model: lanes, placement, warps, composite, JSON),
 `openSessionOf` / `saveSessionFiles`, `AudioEngine::setSaveRegion`. Session
 files: `sc::session::isSessionFile` / `mainReferenceOf`,
 `FileDoc::writeSessionFile` / `loadSessionFile`,
-`Application::becomeSessionFile` / `noteSessionFileSaved` / `locateSessionFile`.
+`Application::becomeSessionFile` / `noteSessionFileSaved` / `relinkSessionFiles`;
+File > Session: `include/SessionFiles.h` (the rules), `src/ApplicationSessionFiles.cpp`,
+`include/RelinkDialog.h`.
 Tests: `tests/regression/sessions.inc`, `sessions_273.inc`, `sessions_296.inc`,
 `sessions_301.inc`.

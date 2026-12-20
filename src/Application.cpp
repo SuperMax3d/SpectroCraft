@@ -3,6 +3,7 @@
  */
 
 #include "Application.h"
+#include "SessionFiles.h"
 #include "Appearance.h"   // Window > Configuration (issue #234)
 #include "AlertGate.h"
 #include "AudioCpp.h"
@@ -604,7 +605,9 @@ uint64_t Application::beginSave (FileDoc& d, const juce::File& file)
     // Session (issue #21): the other files of the session are written back
     // first (only those whose region changed); the main file follows through
     // the normal save, limited to its own region by the engine.
-    if (d.session.active ())
+    if (d.session.active () && toSession && sessionAudioLater)
+        d.sessionAudioUnsaved = true;   // Bundle Data Files writes it, to its own folder
+    else if (d.session.active ())
     {
         std::string err;
         if (!saveSessionFiles (d, &err, toSession ? file : juce::File ()))
@@ -733,8 +736,11 @@ bool Application::isDocLoaded (const FileDoc* d) const
     return false;
 }
 
-bool Application::openFile (const juce::File& file)
+bool Application::openFile (const juce::File& asked)
 {
+    const juce::File file = sc::session::documentFileFor (asked);   // a WAV's metadata opens the WAV (issue #301)
+    if (file == juce::File ())
+        return false;
     // Already loaded? Just make it active again.
     for (int i = 0; i < (int) docs.size(); ++i)
         if (docs[(size_t) i]->file == file)
@@ -6678,13 +6684,6 @@ namespace
         return true;
     }
 
-    /** Formats a session can write a file back in; a file in another one
-        (MP3, a movie, ...) is saved as a WAV copy beside it. */
-    bool canWriteBack (const juce::File& f)
-    {
-        return f.hasFileExtension ("wav;aif;aiff;flac;ogg");
-    }
-
     uint64_t clipHash (const FileDoc& d, int index)
     {
         return sc::session::regionHash (d.session, index,
@@ -7015,8 +7014,8 @@ bool Application::addSessionFilesAt (const std::vector<juce::File>& files, int l
         for (int j = 1; j < (int) next.clips.size (); ++j)
             if (next.clips[(size_t) j].file == file) { f.copyOf = j; break; }
         if (f.copyOf >= 0 && next.clips[(size_t) f.copyOf].missing)
-            return fail (file.getFileName () + " was missing when the session was opened: right-click its place, "
-                                               "Locate File..., then add it again.");
+            return fail (file.getFileName () + " was missing when the session was opened: relink it first "
+                                               "(File > Session > Relink Data Files...).");
         if (f.copyOf < 0)
         {
             sc::MergeSource src;
@@ -7510,16 +7509,12 @@ bool Application::runSessionContextItem (int id, int clip, int lane)
             ok = addSessionTrack (ch, &err);
             break;
         }
-        case CtxSessionLocateFile:
+        case CtxSessionLocateFile:   // Relink Data Files, with this file picked
         {
             const FileDoc* d = doc ();
-            if (d == nullptr || clip < 0 || clip >= (int) d->session.clips.size () || !onLocateSessionFile)
-                return true;
-            const juce::File found = onLocateSessionFile (d->session.clips[(size_t) clip].file);
-            if (found.getFullPathName ().isEmpty ())
-                return true;   // cancelled
-            ok = locateSessionFile (clip, found, &err);
-            break;
+            if (d != nullptr && clip >= 0 && clip < (int) d->session.clips.size () && onRelinkSessionFiles)
+                onRelinkSessionFiles (d->session.clips[(size_t) clip].file);
+            return true;
         }
         case CtxSessionRemoveFile:  ok = removeSessionFile (clip, &err);  break;
         case CtxSessionRemoveTrack: ok = removeSessionTrack (lane, &err); break;
@@ -7853,74 +7848,92 @@ bool Application::openSessionOf (FileDoc& d, juce::StringArray* warnings)
     return true;
 }
 
-bool Application::locateSessionFile (int index, const juce::File& file, std::string* errOut)
+bool Application::relinkSessionFiles (const std::vector<sc::session::Relink>& changes, std::string* errOut)
 {
     auto fail = [errOut] (const juce::String& m) { if (errOut != nullptr) *errOut = m.toStdString (); return false; };
     FileDoc* d = doc ();
     if (d == nullptr || !d->session.active ())
         return fail ("There is no session.");
-    if (index < 0 || index >= (int) d->session.clips.size () || !d->session.clips[(size_t) index].missing)
-        return fail ("This file is not missing.");
     auto next = d->session;
-    const juce::File lost = next.clips[(size_t) index].file;
-    for (int j = 0; j < (int) next.clips.size (); ++j)
-        if (next.clips[(size_t) j].file == file && (j == 0) != (index == 0))
-            return fail (file.getFileName () + " is in the session already.");
-    std::vector<std::vector<float>> rows;
-    std::string err;
-    bool converted = false;
-    if (!readSessionFile (file, d->engine.sampleRate (), rows, err, &converted))
-        return fail (juce::String (err));
-    if (rows.empty () || rows[0].empty ())
-        return fail (file.getFileName () + " holds no audio.");
-
-    auto data = extractSessionClips (*d);
-    std::vector<int> found;   // every copy of the missing file
-    for (int j = 0; j < (int) next.clips.size (); ++j)
+    std::vector<std::vector<std::vector<float>>> data;
+    std::vector<int> touched;            // every copy of the files relinked
+    std::vector<char> converted (next.clips.size (), 0);
+    juce::String name;
+    int files = 0;
+    for (const auto& change : changes)
     {
-        auto& c = next.clips[(size_t) j];
-        if (!c.missing || (index == 0 ? j != 0 : (j == 0 || c.file != lost)))
-            continue;
-        const int laneCh = next.laneChannels[(size_t) c.lane];
-        if ((int) rows.size () > laneCh)
-            return fail (file.getFileName () + " has more channels than its track.");
-        converted = converted || (int) rows.size () < laneCh;
-        auto whole = rows;
-        padChannels (whole, laneCh);
-        const int64_t was = c.length;
-        c.file = file;
-        c.missing = false;
-        std::vector<std::vector<float>> visible;
-        if (!sc::session::splitTrimmed (whole, c.headLength, c.tailLength, visible, c.head, c.tail))
+        bool read = false;
+        std::vector<std::vector<float>> rows;
+        bool resampled = false;
+        for (int j = 0; j < (int) next.clips.size (); ++j)
         {
-            c.headLength = c.tailLength = 0;   // shorter than its trims: whole
-            visible = std::move (whole);
+            const auto& now = d->session.clips[(size_t) j];
+            if (now.file != change.from || (change.to == change.from && !now.missing))
+                continue;
+            if (j == 0 && !d->isSessionFile ())
+                return fail ("The main file of this session is the open file itself: save it as a session first.");
+            if (!read)
+            {
+                std::string err;
+                if (!readSessionFile (change.to, d->engine.sampleRate (), rows, err, &resampled))
+                    return fail (juce::String (err));
+                if (rows.empty () || rows[0].empty ())
+                    return fail (change.to.getFileName () + " holds no audio.");
+                if (data.empty ())
+                    data = extractSessionClips (*d);
+                read = true;
+                ++files;
+                name = change.to.getFileName ();
+            }
+            auto& c = next.clips[(size_t) j];
+            const int laneCh = next.laneChannels[(size_t) c.lane];
+            if ((int) rows.size () > laneCh)
+                return fail (change.to.getFileName () + " has more channels than its track.");
+            converted[(size_t) j] = resampled || (int) rows.size () < laneCh;
+            auto whole = rows;
+            padChannels (whole, laneCh);
+            const int64_t was = c.length;
+            // The session's own copy, moved: still written in place.
+            c.ownCopy = c.ownCopy && change.to.getFileName () == change.from.getFileName ();
+            c.file = change.to;
+            c.missing = false;
+            std::vector<std::vector<float>> visible;
+            if (!sc::session::splitTrimmed (whole, c.headLength, c.tailLength, visible, c.head, c.tail))
+            {
+                c.headLength = c.tailLength = 0;   // shorter than its trims: whole
+                visible = std::move (whole);
+            }
+            const int64_t shown = (int64_t) visible[0].size ();
+            if (c.repeats ())
+            {
+                c.loopLength = shown;
+                c.loopPhase %= shown;
+                c.length = std::max (was, c.loopPhase + shown);
+            }
+            else
+                c.length = shown;
+            // Longer than the former one: its end stays hidden when another file follows.
+            if (!sc::session::fits (next, j, c.lane, c.offset)
+                && (c.repeats () || !hideEnd (c, visible, was) || !sc::session::fits (next, j, c.lane, c.offset)))
+                return fail (change.to.getFileName () + " does not fit in the place of " + change.from.getFileName () + ".");
+            data[(size_t) j] = std::move (visible);
+            touched.push_back (j);
         }
-        const int64_t shown = (int64_t) visible[0].size ();
-        if (c.repeats ())
-        {
-            c.loopLength = shown;
-            c.loopPhase %= shown;
-            c.length = std::max (was, c.loopPhase + shown);
-        }
-        else
-            c.length = shown;
-        // Longer than the one that was lost: its end stays hidden when another file follows.
-        if (!sc::session::fits (next, j, c.lane, c.offset)
-            && (c.repeats () || !hideEnd (c, visible, was) || !sc::session::fits (next, j, c.lane, c.offset)))
-            return fail (file.getFileName () + " does not fit in the place of " + lost.getFileName () + ".");
-        data[(size_t) j] = std::move (visible);
-        found.push_back (j);
     }
+    if (touched.empty ())
+        return fail ("No file to relink.");
+    for (size_t j = 1; j < next.clips.size (); ++j)
+        if (next.clips[j].file == next.clips[0].file)
+            return fail (next.clips[0].file.getFileName () + " is in the session already.");
 
     const int chBefore = d->engine.numChannels ();
-    if (!applySessionLayout (*d, next, data, "Locate " + file.getFileName (), errOut))
+    if (!applySessionLayout (*d, next, data, files == 1 ? "Relink " + name : "Relink " + juce::String (files) + " Files", errOut))
         return false;
-    for (int j : found)
+    for (int j : touched)
     {
         auto& c = d->session.clips[(size_t) j];
         c.linkHash = clipHash (*d, j);
-        c.savedHash = converted ? 0 : c.linkHash;
+        c.savedHash = converted[(size_t) j] != 0 ? 0 : c.linkHash;
     }
     d->undo.lastRecorded ().newSession = d->session;
     syncVisibleChannelsToEngine (chBefore);
@@ -7928,6 +7941,66 @@ bool Application::locateSessionFile (int index, const juce::File& file, std::str
     if (onStateChange) onStateChange ();
     if (onSessionLayoutChanged) onSessionLayoutChanged ();
     return true;
+}
+
+bool Application::sessionFileEdited (const FileDoc& d, int index)
+{
+    return index >= 0 && index < (int) d.session.clips.size ()
+        && clipHash (d, index) != d.session.clips[(size_t) index].savedHash;
+}
+
+bool Application::writeSessionFileAs (FileDoc& d, int index, const juce::File& target)
+{
+    // The whole file: its hidden start and end (trims) around its region.
+    // Through a document of its own, so the file keeps its own metadata
+    // (markers, drawings, ...); its audio is replaced by its region.
+    const auto& c = d.session.clips[(size_t) index];
+    const auto data = sc::session::joinTrimmed (c, extractSessionClips (d)[(size_t) index]);
+    const juce::File original = c.file;
+    FileDoc ref;
+    if (data.empty () || (original.getFullPathName ().isNotEmpty () && !ref.load (original))
+        || !ref.engine.initNew ((int) data.size (), d.engine.sampleRate (), &data))
+        return false;
+    ref.engine.setFile (original);
+    std::string e;
+    return saveDocument (ref, target, target != original, &e);
+}
+
+bool Application::finishSessionBundle (const SessionBundle& bundle, std::string* errOut)
+{
+    FileDoc* d = doc ();
+    if (d == nullptr || !d->isSessionFile ())
+    {
+        if (errOut != nullptr) *errOut = "There is no session file.";
+        return false;
+    }
+    juce::StringArray failed;
+    for (const auto& item : bundle.items)
+    {
+        if (item.clip >= (int) d->session.clips.size ())
+            continue;
+        if (item.edited)
+        {
+            item.to.getParentDirectory ().createDirectory ();
+            if (!writeSessionFileAs (*d, item.clip, item.to))
+            {
+                failed.add (item.from.getFileName ());
+                continue;
+            }
+        }
+        // The session's own from now on: saved in place.
+        noteSessionFileSaved (*d, item.clip, item.to, clipHash (*d, item.clip), true);
+        d->metaDirty = true;
+    }
+    std::string err;
+    const bool saved = saveDocument (*d, d->file, false, &err);
+    if (!failed.isEmpty () && errOut != nullptr)
+        *errOut = ("Could not write " + failed.joinIntoString (", ") + " to " + bundle.folder.getFullPathName () + ".").toStdString ();
+    else if (!saved && errOut != nullptr)
+        *errOut = err;
+    if (onStateChange) onStateChange ();
+    if (onSessionLayoutChanged) onSessionLayoutChanged ();   // the borders' names
+    return saved && failed.isEmpty ();
 }
 
 bool Application::syncLinkedSessionFiles ()
@@ -8059,7 +8132,7 @@ bool Application::saveSessionFiles (FileDoc& d, std::string* errOut, const juce:
         for (int i = first; i < (int) d.session.clips.size (); ++i)
         {
             const auto& c = d.session.clips[(size_t) i];
-            if (!c.ownCopy && !c.missing && canWriteBack (c.file) && hashes[(size_t) i] != c.savedHash)
+            if (!c.ownCopy && !c.missing && sc::session::canWriteBack (c.file) && hashes[(size_t) i] != c.savedHash)
                 changed.addIfNotAlreadyThere (c.file.getFileName ());
         }
         if (!changed.isEmpty ())
@@ -8092,12 +8165,11 @@ bool Application::saveSessionFiles (FileDoc& d, std::string* errOut, const juce:
         }
         if (h == c.savedHash)
             continue;   // untouched: the file on disk is already right
-        // The whole file: its hidden start and end (trims) around its region.
-        const auto data = sc::session::joinTrimmed (c, extractSessionClips (d)[(size_t) i]);
         if (c.missing)
         {
             // Nowhere to write: only a problem when something was put there.
-            for (const auto& row : data)
+            const auto clips = extractSessionClips (d);
+            for (const auto& row : clips[(size_t) i])
                 if (std::any_of (row.begin (), row.end (), [] (float v) { return v != 0.0f; }))
                 { lost.addIfNotAlreadyThere (c.file.getFileName ()); break; }
             continue;
@@ -8112,25 +8184,15 @@ bool Application::saveSessionFiles (FileDoc& d, std::string* errOut, const juce:
         juce::File target = original;
         if (noFile)
             target = sessionFile.withFileExtension (".wav").getNonexistentSibling ();
-        else if (!canWriteBack (original) || (d.session.referencedSave == SaveMode::copies && !c.ownCopy))
+        else if (!sc::session::canWriteBack (original) || (d.session.referencedSave == SaveMode::copies && !c.ownCopy))
         {
             const juce::String stem = original.getFileNameWithoutExtension () + "_copy";
-            const juce::String ext = canWriteBack (original) ? original.getFileExtension () : juce::String (".wav");
+            const juce::String ext = sc::session::canWriteBack (original) ? original.getFileExtension () : juce::String (".wav");
             target = original.getSiblingFile (stem + ext);
             for (int k = 2; target.exists (); ++k)
                 target = original.getSiblingFile (stem + juce::String (k) + ext);
         }
-
-        // Through a document of its own, so the file keeps its own metadata
-        // (markers, drawings, ...); its audio is replaced by its region.
-        FileDoc ref;
-        bool ok = !data.empty () && (noFile || ref.load (original)) && ref.engine.initNew ((int) data.size (), rate, &data);
-        if (ok)
-        {
-            ref.engine.setFile (original);
-            std::string e;
-            ok = saveDocument (ref, target, target != original, &e);
-        }
+        const bool ok = writeSessionFileAs (d, i, target);
         if (ok)
         {
             written.push_back (target);
@@ -8143,7 +8205,7 @@ bool Application::saveSessionFiles (FileDoc& d, std::string* errOut, const juce:
     if (!failed.isEmpty ())
         problem << "Could not save " << failed.joinIntoString (", ") << ".";
     if (!lost.isEmpty ())
-        problem << (problem.isEmpty () ? "" : "\n") << "Not saved, the file is missing (right-click its place, Locate File...): "
+        problem << (problem.isEmpty () ? "" : "\n") << "Not saved, the file is missing (File > Session > Relink Data Files...): "
                 << lost.joinIntoString (", ") << ".";
     if (problem.isNotEmpty () && errOut != nullptr)
         *errOut = problem.toStdString ();

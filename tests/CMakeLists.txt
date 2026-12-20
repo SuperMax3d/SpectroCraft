@@ -90,6 +90,9 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/SingleInstance.cpp   # single-instance mode + file forwarding pipe
         ${CMAKE_SOURCE_DIR}/src/MergeFiles.cpp  # multi-file merge (Shift + drag & drop)
         ${CMAKE_SOURCE_DIR}/src/Session.cpp     # sessions: referenced files on the timeline (issue #21)
+        ${CMAKE_SOURCE_DIR}/src/SessionFiles.cpp    # sessions: which document a .json opens, bundle, relink, mixdown (issue #301)
+        ${CMAKE_SOURCE_DIR}/src/ApplicationSessionFiles.cpp  # sessions: File > Session's actions (issue #301)
+        ${CMAKE_SOURCE_DIR}/src/RelinkDialog.cpp    # sessions: Relink Data Files (issue #301)
         ${CMAKE_SOURCE_DIR}/src/SessionOverlay.cpp  # sessions: file borders and the Move Files drag in the views
         ${CMAKE_SOURCE_DIR}/src/VideoAudio.cpp  # FFmpeg video-container audio extraction
         ${CMAKE_SOURCE_DIR}/src/AudioCpp.cpp    # audio.cpp stem-separation CLI support

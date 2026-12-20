@@ -425,15 +425,28 @@ namespace
     }
 }
 
+juce::File audioFileOfMetadata (const juce::File& f)
+{
+    const auto name = f.getFileName();
+    for (const char* suffix : { ".meta.json", ".markers.json", ".selections.json" })
+        if (name.endsWithIgnoreCase (suffix) && name.length() > juce::String (suffix).length())
+            return f.getSiblingFile (name.dropLastCharacters (juce::String (suffix).length()));
+    return {};
+}
+
 bool isSessionFile (const juce::File& f)
 {
-    return f.getFileExtension().equalsIgnoreCase (kSessionFileExtension);
+    return f.getFileExtension().equalsIgnoreCase (kSessionFileExtension) && audioFileOfMetadata (f) == juce::File();
 }
 
 juce::File withSessionExtension (const juce::File& f)
 {
     // Added, not swapped: "take 1.2" is a name, ".2" no extension.
-    return isSessionFile (f) ? f : f.getSiblingFile (f.getFileName() + kSessionFileExtension);
+    juce::File s = f.getFileExtension().equalsIgnoreCase (kSessionFileExtension)
+                       ? f : f.getSiblingFile (f.getFileName() + kSessionFileExtension);
+    for (juce::File audio = audioFileOfMetadata (s); audio != juce::File(); audio = audioFileOfMetadata (s))
+        s = audio.getSiblingFile (audio.getFileName() + kSessionFileExtension);   // "x.meta" -> "x.json"
+    return s;
 }
 
 MainReference mainReferenceOf (const juce::var& sessionEntry, const juce::File& baseDir)

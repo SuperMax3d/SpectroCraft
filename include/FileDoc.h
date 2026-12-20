@@ -219,7 +219,7 @@ public:
     // composite once the referenced files are read.
     sc::session::Session session;
     juce::var pendingSession;
-    /** Session files (issue #301): this document is a "<name>.scsession" file,
+    /** Session files (issue #301): this document is a "<name>.json" file,
         which holds its metadata and refers to every WAV file. `file` and the
         engine's file are the session file; the main WAV is
         session.clips[0].file, written only when its audio changed. */
@@ -233,6 +233,11 @@ public:
     /** Writes the session file `target`: the metadata bundle with every file
         as a reference, no audio. False when it cannot be written. */
     bool writeSessionFile (const juce::File& target) const;
+    /** Mixdown (issue #301): this document's metadata given to `o`, a flat file
+        in `folder`: everything on the timeline, scales and File Info texts; not
+        the session, nor what belongs to one recording (sound map point,
+        microphone compensation, stored plots). */
+    void copyMetadataTo (FileDoc& o, const juce::File& folder) const;
     /** A session of the main file alone covers the document again after an
         edit made outside the session's layouts: audio pasted or recorded past
         its end, channels added, or an undo past the moment it became a

@@ -3093,6 +3093,8 @@ bool AudioEngine::saveFileImpl (const juce::File& file) const
         }
         return ok;
     }
+    if (file.hasFileExtension ("json"))
+        return false;   // an audio file's metadata is never written over with audio
 
     // Session composite (issue #21): write only the main file's own region.
     // The other files of the session live in the other channels and after

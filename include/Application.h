@@ -531,7 +531,7 @@ public:
     bool saveDocument (FileDoc& d, const juce::File& file, bool saveAs,
                        std::string* errOut = nullptr, bool* metaWrittenOut = nullptr);
     uint64_t beginSave (FileDoc& d, const juce::File& file);
-    // A "<name>.scsession" target (issue #301) goes through the same calls:
+    // A "<name>.json" target (issue #301) goes through the same calls:
     // beginSave writes the WAV files whose audio changed and makes the
     // document a session, the engine's save writes the session file.
     bool completeSave (FileDoc& d, const juce::File& file, bool saveAs, uint64_t metaSnapshot);
@@ -653,15 +653,46 @@ public:
     juce::StringArray lastSessionWarnings;
     /** Called (message thread) when files of a session being opened were skipped. */
     std::function<void (const juce::StringArray&)> onSessionOpenWarnings;
-    /** Issue #301: a file that was missing when the session file was opened
-        is `file`: its audio takes the silent place kept for it (and for its
-        other copies), with its trims and repeats. One undoable step. */
-    bool locateSessionFile (int index, const juce::File& file, std::string* errOut = nullptr);
+    // File > Session (issue #301, Max's review of PR #302).
+    /** Relink Data Files: files of the session read from other places, each
+        with its trims and repeats; every copy of a file follows. Missing files
+        get their audio back, the others are replaced (unsaved edits of them
+        too). All or none; one undoable step. The main file only in a session
+        file. */
+    bool relinkSessionFiles (const std::vector<sc::session::Relink>& changes, std::string* errOut = nullptr);
+    /** Opens Relink Data Files with one file picked (Locate File...). */
+    std::function<void (const juce::File& file)> onRelinkSessionFiles;
+    /** Bundle Data Files: every WAV of the session file copied to a folder
+        with its name beside it, and the session refers to the copies. Planned
+        on the message thread, the files that were not edited copied on any
+        thread, then finished on the message thread (edited files written, the
+        references changed, the session file saved). */
+    struct SessionBundle
+    {
+        struct Item { int clip = 0; juce::File from, to; bool edited = false; };
+        juce::File folder;
+        std::vector<Item> items;       // files already in the folder are left out
+        juce::StringArray missing;     // stay where they were
+        bool foldersKept = false;
+    };
+    bool planSessionBundle (SessionBundle& out, std::string* errOut = nullptr) const;
+    /** While true, saving a session file leaves its WAV files alone and asks
+        nothing: the bundle that follows writes the edited ones. */
+    bool sessionAudioLater = false;
+    /** progress (0..1) returns false to cancel. On failure or cancel, what it
+        had copied is deleted and errOut says why (empty when cancelled). */
+    static bool copySessionBundle (const SessionBundle& bundle, const std::function<bool (double)>& progress,
+                                   std::string* errOut = nullptr);
+    bool finishSessionBundle (const SessionBundle& bundle, std::string* errOut = nullptr);
+    /** Mixdown: the tracks mixed (sc::session::mixGains) into one 32-bit float
+        WAV, with the session's metadata (not the session itself). Reads `d`
+        only: may run on a worker while a modal dialog blocks edits. */
+    struct SessionMixdown { int channels = 0; double peak = 0.0; bool someMuted = false; };
+    bool mixdownSession (const FileDoc& d, const juce::File& target, const std::function<bool (double)>& progress,
+                         SessionMixdown* info = nullptr, std::string* errOut = nullptr) const;
     /** True when File > Save as Session... can run on the active file: a file
         is open and it is not a session file yet (issue #301). */
     bool canSaveAsSession () const;
-    /** Asks where a missing file is (File() = cancelled): Locate File... */
-    std::function<juce::File (const juce::File& missing)> onLocateSessionFile;
     /** openSessionOf + the warnings, for the open paths. False when the
         document is a session file (issue #301) whose session could not be
         built: it must not open as its main file alone. */
@@ -1709,6 +1740,9 @@ private:
     void becomeSessionFile (FileDoc& d);
     void noteSessionFileSaved (FileDoc& d, int index, const juce::File& written, uint64_t hash, bool ownCopy);
     void noteMainFileSaved (FileDoc& d, const juce::File& written);
+    /** Clip `index` differs from its file on disk. */
+    static bool sessionFileEdited (const FileDoc& d, int index);
+    bool writeSessionFileAs (FileDoc& d, int index, const juce::File& target);
 
     // View > Hide Selection (issue #265): what the selection was when it was
     // hidden (document, time range, shapes); a different one shows again.

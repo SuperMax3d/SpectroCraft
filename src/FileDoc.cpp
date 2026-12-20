@@ -361,7 +361,7 @@ std::string FileDoc::buildMetaJson () const
 }
 
 // ---------------------------------------------------------------------------
-// Session files (issue #301): "<name>.scsession"
+// Session files (issue #301): "<name>.json"
 // ---------------------------------------------------------------------------
 
 bool FileDoc::writeSessionFile (const juce::File& target) const
@@ -385,6 +385,17 @@ bool FileDoc::writeSessionFile (const juce::File& target) const
     const std::string json = sc::serialiseBundle (b, true, &header);
     const sc::files::ScopedWrite own (target);          // never reported as a change on disk (issue #70)
     return target.replaceWithData (json.data (), json.size ());   // a temporary file, then swapped in
+}
+
+void FileDoc::copyMetadataTo (FileDoc& o, const juce::File& folder) const
+{
+    auto b = currentBundle (folder);
+    b.session = juce::var ();
+    b.transcription = sctt;
+    b.haveVideoTracks = true;
+    o.applyBundle (b);
+    o.riffInfo = riffInfo;
+    o.axes = axes;
 }
 
 bool FileDoc::loadSessionFile (const juce::File& f, std::function<void(float)> onProgress,
@@ -462,7 +473,7 @@ bool FileDoc::loadSessionFile (const juce::File& f, std::function<void(float)> o
     metaDirty = false;
     if (sc::diag::enabled ())
         sc::diag::event ("doc.open", sc::diag::Level::info,
-                         { { "doc", id }, { "path", f.getFullPathName () }, { "fmt", "scsession" },
+                         { { "doc", id }, { "path", f.getFullPathName () }, { "fmt", "session" },
                            { "ch", engine.numChannels () }, { "sr", engine.sampleRate () },
                            { "durS", std::round (engine.duration () * 10.0) / 10.0 } });
     return true;

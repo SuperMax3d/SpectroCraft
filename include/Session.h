@@ -205,16 +205,27 @@ int64_t repeatRightLimit (const Clip& c, int64_t start);
 /** The phase of `c` once its clip is [start, ...): the same grid. */
 int64_t phaseFor (const Clip& c, int64_t start);
 
-/** Session files (issue #301): "<name>.scsession", a JSON document that holds
+/** Session files (issue #301): "<name>.json", a JSON document that holds
     the session and all of its metadata and refers to every WAV file, the main
     one included (which then is a file like the others: written only when its
     audio changed). */
-inline constexpr const char* kSessionFileExtension = ".scsession";
+inline constexpr const char* kSessionFileExtension = ".json";
 inline constexpr const char* kSessionFileFormat = "SpectroCraft session";
 inline constexpr int kSessionFileVersion = 1;
+/** True when `f` is named like one: ".json", but not the metadata beside an
+    audio file ("<audio file>.meta.json", ...). A document's file is a .json
+    file only when it is a session (documentFileFor, include/SessionFiles.h,
+    looks inside the others before anything is opened). */
 bool isSessionFile (const juce::File& f);
-/** `f` itself when it is named like a session file, else with the extension added. */
+/** The audio file whose metadata `f` holds, by its name ("main.wav.meta.json",
+    and the older "main.wav.markers.json" / ".selections.json"); File() = none. */
+juce::File audioFileOfMetadata (const juce::File& f);
+/** `f` itself when it is named like a session file, else with the extension
+    added (and never the name of an audio file's metadata). */
 juce::File withSessionExtension (const juce::File& f);
+
+/** Relink Data Files: a file of the session and where it is now. */
+struct Relink { juce::File from, to; };
 
 /** The main file as a session file refers to it. */
 struct MainReference

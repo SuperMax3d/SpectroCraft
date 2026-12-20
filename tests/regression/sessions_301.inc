@@ -1,4 +1,4 @@
-// Issue #301 (Max): a session as a file of its own, "<name>.scsession", with
+// Issue #301 (Max): a session as a file of its own, "<name>.json", with
 // all the metadata and every WAV file - the main one too - as a reference.
 // File > Save as Session... (or Save As with that extension) makes one from
 // the open file, with or without other files on its timeline; Save then
@@ -38,12 +38,16 @@ static void testSessions301Model()
     using namespace sc::session;
     const juce::File dir = freshFolder ("sc_sessions_301m");
     const juce::File x = dir.getChildFile ("take 1.2");
-    CHECK (isSessionFile (dir.getChildFile ("a.scsession")) && isSessionFile (dir.getChildFile ("a.SCSESSION"))
+    CHECK (isSessionFile (dir.getChildFile ("a.json")) && isSessionFile (dir.getChildFile ("a.JSON"))
                && ! isSessionFile (dir.getChildFile ("a.wav")) && ! isSessionFile ({}),
            "#301: a session file is known by its extension");
-    CHECK (withSessionExtension (x) == dir.getChildFile ("take 1.2.scsession")
-               && withSessionExtension (dir.getChildFile ("b.scsession")) == dir.getChildFile ("b.scsession"),
+    CHECK (withSessionExtension (x) == dir.getChildFile ("take 1.2.json")
+               && withSessionExtension (dir.getChildFile ("b.json")) == dir.getChildFile ("b.json"),
            "#301: the extension is added to the name typed, never swapped");
+    CHECK (! isSessionFile (dir.getChildFile ("main.wav.meta.json")) && audioFileOfMetadata (dir.getChildFile ("main.wav.meta.json")) == dir.getChildFile ("main.wav")
+               && withSessionExtension (dir.getChildFile ("x.meta")) == dir.getChildFile ("x.json")
+               && withSessionExtension (dir.getChildFile ("main.wav.meta.json")) == dir.getChildFile ("main.wav.json"),
+           "#301: a WAV's metadata is no session file, and a session never takes its name");
 
     const juce::File main = dir.getChildFile ("audio").getChildFile ("main.wav"), b = dir.getChildFile ("b.wav");
     Session s;
@@ -91,7 +95,7 @@ static void testSessions301Workflow()
     const juce::File store = dir.getChildFile ("store.recent");
     const juce::File folder = dir.getChildFile ("sessions");
     folder.createDirectory();
-    const juce::File ses = folder.getChildFile ("mix.scsession");
+    const juce::File ses = folder.getChildFile ("mix.json");
     writeSig (fm, 1, 2, 8000);
     writeSig (fb, 2, 1, 4000);
     const auto mainBytes = bytesOf (fm), bBytes = bytesOf (fb);
@@ -114,7 +118,7 @@ static void testSessions301Workflow()
         CHECK (asks == 0 && bytesOf (fm) == mainBytes && bytesOf (fb) == bBytes && ! sc::fileMetaSidecarPath (ses).exists()
                    && folder.getNumberOfChildFiles (juce::File::findFiles) == 1,
                "#301: nothing edited: no question, no WAV written, one file made");
-        CHECK (d->isSessionFile() && d->file == ses && d->engine.getFile() == ses && d->name == "mix.scsession"
+        CHECK (d->isSessionFile() && d->file == ses && d->engine.getFile() == ses && d->name == "mix.json"
                    && ! app.docIsUnsaved (*d) && ! app.canSaveAsSession() && app.recentFiles.front() == ses,
                "#301: the document is the session file now, saved, in Open Recent");
         const auto j = jsonOf (ses);
@@ -239,7 +243,7 @@ static void testSessions301Conversions()
     {   // An edited plain file, nobody to ask (AI control): the original is left alone.
         writeSig (fm, 1, 1, 8000);
         const auto before = bytesOf (fm);
-        const juce::File ses = dir.getChildFile ("one.scsession");
+        const juce::File ses = dir.getChildFile ("one.json");
         Application app (store);
         CHECK (app.openFile (fm), "#301: a plain file");
         FileDoc* d = app.doc();
@@ -260,7 +264,7 @@ static void testSessions301Conversions()
                "#301: and the redo");
     }
     {   // Transform to Session undone in a session file: it stays a session.
-        const juce::File ses = dir.getChildFile ("two.scsession");
+        const juce::File ses = dir.getChildFile ("two.json");
         Application app (store);
         CHECK (app.openFile (fm) && app.transformToSession (&err) && app.saveDocument (*app.doc(), ses, true, &err), "#301: transformed, then saved as a session");
         app.undoStep();
@@ -269,7 +273,7 @@ static void testSessions301Conversions()
                "#301: still a session after that undo");
     }
     {   // A new document has no WAV yet: it is written beside the session file.
-        const juce::File ses = dir.getChildFile ("new.scsession");
+        const juce::File ses = dir.getChildFile ("new.json");
         Application app (store);
         CHECK (app.newFile (1, 8000.0), "#301: a new, empty document");
         FileDoc* d = app.doc();
@@ -284,12 +288,12 @@ static void testSessions301Conversions()
         Application app2 (store);
         CHECK (app2.openFile (ses) && app2.doc()->engine.numSamples() == 4000 && app2.lastSessionWarnings.isEmpty(), "#301: and it opens");
         // The name is taken: another one.
-        CHECK (app2.newFile (1, 8000.0) && app2.saveDocument (*app2.doc(), dir.getChildFile ("main.scsession"), true, &err)
+        CHECK (app2.newFile (1, 8000.0) && app2.saveDocument (*app2.doc(), dir.getChildFile ("main.json"), true, &err)
                    && app2.doc()->session.clips[0].file != fm && app2.doc()->session.clips[0].file.existsAsFile(),
                "#301: never over a WAV that is already there");
     }
     {   // Back to a WAV that holds the session (as before this issue), and to a session file again.
-        const juce::File fb = dir.getChildFile ("b.wav"), ses = dir.getChildFile ("back.scsession"), wav = dir.getChildFile ("back.wav");
+        const juce::File fb = dir.getChildFile ("b.wav"), ses = dir.getChildFile ("back.json"), wav = dir.getChildFile ("back.wav");
         writeSig (fm, 1, 1, 8000);
         writeSig (fb, 2, 1, 4000);
         {
@@ -305,12 +309,12 @@ static void testSessions301Conversions()
                    && app.doc()->markers.markers().size() == 1 && app.doc()->metaMode == sc::MetaMode::Embedded,
                "#301: the WAV holds the session in its metadata");
         const auto bytes = bytesOf (wav);
-        CHECK (app.saveDocument (*app.doc(), dir.getChildFile ("again.scsession"), true, &err) && bytesOf (wav) == bytes
+        CHECK (app.saveDocument (*app.doc(), dir.getChildFile ("again.json"), true, &err) && bytesOf (wav) == bytes
                    && app.doc()->session.clips[0].file == wav,
                "#301: and becomes a session file again, unedited: not written");
     }
     {   // A file at a higher rate took the session up; the main WAV was not written.
-        const juce::File f16 = dir.getChildFile ("hi.wav"), ses = dir.getChildFile ("rate.scsession");
+        const juce::File f16 = dir.getChildFile ("hi.wav"), ses = dir.getChildFile ("rate.json");
         writeSig (fm, 1, 1, 8000);
         writeSig (f16, 3, 1, 4000, 16000.0);
         {
@@ -326,7 +330,7 @@ static void testSessions301Conversions()
                "#301: opened at the session's rate, the main file converted again: " + app.lastSessionWarnings.joinIntoString (" "));
     }
     {   // Over the originals: a WAV keeps its own metadata, the session has its own. Reload, background load.
-        const juce::File ses = dir.getChildFile ("over.scsession");
+        const juce::File ses = dir.getChildFile ("over.json");
         writeSig (fm, 1, 1, 8000);
         {
             Application app (store);
@@ -361,7 +365,7 @@ static void testSessions301Conversions()
     }
     {   // Not session files.
         Application app (store);
-        const juce::File bad = dir.getChildFile ("bad.scsession");
+        const juce::File bad = dir.getChildFile ("bad.json");
         for (const char* text : { "", "{", "[]", "{\"format\":\"SpectroCraft session\"}", "{\"session\":{\"main\":{\"path\":\"main.wav\"},\"sampleRate\":8000}}",
                                   "{\"format\":\"SpectroCraft session\",\"formatVersion\":99,\"session\":{\"main\":{\"path\":\"main.wav\"},\"sampleRate\":8000}}",
                                   "{\"format\":\"SpectroCraft session\",\"session\":{\"main\":{\"path\":\"gone.wav\",\"channels\":64,\"wholeLength\":99999999999},\"sampleRate\":8000}}" })
@@ -378,7 +382,7 @@ static void testSessions301Missing()
     using namespace scsessiontest;
     using namespace s301;
     const juce::File dir = freshFolder ("sc_sessions_301g");
-    const juce::File store = dir.getChildFile ("store.recent"), ses = dir.getChildFile ("mix.scsession");
+    const juce::File store = dir.getChildFile ("store.recent"), ses = dir.getChildFile ("mix.json");
     const juce::File fm = dir.getChildFile ("main.wav"), fb = dir.getChildFile ("b.wav"), fc = dir.getChildFile ("c.wav");
     const juce::File away = dir.getChildFile ("away");
     away.createDirectory();
@@ -418,17 +422,18 @@ static void testSessions301Missing()
         app.addSessionContextItems (onMain, 0, 0);
         CHECK (menuTexts (onB) == "Add Track|Locate File...|Remove File" && menuTexts (onMain) == "Add Track",
                "#301: right-click offers Locate File... on the missing one: " + menuTexts (onB));
-        CHECK (! app.locateSessionFile (0, movedB, &err) && ! app.locateSessionFile (1, fm, &err) && ! app.locateSessionFile (1, fb, &err),
-               "#301: refused: not missing, the main file, no such file");
+        CHECK (! app.relinkSessionFiles ({ { fm, fm } }, &err) && ! app.relinkSessionFiles ({ { fb, fm } }, &err)
+                   && ! app.relinkSessionFiles ({ { fb, fb } }, &err) && ! app.relinkSessionFiles ({ { movedB, fb } }, &err)
+                   && d->session.clips[1].missing && ! app.docIsUnsaved (*d),
+               "#301: refused: nothing to do, the main file, no such file, not in the session");
         juce::File askedFor;
-        app.onLocateSessionFile = [&] (const juce::File& f) { askedFor = f; return juce::File(); };
-        CHECK (app.runSessionContextItem (CtxSessionLocateFile, 1, 0) && askedFor == fb && d->session.clips[1].missing && problem.isEmpty(),
-               "#301: cancelled");
-        app.onLocateSessionFile = [&] (const juce::File&) { return movedB; };
-        CHECK (app.runSessionContextItem (CtxSessionLocateFile, 1, 0) && problem.isEmpty() && ! d->session.clips[1].missing
+        app.onRelinkSessionFiles = [&] (const juce::File& f) { askedFor = f; };
+        CHECK (app.runSessionContextItem (CtxSessionLocateFile, 1, 0) && askedFor == fb && d->session.clips[1].missing,
+               "#301: Locate File... opens Relink Data Files on that file");
+        CHECK (app.relinkSessionFiles ({ { fb, movedB } }, &err) && ! d->session.clips[1].missing
                    && d->session.clips[1].file == movedB && d->session.clips[1].offset == 8500 && d->session.clips[1].length == 3500
                    && sampleIs (eng, 0, 9000, sig (2, 0, 1000)) && sampleIs (eng, 0, 12000, sig (3, 0, 0)) && app.docIsUnsaved (*d),
-               "#301: located: its audio is back, trimmed as before: " + problem);
+               "#301: located: its audio is back, trimmed as before: " + juce::String (err));
         app.undoStep();
         CHECK (d->session.clips[1].missing && sampleIs (eng, 0, 9000, 0.0f), "#301: one undo");
         // Something put over the missing file's place cannot be written.
@@ -444,7 +449,7 @@ static void testSessions301Missing()
         app.undoStep();
         app.redoSteps (1);
         app.undoStep();
-        CHECK (app.locateSessionFile (1, movedB, &err) && app.saveDocument (*d, ses, false, &err) && ! app.docIsUnsaved (*d),
+        CHECK (app.relinkSessionFiles ({ { fb, movedB } }, &err) && app.saveDocument (*d, ses, false, &err) && ! app.docIsUnsaved (*d),
                "#301: located and saved: " + juce::String (err));
     }
     {
@@ -459,7 +464,7 @@ static void testSessions301Missing()
                    && app.doc()->session.clips[0].length == 8000 && sampleIs (app.doc()->engine, 0, 100, 0.0f)
                    && sampleIs (app.doc()->engine, 0, 12000, sig (3, 0, 0)) && ! app.docIsUnsaved (*app.doc()),
                "#301: the main file missing: silent, the others in place: " + app.lastSessionWarnings.joinIntoString (" "));
-        CHECK (app.locateSessionFile (0, movedMain, &err) && sampleIs (app.doc()->engine, 0, 100, sig (1, 0, 100))
+        CHECK (app.relinkSessionFiles ({ { fm, movedMain } }, &err) && sampleIs (app.doc()->engine, 0, 100, sig (1, 0, 100))
                    && app.saveDocument (*app.doc(), ses, false, &err),
                "#301: and located: " + juce::String (err));
     }
@@ -471,6 +476,286 @@ static void testSessions301Missing()
                "#301: longer, its new end hidden: " + juce::String (app.doc()->session.clips[0].length) + " " + app.lastSessionWarnings.joinIntoString (" "));
     }
     dir.deleteRecursively();
+}
+
+// Max's review of PR #302: .json files, and File > Session's three tools.
+static void testSessions301Tools()
+{
+    using namespace s301;
+    using namespace sc::session;
+    const juce::File dir = freshFolder ("sc_sessions_301t");
+    auto at = [&dir] (const char* path) { return dir.getChildFile (path); };
+    auto put = [] (const juce::File& f, const juce::String& text = "x") { f.getParentDirectory().createDirectory(); f.replaceWithText (text); return f; };
+
+    // Which document a .json file opens.
+    {
+        juce::String why;
+        const auto wav = put (at ("doc/main.wav"));
+        const auto session = put (at ("doc/mix.json"), "{\"format\": \"SpectroCraft session\", \"formatVersion\": 1}");
+        CHECK (documentFileFor (wav) == wav && documentFileFor (session) == session && startsLikeSession (session), "#301: a WAV, a session: themselves");
+        CHECK (documentFileFor (put (at ("doc/main.wav.meta.json"), "{}")) == wav && documentFileFor (put (at ("doc/main.wav.markers.json"), "[]")) == wav,
+               "#301: a WAV's metadata opens the WAV");
+        CHECK (documentFileFor (put (at ("doc/gone.wav.meta.json"), "{}"), &why) == juce::File() && why.contains ("gone.wav"), "#301: which must be there: " + why);
+        CHECK (documentFileFor (put (at ("doc/main.json"), "{\"app\":\"SpectroCraft\",\"version\":1,\"markers\":[]}")) == wav,
+               "#301: metadata under another name: the WAV of that name");
+        CHECK (documentFileFor (put (at ("doc/other.json"), "{\"a\":1}"), &why) == juce::File() && why.contains ("neither"), "#301: any other .json: " + why);
+        CHECK (! startsLikeSession (at ("doc/main.json")), "#301: not listed among the sessions");
+    }
+    // Bundle: Max's example, too deep, the same name twice, already inside.
+    {
+        const auto a = at ("temp/test/folder/file1.wav"), b = at ("temp/something/file2.wav"), folder = at ("mysession");
+        bool kept = false;
+        auto t = bundleTargets ({ a, b }, folder, &kept);
+        CHECK (kept && commonFolder ({ a, b }) == at ("temp") && t[0] == at ("mysession/test/folder/file1.wav") && t[1] == at ("mysession/something/file2.wav"),
+               "#301: the sub-folders below the shared one are recreated");
+        t = bundleTargets ({ a, at ("temp/1/2/3/4/ok.wav") }, folder, &kept);
+        CHECK (kept && t[1] == at ("mysession/1/2/3/4/ok.wav"), "#301: up to 4 folders deep");
+        t = bundleTargets ({ a, at ("temp/1/2/3/4/5/deep.wav"), at ("temp/x/file1.wav") }, folder, &kept);
+        CHECK (! kept && t[0] == at ("mysession/file1.wav") && t[1] == at ("mysession/deep.wav") && t[2] == at ("mysession/file1 (2).wav"),
+               "#301: deeper: side by side, never two files under one name");
+        t = bundleTargets ({ a }, folder, &kept);
+        CHECK (t[0] == at ("mysession/file1.wav"), "#301: one file: directly in the folder");
+        put (at ("mysession/something/file2.wav"));
+        t = bundleTargets ({ a, b, at ("mysession/in.wav") }, folder, &kept);
+        CHECK (t[1] == at ("mysession/something/file2 (2).wav") && t[2] == at ("mysession/in.wav"), "#301: never over a file; one already inside stays");
+        CHECK (commonFolder ({ juce::File::getSpecialLocation (juce::File::userHomeDirectory), juce::File() }) == juce::File(), "#301: nothing shared");
+    }
+    // Relink: a new root, a scan.
+    {
+        const auto wanted = at ("old/proj/audio/a.wav");
+        put (at ("new/audio/a.wav"));
+        CHECK (findUnderRoot (wanted, at ("new")) == at ("new/audio/a.wav"), "#301: below the new root at the longest end of its path");
+        put (at ("new/a.wav"));
+        put (at ("new/proj/audio/a.wav"));
+        CHECK (findUnderRoot (wanted, at ("new")) == at ("new/proj/audio/a.wav") && findUnderRoot (wanted, at ("new/audio")) == at ("new/audio/a.wav")
+                   && findUnderRoot (at ("old/b.wav"), at ("new")) == juce::File(),
+               "#301: the longest end first; not there");
+        put (at ("disk2/deep/er/B.WAV"));
+        std::atomic<int> seen { 0 };
+        const auto found = scanForFiles ({ wanted, at ("old/b.wav"), at ("old/none.wav") }, { at ("new"), at ("new/audio"), at ("disk2"), at ("nowhere") }, nullptr, &seen);
+        CHECK (found.size() == 3 && found[0].size() == 3 && found[1].size() == 1 && found[1][0].getFileName().equalsIgnoreCase ("b.wav") && found[2].empty() && seen.load() >= 4,
+               "#301: several folders scanned, each file once, names without case");
+        CHECK (bestMatch (wanted, found[0]) == at ("new/proj/audio/a.wav") && bestMatch (wanted, {}) == juce::File(), "#301: the one whose folders match best");
+        std::atomic<bool> cancel { true };
+        CHECK (scanForFiles ({ wanted }, { at ("new") }, &cancel)[0].empty(), "#301: a scan can be stopped");
+    }
+    // Mixdown: which channel goes where.
+    {
+        Session s;
+        s.laneChannels = { 2, 1 };
+        ScaleCalibration none, mixed;
+        auto g = mixGains (s, none, {}, mixed);
+        CHECK (g.size() == 2 && g[0] == std::vector<float> ({ 1.0f, 0.0f, 1.0f }) && g[1] == std::vector<float> ({ 0.0f, 1.0f, 1.0f }),
+               "#301: left to left, right to right, a mono track to both, nothing divided");
+        g = mixGains (s, none, { false, false, true }, mixed);
+        CHECK (g[0][2] == 0.0f && g[1][2] == 0.0f && mixGains (s, none, { true, true, true }, mixed).empty(), "#301: muted channels stay out");
+        ScaleCalibration pa;
+        pa.unit = ScaleCalibration::Unit::Pascal;
+        pa.channelFullScale = { 2.0, 2.0, 1.0 };
+        g = mixGains (s, pa, {}, mixed);
+        CHECK (g[0][0] == 1.0f && g[0][2] == 0.5f && std::abs (mixed.fullScaleFor (0) - 2.0) < 1e-12 && mixed.channelFullScale.empty(),
+               "#301: tracks calibrated differently add up in Pa");
+        s.laneChannels = { 1, 1 };
+        CHECK (mixGains (s, none, {}, mixed).size() == 1, "#301: mono tracks make a mono file");
+    }
+    dir.deleteRecursively();
+}
+
+static void testSessions301Menu()
+{
+    using namespace scsessiontest;
+    using namespace s301;
+    const int assertsBefore = scAssertCounter().count.load();
+    const juce::File dir = freshFolder ("sc_sessions_301f");
+    const juce::File store = dir.getChildFile ("store.recent");
+    const juce::File fm = dir.getChildFile ("src").getChildFile ("test").getChildFile ("main.wav"), fb = dir.getChildFile ("src").getChildFile ("b.wav"),
+                     fc = dir.getChildFile ("src").getChildFile ("c.wav");
+    fm.getParentDirectory().createDirectory();
+    writeSig (fm, 1, 1, 8000);
+    writeSig (fb, 2, 1, 4000);
+    writeSig (fc, 3, 1, 4000);
+    const auto mainBytes = bytesOf (fm), bBytes = bytesOf (fb);
+    const int jobs = sc::WorkProgressDialog::numActive();
+    const juce::File ses = dir.getChildFile ("show").getChildFile ("mysession.json");
+    ses.getParentDirectory().createDirectory();
+    std::string err;
+    AudioEngine back;
+
+    Application app (store);
+    std::unique_ptr<MainWindow> win (new MainWindow (app, "sessions301 menu"));
+    win->setSize (1200, 800);
+    win->resized();
+    const int fileIdx = win->getMenuBarNames().indexOf ("File");
+    auto enabled = [&] (int id)
+    {
+        const auto menu = win->getMenuForIndex (fileIdx, "File");
+        for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+            if (it.getItem().itemID == id) return it.getItem().isEnabled ? 1 : 0;
+        return -1;
+    };
+    {
+        const auto menu = win->getMenuForIndex (fileIdx, "File");
+        juce::String items;
+        for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+            if (it.getItem().text == "Session" && it.getItem().subMenu != nullptr) items = menuTexts (*it.getItem().subMenu);
+        CHECK (items == "Bundle Data Files|Relink Data Files...|Mixdown...", "#301: File > Session: " + items);
+    }
+    CHECK (enabled (MainWindow::SessionBundleFiles) == 0 && enabled (MainWindow::SessionMixdown) == 0, "#301: greyed with no file");
+    win->openFile (fm);
+    CHECK (enabled (MainWindow::SessionBundleFiles) == 1 && enabled (MainWindow::SessionRelinkFiles) == 0 && enabled (MainWindow::SessionMixdown) == 0,
+           "#301: a plain file can become a bundle");
+    FileDoc* d = app.doc();
+    if (d == nullptr) return;
+    CHECK (app.addSessionFile (fb, true, &err) && app.addSessionFilesAt ({ fc, fc }, 1, 4000, &err), "#301: b and twice c on a second track: " + juce::String (err));
+    app.markers().addPointMarker (0.5, "Half");
+    d->setTranscription ({ { 0.1, 0.3, "hello" } });
+    d->riffInfo["INAM"] = "My mix";
+    CHECK (enabled (MainWindow::SessionRelinkFiles) == 1 && enabled (MainWindow::SessionMixdown) == 1, "#301: ready with a session");
+
+    // Bundle: asks for the session file first, then copies; c edited is written there.
+    app.setSelection ({ 4100 / 8000.0, 4200 / 8000.0 });
+    app.visibleChannels = { 1 };
+    app.changeGain (6.0f);
+    const auto cBytes = bytesOf (fc);
+    int suggestions = 0, questions = 0;
+    win->sessionFileForTests = [&] (const juce::File&) { ++suggestions; return ses; };
+    app.onAskReferencedSaveMode = [&] (const juce::StringArray&) { ++questions; return 0; };
+    win->menuItemSelected (MainWindow::SessionBundleFiles, fileIdx);
+    CHECK (scPumpUntil ([&] { return sc::WorkProgressDialog::numActive() <= jobs && d->isSessionFile() && ! app.docIsUnsaved (*d); })
+               && suggestions == 1 && questions == 0 && d->file == ses,
+           "#301: saved as a session first, then bundled and saved; nothing asked about the edited file");
+    const juce::File folder = dir.getChildFile ("show").getChildFile ("mysession");
+    const juce::File bm = folder.getChildFile ("test").getChildFile ("main.wav"), bb = folder.getChildFile ("b.wav"), bc = folder.getChildFile ("c.wav");
+    CHECK (bytesOf (bm) == mainBytes && bytesOf (bb) == bBytes && bytesOf (fc) == cBytes && back.loadFile (bc) && back.numSamples() == 4000
+               && sampleIs (back, 0, 150, sig (3, 0, 150) * std::pow (10.0f, 0.3f)) && folder.getNumberOfChildFiles (juce::File::findFiles, "*.wav") == 2,
+           "#301: every file in mysession/ with its sub-folder, the edited one as it is in the session, the originals untouched");
+    CHECK (d->session.clips[0].file == bm && d->session.clips[1].file == bb && d->session.clips[2].file == bc && d->session.clips[3].file == bc
+               && d->session.clips[3].ownCopy
+               && jsonOf (ses).getProperty ("session", {}).getProperty ("main", {}).getProperty ("path", "").toString() == "mysession/test/main.wav",
+           "#301: the session refers to them, from its own folder");
+    {
+        Application::SessionBundle again;
+        CHECK (app.planSessionBundle (again, &err) && again.items.empty(), "#301: nothing left to bundle");
+        // A copy that cannot be made leaves nothing behind.
+        Application::SessionBundle broken;
+        broken.folder = dir.getChildFile ("half");
+        broken.items = { { 0, fm, broken.folder.getChildFile ("x").getChildFile ("main.wav"), false }, { 1, dir.getChildFile ("none.wav"), broken.folder.getChildFile ("none.wav"), false } };
+        CHECK (! Application::copySessionBundle (broken, {}, &err) && ! err.empty() && ! broken.folder.exists(), "#301: a failed copy is cleaned up: " + juce::String (err));
+        CHECK (! Application::copySessionBundle (broken, [] (double) { return false; }, &err) && err.empty() && ! broken.folder.exists(), "#301: cancelled");
+    }
+
+    // Mixdown.
+    const juce::File mix = dir.getChildFile ("mix.wav");
+    juce::File suggested;
+    win->mixdownFileForTests = [&] (const juce::File& f) { suggested = f; return mix; };
+    win->menuItemSelected (MainWindow::SessionMixdown, fileIdx);
+    CHECK (regMwWaitJobsBackTo (jobs) && suggested.getFileName() == "mysession mixdown.wav", "#301: Mixdown ends");
+    {
+        FileDoc flat;
+        CHECK (flat.load (mix) && flat.engine.numChannels() == 1 && flat.engine.numSamples() == d->engine.numSamples()
+                   && sampleIs (flat.engine, 0, 300, sig (1, 0, 300) + sig (2, 0, 300))
+                   && sampleIs (flat.engine, 0, 7000, sig (1, 0, 7000) + sig (3, 0, 3000)),
+               "#301: one flat WAV, the tracks added up");
+        CHECK (! flat.pendingSession.isObject() && flat.markers.markers().size() == 1 && flat.markers.markers()[0].name == "Half"
+                   && flat.sctt.segments.size() == 1 && flat.riffInfo["INAM"] == "My mix" && ! sc::fileMetaSidecarPath (mix).exists(),
+               "#301: with the markers, the transcription and the File Info, no session");
+        CHECK (app.recentFiles.front() == mix && ! app.docIsUnsaved (*d), "#301: in Open Recent; the session is as it was");
+        CHECK (! app.mixdownSession (*d, bb, {}, nullptr, &err) && ! app.mixdownSession (*d, dir.getChildFile ("m.flac"), {}, nullptr, &err),
+               "#301: never over a file of the session, always a WAV");
+    }
+
+    {   // A new document bundled at once: its audio goes to the folder.
+        const juce::File neu = dir.getChildFile ("neu.json");
+        const std::vector<float> audio (4000, 0.25f);
+        CHECK (app.newFile (1, 8000.0) && app.doc()->engine.appendSamples (audio.data(), 4000), "#301: a new document with audio");
+        win->sessionFileForTests = [&] (const juce::File&) { return neu; };
+        win->menuItemSelected (MainWindow::SessionBundleFiles, fileIdx);
+        const juce::File nw = dir.getChildFile ("neu").getChildFile ("neu.wav");
+        CHECK (scPumpUntil ([&] { return sc::WorkProgressDialog::numActive() <= jobs && app.doc()->isSessionFile() && ! app.docIsUnsaved (*app.doc()); })
+                   && app.doc()->session.clips[0].file == nw && back.loadFile (nw) && back.numSamples() == 4000 && ! dir.getChildFile ("neu.wav").exists(),
+               "#301: its WAV is in its folder");
+        app.closeFile();
+    }
+
+    // Relink: the bundle's folder moved, found by a new root, by folder, by scan.
+    app.closeFile();
+    const juce::File movedTo = dir.getChildFile ("elsewhere").getChildFile ("sounds");
+    movedTo.getParentDirectory().createDirectory();
+    CHECK (folder.moveFileTo (movedTo), "#301: the folder moves");
+    win->openFile (ses);
+    d = app.doc();
+    if (d == nullptr) { CHECK (false, "#301: the session opens without its files"); return; }
+    CHECK (d->session.clips[0].missing && d->session.clips[1].missing && d->session.clips[3].missing, "#301: every file is missing");
+    juce::StringArray names;
+    win->relinkViewForTests = [&] (sc::session::RelinkView& v)
+    {
+        names.clear();
+        for (int i = 0; i < v.numFiles(); ++i) names.add (v.cellText (i, v.colFile) + " " + v.cellText (i, v.colStatus));
+        CHECK (v.pickedRows() == std::vector<int> ({ 0, 1, 2 }) && ! v.relinkButton().isEnabled(), "#301: the missing files are picked at first");
+        v.useFolder (movedTo);
+        CHECK (v.entry (0).to == juce::File() && v.entry (1).to == movedTo.getChildFile ("b.wav") && v.cellText (1, v.colStatus) == "Found"
+                   && v.cellText (0, v.colNew).startsWith ("Not in"), "#301: one folder: the file of the sub-folder is not in it");
+        v.clearChoice();
+        CHECK (v.entry (1).to == juce::File() && ! v.apply(), "#301: Clear; nothing to relink: " + v.statusText());
+        v.useRoot (movedTo);
+        CHECK (v.entry (0).to == movedTo.getChildFile ("test").getChildFile ("main.wav") && v.entry (2).to == movedTo.getChildFile ("c.wav")
+                   && v.relinkButton().isEnabled(), "#301: a new root: every file, sub-folder included");
+        v.clearChoice();
+        v.startScan();
+        CHECK (! v.isScanning() && v.statusText().contains ("Add a folder"), "#301: a scan needs a folder");
+        v.addScanFolder (dir.getChildFile ("show"));
+        v.addScanFolder (dir.getChildFile ("elsewhere"));
+        v.addScanFolder (dir.getChildFile ("elsewhere"));
+        v.pickRows ({ 1 });
+        v.startScan();
+        CHECK (scPumpUntil ([&] { return ! v.isScanning(); }) && v.entry (1).to == movedTo.getChildFile ("b.wav") && v.entry (0).to == juce::File()
+                   && v.scanFolders().size() == 2, "#301: the scan looks for the picked file only: " + v.statusText());
+        v.pickRows ({ 0, 2 });
+        v.useRoot (movedTo);
+        bool closed = false;
+        v.onDone = [&closed] { closed = true; };
+        CHECK (v.apply() && closed, "#301: relinked: " + v.statusText());
+    };
+    win->menuItemSelected (MainWindow::SessionRelinkFiles, fileIdx);
+    CHECK (names == juce::StringArray ({ "main.wav Missing", "b.wav Missing", "c.wav Missing" }), "#301: each file once: " + names.joinIntoString (", "));
+    CHECK (! d->session.clips[0].missing && d->session.clips[2].file == movedTo.getChildFile ("c.wav") && d->session.clips[3].file == movedTo.getChildFile ("c.wav")
+               && sampleIs (d->engine, 0, 300, sig (1, 0, 300)) && sampleIs (d->engine, 1, 300, sig (2, 0, 300)) && app.docIsUnsaved (*d),
+           "#301: every file is back, both copies of c");
+    app.undoStep();
+    CHECK (d->session.clips[0].missing && d->session.clips[1].missing && d->session.clips[3].missing, "#301: in one step");
+    app.redoStep();
+    CHECK (app.saveDocument (*d, ses, false, &err) && ! app.docIsUnsaved (*d), "#301: saved: " + juce::String (err));
+    // The folders to scan are remembered; a file that is not missing can be relinked too.
+    win->relinkViewForTests = [&] (sc::session::RelinkView& v)
+    {
+        CHECK (v.scanFolders().size() == 2 && v.pickedRows() == std::vector<int> ({ 1 }) && v.cellText (1, v.colStatus) == "OK", "#301: Locate File... picks its file");
+        v.useFile (fb);
+        CHECK (v.apply(), "#301: b read from its first place again");
+    };
+    win->showRelinkDialog (movedTo.getChildFile ("b.wav"));
+    CHECK (d->session.clips[1].file == fb && sampleIs (d->engine, 1, 300, sig (2, 0, 300)), "#301: relinked");
+    {   // Every control of the window says what it does (SC_SES301_SNAPSHOT=<folder> writes its picture).
+        auto view = win->createRelinkView();
+        int untold = 0;
+        for (auto* c : view->getChildren())
+            if (auto* b = dynamic_cast<juce::Button*> (c); b != nullptr && b->getTooltip().isEmpty()) ++untold;
+        CHECK (untold == 0 && view->numFiles() == 3, "#301: tooltips");
+        const juce::String out = juce::SystemStats::getEnvironmentVariable ("SC_SES301_SNAPSHOT", {});
+        if (out.isNotEmpty())
+        {
+            view->pickRows ({ 0, 1 });
+            view->useRoot (movedTo);
+            juce::FileOutputStream os (juce::File (out).getChildFile ("relink.png"));
+            juce::PNGImageFormat().writeImageToStream (view->createComponentSnapshot (view->getLocalBounds()), os);
+        }
+    }
+    // A WAV's metadata opens the WAV.
+    sc::fileMetaSidecarPath (fb).replaceWithText ("{\"app\":\"SpectroCraft\",\"version\":1,\"markers\":[]}");
+    win->openFile (sc::fileMetaSidecarPath (fb));
+    CHECK (app.doc() != nullptr && app.doc()->file == fb && ! app.doc()->session.active(), "#301: b.wav.meta.json opens b.wav");
+    win.reset();
+    dir.deleteRecursively();
+    CHECK (scAssertCounter().count.load() == assertsBefore, "#301: no JUCE assertion (menu)");
 }
 
 static void testSessions301Window()
@@ -508,10 +793,10 @@ static void testSessions301Window()
         win->sessionFileForTests = [&] (const juce::File& f) { suggested = f; return dir.getChildFile ("typed name"); };
         win->menuItemSelected (MainWindow::FileSaveAsSession, win->getMenuBarNames().indexOf ("File"));
         CHECK (regMwWaitJobsBackTo (jobs), "#301: the save ends");
-        const juce::File ses = dir.getChildFile ("typed name.scsession");
+        const juce::File ses = dir.getChildFile ("typed name.json");
         FileDoc* d = app.doc();
-        CHECK (suggested == dir.getChildFile ("main.scsession") && ses.existsAsFile() && d != nullptr && d->file == ses
-                   && win->getName().startsWith ("typed name.scsession"),
+        CHECK (suggested == dir.getChildFile ("main.json") && ses.existsAsFile() && d != nullptr && d->file == ses
+                   && win->getName().startsWith ("typed name.json"),
                "#301: saved under the name typed, the extension added: " + win->getName());
         CHECK (item (*win, MainWindow::FileSaveAsSession, text, enabled) && ! enabled
                    && item (*win, MainWindow::MetaExternal, text, enabled) && ! enabled
@@ -527,7 +812,7 @@ static void testSessions301Window()
         CHECK (d->diskState == sc::files::DiskState::same, "#301: not taken for a change by another program");
         app.closeFile();
         // Dropped on the window: a document, not a file on the tracks.
-        CHECK (win->isInterestedInFileDrag ({ ses.getFullPathName() }) && MainWindow::openAudioWildcard().contains ("*.scsession"),
+        CHECK (win->isInterestedInFileDrag ({ ses.getFullPathName() }) && MainWindow::openAudioWildcard().contains ("*.json"),
                "#301: File > Open and drops take session files");
         win->openFile (fm);
         win->filesDropped ({ ses.getFullPathName() }, 600, 300);
@@ -540,7 +825,7 @@ static void testSessions301Window()
         win.reset();
     }
     {   // A missing file in the window: its border and name say so (SC_SES301_SNAPSHOT=<folder> writes a picture).
-        const juce::File fb = dir.getChildFile ("b.wav"), gone = dir.getChildFile ("gone.scsession");
+        const juce::File fb = dir.getChildFile ("b.wav"), gone = dir.getChildFile ("gone.json");
         writeSig (fb, 2, 1, 6000);
         std::string err;
         {
@@ -576,7 +861,7 @@ static void testSessions301Window()
     }
     {   // The AI control's commands.
         Application app (store);
-        const juce::File out = dir.getChildFile ("ai.scsession");
+        const juce::File out = dir.getChildFile ("ai.json");
         auto line = [] (const juce::String& cmd, const juce::var& params)
         {
             return juce::JSON::toString (scctl::obj ({ { "id", 1 }, { "cmd", cmd }, { "params", params } }), true);
@@ -588,7 +873,7 @@ static void testSessions301Window()
         answers.clear();
         ctlRunLines (app, { line ("doc.saveAs", scctl::obj ({ { "path", out.getFullPathName() } })),
                             line ("doc.list", scctl::obj()) }, answers);
-        CHECK (answers.size() == 2 && out.existsAsFile() && answers[0].contains ("\"session\"") && answers[1].contains ("ai.scsession"),
+        CHECK (answers.size() == 2 && out.existsAsFile() && answers[0].contains ("\"session\"") && answers[1].contains ("ai.json"),
                "#301: doc.saveAs writes a session file: " + answers.joinIntoString (" "));
     }
     dir.deleteRecursively();

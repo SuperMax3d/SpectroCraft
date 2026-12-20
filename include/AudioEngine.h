@@ -423,7 +423,7 @@ public:
         saveScmdBuilder = std::move (builder);
     }
 
-    // Session files (issue #301): a save to "<name>.scsession" writes no audio,
+    // Session files (issue #301): a save to "<name>.json" writes no audio,
     // it calls this writer (the save thread; FileDoc::writeSessionFile).
     void setSessionFileWriter (std::function<bool (const juce::File&)> writer)
     {
