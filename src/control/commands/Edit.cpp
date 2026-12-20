@@ -351,7 +351,7 @@ Outcome metaSetModeCmd (Context& ctx)
 {
     const auto mode = ctx.str ("mode") == "external" ? sc::MetaMode::External : sc::MetaMode::Embedded;
     if (!ctx.app.setActiveDocMetaMode (mode))
-        return Outcome::failure (err::failed, "could not switch the metadata storage (embedding needs a .wav)");
+        return Outcome::failure (err::failed, "could not switch the metadata storage (embedding needs a .wav, a .flac or a .wv)");
     return Outcome::success (obj ({ { "mode", metaModeName (*ctx.doc) }, { "metaDirty", (bool) ctx.doc->metaDirty } }));
 }
 

@@ -124,7 +124,7 @@ RelinkView::RelinkView (Application& a) : app (a)
     };
     chooseFile = [] (const juce::String& title, const juce::File& start)
     {
-        juce::FileChooser chooser (title, start, "*.wav;*.aiff;*.aif;*.flac;*.mp3;*.ogg;*.m4a", sc::files::useNativeDialogs());
+        juce::FileChooser chooser (title, start, "*.wav;*.aiff;*.aif;*.flac;*.wv;*.mp3;*.ogg;*.m4a", sc::files::useNativeDialogs());
         return chooser.browseForFileToOpen() ? chooser.getResult() : juce::File();
     };
 

@@ -201,14 +201,16 @@ MarkdownField* FileInfoPanel::markdownFor (const juce::String& id) const
 void FileInfoPanel::refresh()
 {
     const FileDoc* d = app.doc();
-    const bool wav = d != nullptr && d->engine.isFileLoaded()
-                     && (d->file.getFullPathName().isEmpty() || d->file.getFileExtension().equalsIgnoreCase (".wav"));
     const bool session = d != nullptr && d->engine.isFileLoaded() && d->isSessionFile();
-    editable_ = wav || session;
-    note_.setText (d == nullptr ? "No file is open."
+    const bool holds = session || (d != nullptr && d->engine.isFileLoaded()
+                                   && (d->file.getFullPathName().isEmpty() || sc::canEmbedMetadata (d->file)));
+    const juce::String format = ! holds || ! d->file.hasFileExtension ("flac;wv") ? "" : d->file.hasFileExtension ("wv") ? "WavPack" : "FLAC";
+    editable_ = holds;
+    note_.setText (d == nullptr ? juce::String ("No file is open.")
                    : session ? "Saved in the session file, with the next Save or Save Metadata."
-                   : wav ? "Saved inside the WAV file (RIFF INFO), with the next Save or Save Metadata."
-                         : "These fields exist in WAV files only: Save As WAV to add them.",
+                   : format.isNotEmpty() ? "Saved inside the " + format + " file, with the next Save or Save Metadata."
+                   : holds ? "Saved inside the WAV file (RIFF INFO), with the next Save or Save Metadata."
+                           : "These fields exist in WAV, FLAC and WavPack files only: Save As one of them to add them.",
                    juce::dontSendNotification);
 
     const int docId = d != nullptr ? d->id : -1;
@@ -226,10 +228,10 @@ void FileInfoPanel::refresh()
         if (ed->getText() != value && (newDoc || ! ed->hasKeyboardFocus (true)))
             ed->setText (value, false);
         if (r->markdown != nullptr)
-            r->markdown->setEditable (wav);
+            r->markdown->setEditable (holds);
         else
-            ed->setReadOnly (! wav);
-        ed->setAlpha (wav ? 1.0f : 0.6f);
+            ed->setReadOnly (! holds);
+        ed->setAlpha (holds ? 1.0f : 0.6f);
     }
 }
 

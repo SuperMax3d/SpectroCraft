@@ -4,6 +4,7 @@
 #include "Application.h"   // the open documents (the "(open)" mark)
 #include "AlertGate.h"     // sc::alert (headless-safe message boxes)
 #include "CellEditor.h"    // sc::ui::isOnTableHeader (issue #164)
+#include "AudioFormats.h"  // sc::registerAudioFormats
 #include "FileDialogs.h"   // sc::files::revealInFileBrowser (Open Containing Folder)
 #include "ListSearch.h"    // the Markers / Selection lists' search (issues #262, #264)
 #include "Panels.h"        // formatTimeCode
@@ -381,7 +382,7 @@ int MarkerFolderPanel::scanWorker (const std::shared_ptr<bool>& alive)
     int readFromDisk = 0;
     std::set<juce::String> seen;
     juce::AudioFormatManager formats;   // the files' durations (header only)
-    formats.registerBasicFormats ();
+    sc::registerAudioFormats (formats);
 
     // Files are read as the folder is walked, and the rows are rebuilt every
     // so often meanwhile (issue #117: the list fills in during the scan). The
@@ -390,7 +391,8 @@ int MarkerFolderPanel::scanWorker (const std::shared_ptr<bool>& alive)
     // one to be enumerated.
     const bool live = juce::MessageManager::getInstance ()->isThisTheMessageThread () == false;
     uint32_t lastPost = juce::Time::getMillisecondCounter ();
-    for (const auto& entry : juce::RangedDirectoryIterator (folder, opts.includeSubfolders, "*.wav",
+    // The files that hold their metadata themselves (sc::canEmbedMetadata).
+    for (const auto& entry : juce::RangedDirectoryIterator (folder, opts.includeSubfolders, "*.wav;*.flac;*.wv",
                                                             juce::File::findFiles, juce::File::FollowSymlinks::noCycles))
     {
         if (cancelScan.load ())
@@ -1053,7 +1055,7 @@ int MarkerFolderPanel::exportSelectedTrimmedWavs (const juce::File& dir, const j
         return -1;
     int written = 0;
     juce::AudioFormatManager fm;
-    fm.registerBasicFormats ();
+    sc::registerAudioFormats (fm);
 
     for (int r : selectedRowIndices ())
     {

@@ -2862,7 +2862,7 @@ static const juce::String& allOpenableExtensions()
     // Trailing space: the video list starts with its own extension, so without
     // it the last native and first video token would glue together (.m4a.mp4).
     static const juce::String exts =
-        ".wav .aiff .aif .flac .mp3 .ogg .m4a " + juce::String (sc::session::kSessionFileExtension) + " "
+        ".wav .aiff .aif .flac .wv .mp3 .ogg .m4a " + juce::String (sc::session::kSessionFileExtension) + " "
         + sc::videoContainerExtensions();
     return exts;
 }
@@ -5342,9 +5342,8 @@ void MainWindow::runSaveAsync (const juce::File& file, bool saveAs, std::functio
                 // The * stays in the title; say why instead of failing silently.
                 sc::alert::showMessageBox (juce::AlertWindow::WarningIcon,
                                                    "Save failed",
-                                                   "Could not save " + file.getFullPathName ()
-                                                       + ".\nCheck that the folder is writable, the file is not "
-                                                         "locked by another program and the disk is not full.",
+                                                   doc != nullptr ? Application::saveFailureText (*doc, file)
+                                                                  : "Could not save " + file.getFullPathName (),
                                                    "", mw);
                 if (onDone) onDone (false);
                 return;
@@ -5397,7 +5396,7 @@ void MainWindow::handleFileSave()
 // (issue #301) included. Sessions come first when a session is open.
 static juce::String saveAsWildcard (bool session)
 {
-    const juce::String audio = "*.wav;*.aiff;*.aif;*.flac;*.ogg", ses = juce::String ("*") + sc::session::kSessionFileExtension;
+    const juce::String audio = "*.wav;*.aiff;*.aif;*.flac;*.wv;*.ogg", ses = juce::String ("*") + sc::session::kSessionFileExtension;
     return session ? ses + ";" + audio : audio + ";" + ses;
 }
 
@@ -12736,9 +12735,8 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             juce::PopupMenu metaMenu;
             FileDoc* d = app.doc();
             const bool hasDoc = d != nullptr && d->engine.isFileLoaded();
-            const bool wavFile = d != nullptr
-                && (d->file.getFullPathName().isEmpty()
-                    || d->file.getFileExtension().equalsIgnoreCase (".wav"));
+            const bool embeds = d != nullptr
+                && (d->file.getFullPathName().isEmpty() || sc::canEmbedMetadata (d->file));
             // Save Metadata needs a real path: it writes the metadata in
             // place without touching the audio data.
             const bool canSaveMetaOnly = hasDoc && !d->file.getFullPathName().isEmpty();
@@ -12749,8 +12747,10 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             const auto shown = hasDoc ? d->metaMode : app.defaultMetaMode();
             // A session file (issue #301) holds its metadata itself.
             const bool sessionFile = hasDoc && d->isSessionFile();
-            metaMenu.addItem (MetaEmbedded, "Embedded into Wav",
-                              ! hasDoc || wavFile,
+            metaMenu.addItem (MetaEmbedded, embeds && d->file.hasFileExtension ("flac") ? "Embedded into Flac"
+                                            : embeds && d->file.hasFileExtension ("wv") ? "Embedded into WavPack"
+                                                                                        : "Embedded into Wav",
+                              ! hasDoc || embeds,
                               ! sessionFile && shown == sc::MetaMode::Embedded);
             metaMenu.addItem (MetaExternal, "External Json file", ! sessionFile,
                               ! sessionFile && shown == sc::MetaMode::External);

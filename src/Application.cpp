@@ -8,6 +8,8 @@
 #include "AlertGate.h"
 #include "AudioCpp.h"
 #include "Diagnostics.h"
+#include "FlacMeta.h"
+#include "WavpackFile.h"
 #include "ContentAwareTimeScale.h"
 #include "Recorder.h"
 #include "StartupTrace.h"
@@ -600,8 +602,8 @@ uint64_t Application::beginSave (FileDoc& d, const juce::File& file)
         syncLinkedSessionFiles ();   // copies of one file are written identical
     if (toSession)
         becomeSessionFile (d);       // issue #301: the main WAV is a reference too
-    else if (!file.getFileExtension().equalsIgnoreCase (".wav") && d.metaMode == sc::MetaMode::Embedded)
-        d.metaMode = sc::MetaMode::External;   // non-WAV cannot carry RIFF chunks
+    else if (!sc::canEmbedMetadata (file) && d.metaMode == sc::MetaMode::Embedded)
+        d.metaMode = sc::MetaMode::External;   // the other formats cannot carry the metadata
     // Session (issue #21): the other files of the session are written back
     // first (only those whose region changed); the main file follows through
     // the normal save, limited to its own region by the engine.
@@ -655,9 +657,30 @@ bool Application::completeSave (FileDoc& d, const juce::File& file, bool saveAs,
             if (ls.existsAsFile()) ls.deleteFile();
         }
     }
+    else
+        // The file just written holds its metadata. A sidecar left by an
+        // earlier save under this name would win at the next open (a FLAC
+        // always had one before issue #304).
+        for (const juce::File& stale : { sc::fileMetaSidecarPath (file), juce::File (file.getFullPathName () + ".markers.json"),
+                                         savedSelectionsSidecarPath (file) })
+            if (stale.existsAsFile ()) stale.deleteFile ();
     if (metaWritten)
         d.metaDirty.clearIfUnchangedSince (metaSnapshot);
     return metaWritten;
+}
+
+juce::String Application::saveFailureText (const FileDoc& d, const juce::File& file)
+{
+    // FLAC and WavPack have limits a WAV does not have (issue #304); in a
+    // session only the main file's audio is written, so its shape is not the cause.
+    juce::String why;
+    if (!d.session.active () && sc::flac::isFlacFile (file))
+        why = sc::flac::limitNote (d.engine.numChannels (), d.engine.sampleRate ());
+    else if (!d.session.active () && sc::wavpack::isWavpackFile (file))
+        why = sc::wavpack::limitNote (d.engine.numChannels (), d.engine.sampleRate (), d.engine.numSamples ());
+    if (why.isNotEmpty ())
+        return "Could not save " + file.getFullPathName () + ". " + why;
+    return "Could not save " + file.getFullPathName () + " (folder not writable, file locked or disk full?)";
 }
 
 bool Application::saveDocument (FileDoc& d, const juce::File& file, bool saveAs,
@@ -674,8 +697,7 @@ bool Application::saveDocument (FileDoc& d, const juce::File& file, bool saveAs,
     if (!ok)
     {
         if (errOut != nullptr)
-            *errOut = ("Could not save " + file.getFullPathName ()
-                       + " (folder not writable, file locked or disk full?)").toStdString ();
+            *errOut = saveFailureText (d, file).toStdString ();
         return false;
     }
     const bool metaOk = completeSave (d, file, saveAs, snap);
@@ -1138,9 +1160,9 @@ bool Application::setActiveDocMetaMode (sc::MetaMode mode)
         return e;
     };
 
-    const bool isWav = d->file.getFileExtension().equalsIgnoreCase (".wav");
-    if (!isWav && mode == sc::MetaMode::Embedded)
-        return false;   // non-WAV files cannot carry RIFF chunks
+    const bool embeds = sc::canEmbedMetadata (d->file);
+    if (!embeds && mode == sc::MetaMode::Embedded)
+        return false;   // the other formats cannot carry the metadata
 
     auto deleteLegacySidecars = [&] ()
     {
@@ -1156,7 +1178,7 @@ bool Application::setActiveDocMetaMode (sc::MetaMode mode)
         if (!d->writeMetaSidecar (d->file))
             return false;
         // 2. Remove every managed chunk from the WAV (audio bytes preserved).
-        if (isWav)
+        if (embeds)
         {
             std::vector<RiffPatchEntry> entries;
             entries.push_back (makeEntry ("cue ", false, {}, false));
@@ -1219,11 +1241,11 @@ bool Application::saveActiveDocMeta (std::string* errOut)
         return true;
     }
 
-    const bool isWav = d->file.getFileExtension().equalsIgnoreCase (".wav");
-    if (!isWav && d->metaMode == sc::MetaMode::Embedded)
+    const bool embeds = sc::canEmbedMetadata (d->file);
+    if (!embeds && d->metaMode == sc::MetaMode::Embedded)
     {
         if (errOut != nullptr)
-            *errOut = "Only WAV files can carry embedded metadata chunks.";
+            *errOut = "Only WAV, FLAC and WavPack files can carry embedded metadata.";
         return false;
     }
 
@@ -1255,7 +1277,7 @@ bool Application::saveActiveDocMeta (std::string* errOut)
             return false;
         }
         // Drop stale embedded chunks so no second copy lingers in the WAV.
-        if (isWav && sc::wavHasMetadataChunks (d->file))
+        if (embeds && sc::wavHasMetadataChunks (d->file))
         {
             std::vector<RiffPatchEntry> entries;
             entries.push_back (makeEntry ("cue ", false, {}, false));
@@ -1292,7 +1314,7 @@ bool Application::saveActiveDocMeta (std::string* errOut)
 
     // File Info (issue #67): the WAV's own text fields, in either mode;
     // rewritten only when they differ from the file's.
-    if (isWav && ! sc::riffinfo::sameText (sc::riffinfo::readFromWav (d->file), d->riffInfo))
+    if (embeds && ! sc::riffinfo::sameText (sc::riffinfo::readFromWav (d->file), d->riffInfo))
     {
         std::vector<RiffPatchEntry> info (2);
         std::memcpy (info[0].fourcc, "LIST", 4);

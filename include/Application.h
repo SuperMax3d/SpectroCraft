@@ -530,6 +530,9 @@ public:
         the engine's save, for callers that run the audio write on a worker. */
     bool saveDocument (FileDoc& d, const juce::File& file, bool saveAs,
                        std::string* errOut = nullptr, bool* metaWrittenOut = nullptr);
+    /** The message of a save that failed: a FLAC's limits when they are the
+        cause (issue #304), the folder / lock / disk otherwise. */
+    static juce::String saveFailureText (const FileDoc& d, const juce::File& file);
     uint64_t beginSave (FileDoc& d, const juce::File& file);
     // A "<name>.json" target (issue #301) goes through the same calls:
     // beginSave writes the WAV files whose audio changed and makes the

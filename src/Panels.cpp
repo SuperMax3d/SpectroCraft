@@ -74,7 +74,7 @@ FileListPanel::FileListPanel (Application& appIn)
                           ? app.activeDocIndex : 0);
     };
 
-    openBtn.setTooltip ("Open an audio file (WAV, AIFF, FLAC, MP3 or Ogg). "
+    openBtn.setTooltip ("Open an audio file (WAV, AIFF, FLAC, WavPack, MP3 or Ogg). "
                         "You can also drag & drop files onto the window - every "
                         "dropped file is added to this list.");
     closeBtn.setTooltip ("Close the active file. Its playhead, selection and "

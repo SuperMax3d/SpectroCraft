@@ -80,13 +80,13 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
     diskIgnored.reset();
     diskState = sc::files::DiskState::same;
 
-    const bool isWav = f.getFileExtension().equalsIgnoreCase (".wav");
+    const bool embeds = sc::canEmbedMetadata (f);   // WAV, FLAC (issue #304)
     riffInfo = sc::riffinfo::readFromWav (f);   // File Info (issue #67); empty for other formats
 
     // ---- Detect where this file's metadata lives --------------------------
     // Priority: unified .meta.json > legacy sidecars (.markers.json /
-    // .selections.json) > embedded RIFF chunks. Non-WAV files can only be
-    // external.
+    // .selections.json) > embedded RIFF chunks (WAV, FLAC). Other files can
+    // only be external.
     const juce::File unified = sc::fileMetaSidecarPath (f);
     const juce::File legacyM  = juce::File (f.getFullPathName() + ".markers.json");
     const juce::File legacyS  = savedSelectionsSidecarPath (f);
@@ -94,14 +94,14 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
     const bool haveUnified  = unified.existsAsFile ();
     const bool haveLegacyM  = legacyM.existsAsFile ();
     const bool haveLegacyS  = legacyS.existsAsFile ();
-    const bool haveEmbedded = isWav && sc::wavHasMetadataChunks (f);
+    const bool haveEmbedded = embeds && sc::wavHasMetadataChunks (f);
 
     if (haveUnified || haveLegacyM || haveLegacyS)
         metaMode = sc::MetaMode::External;
     else if (haveEmbedded)
         metaMode = sc::MetaMode::Embedded;
     else
-        metaMode = isWav ? defaultMetaMode() : sc::MetaMode::External;   // issue #119
+        metaMode = embeds ? defaultMetaMode() : sc::MetaMode::External;   // issue #119
 
     // ---- Load each category from the best available source ----------------
     sc::MetaBundle unifiedB, scmdB;
@@ -109,7 +109,7 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
         sc::parseBundle (unified.loadFileAsString (), unifiedB);   // corrupt = partial merge
 
     std::string scmdJson;
-    if (isWav && readRiffChunkPayload (f, "SCMD", scmdJson))
+    if (embeds && readRiffChunkPayload (f, "SCMD", scmdJson))
         sc::parseBundle (scmdJson, scmdB);
 
     // Markers: unified > legacy sidecar > SCMD > cue/adtl.
@@ -119,7 +119,7 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
     {
         if (scmdB.haveMarkers)
             markers.restore (scmdB.markers);
-        else if (isWav)
+        else if (embeds)
             markers.loadFromWavFile (f, engine.sampleRate());
     }
 
@@ -239,7 +239,7 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
     // the 1.0 fallback would otherwise show dB-SPL figures for a fictitious
     // 1 Pa full scale, so the scale loaded from the metadata stays in place.
     originalBkdkPayload.clear();
-    if (isWav)
+    if (embeds)
     {
         std::string raw;
         if (readRiffChunkPayload (f, "bkdk", raw, false, true))
@@ -277,7 +277,7 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
     sctt = ScttData {};
     if (unifiedB.haveTranscription)
         sctt = unifiedB.transcription;
-    else if (isWav)
+    else if (embeds)
         readScttChunk (f, sctt);   // absent/corrupt chunks are ignored
     refreshScttJson ();
 
