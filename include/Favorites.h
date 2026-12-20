@@ -3,6 +3,7 @@
 // user keeps at hand, sorted into groups. No UI: MainWindow builds the menu
 // from tree() and the right-click menus act through this model.
 #include <JuceHeader.h>
+#include <functional>
 #include <vector>
 
 namespace sc::fav
@@ -76,6 +77,8 @@ public:
         every file. */
     void setExtensions (const juce::StringArray& lowerCaseExtensions) { exts_ = lowerCaseExtensions; }
     const juce::StringArray& extensions() const { return exts_; }
+    /** A further test of a folder's files (any thread); none = all of them. */
+    void setFilter (std::function<bool (const juce::File&)> f) { filter_ = std::move (f); }
     /** Lists a folder's files again from disk (its own files, not its
         sub-folders', sorted by name; none when it is gone). Returns true when
         the list changed. */
@@ -100,5 +103,6 @@ private:
     Entry* findMutable (const juce::File& path);
     std::vector<Entry> entries_;
     juce::StringArray exts_;
+    std::function<bool (const juce::File&)> filter_;
 };
 } // namespace sc::fav

@@ -60,6 +60,7 @@ enum ContextMenuIDs : int
     CtxMusicAddNote       = 46,   // spectrogram: a Music Sheet note from the spectral selection, else where clicked (PR #227)
     CtxMusicDeleteNotes   = 47,   // spectrogram: the picked Music Sheet notes deleted (PR #227)
     CtxCreateIssue        = 48,   // waveform / spectrogram, while Window > Issues is open (issue #258)
+    CtxSessionLocateFile  = 50,   // a session file's missing file, chosen again (issue #301)
     CtxNewCollapsibleSection = 49, // waveform / spectrogram: the time selection as a collapsible section (issue #283)
     CtxAltRefTimeBase     = 100,  // + index: edit an existing time reference
     CtxAltRefFreqBase     = 200   // + index: edit an existing frequency reference

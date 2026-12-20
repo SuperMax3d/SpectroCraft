@@ -92,12 +92,17 @@ namespace
         static const juce::Font f { juce::FontOptions (11.0f) };
         return f;
     }
+
+    juce::String tagText (const Clip& c)
+    {
+        return c.file.getFileName() + (c.missing ? " (missing)" : "");   // issue #301
+    }
 }
 
 juce::Rectangle<int> nameTag (const Session& s, const ViewGeometry&, const ClipBox& b)
 {
     if (b.clip < 0 || b.clip >= (int) s.clips.size()) return {};
-    const auto name = s.clips[(size_t) b.clip].file.getFileName();
+    const auto name = tagText (s.clips[(size_t) b.clip]);
     const int w = std::min (b.box.getWidth() - 4, juce::GlyphArrangement::getStringWidthInt (tagFont(), name) + 8);
     if (w <= 12) return {};
     return { b.box.getX() + 2, b.box.getY() + 2, w, 15 };
@@ -127,7 +132,9 @@ void paintBorders (juce::Graphics& gr, const Session& s, const ViewGeometry& g)
     for (const auto& b : clipBoxes (s, g))
     {
         const bool main = b.clip == 0;
-        const auto col = main ? juce::Colour (0xffffd166) : juce::Colour (0xff7fd4ff);
+        const bool missing = b.clip >= 0 && b.clip < (int) s.clips.size() && s.clips[(size_t) b.clip].missing;
+        const auto col = missing ? juce::Colour (0xffff6b6b)
+                         : main ? juce::Colour (0xffffd166) : juce::Colour (0xff7fd4ff);
         gr.setColour (col.withAlpha (0.85f));
         gr.drawRect (b.box, 1);
         const auto tag = nameTag (s, g, b);
@@ -136,7 +143,7 @@ void paintBorders (juce::Graphics& gr, const Session& s, const ViewGeometry& g)
             gr.setColour (juce::Colours::black.withAlpha (0.6f));
             gr.fillRect (tag);
             gr.setColour (col);
-            gr.drawText (s.clips[(size_t) b.clip].file.getFileName(), tag.reduced (4, 0),
+            gr.drawText (tagText (s.clips[(size_t) b.clip]), tag.reduced (4, 0),
                          juce::Justification::centredLeft, true);
         }
     }

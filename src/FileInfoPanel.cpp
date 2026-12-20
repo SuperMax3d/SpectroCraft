@@ -203,8 +203,10 @@ void FileInfoPanel::refresh()
     const FileDoc* d = app.doc();
     const bool wav = d != nullptr && d->engine.isFileLoaded()
                      && (d->file.getFullPathName().isEmpty() || d->file.getFileExtension().equalsIgnoreCase (".wav"));
-    editable_ = wav;
+    const bool session = d != nullptr && d->engine.isFileLoaded() && d->isSessionFile();
+    editable_ = wav || session;
     note_.setText (d == nullptr ? "No file is open."
+                   : session ? "Saved in the session file, with the next Save or Save Metadata."
                    : wav ? "Saved inside the WAV file (RIFF INFO), with the next Save or Save Metadata."
                          : "These fields exist in WAV files only: Save As WAV to add them.",
                    juce::dontSendNotification);

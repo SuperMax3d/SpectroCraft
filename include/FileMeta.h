@@ -233,8 +233,10 @@ bool wavHasMetadataChunks (const juce::File& wav, std::string* errOut = nullptr)
 
 /** Serialises the bundle to JSON. With includeTranscription=false this is
     exactly the payload of the embedded SCMD chunk; with true it is the
-    external .meta.json document. */
-std::string serialiseBundle (const MetaBundle& b, bool includeTranscription);
+    external .meta.json document. `header` (optional): properties written
+    before the bundle's (a session file's format, version, ...; issue #301). */
+std::string serialiseBundle (const MetaBundle& b, bool includeTranscription,
+                             const juce::NamedValueSet* header = nullptr);
 
 /** Parses a bundle document (either form). Missing keys keep the caller's
     current values so partial documents merge instead of clobbering. */

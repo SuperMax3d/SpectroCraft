@@ -93,6 +93,9 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/FileMeta.cpp    # unified metadata bundle + RIFF patching
         ${CMAKE_CURRENT_SOURCE_DIR}/MergeFiles.cpp  # multi-file merge (Shift + drag & drop)
         ${CMAKE_CURRENT_SOURCE_DIR}/Session.cpp     # sessions: referenced files on the timeline (issue #21)
+        ${CMAKE_CURRENT_SOURCE_DIR}/SessionFiles.cpp    # sessions: which document a .json opens, bundle, relink, mixdown (issue #301)
+        ${CMAKE_CURRENT_SOURCE_DIR}/ApplicationSessionFiles.cpp  # sessions: File > Session's actions (issue #301)
+        ${CMAKE_CURRENT_SOURCE_DIR}/RelinkDialog.cpp    # sessions: Relink Data Files (issue #301)
         ${CMAKE_CURRENT_SOURCE_DIR}/SessionOverlay.cpp  # sessions: file borders and the Move (V) drag in the views
         ${CMAKE_CURRENT_SOURCE_DIR}/VideoAudio.cpp  # FFmpeg video-container audio extraction
         ${CMAKE_CURRENT_SOURCE_DIR}/AudioCpp.cpp    # audio.cpp stem-separation CLI support

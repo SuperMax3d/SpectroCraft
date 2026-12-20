@@ -85,6 +85,20 @@ const std::vector<Topic>& topics()
           "- **Transport > Record** (Shift+F10) records into the open file from the playhead (Recording Options > "
           "Record into a New File for a new file each time). Choose the device in Transport > Recording Device.",
           {} },
+        { "sessions", "window", "Sessions: several files on one timeline",
+          "Drop other sound files on the tracks of the open file: they join its timeline, after it or on tracks of "
+          "their own (right-click, **Add Track**). **Selection > Move** (V) moves them, trims them by their edges, and "
+          "repeats them with Shift.\n\n"
+          "- **File > Save as Session...** keeps it all in a session file (.json): the markers, selections, "
+          "drawings and other data, and where each sound file is. Open it like any file.\n"
+          "- **Save** (Ctrl+S) then writes the session file. A sound file is written only when its audio changed; "
+          "the first time, choose between copies and the originals.\n"
+          "- A sound file that was moved keeps its place, silent: **File > Session > Relink Data Files...** (or "
+          "right-click it, **Locate File...**) finds it again.\n"
+          "- **File > Session > Bundle Data Files** copies every sound file to one folder beside the session file, to "
+          "move or share it all; **Mixdown...** writes the tracks mixed into one WAV.\n"
+          "- Without a session file, the session is saved inside the first file itself.",
+          {} },
         { "workspaces", "window", "Panels and workspaces",
           "Panels can be docked beside the tracks or floated in their own window: drag a panel's tab. "
           "**Window > Workspaces** saves and recalls arrangements. The **`** key (Backquote) maximises the panel "

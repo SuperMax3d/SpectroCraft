@@ -1525,7 +1525,12 @@ copy starts, and an indicator at the end of the copy in place that sets how much
 of the file repeats over the same range; edits of any copy go to every copy). The
 edge follows the mouse past the end of the tracks, so the last file repeats as far
 as the mouse goes (issue #296), and **File > Transform to Session** makes the open
-file alone a session, to trim or repeat it. Channels are named and played by track (two stereo tracks:
+file alone a session, to trim or repeat it. **File > Save as Session...** (issue #301)
+keeps the session in a file of its own, `<name>.json`: all the metadata, and every WAV file - the
+open one too - as a reference, written only when its audio changed; it opens like any file, and a missing
+file keeps its place. **File > Session** has **Bundle Data Files** (every WAV copied to a folder beside the
+session file), **Relink Data Files...** (files that moved: new root, folder, scan of folders and disks; also
+**Locate File...** on a missing one) and **Mixdown...** (one flat WAV with the metadata). Channels are named and played by track (two stereo tracks:
 L, R, L, R). See [sessions.md](sessions.md) for the details and the limits of
 this version.
 
