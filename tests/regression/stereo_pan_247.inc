@@ -236,7 +236,7 @@ static void testStereoPanWindow247()
         CHECK (! win->isPanelOpen ("stereopan"), "#285: closed by default");
         win->showStereoPanControlPanel();
         auto* w = win->stereoPanControlPanel();
-        CHECK (w != nullptr && win->isPanelOpen ("stereopan") && w->rangeText().startsWith ("Needs a stereo file"),
+        CHECK (w != nullptr && win->isPanelOpen ("stereopan") && w->map().warning().startsWith ("Needs a stereo file"),
                "#285: the panel opens; a mono file: it says it needs a stereo file");
         if (w == nullptr) { win.reset(); wav.deleteFile(); mono.deleteFile(); store.deleteFile(); return; }
 

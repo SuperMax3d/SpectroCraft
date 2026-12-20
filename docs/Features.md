@@ -1626,6 +1626,9 @@ like the others; stereo files) shows where the selected sound is and moves it.
 - **The range** is the time selection (a spectral selection's time span), or
   the whole file without one. With a spectral selection only its frequencies
   are looked at and moved. The panel looks again by itself while it is shown.
+- **How to use it** is in the tooltips of the map and of the colour bar (issue
+  #303). A file that is not stereo is said in red over the map. The range and
+  the last action's message share the line at the top.
 - **The map** is the half plane in front of the listener: left / right and
   distance, rings every half metre up to 2 m, rays every 30 degrees. The two
   channels are taken as two cardioid microphones pointing left and right, like

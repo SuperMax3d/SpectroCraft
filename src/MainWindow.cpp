@@ -777,7 +777,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
             const bool config = (juce::String (e.id) == "config");  // its rows, no scrolling
             const bool pan = (juce::String (e.id) == "stereopan");  // its map (issue #285)
             dock_->registerPanel ({ e.id, e.name, c, true, pan ? 640 : map ? 900 : wide ? 780 : (help || config) ? 440 : 340,
-                                    pan ? 600 : map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
+                                    pan ? 490 : map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
         }
     dock_->setClosedByDefault ("fileinfo");   // issue #67: also in layouts saved before it existed
     dock_->setClosedByDefault ("markersfolder");   // #93: floats on demand from the Folder... button

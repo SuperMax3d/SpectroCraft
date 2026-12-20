@@ -5,7 +5,8 @@
 
 namespace
 {
-const juce::Colour kBg (45, 45, 48), kInk (225, 225, 230), kFaint (150, 154, 162), kMapBg (28, 28, 31);
+const juce::Colour kBg (45, 45, 48), kInk (225, 225, 230), kFaint (150, 154, 162), kMapBg (28, 28, 31),
+                   kWarning (255, 92, 92);
 constexpr float kKeyRadius = 7.0f;
 
 juce::String metres (double d) { return juce::String (d, d < 1.0 ? 2 : 1) + " m"; }
@@ -24,16 +25,18 @@ MapView::MapView()
 {
     setComponentID ("pan-control-map");
     setTooltip ("Where the selected sound is, one point per moment: blue at the start, green in the middle, red at the "
-                "end. Pick a moment on the color bar, then click here to put the sound at that place at that moment. "
-                "Drag a keyframe to move it. Right-click: copy the data or the keyframes, paste keyframes, presets, "
-                "remove a keyframe.");
+                "end. The angle comes from the phase and level differences of the channels, the distance from how much "
+                "louder the nearer side is.\n\n"
+                "Pick a moment on the color bar, then click here: the sound will be there at that moment. Drag a "
+                "keyframe to move it. With a spectral selection, only its frequencies move.\n\n"
+                "Right-click: copy the data or the keyframes, paste keyframes, presets, remove a keyframe.");
 }
 
 juce::Rectangle<float> MapView::plotBounds() const
 {
     // A half disc: twice as wide as tall, with room for the labels.
-    auto b = getLocalBounds().toFloat().reduced (24.0f, 18.0f);
-    const float h = std::min (b.getHeight(), b.getWidth() * 0.5f);
+    const auto b = getLocalBounds().toFloat().reduced (kSideInset, 0.0f).withTrimmedTop (kTopInset).withTrimmedBottom (kBottomInset);
+    const float h = std::max (0.0f, std::min (b.getHeight(), b.getWidth() * 0.5f));
     return juce::Rectangle<float> (b.getCentreX() - h, b.getBottom() - h, 2.0f * h, h);
 }
 
@@ -108,16 +111,19 @@ void MapView::paint (juce::Graphics& g)
         g.drawLine (centre.x, centre.y, end.x, end.y, 1.0f);
         if (a != 90 && a != -90)
         {
-            const auto lab = toScreen (fromPolar (a, r * 1.05));
+            // 11 px outside the arc, whatever the map's size (kTopInset keeps room for 0)
+            const float rad = juce::degreesToRadians ((float) a);
             g.setColour (kFaint);
             g.drawText (juce::String (a) + degrees(),
-                        juce::Rectangle<float> (lab.x - 18.0f, lab.y - 12.0f, 36.0f, 12.0f), juce::Justification::centred);
+                        juce::Rectangle<float> (36.0f, 12.0f).withCentre ({ end.x + 13.0f * std::sin (rad), end.y - 11.0f * std::cos (rad) }),
+                        juce::Justification::centred);
         }
     }
+    // The sides, inside the disc: no margin kept for them (issue #303).
     g.setColour (kInk);
     g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-    g.drawText ("L", juce::Rectangle<float> (pb.getX() - 20.0f, pb.getBottom() - 14.0f, 16.0f, 14.0f), juce::Justification::centred);
-    g.drawText ("R", juce::Rectangle<float> (pb.getRight() + 4.0f, pb.getBottom() - 14.0f, 16.0f, 14.0f), juce::Justification::centred);
+    g.drawText ("L", juce::Rectangle<float> (pb.getX() + 4.0f, pb.getBottom() - 16.0f, 12.0f, 14.0f), juce::Justification::centred);
+    g.drawText ("R", juce::Rectangle<float> (pb.getRight() - 16.0f, pb.getBottom() - 16.0f, 12.0f, 14.0f), juce::Justification::centred);
     // The two microphones.
     for (const double mx : { -0.5 * geo_.spacing, 0.5 * geo_.spacing })
     {
@@ -177,6 +183,14 @@ void MapView::paint (juce::Graphics& g)
             g.setColour (i == selected_ ? juce::Colours::white : juce::Colours::black.withAlpha (0.7f));
             g.drawEllipse (s.x - kKeyRadius, s.y - kKeyRadius, 2.0f * kKeyRadius, 2.0f * kKeyRadius, i == selected_ ? 2.5f : 1.5f);
         }
+    }
+
+    if (warning_.isNotEmpty())
+    {
+        g.setColour (kWarning);
+        g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        g.drawFittedText (warning_, pb.reduced (pb.getWidth() * 0.12f, 0.0f).withTrimmedTop (pb.getHeight() * 0.3f).toNearestInt(),
+                          juce::Justification::centred, 3);
     }
 
     // The place under the mouse.
@@ -240,13 +254,15 @@ TimeBar::TimeBar()
 {
     setComponentID ("pan-control-time");
     setTooltip ("The time of the range in the map's colors: blue = start, green = middle, red = end. Click to pick a "
-                "moment, then click the map to put the sound there at that moment. Drag a keyframe's mark to change "
-                "its time; right-click it to remove it.");
+                "moment, then click the map: the sound will be there at that moment. Before the first keyframe and "
+                "after the last one it stays at their places.\n\n"
+                "Drag a keyframe's mark to change its time; right-click it to remove it.");
 }
 
 juce::Rectangle<float> TimeBar::barBounds() const
 {
-    return getLocalBounds().toFloat().reduced (24.0f, 0.0f).withTrimmedTop ((float) kLabelH).withHeight ((float) kBarH);
+    // as wide as the map's disc can be, its marks whole at both ends
+    return getLocalBounds().toFloat().reduced (MapView::kSideInset, 0.0f).withTrimmedTop ((float) kLabelH).withHeight ((float) kBarH);
 }
 
 float TimeBar::xOf (double u) const
@@ -283,7 +299,7 @@ void TimeBar::paint (juce::Graphics& g)
     g.fillRoundedRectangle (b, 3.0f);
     g.setColour (kInk);
     g.setFont (juce::FontOptions (11.0f));
-    auto labels = getLocalBounds().toFloat().reduced (24.0f, 0.0f).withHeight ((float) kLabelH);
+    auto labels = getLocalBounds().toFloat().reduced (MapView::kSideInset, 0.0f).withHeight ((float) kLabelH);
     auto timeOf = [this] (double u) { return juce::String (range_.start + u * (range_.end - range_.start), 2) + " s"; };
     g.drawText ("Start " + timeOf (0.0), labels, juce::Justification::centredLeft);
     g.drawText ("Middle " + timeOf (0.5), labels, juce::Justification::centred);
@@ -357,17 +373,10 @@ PanControlView::PanControlView (Application& a) : app (a)
         l.setColour (juce::Label::textColourId, c);
         addAndMakeVisible (l);
     };
-    label (help_, "Pick a moment on the color bar (blue = start, green = middle, red = end), then click the map: the "
-                  "sound will be there at that moment. Before the first keyframe and after the last one it stays at "
-                  "their places. The angle comes from the phase and level differences of the channels, the distance "
-                  "from how much louder the nearer side is. With a spectral selection, only its frequencies move. "
-                  "Right-click the map for copy, paste and presets.",
-           12.0f, kFaint);
-    help_.setJustificationType (juce::Justification::topLeft);
     label (range_, {}, 12.5f, kInk);
-    label (status_, {}, 12.5f, kInk);
+    label (status_, {}, 12.5f, kFaint);
+    status_.setJustificationType (juce::Justification::centredRight);
     label (fftLabel_, "FFT size", 12.5f, kInk);
-    fftLabel_.setJustificationType (juce::Justification::centredRight);
     for (int n = 1024; n <= 8192; n *= 2)
         fft_.addItem (juce::String (n), n);
     fft_.setSelectedId (2048, juce::dontSendNotification);
@@ -376,7 +385,6 @@ PanControlView::PanControlView (Application& a) : app (a)
     addAndMakeVisible (fft_);
     // The microphones' spacing (Max on PR #290), shared with the Stereo Pan maps' time difference
     label (spacingLabel_, "Mic spacing", 12.5f, kInk);
-    spacingLabel_.setJustificationType (juce::Justification::centredRight);
     spacing_.setSliderStyle (juce::Slider::LinearBar);
     spacing_.setRange (1.0, 100.0, 0.5);
     spacing_.setTextValueSuffix (" cm");
@@ -490,10 +498,12 @@ void PanControlView::analyseNow()
 
 void PanControlView::refreshLabels()
 {
+    // A file that is not stereo: said over the map (issue #303), and nothing
+    // without a file.
+    const bool notStereo = ! hasStereoFile() && app.doc() != nullptr && app.doc()->engine.isFileLoaded();
+    map_.setWarning (notStereo ? "Needs a stereo file (two channels)" : "");
     juce::String r;
-    if (! hasStereoFile())
-        r = "Needs a stereo file (two channels).";
-    else
+    if (hasStereoFile())
     {
         const FileDoc* d = app.doc();
         const auto rg = range();
@@ -505,8 +515,15 @@ void PanControlView::refreshLabels()
         if (located == 0) r += ": nothing to locate (silent?)";
     }
     range_.setText (r, juce::dontSendNotification);
+    layoutHeader();
     bar_.setRange (range());
     apply_.setEnabled (hasStereoFile() && ! keys_.empty() && range().end > range().start);
+}
+
+void PanControlView::setStatus (const juce::String& s)
+{
+    status_.setText (s, juce::dontSendNotification);
+    status_.setTooltip (s);   // whole when the panel is too narrow for it
 }
 
 void PanControlView::setMicSpacing (double cm)
@@ -802,10 +819,7 @@ void PanControlView::askPresetName()
 void PanControlView::apply()
 {
     if (! hasStereoFile())
-    {
-        setStatus ("Needs a stereo file (two channels).");
-        return;
-    }
+        return;   // the map says why (refreshLabels)
     if (keys_.empty())
     {
         setStatus ("Place a keyframe first: pick a moment on the color bar, then click the map.");
@@ -819,30 +833,55 @@ void PanControlView::apply()
     }
 }
 
+namespace
+{
+// The other panels' margin (issue #303).
+constexpr int kMargin = 4, kHeaderH = 18, kButtonH = 26;
+
+int labelWidth (const juce::Label& l)
+{
+    return juce::GlyphArrangement::getStringWidthInt (l.getFont(), l.getText()) + l.getBorderSize().getLeftAndRight() + 2;
+}
+} // namespace
+
+void PanControlView::layoutHeader()
+{
+    auto line = getLocalBounds().reduced (kMargin).removeFromTop (kHeaderH);
+    range_.setBounds (line.removeFromLeft (std::min (range_.getText().isEmpty() ? 0 : labelWidth (range_), line.getWidth())));
+    status_.setBounds (line);
+}
+
 void PanControlView::resized()
 {
-    auto b = getLocalBounds().reduced (12);
-    help_.setBounds (b.removeFromTop (46));
-    b.removeFromTop (4);
-    range_.setBounds (b.removeFromTop (20));
-    // No Close button in the panel (issue #285): Apply at the right edge.
-    auto buttons = b.removeFromBottom (30);
-    apply_.setBounds (buttons.removeFromRight (100));
-    buttons.removeFromRight (8);
-    clear_.setBounds (buttons.removeFromRight (130));
-    buttons.removeFromRight (12);
-    fftLabel_.setBounds (buttons.removeFromLeft (64));
-    buttons.removeFromLeft (6);
-    fft_.setBounds (buttons.removeFromLeft (90).reduced (0, 2));
-    buttons.removeFromLeft (12);
-    spacingLabel_.setBounds (buttons.removeFromLeft (80));
-    buttons.removeFromLeft (6);
-    spacing_.setBounds (buttons.removeFromLeft (std::min (110, buttons.getWidth())).reduced (0, 3));
-    b.removeFromBottom (6);
-    status_.setBounds (b.removeFromBottom (20));
+    layoutHeader();
+    auto b = getLocalBounds().reduced (kMargin);
+    b.removeFromTop (kHeaderH);
+
+    // No Close button in the panel (issue #285): Apply at the right edge. Two
+    // rows when the panel is too narrow for one.
+    const int fftLabelW = labelWidth (fftLabel_), spacingLabelW = labelWidth (spacingLabel_);
+    const int settingsW = fftLabelW + 76 + 8 + spacingLabelW + 100, actionsW = 116 + 6 + 84;
+    auto actions = b.removeFromBottom (kButtonH);
+    auto settings = actions;
+    if (b.getWidth() < settingsW + 12 + actionsW)
+    {
+        b.removeFromBottom (4);
+        settings = b.removeFromBottom (kButtonH);
+    }
+    apply_.setBounds (actions.removeFromRight (std::min (84, actions.getWidth() / 2)));
+    actions.removeFromRight (6);
+    clear_.setBounds (actions.removeFromRight (116));
+    fftLabel_.setBounds (settings.removeFromLeft (fftLabelW));
+    fft_.setBounds (settings.removeFromLeft (76).reduced (0, 1));
+    settings.removeFromLeft (8);
+    spacingLabel_.setBounds (settings.removeFromLeft (spacingLabelW));
+    spacing_.setBounds (settings.removeFromLeft (100).reduced (0, 2));
     b.removeFromBottom (4);
-    bar_.setBounds (b.removeFromBottom (TimeBar::kLabelH + TimeBar::kBarH + TimeBar::kMarkH + 6));
-    b.removeFromBottom (4);
+
+    // The map and the bar keep their own inset (a keyframe drawn whole at the
+    // edge), so they take the panel's whole width.
+    b = b.withX (0).withWidth (getWidth());
+    bar_.setBounds (b.removeFromBottom (TimeBar::kHeight));
     map_.setBounds (b);
 }
 
