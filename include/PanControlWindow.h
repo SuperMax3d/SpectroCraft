@@ -15,6 +15,8 @@
 // The range is the time selection (a spectral selection's time span), or the
 // whole file without one. How to use it is in the map's and the colour bar's
 // tooltips; a file that is not stereo is said in red over the map (issue #303).
+// The mouse on a keyframe shows its time and place above it, on the ring (the
+// sound at the chosen moment) what the ring is (issue #308).
 // The DSP: include/PanControl.h.
 #include <JuceHeader.h>
 #include "PanControl.h"
@@ -34,13 +36,17 @@ class MapView : public juce::Component, public juce::SettableTooltipClient
 public:
     MapView();
 
+    /** The time the map's moments stand for (the keyframes' and the ring's texts). */
+    void setRange (Range r) { range_ = r; repaint(); }
+
     void setGeometry (const Geometry& g) { geo_ = g; repaint(); }
     const Geometry& geometry() const noexcept { return geo_; }
     void setFrames (std::vector<Frame> f) { frames_ = std::move (f); repaint(); }
     const std::vector<Frame>& frames() const noexcept { return frames_; }
     void setKeyframes (const std::vector<Keyframe>& k, int selected) { keys_ = k; selected_ = selected; repaint(); }
     void setMoment (double u) { moment_ = u; repaint(); }
-    /** A text in red over the map (issue #303: the file is not stereo), empty = none. */
+    /** A text in red over the map (issue #303: the file is not stereo; nothing
+        to locate), empty = none. */
     void setWarning (const juce::String& text) { if (warning_ != text) { warning_ = text; repaint(); } }
     const juce::String& warning() const noexcept { return warning_; }
 
@@ -55,6 +61,19 @@ public:
     int keyframeAt (juce::Point<float> s) const;
     /** The located frame nearest to the moment u (-1 when none is valid). */
     int frameNear (double u) const;
+
+    /** Issue #308. The keyframe under the mouse, or the one being dragged (-1:
+        none): its time and place show in a bubble above it (under it where the
+        map's top leaves no room). */
+    int hoveredKeyframe() const;
+    juce::String keyframeText (int index) const;
+    juce::Rectangle<float> keyframeBubble (int index) const;
+    /** The ring: where the sound is at the chosen moment (false: nowhere). */
+    bool ringAt (juce::Point<float>& centre) const;
+    /** The tooltip at a place: what the ring is when on it, nothing on a
+        keyframe (its bubble shows), else how to use the map. */
+    juce::String tooltipAt (juce::Point<float> s);
+    juce::String getTooltip() override { return tooltipAt (getMouseXYRelative().toFloat()); }
 
     /** A click on the map at a place (no keyframe under it): put the
         moment's keyframe there. A drag of keyframe i to a place. A
@@ -72,7 +91,10 @@ public:
     void mouseExit (const juce::MouseEvent& e) override;
 
 private:
+    juce::String timeText (double u) const;
+
     Geometry geo_;
+    Range range_;
     std::vector<Frame> frames_;
     std::vector<Keyframe> keys_;
     int selected_ = -1;
@@ -196,8 +218,9 @@ public:
     void apply();
     juce::Button& applyButton() noexcept { return apply_; }
     juce::Button& clearButton() noexcept { return clear_; }
+    /** The last action's message (copied, pasted, a preset stored...): over
+        the map's top left corner for a few seconds, no line of its own (issue #308). */
     juce::String statusText() const { return status_.getText(); }
-    juce::String rangeText() const { return range_.getText(); }
     void setStatus (const juce::String& s);
 
     void resized() override;
@@ -208,7 +231,7 @@ private:
     Application& app;
     MapView map_;
     TimeBar bar_;
-    juce::Label range_, status_, fftLabel_, spacingLabel_;
+    juce::Label status_, fftLabel_, spacingLabel_;
     juce::ComboBox fft_;
     juce::Slider spacing_;
     juce::TextButton clear_ { "Clear Keyframes" }, apply_ { "Apply" };
@@ -217,6 +240,8 @@ private:
     int selected_ = -1;
     double moment_ = 0.0;
     juce::String stateKey_;   // what the last analysis was made for
+    bool nothingLocated_ = false;       // that analysis found no moment
+    double statusUntilMs_ = 0.0;        // when the message goes away (0: none shows)
     int analyses_ = 0;
     double nextLiveAnalysisMs_ = 0.0;   // while recording: not before this (issue #299)
     float seenSpacing_ = 0.0f;   // Settings::micSpacingCm as the panel last took it
@@ -224,8 +249,7 @@ private:
     juce::String currentStateKey() const;
     void keysChanged();
     void refreshLabels();
-    /** The first line: the range, then the last action's message. */
-    void layoutHeader();
+    void layoutStatus();
     void savePresets();
     void showMapMenu (juce::Point<float> at, int key);
 };
