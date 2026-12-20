@@ -201,12 +201,14 @@ MarkdownField* FileInfoPanel::markdownFor (const juce::String& id) const
 void FileInfoPanel::refresh()
 {
     const FileDoc* d = app.doc();
-    const bool wav = d != nullptr && d->engine.isFileLoaded()
-                     && (d->file.getFullPathName().isEmpty() || d->file.getFileExtension().equalsIgnoreCase (".wav"));
-    editable_ = wav;
+    const bool holds = d != nullptr && d->engine.isFileLoaded()
+                       && (d->file.getFullPathName().isEmpty() || sc::canEmbedMetadata (d->file));
+    const bool flac = holds && d->file.hasFileExtension ("flac");
+    editable_ = holds;
     note_.setText (d == nullptr ? "No file is open."
-                   : wav ? "Saved inside the WAV file (RIFF INFO), with the next Save or Save Metadata."
-                         : "These fields exist in WAV files only: Save As WAV to add them.",
+                   : flac ? "Saved inside the FLAC file, with the next Save or Save Metadata."
+                   : holds ? "Saved inside the WAV file (RIFF INFO), with the next Save or Save Metadata."
+                           : "These fields exist in WAV and FLAC files only: Save As one of them to add them.",
                    juce::dontSendNotification);
 
     const int docId = d != nullptr ? d->id : -1;
@@ -224,10 +226,10 @@ void FileInfoPanel::refresh()
         if (ed->getText() != value && (newDoc || ! ed->hasKeyboardFocus (true)))
             ed->setText (value, false);
         if (r->markdown != nullptr)
-            r->markdown->setEditable (wav);
+            r->markdown->setEditable (holds);
         else
-            ed->setReadOnly (! wav);
-        ed->setAlpha (wav ? 1.0f : 0.6f);
+            ed->setReadOnly (! holds);
+        ed->setAlpha (holds ? 1.0f : 0.6f);
     }
 }
 

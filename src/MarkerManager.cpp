@@ -4,6 +4,7 @@
  */
 
 #include "MarkerManager.h"
+#include "FlacMeta.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -467,8 +468,8 @@ bool MarkerManager::loadFromWavFile (const juce::File& wavFile, double sampleRat
     list.clear();
     nextId = 1;
 
-    auto in = std::make_unique<juce::FileInputStream> (wavFile);
-    if (in->failedToOpen() || sampleRate <= 0.0)
+    const auto in = sc::flac::openRiffChunks (wavFile);   // the WAV, or a FLAC's stored chunks (issue #304)
+    if (in == nullptr || sampleRate <= 0.0)
         return false;
 
     char hdr[12] = {};

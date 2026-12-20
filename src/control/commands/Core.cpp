@@ -161,9 +161,9 @@ Outcome saveImpl (Context& ctx, const juce::File& target, bool saveAs)
     if (meta == "sidecar") d.metaMode = sc::MetaMode::External;
     else if (meta == "embedded")
     {
-        if (!target.getFileExtension().equalsIgnoreCase (".wav"))
-            return invalid ("meta", "\"sidecar\" or \"auto\" for a non-WAV target",
-                            "embedded metadata needs a .wav target");
+        if (!sc::canEmbedMetadata (target))
+            return invalid ("meta", "\"sidecar\" or \"auto\" for this target",
+                            "embedded metadata needs a .wav or .flac target");
         d.metaMode = sc::MetaMode::Embedded;
     }
     auto resultOf = [] (Application& app, FileDoc& doc, const juce::File& t, bool metaWritten) {
@@ -195,8 +195,7 @@ Outcome saveImpl (Context& ctx, const juce::File& target, bool saveAs)
             jc.progress (-1.0, "saving");
             const bool ok = saveAs ? doc->engine.saveFileAs (target) : doc->engine.saveFile (target);
             if (!ok)
-                return Outcome::failure (err::failed, "Could not save " + target.getFullPathName()
-                                             + " (folder not writable, file locked or disk full?)");
+                return Outcome::failure (err::failed, Application::saveFailureText (*doc, target));
             Outcome o;
             if (!jc.onMessageThread ([&] {
                     if (!app->isDocLoaded (doc)) { o = Outcome::failure (err::unknownDoc, "the document was closed"); return; }

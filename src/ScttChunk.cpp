@@ -2,6 +2,7 @@
 
 #include "ScttChunk.h"
 #include "FileWatch.h"   // the app's own writes (issue #70)
+#include "FlacMeta.h"    // the same chunks in a FLAC (issue #304)
 
 #include <algorithm>
 #include <cctype>
@@ -368,8 +369,9 @@ bool readRiffChunkPayload(const juce::File& wavFile, const char fourcc[4],
                           std::string& out, bool adtlList,
                           bool keepTrailingZeros)
 {
-    juce::FileInputStream in (wavFile);
-    if (!wavFile.existsAsFile () || in.failedToOpen ()) return false;
+    const auto chunks = sc::flac::openRiffChunks (wavFile);   // the WAV, or a FLAC's stored chunks (issue #304)
+    if (chunks == nullptr) return false;
+    juce::InputStream& in = *chunks;
 
     char hdr [12];
     if (in.read (hdr, 12) != 12
@@ -404,7 +406,7 @@ bool readRiffChunkPayload(const juce::File& wavFile, const char fourcc[4],
                 || size > (uint32_t) std::numeric_limits<int>::max ())
                 return false;
             out.assign ((size_t) size, '\0');
-            if (in.read (out.data (), size) != (int) size) return false;   // truncated payload
+            if (in.read (out.data (), (int) size) != (int) size) return false;   // truncated payload
             if (!keepTrailingZeros)
                 while (!out.empty () && out.back () == '\0') out.pop_back ();   // RIFF padding
             return true;
@@ -653,6 +655,8 @@ bool patchRiffChunks(const juce::File& wavFile,
 {
     // The app's own write (issue #70): never reported as a change on disk.
     const sc::files::ScopedWrite own (wavFile);
+    if (sc::flac::isFlacFile (wavFile))   // its stored chunks (issue #304)
+        return sc::flac::rewrite (wavFile, { entries, {}, {} }, errOut);
     auto fail = [&] (const char* msg) -> bool
     {
         if (errOut != nullptr) *errOut = msg;

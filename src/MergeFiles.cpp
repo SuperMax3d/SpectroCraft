@@ -1,6 +1,7 @@
 // SpectroCraft - merging several files into one document (Shift + drag & drop)
 #include "MergeFiles.h"
 #include "FileMeta.h"
+#include "FlacMeta.h"
 #include "Resampler.h"
 #include "ScttChunk.h"
 #include "VideoAudio.h"
@@ -167,7 +168,7 @@ bool readMergeSource (const juce::File& f, double targetRate, MergeSource& out,
         return false;
 
     juce::AudioFormatManager fm;   // local: safe to use off the message thread
-    fm.registerBasicFormats ();
+    sc::flac::registerBasicFormats (fm);   // a FLAC at its own level (issue #304)
     registerVideoFormats (fm);     // allow video containers as merge sources too
     auto* reader = fm.createReaderFor (f);
     if (reader == nullptr)

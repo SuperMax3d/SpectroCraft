@@ -4,6 +4,7 @@
 #include "Application.h"   // the open documents (the "(open)" mark)
 #include "AlertGate.h"     // sc::alert (headless-safe message boxes)
 #include "CellEditor.h"    // sc::ui::isOnTableHeader (issue #164)
+#include "FlacMeta.h"      // a FLAC at its own level (issue #304)
 #include "FileDialogs.h"   // sc::files::revealInFileBrowser (Open Containing Folder)
 #include "ListSearch.h"    // the Markers / Selection lists' search (issues #262, #264)
 #include "Panels.h"        // formatTimeCode
@@ -381,7 +382,7 @@ int MarkerFolderPanel::scanWorker (const std::shared_ptr<bool>& alive)
     int readFromDisk = 0;
     std::set<juce::String> seen;
     juce::AudioFormatManager formats;   // the files' durations (header only)
-    formats.registerBasicFormats ();
+    sc::flac::registerBasicFormats (formats);   // a FLAC at its own level (issue #304)
 
     // Files are read as the folder is walked, and the rows are rebuilt every
     // so often meanwhile (issue #117: the list fills in during the scan). The
@@ -1053,7 +1054,7 @@ int MarkerFolderPanel::exportSelectedTrimmedWavs (const juce::File& dir, const j
         return -1;
     int written = 0;
     juce::AudioFormatManager fm;
-    fm.registerBasicFormats ();
+    sc::flac::registerBasicFormats (fm);   // a FLAC at its own level (issue #304)
 
     for (int r : selectedRowIndices ())
     {

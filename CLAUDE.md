@@ -165,6 +165,14 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `include/RiffInfo.h` + `src/RiffInfo.cpp` (LIST/INFO + DISP payloads, `FileDoc::riffInfo`, written by
   `AudioEngine::saveWavWithMarkers` and `Application::saveActiveDocMeta`), basic Markdown in
   `include/Markdown.h`, the panel in `include/FileInfoPanel.h`; tests `tests/regression/file_info.inc`.
+- FLAC files (issue #304; `include/FlacMeta.h` + `src/FlacMeta.cpp`, `sc::flac`): `AudioEngine::saveFlac` writes 24 bits,
+  a signal above 0 dBFS divided by a power of two (`scaleFor`) kept as the Vorbis comment SPECTROCRAFT_SCALE; the format of
+  `sc::flac::registerBasicFormats` multiplies it back, so **every `AudioFormatManager` that reads audio registers through it**,
+  not through JUCE's `registerBasicFormats`. The WAV's metadata chunks (`AudioEngine::metadataChunks`, shared by both
+  writers) are in APPLICATION blocks; the chunk readers (`readRiffChunkPayload`, `wavHasMetadataChunks`,
+  `MarkerManager::loadFromWavFile`, `riffinfo::readFromWav`) walk `openRiffChunks (file)` and `patchRiffChunks` hands a
+  FLAC to `sc::flac::rewrite`: ask `sc::canEmbedMetadata (file)`, never ".wav". Tests `tests/regression/flac_304.inc`
+  (`SC_FLAC304_KEEP=<folder>` keeps the files for `flac -t` / `metaflac --list`).
 - Blind source separation (issue #68; Effects > Blind Source Separation, 2+ channels): the DSP is headless in
   `include/BlindSeparation.h` + `src/BlindSeparation.cpp` (`sc::bss::separate`: AuxIVA, ILRMA, cACGMM,
   FastMNMF2, blocks with order matching), the window `include/BlindSeparationWindow.h`; the result goes through

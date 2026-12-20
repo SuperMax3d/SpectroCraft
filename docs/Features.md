@@ -46,7 +46,9 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   track of video containers (.mp4/.m4a, .mkv, .avi, .webm, .mov, .wmv, .flv,
   .ts, .wma, .ac3, ...) through a vendored minimal FFmpeg build on Windows,
   and .mp4/.mov/.m4v/.3gp through AVFoundation on macOS (see **Video files**
-  below).
+  below). Saved as WAV (32-bit float, every value kept), FLAC (24-bit, see
+  **FLAC files**), AIFF (24-bit) or Ogg Vorbis (lossy); AIFF and Ogg cut a
+  signal above 0 dBFS.
 - **Video window** (Windows, macOS): the picture of a video file in its own
   window, in step with the spectrogram — it follows playback, the playhead and,
   optionally, the mouse hovering over the spectrogram or waveform.
@@ -304,7 +306,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   itself using standard RIFF chunks — a `cue` chunk with one entry per marker at
   its start sample, plus a `LIST`/`adtl` sub-chunk containing one `labl`
   (title) and one `ltxt` (comment) entry per marker. The audio data is written
-  as IEEE float32 exactly as before; other formats keep the plain JUCE writer.
+  as IEEE float32 exactly as before. A FLAC holds the same chunks (see **FLAC
+  files**); other formats keep the plain JUCE writer.
 - **Drawing panel**: annotate the spectrogram with **text, arrows, rectangles
   and freehand strokes** in an adjustable colour/width/text size (the last-used
   values persist between sessions). Every drawing is stored in data coordinates
@@ -1240,7 +1243,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   programs. INFO fields the panel does not show (`IPRD`, ...) are kept as
   they were. Before this, a Save dropped the source file's INFO chunk.
   Texts are written in UTF-8; a field that is not valid UTF-8 reads as
-  Latin-1. Other formats show the fields read-only with a note.
+  Latin-1. A FLAC holds the same fields (issue #304); other formats show them
+  read-only with a note.
   Comments and Subject take **basic Markdown**, stored as typed: `# ` to
   `### ` headings, `- ` / `* ` bullets, `1. ` numbered items, `---` rules,
   `**bold**`, `*italic*`, `` `code` ``, `\` to escape a marker. The buttons
@@ -4022,19 +4026,21 @@ uses:
 - **Embedded into Wav** — inside the WAV as RIFF chunks: `cue` + LIST/`adtl`
   (the classic DAW marker layout), a custom top-level `SCMD` chunk carrying the
   rest of the bundle as compact JSON, and the transcription in its own `SCTT`
-  chunk. Non-WAV formats cannot carry these chunks.
+  chunk. A FLAC holds the same chunks (**Embedded into Flac**, issue #304, see
+  **FLAC files** below); the other formats cannot.
 - **External Json file** — a sibling `<file>.meta.json` holding the same bundle
   (readable layout) plus the transcription; the WAV itself stays untouched.
 
 Opening a file picks the format automatically: an existing `.meta.json` wins,
 otherwise managed RIFF chunks inside the WAV are detected, and files with
-neither take the **default** for `.wav` and **External** for everything else.
+neither take the **default** for `.wav` and `.flac`, and **External** for
+everything else.
 A file keeps whichever format it already uses — nothing is migrated silently.
 
 The default is chosen in **File → Metadata with no file open** (issue #119):
 **Embedded into Wav** or **External Json file** then applies to every document
 created in SpectroCraft (New, recordings, results in a new file...) and to WAV
-files opened without any metadata. It is remembered; a new installation uses
+and FLAC files opened without any metadata. It is remembered; a new installation uses
 **Embedded into Wav**.
 
 **File → Metadata** switches the active file between the two modes on demand:
@@ -4042,8 +4048,10 @@ switching to External writes the sidecar and surgically removes every managed
 chunk from the WAV; switching back re-embeds all chunks (audio bytes are
 preserved byte-for-byte in both directions) and deletes the sidecar. Legacy
 sidecars (`<file>.markers.json`, `<file>.selections.json`) are removed when a
-file is switched, since their contents now live in the unified store. Saving a
-non-WAV file while it is in Embedded mode automatically falls back to External.
+file is switched, since their contents now live in the unified store. Saving to
+a format that cannot hold the metadata while in Embedded mode automatically
+falls back to External. A save in Embedded mode deletes a sidecar an earlier
+save left under the same name: it would win at the next open.
 
 Because saving and loading handle the bundle transparently, there is no manual
 "save markers / save selections" step anymore: **File → Save** (or Save As) is
@@ -4057,6 +4065,36 @@ its current storage mode without touching the audio data: embedded mode
 surgically patches only the managed RIFF chunks inside the WAV, external mode
 rewrites the `.meta.json` sidecar. Useful after editing markers/selections/
 calibrations when you don't want to rewrite a large audio file.
+
+#### FLAC files (issue #304)
+
+- **Samples**: 24-bit integers (FLAC has no floating point; before, 16 bits). A
+  24-bit file comes back bit for bit; a 32-bit float one is rounded to 24 bits
+  (an error of half a step at most, 144 dB under full scale). For every bit of
+  a float file, save it as WAV.
+- **Level**: a FLAC stops at 0 dBFS. A signal that goes above it (a float file
+  can) is divided by the smallest power of two that makes it fit, instead of
+  being cut. The factor is in the file, as the Vorbis comment
+  `SPECTROCRAFT_SCALE` (4 = the samples are 4 times lower than the signal), and
+  SpectroCraft multiplies it back wherever it reads the file: the level is the
+  original one. Another program plays the file lower, not clipped. A signal
+  that fits has no such comment.
+- **Metadata**: the chunks a WAV holds (`cue`, LIST/`adtl`, `SCTT`, `SCMD`,
+  `bkdk`, LIST/`INFO`, `DISP`) are in the FLAC's APPLICATION blocks with the
+  registered id `riff`, as `flac --keep-foreign-metadata` stores them:
+  `flac -d --keep-foreign-metadata` gives a WAV with the markers in it (at the
+  level stored in the FLAC: that tool does not know the factor). A
+  chunk over 16 MB, the size of a block, is split over blocks with the id
+  `scft`. Save Metadata and File > Metadata work as for a WAV (the audio
+  frames are copied as they are).
+- **Tags and pictures** (Vorbis comments, cover art) of the FLAC the audio
+  comes from are kept by a save.
+- **Limits**: 8 channels, a whole sample rate up to 655350 Hz. A file outside
+  them is not saved, and the message says why.
+- Two `SPECTROCRAFT PATCH`es in
+  `extern/JUCE/modules/juce_audio_formats/codecs/juce_FlacAudioFormat.cpp`:
+  JUCE cut the seek position to 31 bits (a FLAC over 2 GB could not be read past
+  that point) and the length to 32 bits; re-apply if JUCE is updated.
 
 Every document tracks whether its non-audio state differs from what is on disk
 (`FileDoc::metaDirty`, set by marker edits, storing/deleting/importing named
@@ -4093,6 +4131,7 @@ Clean separation into independent components (see `include/` + `src/`):
 | `Tables` (`src/Tables.cpp`) | Data-table model + CSV import (comma/tab separated, quoted fields, CRLF, boolean cells, first-column-text transpose, time-column auto-detection with duration-based start shift, scattered-gap interpolation, text-only column drop), remove-only downsample decimation, value transforms (normalized/inverted/absolute + offset/scale), composed table+parameter time maps, document-time normalized cross-correlation auto-align lag (idempotent), and the JSON serialise/parse used by `FileMeta`. |
 | `TablesTrackView` (`src/TablesTrack.cpp`) | The dedicated-tables strip: draws every visible table parameter auto-scaled into its own plot area (same width as the data views, same left-axis width), with vertical zoom/pan driven by a `ValueScrollBar`, the blue time-selection band and red playhead over it, vertical yellow marker delimiter lines (no bracket line or titles on this strip), and hover readout of each curve's unscaled value at the cursor time. |
 | `SoundModel` (`src/SoundModel.cpp`), `ModelPanel` (`src/ModelPanel.cpp`), `src/ApplicationModel.cpp` | The Model panel (issue #40): the sound model's data, analysis (harmonic peaks above the local floor, noise spectra per state, the components above taken out), synthesis (additive lines, shaped noise) and JSON; the panel; and the actions on the active file (parameters from the tables, Compare, Render Selection, Render CSV, Export / Import, spectrogram picking). See `docs/model-panel.md`. |
+| `FlacMeta` (`src/FlacMeta.cpp`) | FLAC files (issue #304): the WAV's metadata chunks in APPLICATION blocks, the `SPECTROCRAFT_SCALE` factor of a signal above 0 dBFS and the reader that applies it, the tags and pictures kept. |
 | `FileMeta` (`src/FileMeta.cpp`) | Unified per-file metadata bundle: serialises/parses the JSON that holds markers, saved selections, data tables, scale calibration, axis calibrations and Frequency Analysis settings; scans a WAV for managed RIFF chunks (`cue`, LIST/`adtl`, `SCTT`, `SCMD`). The transcription always travels in its own `SCTT` chunk (see `ScttChunk`). Also provides `migrateFileMetadata` (behind the CLI `--meta-mode` option): moves a WAV's whole metadata bundle between embedded chunks and `.meta.json` without opening it in the editor, reading each category from whichever source currently holds it. |
 | `MergeFiles` (`src/MergeFiles.cpp`) | Multi-file merge engine behind Shift + drag & drop: reads every source at its native rate in streaming chunks (+ markers from sidecar/embedded/cue), resamples all sources to the highest rate with SoXR, computes the sequence/parallel layout and builds the merged audio buffer (silence padding on missing channels) plus the merged marker list. `Application::mergeFilesIntoActiveDoc` applies a result to the active document (undoable append for same-rate sequence, whole-file replacement otherwise); `Application::createDocFromMerged` activates a fresh document from a standalone merge result. |
 | `VideoAudio` (`src/VideoAudio.cpp`, `src/VideoAudio_mac.mm`) | Video-container audio extraction (Windows + FFmpeg; macOS through an `AVAssetReader` reader that continues sequential reads and restarts at the requested time otherwise): a `juce::AudioFormatReader` over libavformat/libavcodec/libswresample that opens the first audio stream of .mp4/.mkv/.avi/etc., decodes it to float and positions reads sample-accurately via frame timestamps (seek-per-read, zero-fill beyond EOF). Registered after JUCE's basic formats so native files keep their usual readers; video-only containers are rejected. |

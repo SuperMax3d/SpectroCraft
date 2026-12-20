@@ -1,5 +1,6 @@
 // SpectroCraft - unified per-file metadata bundle (JSON serialisation).
 #include "FileMeta.h"
+#include "FlacMeta.h"
 #include <JuceHeader.h>
 
 namespace sc
@@ -49,6 +50,8 @@ void resolveVideoTracks (std::vector<VideoTrackData>& tracks, const juce::File& 
     }
 }
 
+bool canEmbedMetadata (const juce::File& audioFile) { return audioFile.hasFileExtension ("wav;flac"); }
+
 juce::File fileMetaSidecarPath (const juce::File& audioFile)
 {
     return juce::File (audioFile.getFullPathName() + ".meta.json");
@@ -65,7 +68,7 @@ void readFileSelectionsAndIssues (const juce::File& f, std::vector<SavedSpectral
     if (unified.existsAsFile ())
         parseBundle (unified.loadFileAsString (), unifiedB);
     std::string scmdJson;
-    if (f.getFileExtension().equalsIgnoreCase (".wav") && readRiffChunkPayload (f, "SCMD", scmdJson))
+    if (canEmbedMetadata (f) && readRiffChunkPayload (f, "SCMD", scmdJson))
         parseBundle (juce::String::fromUTF8 (scmdJson.c_str ()), scmdB);
     const juce::File legacyS = savedSelectionsSidecarPath (f);
     if (unifiedB.haveSelections)
@@ -81,7 +84,7 @@ std::vector<Marker> readFileMarkers (const juce::File& f)
     if (!f.existsAsFile ())
         return out;
 
-    const bool isWav = f.getFileExtension().equalsIgnoreCase (".wav");
+    const bool embeds = canEmbedMetadata (f);
 
     // 1. Unified sidecar.
     const juce::File unified = fileMetaSidecarPath (f);
@@ -97,7 +100,7 @@ std::vector<Marker> readFileMarkers (const juce::File& f)
     if (mm.loadSidecar (f))
         return mm.markers();
 
-    if (!isWav)
+    if (!embeds)
         return out;
 
     // 3. Embedded SCMD chunk, then 4. RIFF cue/adtl chunks.
@@ -134,7 +137,7 @@ ScttData readFileTranscription (const juce::File& f)
         if (parseBundle (unified.loadFileAsString (), b) && b.haveTranscription)
             return b.transcription;
     }
-    if (f.getFileExtension ().equalsIgnoreCase (".wav"))
+    if (canEmbedMetadata (f))
         readScttChunk (f, out);   // absent / corrupt chunks leave it empty
     return out;
 }
@@ -154,9 +157,10 @@ bool wavHasMetadataChunks (const juce::File& wav, std::string* errOut)
     auto fail = [errOut] (const juce::String& msg)
                 { if (errOut != nullptr) *errOut = msg.toStdString(); return false; };
 
-    juce::FileInputStream raf (wav);
-    if (!wav.existsAsFile () || raf.failedToOpen ())
+    const auto chunks = flac::openRiffChunks (wav);   // the WAV, or a FLAC's stored chunks (issue #304)
+    if (chunks == nullptr)
         return fail ("Cannot open " + wav.getFileName() + ".");
+    juce::InputStream& raf = *chunks;
 
     char riff[4], wave[4];
     if (!readFourCC (raf, riff))
@@ -998,22 +1002,22 @@ bool migrateFileMetadata (const juce::File& wav, MetaSaveTarget target,
     if (!wav.existsAsFile ())
         return fail ("file not found");
     if (target == MetaSaveTarget::Embedded
-        && !wav.getFileExtension().equalsIgnoreCase (".wav"))
-        return fail ("only WAV files can carry embedded metadata chunks");
+        && !canEmbedMetadata (wav))
+        return fail ("only WAV and FLAC files can carry embedded metadata");
 
     // ---- Gather every category from its current home ----------------------
     // Same priority as FileDoc::load: unified .meta.json > legacy sidecars >
     // embedded RIFF chunks. The unified sidecar and the SCMD chunk are parsed
     // separately: parsing both into one bundle would let SCMD override the
     // unified copy.
-    const bool isWav = wav.getFileExtension().equalsIgnoreCase (".wav");
+    const bool embeds = canEmbedMetadata (wav);
     const juce::File unified = fileMetaSidecarPath (wav);
     MetaBundle unifiedB, scmdB;
     if (unified.existsAsFile ())
         parseBundle (unified.loadFileAsString (), unifiedB);   // corrupt = partial merge
 
     std::string scmdJson;
-    if (isWav && readRiffChunkPayload (wav, "SCMD", scmdJson))
+    if (embeds && readRiffChunkPayload (wav, "SCMD", scmdJson))
         parseBundle (scmdJson, scmdB);
 
     // Categories with no legacy sidecar: unified > SCMD.
@@ -1037,7 +1041,7 @@ bool migrateFileMetadata (const juce::File& wav, MetaSaveTarget target,
     // READ them and to REBUILD them below.
     double rate = 0.0;
     int64_t frames = 0;
-    if (isWav)
+    if (embeds)
     {
         juce::AudioFormatManager fm;
         fm.registerBasicFormats();
@@ -1054,7 +1058,7 @@ bool migrateFileMetadata (const juce::File& wav, MetaSaveTarget target,
     // The cue/adtl chunks rebuilt below are sample-based: without a readable
     // rate every marker would be written at sample 0.
     if (target == MetaSaveTarget::Embedded && !(rate > 0.0))
-        return fail ("cannot read the WAV audio format");
+        return fail ("cannot read the audio format");
 
     const juce::File legacyM = juce::File (wav.getFullPathName() + ".markers.json");
     const juce::File legacyS = savedSelectionsSidecarPath (wav);
@@ -1078,7 +1082,7 @@ bool migrateFileMetadata (const juce::File& wav, MetaSaveTarget target,
             return fail ("the legacy .markers.json sidecar could not be read; file left unchanged");
         else if (scmdB.haveMarkers)
             b.markers = scmdB.markers;
-        else if (isWav && mm.loadFromWavFile (wav, rate))
+        else if (embeds && mm.loadFromWavFile (wav, rate))
             b.markers = mm.markers();
     }
 
@@ -1102,7 +1106,7 @@ bool migrateFileMetadata (const juce::File& wav, MetaSaveTarget target,
     // Transcription: unified > SCTT chunk.
     if (unifiedB.haveTranscription)
         b.transcription = unifiedB.transcription;
-    else if (isWav)
+    else if (embeds)
         readScttChunk (wav, b.transcription);
 
     // ---- Write the bundle in the requested mode ---------------------------
@@ -1151,7 +1155,7 @@ bool migrateFileMetadata (const juce::File& wav, MetaSaveTarget target,
         legacyS.deleteFile();
 
         // Drop any stale embedded chunks so the sidecar is the only copy.
-        if (isWav && wavHasMetadataChunks (wav))
+        if (embeds && wavHasMetadataChunks (wav))
         {
             std::vector<RiffPatchEntry> entries;
             entries.push_back (mkEntry ("cue ", false, {}, false));

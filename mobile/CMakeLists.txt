@@ -66,6 +66,7 @@ set (SC_ENGINE_SOURCES
     ${SC_ROOT}/src/FileMeta.cpp
     ${SC_ROOT}/src/FileWatch.cpp
     ${SC_ROOT}/src/FilterEQ.cpp
+    ${SC_ROOT}/src/FlacMeta.cpp          # metadata and level of FLAC files (issue #304)
     ${SC_ROOT}/src/MarkerManager.cpp
     ${SC_ROOT}/src/MusicSheet.cpp        # FileDoc's music sheet (issue #225)
     ${SC_ROOT}/src/Measures.cpp

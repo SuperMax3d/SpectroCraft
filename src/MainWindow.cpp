@@ -5311,9 +5311,8 @@ void MainWindow::runSaveAsync (const juce::File& file, bool saveAs, std::functio
                 // The * stays in the title; say why instead of failing silently.
                 sc::alert::showMessageBox (juce::AlertWindow::WarningIcon,
                                                    "Save failed",
-                                                   "Could not save " + file.getFullPathName ()
-                                                       + ".\nCheck that the folder is writable, the file is not "
-                                                         "locked by another program and the disk is not full.",
+                                                   doc != nullptr ? Application::saveFailureText (*doc, file)
+                                                                  : "Could not save " + file.getFullPathName (),
                                                    "", mw);
                 if (onDone) onDone (false);
                 return;
@@ -12432,9 +12431,9 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             juce::PopupMenu metaMenu;
             FileDoc* d = app.doc();
             const bool hasDoc = d != nullptr && d->engine.isFileLoaded();
-            const bool wavFile = d != nullptr
-                && (d->file.getFullPathName().isEmpty()
-                    || d->file.getFileExtension().equalsIgnoreCase (".wav"));
+            const bool embeds = d != nullptr
+                && (d->file.getFullPathName().isEmpty() || sc::canEmbedMetadata (d->file));
+            const bool flacFile = embeds && d->file.hasFileExtension ("flac");
             // Save Metadata needs a real path: it writes the metadata in
             // place without touching the audio data.
             const bool canSaveMetaOnly = hasDoc && !d->file.getFullPathName().isEmpty();
@@ -12443,8 +12442,8 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             // With no file open the two choices set the default of new files
             // and of files opened without metadata (issue #119).
             const auto shown = hasDoc ? d->metaMode : app.defaultMetaMode();
-            metaMenu.addItem (MetaEmbedded, "Embedded into Wav",
-                              ! hasDoc || wavFile,
+            metaMenu.addItem (MetaEmbedded, flacFile ? "Embedded into Flac" : "Embedded into Wav",
+                              ! hasDoc || embeds,
                               shown == sc::MetaMode::Embedded);
             metaMenu.addItem (MetaExternal, "External Json file", true,
                               shown == sc::MetaMode::External);

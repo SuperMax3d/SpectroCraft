@@ -166,12 +166,12 @@ static void testFileInfoPanel()
                    && app.markers ().count () == 1,
                "file info #67: fields and marker read back");
     }
-    // Not a WAV: shown read-only with a note.
+    // Neither a WAV nor a FLAC (issue #304): shown read-only with a note.
     {
         Application app (store);
         CHECK (app.newFile (1, 8000.0), "file info #67: a new document");
         if (auto* d = app.doc ())
-            d->file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("file_info67.flac");
+            d->file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("file_info67.aiff");
         FileInfoPanel panel (app);
         CHECK (! panel.isEditable () && panel.noteText ().contains ("WAV"), "file info #67: WAV only");
     }

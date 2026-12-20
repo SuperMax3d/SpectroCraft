@@ -100,7 +100,7 @@ public:
     {
         sampleRate = info.sample_rate;
         bitsPerSample = info.bits_per_sample;
-        lengthInSamples = (unsigned int) info.total_samples;
+        lengthInSamples = (int64) info.total_samples;   // SPECTROCRAFT PATCH: was (unsigned int), 32 bits
         numChannels = info.channels;
 
         reservoir.setSize ((int) numChannels, 2 * (int) info.max_blocksize, false, false, true);
@@ -209,7 +209,7 @@ public:
 
     static FLAC__StreamDecoderSeekStatus seekCallback_ (const FLAC__StreamDecoder*, FLAC__uint64 absolute_byte_offset, void* client_data)
     {
-        static_cast<const FlacReader*> (client_data)->input->setPosition ((int) absolute_byte_offset);
+        static_cast<const FlacReader*> (client_data)->input->setPosition ((int64) absolute_byte_offset);   // SPECTROCRAFT PATCH: was (int), no seek past 2 GB
         return FLAC__STREAM_DECODER_SEEK_STATUS_OK;
     }
 
