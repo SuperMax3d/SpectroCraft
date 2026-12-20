@@ -13,7 +13,9 @@
 // (issue #285): Copy Data, Copy Keyframes, Paste Keyframes (tab-separated
 // text, for a spreadsheet), Store Preset..., Presets, Clear Keyframes, Apply.
 // The range is the time selection (a spectral selection's time span), or the
-// whole file without one. The DSP: include/PanControl.h.
+// whole file without one. How to use it is in the map's and the colour bar's
+// tooltips; a file that is not stereo is said in red over the map (issue #303).
+// The DSP: include/PanControl.h.
 #include <JuceHeader.h>
 #include "PanControl.h"
 #include <functional>
@@ -38,7 +40,13 @@ public:
     const std::vector<Frame>& frames() const noexcept { return frames_; }
     void setKeyframes (const std::vector<Keyframe>& k, int selected) { keys_ = k; selected_ = selected; repaint(); }
     void setMoment (double u) { moment_ = u; repaint(); }
+    /** A text in red over the map (issue #303: the file is not stereo), empty = none. */
+    void setWarning (const juce::String& text) { if (warning_ != text) { warning_ = text; repaint(); } }
+    const juce::String& warning() const noexcept { return warning_; }
 
+    /** What the plot keeps free around it: a keyframe at its edge is drawn
+        whole; above it the angles, under it the distances. */
+    static constexpr float kSideInset = 9.0f, kTopInset = 20.0f, kBottomInset = 15.0f;
     /** The plot's rectangle and the map <-> screen mapping. */
     juce::Rectangle<float> plotBounds() const;
     juce::Point<float> toScreen (Point p) const;
@@ -71,6 +79,7 @@ private:
     double moment_ = 0.0;
     int dragKey_ = -1;
     juce::Point<float> hover_ { -1.0f, -1.0f };
+    juce::String warning_;
 };
 
 /** The time axis as the map's colours (blue start, green middle, red end),
@@ -101,7 +110,9 @@ public:
     void mouseDrag (const juce::MouseEvent& e) override;
     void mouseUp (const juce::MouseEvent& e) override;
 
-    static constexpr int kBarH = 18, kMarkH = 12, kLabelH = 14;
+    static constexpr int kBarH = 18, kMarkH = 9, kLabelH = 14;
+    /** The bar with its labels and the marks' row, nothing more. */
+    static constexpr int kHeight = kLabelH + kBarH + 2 + kMarkH + 1;
 
 private:
     Range range_;
@@ -187,7 +198,7 @@ public:
     juce::Button& clearButton() noexcept { return clear_; }
     juce::String statusText() const { return status_.getText(); }
     juce::String rangeText() const { return range_.getText(); }
-    void setStatus (const juce::String& s) { status_.setText (s, juce::dontSendNotification); }
+    void setStatus (const juce::String& s);
 
     void resized() override;
     void paint (juce::Graphics& g) override;
@@ -197,7 +208,7 @@ private:
     Application& app;
     MapView map_;
     TimeBar bar_;
-    juce::Label help_, range_, status_, fftLabel_, spacingLabel_;
+    juce::Label range_, status_, fftLabel_, spacingLabel_;
     juce::ComboBox fft_;
     juce::Slider spacing_;
     juce::TextButton clear_ { "Clear Keyframes" }, apply_ { "Apply" };
@@ -213,6 +224,8 @@ private:
     juce::String currentStateKey() const;
     void keysChanged();
     void refreshLabels();
+    /** The first line: the range, then the last action's message. */
+    void layoutHeader();
     void savePresets();
     void showMapMenu (juce::Point<float> at, int key);
 };
