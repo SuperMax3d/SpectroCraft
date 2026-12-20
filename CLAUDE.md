@@ -180,12 +180,20 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `include/Markdown.h`, the panel in `include/FileInfoPanel.h`; tests `tests/regression/file_info.inc`.
 - FLAC files (issue #304; `include/FlacMeta.h` + `src/FlacMeta.cpp`, `sc::flac`): `AudioEngine::saveFlac` writes 24 bits,
   a signal above 0 dBFS divided by a power of two (`scaleFor`) kept as the Vorbis comment SPECTROCRAFT_SCALE; the format of
-  `sc::flac::registerBasicFormats` multiplies it back, so **every `AudioFormatManager` that reads audio registers through it**,
-  not through JUCE's `registerBasicFormats`. The WAV's metadata chunks (`AudioEngine::metadataChunks`, shared by both
-  writers) are in APPLICATION blocks; the chunk readers (`readRiffChunkPayload`, `wavHasMetadataChunks`,
-  `MarkerManager::loadFromWavFile`, `riffinfo::readFromWav`) walk `openRiffChunks (file)` and `patchRiffChunks` hands a
-  FLAC to `sc::flac::rewrite`: ask `sc::canEmbedMetadata (file)`, never ".wav". Tests `tests/regression/flac_304.inc`
-  (`SC_FLAC304_KEEP=<folder>` keeps the files for `flac -t` / `metaflac --list`).
+  `sc::flac::createFormat` multiplies it back, so **every `AudioFormatManager` that reads audio registers through
+  `sc::registerAudioFormats`** (`include/AudioFormats.h`: FLAC, WavPack, then JUCE's), not through JUCE's
+  `registerBasicFormats`. The WAV's metadata chunks (`AudioEngine::metadataChunks`, shared by the three writers) are in
+  APPLICATION blocks; the chunk readers (`readRiffChunkPayload`, `wavHasMetadataChunks`, `MarkerManager::loadFromWavFile`,
+  `riffinfo::readFromWav`) walk `sc::openRiffChunks (file)` and `patchRiffChunks` hands a FLAC to `sc::flac::rewrite`, a
+  `.wv` to `sc::wavpack::rewrite`: ask `sc::canEmbedMetadata (file)`, never ".wav". The chunk bytes are the header-only
+  `include/RiffChunks.h` (`sc::riff`). Tests `tests/regression/flac_304.inc` (`SC_FLAC304_KEEP=<folder>` keeps the files
+  for `flac -t` / `metaflac --list`).
+- WavPack files (issue #304; `include/WavpackFile.h` + `src/WavpackFile.cpp`, `sc::wavpack`; the library, a subset, is
+  `extern/wavpack`): `AudioEngine::saveWavpack` writes 32-bit float through `sc::wavpack::Writer`; the file's wrapper
+  (`readWrapper`) is the header and the chunks of the WAV `saveWavWithMarkers` would write, byte for byte: change both
+  together (a test compares them). `rewrite` puts new wrapper blocks around the audio blocks, which it copies, and refuses
+  a file with anything but a tag after its blocks. Tests `tests/regression/wavpack_304.inc` (small files of the official
+  tools in base64; `SC_WAVPACK304_KEEP=<folder>` keeps the files for `wvunpack`).
 - Blind source separation (issue #68; Effects > Blind Source Separation, 2+ channels): the DSP is headless in
   `include/BlindSeparation.h` + `src/BlindSeparation.cpp` (`sc::bss::separate`: AuxIVA, ILRMA, cACGMM,
   FastMNMF2, blocks with order matching), the window `include/BlindSeparationWindow.h`; the result goes through

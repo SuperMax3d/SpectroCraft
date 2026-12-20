@@ -1160,7 +1160,7 @@ void WaveformView::paint (juce::Graphics& g)
     {
         g.setColour (juce::Colour::fromRGBA (200, 200, 200, 120));
         g.setFont (14.0f);
-        g.drawText ("No audio file loaded - use File > Open or drag & drop a WAV/FLAC/MP3/Ogg",
+        g.drawText ("No audio file loaded - use File > Open or drag & drop a WAV/FLAC/WavPack/MP3/Ogg",
                     bounds, juce::Justification::centred, true);
         return;
     }

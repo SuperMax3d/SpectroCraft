@@ -1,5 +1,6 @@
 // SpectroCraft - metadata and level of FLAC files (issue #304); see include/FlacMeta.h
 #include "FlacMeta.h"
+#include "RiffChunks.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -14,47 +15,13 @@ constexpr const char* kRiffId = "riff";        // one RIFF chunk, as the flac to
 constexpr const char* kPartId = "scft";        // a part of a chunk larger than a block
 constexpr const char* kScaleKey = "SPECTROCRAFT_SCALE";
 
-struct Chunk
-{
-    std::string id, payload;
-};
+using riff::Chunk;
 
-void putU32le (std::string& s, uint32_t v)
-{
-    for (int i = 0; i < 4; ++i) s.push_back ((char) ((v >> (8 * i)) & 0xff));
-}
-
-void putU16le (std::string& s, uint32_t v)
-{
-    for (int i = 0; i < 2; ++i) s.push_back ((char) ((v >> (8 * i)) & 0xff));
-}
-
-uint32_t getU32le (const std::string& s, size_t at)
-{
-    uint32_t v = 0;
-    for (size_t i = 0; i < 4; ++i) v |= (uint32_t) (uint8_t) s[at + i] << (8 * i);
-    return v;
-}
-
-std::string riffChunk (const std::string& id, const std::string& payload)
-{
-    std::string c = id;
-    putU32le (c, (uint32_t) payload.size());
-    c += payload;
-    if (payload.size() & 1) c.push_back ('\0');
-    return c;
-}
+void putU32le (std::string& s, uint32_t v) { riff::put (s, v, 4); }
 
 bool isAppBlock (const Block& b, const char* id)
 {
     return b.type == kApplication && b.data.size() >= 4 && b.data.compare (0, 4, id) == 0;
-}
-
-// The RIFF header, format and data chunk the flac tool stores too: rebuilt by
-// rewrite(), never handed out as metadata.
-bool isWaveFrame (const std::string& id)
-{
-    return id == "RIFF" || id == "RF64" || id == "ds64" || id == "fmt " || id == "data";
 }
 
 std::vector<Chunk> chunksOf (const std::vector<Block>& blocks)
@@ -65,15 +32,15 @@ std::vector<Chunk> chunksOf (const std::vector<Block>& blocks)
         if (isAppBlock (b, kRiffId) && b.data.size() >= 12)
         {
             const std::string id = b.data.substr (4, 4);
-            const size_t size = getU32le (b.data, 8);
-            if (! isWaveFrame (id) && size <= b.data.size() - 12)
+            const size_t size = riff::getU32 (b.data, 8);
+            if (! riff::isWaveFrame (id) && size <= b.data.size() - 12)
                 out.push_back ({ id, b.data.substr (12, size) });
         }
         else if (isAppBlock (b, kPartId) && b.data.size() >= 16)
         {
             // "scft", the chunk's id, part number, number of parts, bytes
             const std::string id = b.data.substr (4, 4);
-            if (getU32le (b.data, 8) == 0)
+            if (riff::getU32 (b.data, 8) == 0)
                 out.push_back ({ id, {} });
             if (! out.empty() && out.back().id == id)
                 out.back().payload += b.data.substr (16);
@@ -86,7 +53,7 @@ void addChunkBlocks (std::vector<Block>& out, const Chunk& c)
 {
     if (c.payload.size() + 13 <= kMaxBlock)
     {
-        out.push_back ({ kApplication, kRiffId + riffChunk (c.id, c.payload) });
+        out.push_back ({ kApplication, kRiffId + riff::toBytes (c) });
         return;
     }
     const size_t part = kMaxBlock - 16;
@@ -118,20 +85,12 @@ void addWaveFrame (std::vector<Block>& out, const std::string& streamInfo, const
         riffSize += 8 + c.payload.size() + (c.payload.size() & 1);
     if (riffSize > 0xffffffffull) return;
 
-    std::string riff = "RIFF";
-    putU32le (riff, (uint32_t) riffSize);
-    riff += "WAVE";
-    std::string fmt;
-    putU16le (fmt, 1);   // PCM
-    putU16le (fmt, channels);
-    putU32le (fmt, rate);
-    putU32le (fmt, rate * frameBytes);
-    putU16le (fmt, frameBytes);
-    putU16le (fmt, bits);
-    std::string data = "data";
+    std::string head = "RIFF", data = "data";
+    putU32le (head, (uint32_t) riffSize);
+    head += "WAVE";
     putU32le (data, (uint32_t) dataBytes);
-    out.push_back ({ kApplication, kRiffId + riff });
-    out.push_back ({ kApplication, kRiffId + riffChunk ("fmt ", fmt) });
+    out.push_back ({ kApplication, kRiffId + head });
+    out.push_back ({ kApplication, kRiffId + riff::toBytes ({ "fmt ", riff::fmtPayload (false, channels, rate, bits) }) });
     out.push_back ({ kApplication, kRiffId + data });
 }
 
@@ -150,7 +109,7 @@ bool parseComments (const std::string& d, Comments& out)
     auto text = [&d, &at] (std::string& s)
     {
         if (d.size() - at < 4) return false;
-        const size_t n = getU32le (d, at);
+        const size_t n = riff::getU32 (d, at);
         at += 4;
         if (n > d.size() - at) return false;
         s = d.substr (at, n);
@@ -159,7 +118,7 @@ bool parseComments (const std::string& d, Comments& out)
     };
     Comments c;
     if (! text (c.vendor) || d.size() - at < 4) return false;
-    const uint32_t count = getU32le (d, at);
+    const uint32_t count = riff::getU32 (d, at);
     at += 4;
     for (uint32_t i = 0; i < count; ++i)
     {
@@ -191,12 +150,6 @@ bool isScaleEntry (const std::string& e)
     return juce::String::fromUTF8 (e.data(), (int) std::min (e.size(), (size_t) key.length())).equalsIgnoreCase (key);
 }
 
-bool managedBy (const Chunk& c, const RiffPatchEntry& e)
-{
-    if (c.id.compare (0, 4, e.fourcc, 4) != 0) return false;
-    if (! e.adtlList && e.listType[0] == '\0') return true;
-    return c.payload.size() >= 4 && std::memcmp (c.payload.data(), e.adtlList ? "adtl" : e.listType, 4) == 0;
-}
 } // namespace
 
 bool isFlacFile (const juce::File& f) { return f.hasFileExtension ("flac"); }
@@ -230,21 +183,12 @@ bool readBlocks (juce::InputStream& in, std::vector<Block>& out, juce::int64* st
     return true;
 }
 
-std::unique_ptr<juce::InputStream> openRiffChunks (const juce::File& f)
+std::unique_ptr<juce::InputStream> riffChunks (const juce::File& f)
 {
-    if (! f.existsAsFile()) return nullptr;
-    auto in = std::make_unique<juce::FileInputStream> (f);
-    if (in->failedToOpen()) return nullptr;
-    if (! isFlacFile (f)) return in;
+    juce::FileInputStream in (f);
     std::vector<Block> blocks;
-    if (! readBlocks (*in, blocks)) return nullptr;
-    std::string body = "WAVE";
-    for (const auto& c : chunksOf (blocks))
-        body += riffChunk (c.id, c.payload);
-    std::string riff = "RIFF";
-    putU32le (riff, (uint32_t) body.size());
-    riff += body;
-    return std::make_unique<juce::MemoryInputStream> (juce::MemoryBlock (riff.data(), riff.size()), true);
+    if (! f.existsAsFile() || in.failedToOpen() || ! readBlocks (in, blocks)) return nullptr;
+    return riff::asStream (chunksOf (blocks));
 }
 
 bool rewrite (const juce::File& f, const Edit& edit, std::string* errOut)
@@ -264,13 +208,7 @@ bool rewrite (const juce::File& f, const Edit& edit, std::string* errOut)
 
         // The chunks: the managed ones replaced, the others kept.
         auto chunks = chunksOf (blocks);
-        std::erase_if (chunks, [&edit] (const Chunk& c)
-        {
-            return std::any_of (edit.chunks.begin(), edit.chunks.end(), [&c] (const RiffPatchEntry& e) { return managedBy (c, e); });
-        });
-        for (const auto& e : edit.chunks)
-            if (e.present && ! e.payload.empty())
-                chunks.push_back ({ std::string (e.fourcc, 4), e.payload });
+        riff::patch (chunks, edit.chunks);
 
         // The other blocks in their order; the padding goes (the file is
         // written again whole), the comments are merged into one block.
@@ -452,9 +390,5 @@ private:
 };
 } // namespace
 
-void registerBasicFormats (juce::AudioFormatManager& fm)
-{
-    fm.registerFormat (new FlacFormat(), false);
-    fm.registerBasicFormats();
-}
+std::unique_ptr<juce::AudioFormat> createFormat() { return std::make_unique<FlacFormat>(); }
 } // namespace sc::flac

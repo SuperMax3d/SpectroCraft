@@ -1,6 +1,6 @@
 // SpectroCraft - unified per-file metadata bundle (JSON serialisation).
 #include "FileMeta.h"
-#include "FlacMeta.h"
+#include "AudioFormats.h"
 #include <JuceHeader.h>
 
 namespace sc
@@ -50,7 +50,7 @@ void resolveVideoTracks (std::vector<VideoTrackData>& tracks, const juce::File& 
     }
 }
 
-bool canEmbedMetadata (const juce::File& audioFile) { return audioFile.hasFileExtension ("wav;flac"); }
+bool canEmbedMetadata (const juce::File& audioFile) { return audioFile.hasFileExtension ("wav;flac;wv"); }
 
 juce::File fileMetaSidecarPath (const juce::File& audioFile)
 {
@@ -115,7 +115,7 @@ std::vector<Marker> readFileMarkers (const juce::File& f)
     double rate = 0.0;
     {   // the cue/adtl payloads are sample-based: the file's own rate is needed
         juce::AudioFormatManager fm;
-        fm.registerBasicFormats();
+        registerAudioFormats (fm);
         if (std::unique_ptr<juce::AudioFormatReader> reader { fm.createReaderFor (f) })
             rate = reader->sampleRate;
     }
@@ -157,7 +157,7 @@ bool wavHasMetadataChunks (const juce::File& wav, std::string* errOut)
     auto fail = [errOut] (const juce::String& msg)
                 { if (errOut != nullptr) *errOut = msg.toStdString(); return false; };
 
-    const auto chunks = flac::openRiffChunks (wav);   // the WAV, or a FLAC's stored chunks (issue #304)
+    const auto chunks = openRiffChunks (wav);   // the WAV, or the chunks a FLAC / WavPack file stores (issue #304)
     if (chunks == nullptr)
         return fail ("Cannot open " + wav.getFileName() + ".");
     juce::InputStream& raf = *chunks;
@@ -1006,7 +1006,7 @@ bool migrateFileMetadata (const juce::File& wav, MetaSaveTarget target,
         return fail ("file not found");
     if (target == MetaSaveTarget::Embedded
         && !canEmbedMetadata (wav))
-        return fail ("only WAV and FLAC files can carry embedded metadata");
+        return fail ("only WAV, FLAC and WavPack files can carry embedded metadata");
 
     // ---- Gather every category from its current home ----------------------
     // Same priority as FileDoc::load: unified .meta.json > legacy sidecars >
@@ -1047,7 +1047,7 @@ bool migrateFileMetadata (const juce::File& wav, MetaSaveTarget target,
     if (embeds)
     {
         juce::AudioFormatManager fm;
-        fm.registerBasicFormats();
+        registerAudioFormats (fm);
         // Owned: the raw pointer used to leak the reader and its open file
         // stream on every metadata save (on Windows the open handle also
         // blocks a later rename/replace of the WAV).

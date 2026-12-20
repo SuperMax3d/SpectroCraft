@@ -2,7 +2,9 @@
 
 #include "ScttChunk.h"
 #include "FileWatch.h"   // the app's own writes (issue #70)
-#include "FlacMeta.h"    // the same chunks in a FLAC (issue #304)
+#include "AudioFormats.h"
+#include "FlacMeta.h"    // the same chunks in a FLAC...
+#include "WavpackFile.h" // ... and in a WavPack file (issue #304)
 
 #include <algorithm>
 #include <cctype>
@@ -369,7 +371,7 @@ bool readRiffChunkPayload(const juce::File& wavFile, const char fourcc[4],
                           std::string& out, bool adtlList,
                           bool keepTrailingZeros)
 {
-    const auto chunks = sc::flac::openRiffChunks (wavFile);   // the WAV, or a FLAC's stored chunks (issue #304)
+    const auto chunks = sc::openRiffChunks (wavFile);   // the WAV, or the chunks a FLAC / WavPack file stores (issue #304)
     if (chunks == nullptr) return false;
     juce::InputStream& in = *chunks;
 
@@ -657,6 +659,8 @@ bool patchRiffChunks(const juce::File& wavFile,
     const sc::files::ScopedWrite own (wavFile);
     if (sc::flac::isFlacFile (wavFile))   // its stored chunks (issue #304)
         return sc::flac::rewrite (wavFile, { entries, {}, {} }, errOut);
+    if (sc::wavpack::isWavpackFile (wavFile))
+        return sc::wavpack::rewrite (wavFile, entries, errOut);
     auto fail = [&] (const char* msg) -> bool
     {
         if (errOut != nullptr) *errOut = msg;

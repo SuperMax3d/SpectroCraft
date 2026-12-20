@@ -43,6 +43,7 @@ set (SC_SENTRY_COCOA_SHA256 "199980b6a7aed5fcba387c3fc47872710d24829af04fb5c90a2
 add_subdirectory (${SC_ROOT}/extern/JUCE ${CMAKE_BINARY_DIR}/JUCE)
 add_subdirectory (${SC_ROOT}/extern/soxr ${CMAKE_BINARY_DIR}/soxr)
 add_subdirectory (${SC_ROOT}/extern/soundtouch ${CMAKE_BINARY_DIR}/soundtouch)
+add_subdirectory (${SC_ROOT}/extern/wavpack ${CMAKE_BINARY_DIR}/wavpack)
 
 # The desktop's UI font (Source Sans 3), so the app reads like the desktop.
 juce_add_binary_data (sc_mobile_fonts
@@ -57,6 +58,7 @@ juce_add_binary_data (sc_mobile_fonts
 # same measurements, same WAV / metadata code as the desktop).
 set (SC_ENGINE_SOURCES
     ${SC_ROOT}/src/AudioEngine.cpp
+    ${SC_ROOT}/src/AudioFormats.cpp      # the formats read, and those that hold the metadata (issue #304)
     ${SC_ROOT}/src/AxisScale.cpp
     ${SC_ROOT}/src/BkdkChunk.cpp
     ${SC_ROOT}/src/Diagnostics.cpp
@@ -87,7 +89,8 @@ set (SC_ENGINE_SOURCES
     ${SC_ROOT}/src/TrackIndicators.cpp   # the markers drawn over the views, as on the desktop (issue #174)
     ${SC_ROOT}/src/UndoManager.cpp
     ${SC_ROOT}/src/VideoAudio.cpp
-    ${SC_ROOT}/src/VideoFrames.cpp)
+    ${SC_ROOT}/src/VideoFrames.cpp
+    ${SC_ROOT}/src/WavpackFile.cpp)      # WavPack files (issue #304)
 foreach (f IN LISTS SC_ENGINE_SOURCES)
     if (NOT EXISTS ${f})
         list (REMOVE_ITEM SC_ENGINE_SOURCES ${f})   # header-only on this branch
@@ -238,6 +241,7 @@ target_link_libraries (SpectroCraftMobile
         sc_apriltag
         soxr
         soundtouch
+        wavpack
         juce::juce_audio_basics
         juce::juce_audio_devices
         juce::juce_audio_formats
@@ -358,7 +362,7 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_SYSTEM_NAME STREQUAL "And
     target_include_directories (SpectroCraftMobileTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${SC_ROOT}/include)
     target_link_libraries (SpectroCraftMobileTests PRIVATE
-        sc_apriltag soxr soundtouch sc_mobile_fonts
+        sc_apriltag soxr soundtouch wavpack sc_mobile_fonts
         juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats juce::juce_core
         juce::juce_data_structures juce::juce_dsp juce::juce_events juce::juce_graphics juce::juce_gui_basics
         juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

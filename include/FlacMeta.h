@@ -11,9 +11,9 @@
 //
 // Level: FLAC holds integers up to 0 dBFS. A signal above it is divided by a
 // power of two (so 24-bit samples stay on their grid) and the Vorbis comment
-// SPECTROCRAFT_SCALE says by how much; the format registered by
-// registerFlacFormat() multiplies it back, so every reader of the app gets the
-// original level.
+// SPECTROCRAFT_SCALE says by how much; the format of createFormat(), registered
+// by sc::registerAudioFormats (AudioFormats.h), multiplies it back, so every
+// reader of the app gets the original level.
 #pragma once
 
 #include <JuceHeader.h>
@@ -41,10 +41,9 @@ struct Block
 bool readBlocks (juce::InputStream& in, std::vector<Block>& out,
                  juce::int64* streamStart = nullptr, juce::int64* audioStart = nullptr);
 
-/** A file's RIFF chunks as a stream to walk: the WAV file itself, or for a
-    FLAC its stored chunks behind a "RIFF....WAVE" header (no fmt / data).
-    Null when the file cannot be opened. */
-std::unique_ptr<juce::InputStream> openRiffChunks (const juce::File& f);
+/** The WAV chunks a FLAC stores, as a stream to walk behind a "RIFF....WAVE"
+    header (no fmt / data). Null when the file cannot be read. */
+std::unique_ptr<juce::InputStream> riffChunks (const juce::File& f);
 
 /** What to change in a FLAC's metadata; the audio frames are copied as they are. */
 struct Edit
@@ -72,7 +71,6 @@ double scaleFor (float lowest, float highest);
     channels at most, a whole sample rate up to 655350 Hz (in tens above 65535). */
 juce::String limitNote (int channels, double sampleRate);
 
-/** Adds the FLAC format that applies SPECTROCRAFT_SCALE, then JUCE's basic
-    formats (its own FLAC comes after and is never reached). */
-void registerBasicFormats (juce::AudioFormatManager& fm);
+/** JUCE's FLAC format, whose readers apply SPECTROCRAFT_SCALE. */
+std::unique_ptr<juce::AudioFormat> createFormat();
 } // namespace sc::flac

@@ -1,6 +1,6 @@
 #pragma once
 // SpectroCraft - the Media panel (issue #117; formerly Markers - Folder, issue
-// #93): the WAV files of a folder (optionally including subfolders), filtered
+// #93): the WAV, FLAC and WavPack files of a folder (optionally including subfolders), filtered
 // by file name, and their markers / transcription segments searched by title,
 // comment or text. The folder is scanned as soon as it is chosen; the metadata
 // of each file is cached (keyed on the file's modification time), so re-opening
@@ -113,7 +113,8 @@ struct MarkerFolderRow
    opened from the Markers panel's Folder... button, Window > Media or
    Ctrl+Shift+F.
 
-   It scans every WAV file in a folder (and its subfolders, optionally). With
+   It scans every WAV, FLAC (issue #304) and WavPack file in a folder (and its
+   subfolders, optionally). With
    the Titles / Comments / Transcriptions field empty it lists the files whose
    name matches the File name field, one row each, markers or not; with text
    there it lists the matching markers (title, comment, start/stop times and

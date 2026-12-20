@@ -4,7 +4,7 @@
  */
 
 #include "MarkerManager.h"
-#include "FlacMeta.h"
+#include "AudioFormats.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -468,7 +468,7 @@ bool MarkerManager::loadFromWavFile (const juce::File& wavFile, double sampleRat
     list.clear();
     nextId = 1;
 
-    const auto in = sc::flac::openRiffChunks (wavFile);   // the WAV, or a FLAC's stored chunks (issue #304)
+    const auto in = sc::openRiffChunks (wavFile);   // the WAV, or the chunks a FLAC / WavPack file stores (issue #304)
     if (in == nullptr || sampleRate <= 0.0)
         return false;
 

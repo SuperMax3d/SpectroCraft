@@ -15,6 +15,9 @@ add_subdirectory(extern/soxr)
 # uses for its Change Tempo / Time Stretch effect.
 add_subdirectory(extern/soundtouch)
 
+# WavPack (BSD 3-Clause): reads and saves .wv files (issue #304).
+add_subdirectory(extern/wavpack)
+
 # AI features (OpenVINO noise suppression, whisper.cpp transcription). Windows:
 # the runtime DLLs are vendored (extern/OpenVINO, bin/Release). macOS / Linux:
 # the pinned OpenVINO 2024.6 archive and whisper.cpp b5454 are fetched and

@@ -6,7 +6,9 @@
 #include "Diagnostics.h"
 #include "FileWatch.h"   // the app's own writes (issue #70)
 #include "FilterEQ.h"
+#include "AudioFormats.h"
 #include "FlacMeta.h"    // FLAC: its metadata and level (issue #304)
+#include "WavpackFile.h" // WavPack: 32-bit float and the same metadata (issue #304)
 #include "TimeStretch.h"
 #include "VideoAudio.h"
 #include "SpectralMaskProcessor.h"
@@ -103,7 +105,7 @@ static bool fitsAudioBuffer (int64_t frames)
 AudioEngine::AudioEngine()
 {
     fm = std::make_unique<juce::AudioFormatManager>();
-    sc::flac::registerBasicFormats (*fm);   // a FLAC at its own level (issue #304)
+    sc::registerAudioFormats (*fm);   // WAV, FLAC, WavPack... (issue #304)
     sc::registerVideoFormats (*fm);   // video containers (.mp4/.mkv/...) — no-op without FFmpeg
 }
 
@@ -2788,13 +2790,15 @@ namespace
             ok = os.write (&padByte, 1);
         return ok;
     };
+    constexpr int kSaveBlock = 1 << 17;   // frames per part of forEachBlock
 }
 
 // The legacy DAW cue / LIST(adtl) payload builders live in ScttChunk.cpp so the
 // full WAV writer and the surgical patcher share one byte-exact implementation.
 
 // The metadata chunks of a save, in the order they are written: a WAV holds
-// them after its data chunk, a FLAC in its metadata blocks (issue #304).
+// them after its data chunk, a FLAC in its metadata blocks, a WavPack file in
+// its wrapper (issue #304).
 std::vector<RiffPatchEntry> AudioEngine::metadataChunks() const
 {
     std::vector<RiffPatchEntry> out;
@@ -3115,7 +3119,7 @@ bool AudioEngine::saveFileImpl (const juce::File& file) const
         sub.saveBkdkPayload = saveBkdkPayload;
         sub.saveInfoListBuilder = saveInfoListBuilder;
         sub.saveDispBuilder = saveDispBuilder;
-        sub.currentFile = currentFile;   // a FLAC's tags come from it
+        sub.currentFile = currentFile;   // a FLAC's or a WavPack file's tags come from it
         const bool ok = sub.saveFileImpl (file);
         if (ok)
         {
@@ -3131,6 +3135,8 @@ bool AudioEngine::saveFileImpl (const juce::File& file) const
         return saveWavWithMarkers (file);
     if (sc::flac::isFlacFile (file))
         return saveFlac (file);
+    if (sc::wavpack::isWavpackFile (file))
+        return saveWavpack (file);
 
     auto* format = fm->findFormatForFileExtension (file.getFileExtension());
     if (!format)
@@ -3201,6 +3207,34 @@ bool AudioEngine::saveFileImpl (const juce::File& file) const
     return ok;
 }
 
+// The blocks are held off from buffer swaps and from the streaming reader's
+// other users one by one, not for the whole save (see saveWavWithMarkers).
+bool AudioEngine::forEachBlock (int chans, int64_t frames, const std::function<bool (const juce::AudioBuffer<float>&, int)>& fn) const
+{
+    juce::AudioBuffer<float> part (chans, kSaveBlock);
+    for (int64_t pos = 0; pos < frames; pos += kSaveBlock)
+    {
+        const int n = (int) std::min<int64_t> (kSaveBlock, frames - pos);
+        {
+            const std::shared_lock<std::shared_mutex> bufLock (bufferMutex);
+            if (nchans != chans || totalSamples != frames)
+                return false;   // the content changed shape meanwhile
+            if (buffer != nullptr)
+                for (int ch = 0; ch < chans; ++ch)
+                    part.copyFrom (ch, 0, *buffer, ch, (int) pos, n);
+            else
+            {
+                const std::lock_guard<std::mutex> lock (readerMutex);
+                if (reader == nullptr || !reader->read (part.getArrayOfWritePointers(), chans, pos, n))
+                    return false;
+            }
+        }
+        if (!fn (part, n))
+            return false;
+    }
+    return true;
+}
+
 // FLAC (issue #304): 24-bit samples, the signal brought under 0 dBFS when it
 // goes above (the factor is in the file and the app multiplies it back on
 // reading), the metadata chunks in its metadata blocks.
@@ -3211,37 +3245,8 @@ bool AudioEngine::saveFlac (const juce::File& file) const
 
     const int chans = nchans;
     const int64_t frames = totalSamples;
-    const int block = 1 << 17;   // frames per pass
-    juce::AudioBuffer<float> part (chans, block);
-    // Calls fn with every block of the audio, held off from buffer swaps and
-    // the streaming reader's other users block by block (see saveWavWithMarkers).
-    auto forEachBlock = [&] (const std::function<bool (const juce::AudioBuffer<float>&, int)>& fn)
-    {
-        for (int64_t pos = 0; pos < frames; pos += block)
-        {
-            const int n = (int) std::min<int64_t> (block, frames - pos);
-            {
-                const std::shared_lock<std::shared_mutex> bufLock (bufferMutex);
-                if (nchans != chans || totalSamples != frames)
-                    return false;   // the content changed shape meanwhile
-                if (buffer != nullptr)
-                    for (int ch = 0; ch < chans; ++ch)
-                        part.copyFrom (ch, 0, *buffer, ch, (int) pos, n);
-                else
-                {
-                    const std::lock_guard<std::mutex> lock (readerMutex);
-                    if (reader == nullptr || !reader->read (part.getArrayOfWritePointers(), chans, pos, n))
-                        return false;
-                }
-            }
-            if (!fn (part, n))
-                return false;
-        }
-        return true;
-    };
-
     float lowest = 0.0f, highest = 0.0f;
-    if (!forEachBlock ([&] (const juce::AudioBuffer<float>& b, int n)
+    if (!forEachBlock (chans, frames, [&] (const juce::AudioBuffer<float>& b, int n)
         {
             for (int ch = 0; ch < chans; ++ch)
                 for (const float* v = b.getReadPointer (ch), * end = v + n; v < end; ++v)
@@ -3270,11 +3275,11 @@ bool AudioEngine::saveFlac (const juce::File& file) const
 
     // Rounded to 24 bits here: JUCE's own conversion from floats is one step
     // off on loud samples, so a 24-bit file would not come back the same.
-    std::vector<std::vector<int>> ints ((size_t) chans, std::vector<int> ((size_t) block));
+    std::vector<std::vector<int>> ints ((size_t) chans, std::vector<int> ((size_t) kSaveBlock));
     std::vector<const int*> rows ((size_t) chans + 1, nullptr);
     for (int ch = 0; ch < chans; ++ch)
         rows[(size_t) ch] = ints[(size_t) ch].data();
-    bool ok = forEachBlock ([&] (const juce::AudioBuffer<float>& b, int n)
+    bool ok = forEachBlock (chans, frames, [&] (const juce::AudioBuffer<float>& b, int n)
     {
         for (int ch = 0; ch < chans; ++ch)
         {
@@ -3297,6 +3302,53 @@ bool AudioEngine::saveFlac (const juce::File& file) const
     edit.scale = scale;
     edit.tags = sc::flac::tagBlocks (currentFile);   // a FLAC's tags and pictures follow its audio
     ok = ok && sc::flac::rewrite (temp.getFile(), edit);
+    if (ok)
+    {
+        std::unique_ptr<juce::AudioFormatReader> check (fm->createReaderFor (temp.getFile()));
+        ok = check != nullptr && (int) check->numChannels == chans && check->lengthInSamples == frames;
+    }
+    ok = ok && commitSavedFile (temp, file);
+    if (ok)
+    {
+        unsaved = false;
+        currentFile = file;
+    }
+    return ok;
+}
+
+// WavPack (issue #304): the WAV's 32-bit float samples, bit for bit, and its
+// metadata chunks around them.
+bool AudioEngine::saveWavpack (const juce::File& file) const
+{
+    if (nchans <= 0 || sc::wavpack::limitNote (nchans, rate, totalSamples).isNotEmpty())
+        return false;
+
+    const int chans = nchans;
+    const int64_t frames = totalSamples;
+    const std::string tag = sc::wavpack::readTag (currentFile);   // the title, the cover art... follow the audio
+    juce::TemporaryFile temp (file);   // atomic like the WAV path
+    bool ok = false;
+    {
+        juce::FileOutputStream out (temp.getFile());
+        if (out.failedToOpen())
+            return false;
+        sc::wavpack::Writer writer (out, chans, rate, frames, metadataChunks(), forceRf64);
+        std::vector<float> interleaved ((size_t) kSaveBlock * (size_t) chans);
+        ok = forEachBlock (chans, frames, [&] (const juce::AudioBuffer<float>& b, int n)
+        {
+            for (int ch = 0; ch < chans; ++ch)
+            {
+                const float* src = b.getReadPointer (ch);
+                float* dst = interleaved.data() + ch;
+                for (int i = 0; i < n; ++i, dst += chans)
+                    *dst = src[i];
+            }
+            return writer.write (interleaved.data(), n);
+        });
+        ok = ok && writer.finish (tag);
+        out.flush();
+        ok = ok && out.getStatus().wasOk();
+    }
     if (ok)
     {
         std::unique_ptr<juce::AudioFormatReader> check (fm->createReaderFor (temp.getFile()));

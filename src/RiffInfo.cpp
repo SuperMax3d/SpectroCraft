@@ -1,6 +1,6 @@
 // SpectroCraft - WAV text metadata (issue #67); see include/RiffInfo.h
 #include "RiffInfo.h"
-#include "FlacMeta.h"
+#include "AudioFormats.h"
 #include <cstring>
 
 namespace sc::riffinfo
@@ -142,9 +142,9 @@ bool sameText (const Values& a, const Values& b)
 Values readFromWav (const juce::File& wav)
 {
     Values v;
-    if (! wav.hasFileExtension ("wav;flac"))
+    if (! wav.hasFileExtension ("wav;flac;wv"))
         return v;
-    const auto chunks = sc::flac::openRiffChunks (wav);   // the WAV, or a FLAC's stored chunks (issue #304)
+    const auto chunks = sc::openRiffChunks (wav);   // the WAV, or the chunks a FLAC / WavPack file stores (issue #304)
     if (chunks == nullptr) return v;
     juce::InputStream& in = *chunks;
     char hdr[12];

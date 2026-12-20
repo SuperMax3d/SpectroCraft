@@ -41,6 +41,7 @@ on:
       - "extern/soxr/**"
       - "extern/soundtouch/**"
       - "extern/apriltag/**"
+      - "extern/wavpack/**"
       - "resources/fonts/**"
       - ".github/workflows/mobile.yml"
   pull_request:
@@ -52,6 +53,7 @@ on:
       - "extern/soxr/**"
       - "extern/soundtouch/**"
       - "extern/apriltag/**"
+      - "extern/wavpack/**"
       - "resources/fonts/**"
       - ".github/workflows/mobile.yml"
   workflow_dispatch:

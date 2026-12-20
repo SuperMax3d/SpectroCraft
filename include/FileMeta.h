@@ -23,7 +23,7 @@ namespace sc
 /** Where a file's metadata bundle lives. */
 enum class MetaMode
 {
-    Embedded,   ///< RIFF chunks inside the .wav, or stored in the .flac (issue #304)
+    Embedded,   ///< RIFF chunks inside the .wav, or stored in the .flac / .wv (issue #304)
     External    ///< "<file>.meta.json" sidecar next to the audio file
 };
 
@@ -207,9 +207,9 @@ void fillVideoRelativePaths (std::vector<VideoTrackData>& tracks, const juce::Fi
     when the movie is missing (the Video window then shows it as missing). */
 void resolveVideoTracks (std::vector<VideoTrackData>& tracks, const juce::File& audioFolder);
 
-/** True for the files that can hold the metadata themselves: WAV, and FLAC
-    since issue #304 (the same RIFF chunks in its metadata blocks,
-    include/FlacMeta.h). Every chunk function below and in ScttChunk.h takes both. */
+/** True for the files that can hold the metadata themselves: WAV, and FLAC and
+    WavPack since issue #304 (the same RIFF chunks, include/FlacMeta.h and
+    WavpackFile.h). Every chunk function below and in ScttChunk.h takes them. */
 bool canEmbedMetadata (const juce::File& audioFile);
 
 /** The external sidecar path: "<audio file>.meta.json". */

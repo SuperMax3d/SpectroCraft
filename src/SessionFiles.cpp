@@ -54,7 +54,7 @@ juce::File documentFileFor (const juce::File& f, juce::String* why)
         return f;   // a session file rewritten by another program
     if (root.getProperty ("app", {}).toString() == "SpectroCraft" && root.hasProperty ("markers"))
     {
-        for (const char* ext : { ".wav", ".aiff", ".aif", ".flac", ".mp3", ".ogg", ".m4a" })
+        for (const char* ext : { ".wav", ".aiff", ".aif", ".flac", ".wv", ".mp3", ".ogg", ".m4a" })
             if (const auto audio = f.withFileExtension (ext); audio.existsAsFile())
                 return audio;
         return fail (f.getFileName() + " holds the metadata of an audio file, but there is no "
@@ -75,7 +75,7 @@ bool startsLikeSession (const juce::File& f)
 
 bool canWriteBack (const juce::File& f)
 {
-    return f.hasFileExtension ("wav;aif;aiff;flac;ogg");
+    return f.hasFileExtension ("wav;aif;aiff;flac;wv;ogg");
 }
 
 juce::File commonFolder (const std::vector<juce::File>& files)

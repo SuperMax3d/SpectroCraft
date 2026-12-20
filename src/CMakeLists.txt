@@ -83,7 +83,9 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/PitchCorrect.cpp      # ... the Autotune: pitch curves, SoundTouch / PSOLA shift (the #227 review)
         ${CMAKE_CURRENT_SOURCE_DIR}/NoteSynth.cpp         # ... the notes played (a small synthesizer, Max's comment on PR #227)
         ${CMAKE_CURRENT_SOURCE_DIR}/PrintImages.cpp       # printing pictures (the sheet's Print...)
+        ${CMAKE_CURRENT_SOURCE_DIR}/AudioFormats.cpp   # the formats read, and those that hold the metadata (issue #304)
         ${CMAKE_CURRENT_SOURCE_DIR}/FlacMeta.cpp   # metadata and level of FLAC files (issue #304)
+        ${CMAKE_CURRENT_SOURCE_DIR}/WavpackFile.cpp   # WavPack files (issue #304)
         ${CMAKE_CURRENT_SOURCE_DIR}/RiffInfo.cpp   # WAV text metadata: LIST/INFO + DISP (issue #67)
         ${CMAKE_CURRENT_SOURCE_DIR}/Markdown.cpp   # basic Markdown of the File Info panel (issue #67)
         ${CMAKE_CURRENT_SOURCE_DIR}/FileInfoPanel.cpp   # File Info panel (issue #67)
@@ -249,6 +251,7 @@ target_link_libraries (SpectroCraft
         sc_video_scaler_core   # Video picture scaling (optimised in every configuration)
         soxr         # SoXR resampler (LGPL-2.1), same engine Audacity uses
         soundtouch   # SoundTouch tempo change (LGPL-2.1), same engine as Audacity
+        wavpack      # WavPack files (BSD 3-Clause)
         juce::juce_audio_basics
         juce::juce_audio_devices
         juce::juce_audio_formats

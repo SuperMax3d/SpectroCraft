@@ -14,6 +14,7 @@ build options, model weights) is in `third_party/licenses/NOTICE.md`.
 | FFmpeg (libavformat, libavcodec, libavutil, libswresample; audio-only build, no GPL / nonfree parts) | 7.1.1 | LGPL-2.1-or-later | `extern/ffmpeg/licensing/LICENSE.md`, `extern/ffmpeg/licensing/COPYING.LGPLv2.1` | https://ffmpeg.org — source tag `n7.1.1`, configure options in `extern/ffmpeg/build.sh` |
 | SoundTouch audio processing library — Copyright (c) Olli Parviainen | 1.7.1 | LGPL-2.1-or-later | `extern/soundtouch/LICENSE.txt` | https://www.surina.net/soundtouch |
 | SoX Resampler library (SoXR) — Copyright (c) 2007-18 robs@users.sourceforge.net | 0.1.3 | LGPL-2.1-or-later | `extern/soxr/LICENCE`, `extern/soxr/COPYING.LGPL`, `extern/soxr/AUTHORS` | https://sourceforge.net/projects/soxr/ |
+| WavPack (library; the part that reads and writes PCM and floating point files) — Copyright (c) 1998 - 2025 David Bryant | 5.9.0 | BSD-3-Clause | `extern/wavpack/COPYING` | https://www.wavpack.com — https://github.com/dbry/WavPack |
 | Intel Distribution of OpenVINO Toolkit runtime (openvino, CPU plugin, IR frontend, oneTBB redistributables) | 2024.6 | Apache-2.0 | `extern/OpenVINO/licensing/LICENSE`, `extern/OpenVINO/licensing/Apache_license.txt`, `extern/OpenVINO/licensing/redist.txt` | https://github.com/openvinotoolkit/openvino |
 | whisper.cpp prebuilt binaries (whisper, ggml, ggml-base, ggml-cpu-*, llama) — Copyright (c) Georgi Gerganov and the whisper.cpp / ggml contributors | b5454 | MIT | `extern/whisper-b5454/README.md` (licence section) | https://github.com/ggml-org/whisper.cpp |
 | AprilTag 3 (detector and tag36h11 family; mobile app only) — Copyright (C) 2013-2016, The Regents of The University of Michigan | commit b7c0ebe | BSD-2-Clause | `extern/apriltag/LICENSE.md` | https://github.com/AprilRobotics/apriltag |
@@ -60,4 +61,5 @@ stay under their upstream terms:
 - GNU GPL v3: `third_party/licenses/GPL-3.0-intel-deepfilternet.txt`
 - SIL Open Font License 1.1: `third_party/licenses/SourceSans3-OFL.md`
 - BSD 2-Clause: `extern/apriltag/LICENSE.md`
+- BSD 3-Clause: `extern/wavpack/COPYING`
 - GNU AGPL v3: `LICENSE`

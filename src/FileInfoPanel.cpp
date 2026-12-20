@@ -204,13 +204,13 @@ void FileInfoPanel::refresh()
     const bool session = d != nullptr && d->engine.isFileLoaded() && d->isSessionFile();
     const bool holds = session || (d != nullptr && d->engine.isFileLoaded()
                                    && (d->file.getFullPathName().isEmpty() || sc::canEmbedMetadata (d->file)));
-    const bool flac = holds && d->file.hasFileExtension ("flac");
+    const juce::String format = ! holds || ! d->file.hasFileExtension ("flac;wv") ? "" : d->file.hasFileExtension ("wv") ? "WavPack" : "FLAC";
     editable_ = holds;
-    note_.setText (d == nullptr ? "No file is open."
+    note_.setText (d == nullptr ? juce::String ("No file is open.")
                    : session ? "Saved in the session file, with the next Save or Save Metadata."
-                   : flac ? "Saved inside the FLAC file, with the next Save or Save Metadata."
+                   : format.isNotEmpty() ? "Saved inside the " + format + " file, with the next Save or Save Metadata."
                    : holds ? "Saved inside the WAV file (RIFF INFO), with the next Save or Save Metadata."
-                           : "These fields exist in WAV and FLAC files only: Save As one of them to add them.",
+                           : "These fields exist in WAV, FLAC and WavPack files only: Save As one of them to add them.",
                    juce::dontSendNotification);
 
     const int docId = d != nullptr ? d->id : -1;

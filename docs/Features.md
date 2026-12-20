@@ -41,13 +41,13 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   (**Render CSV**), and exports as JSON. Picking on the spectrogram sets the
   fundamental and adds harmonics, with a guide that snaps to them. Details:
   [docs/model-panel.md](model-panel.md).
-- **Formats**: WAV / AIFF / FLAC / MP3 / Ogg via JUCE AudioFormatManager
+- **Formats**: WAV / AIFF / FLAC / WavPack / MP3 / Ogg via JUCE AudioFormatManager
   (PCM 8/16/24/32-bit int, 32-bit float), up to 32+ channels — plus the audio
   track of video containers (.mp4/.m4a, .mkv, .avi, .webm, .mov, .wmv, .flv,
   .ts, .wma, .ac3, ...) through a vendored minimal FFmpeg build on Windows,
   and .mp4/.mov/.m4v/.3gp through AVFoundation on macOS (see **Video files**
-  below). Saved as WAV (32-bit float, every value kept), FLAC (24-bit, see
-  **FLAC files**), AIFF (24-bit) or Ogg Vorbis (lossy); AIFF and Ogg cut a
+  below). Saved as WAV or WavPack (32-bit float, every value kept, see
+  **WavPack files**), FLAC (24-bit, see **FLAC files**), AIFF (24-bit) or Ogg Vorbis (lossy); AIFF and Ogg cut a
   signal above 0 dBFS.
 - **Video window** (Windows, macOS): the picture of a video file in its own
   window, in step with the spectrogram — it follows playback, the playhead and,
@@ -213,8 +213,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   aside; Esc clears it.
   Window > **Media** (Ctrl+Shift+F) opens the **Media** panel (it was *Markers - Folder*;
   issue #117), detached into its own floating window like any other panel group
-  (it also appears in the Window menu, which lists the panels in alphabetical order). It lists the WAV
-  files of a folder (and of its subfolders, unless **Include Subfolders** is
+  (it also appears in the Window menu, which lists the panels in alphabetical order). It lists the WAV,
+  FLAC and WavPack files of a folder (and of its subfolders, unless **Include Subfolders** is
   unticked in the menu of the chevron between the folder path and
   **Browse...**; issue #142): the folder is scanned as soon as it is chosen -
   with **Browse...** or by typing its path, scanned after a short pause (or at
@@ -306,8 +306,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   itself using standard RIFF chunks — a `cue` chunk with one entry per marker at
   its start sample, plus a `LIST`/`adtl` sub-chunk containing one `labl`
   (title) and one `ltxt` (comment) entry per marker. The audio data is written
-  as IEEE float32 exactly as before. A FLAC holds the same chunks (see **FLAC
-  files**); other formats keep the plain JUCE writer.
+  as IEEE float32 exactly as before. FLAC and WavPack files hold the same chunks
+  (see **FLAC files**, **WavPack files**); other formats keep the plain JUCE writer.
 - **Drawing panel**: annotate the spectrogram with **text, arrows, rectangles
   and freehand strokes** in an adjustable colour/width/text size (the last-used
   values persist between sessions). Every drawing is stored in data coordinates
@@ -1243,8 +1243,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   programs. INFO fields the panel does not show (`IPRD`, ...) are kept as
   they were. Before this, a Save dropped the source file's INFO chunk.
   Texts are written in UTF-8; a field that is not valid UTF-8 reads as
-  Latin-1. A FLAC holds the same fields (issue #304); other formats show them
-  read-only with a note.
+  Latin-1. FLAC and WavPack files hold the same fields (issue #304); other
+  formats show them read-only with a note.
   Comments and Subject take **basic Markdown**, stored as typed: `# ` to
   `### ` headings, `- ` / `* ` bullets, `1. ` numbered items, `---` rules,
   `**bold**`, `*italic*`, `` `code` ``, `\` to escape a marker. The buttons
@@ -1909,7 +1909,7 @@ no encoders/filters/network) under **LGPL-2.1-or-later**, so it can be
 dynamically linked without affecting SpectroCraft's AGPL-3.0 licence — see
 `third_party/licenses/NOTICE.md` and `extern/ffmpeg/README.md`. Disable with
 `-DSPECTRO_ENABLE_FFMPEG=OFF`; on Linux the feature is simply absent (the
-built-in JUCE formats still cover WAV/AIFF/FLAC/MP3/Ogg).
+built-in formats still cover WAV/AIFF/FLAC/WavPack/MP3/Ogg).
 
 ---
 
@@ -4034,21 +4034,22 @@ uses:
 - **Embedded into Wav** — inside the WAV as RIFF chunks: `cue` + LIST/`adtl`
   (the classic DAW marker layout), a custom top-level `SCMD` chunk carrying the
   rest of the bundle as compact JSON, and the transcription in its own `SCTT`
-  chunk. A FLAC holds the same chunks (**Embedded into Flac**, issue #304, see
-  **FLAC files** below); the other formats cannot.
+  chunk. FLAC and WavPack files hold the same chunks (**Embedded into Flac**,
+  **Embedded into WavPack**, issue #304, see **FLAC files** and **WavPack
+  files** below); the other formats cannot.
 - **External Json file** — a sibling `<file>.meta.json` holding the same bundle
   (readable layout) plus the transcription; the WAV itself stays untouched.
 
 Opening a file picks the format automatically: an existing `.meta.json` wins,
 otherwise managed RIFF chunks inside the WAV are detected, and files with
-neither take the **default** for `.wav` and `.flac`, and **External** for
-everything else.
+neither take the **default** for `.wav`, `.flac` and `.wv`, and **External**
+for everything else.
 A file keeps whichever format it already uses — nothing is migrated silently.
 
 The default is chosen in **File → Metadata with no file open** (issue #119):
 **Embedded into Wav** or **External Json file** then applies to every document
-created in SpectroCraft (New, recordings, results in a new file...) and to WAV
-and FLAC files opened without any metadata. It is remembered; a new installation uses
+created in SpectroCraft (New, recordings, results in a new file...) and to WAV,
+FLAC and WavPack files opened without any metadata. It is remembered; a new installation uses
 **Embedded into Wav**.
 
 **File → Metadata** switches the active file between the two modes on demand:
@@ -4079,7 +4080,7 @@ calibrations when you don't want to rewrite a large audio file.
 - **Samples**: 24-bit integers (FLAC has no floating point; before, 16 bits). A
   24-bit file comes back bit for bit; a 32-bit float one is rounded to 24 bits
   (an error of half a step at most, 144 dB under full scale). For every bit of
-  a float file, save it as WAV.
+  a float file, save it as WAV or WavPack.
 - **Level**: a FLAC stops at 0 dBFS. A signal that goes above it (a float file
   can) is divided by the smallest power of two that makes it fit, instead of
   being cut. The factor is in the file, as the Vorbis comment
@@ -4103,6 +4104,29 @@ calibrations when you don't want to rewrite a large audio file.
   `extern/JUCE/modules/juce_audio_formats/codecs/juce_FlacAudioFormat.cpp`:
   JUCE cut the seek position to 31 bits (a FLAC over 2 GB could not be read past
   that point) and the length to 32 bits; re-apply if JUCE is updated.
+
+#### WavPack files (issue #304)
+
+- **Samples**: `.wv` files are saved as 32-bit float, lossless: every bit comes
+  back, levels above 0 dBFS included, so there is no factor to apply. The file is
+  a WAV's equal, smaller. Up to 4096 channels and any whole sample rate; a
+  file without any sample cannot be saved, and the message says so.
+- **Metadata**: a WavPack file keeps what stands before and after the samples in
+  the WAV it stands for. SpectroCraft stores there the header and the chunks of
+  the WAV it would have saved (`cue`, LIST/`adtl`, `SCTT`, `SCMD`, `bkdk`,
+  LIST/`INFO`, `DISP`), so the official tool gives that WAV back, byte for byte:
+  `wvunpack file.wv`. Save Metadata and File > Metadata work as for a WAV (the
+  audio blocks are copied as they are).
+- **Tags** (APEv2: title, cover art...) of the `.wv` the audio comes from are kept
+  by a save.
+- **Reading**: 8 to 32-bit integers, floats, and hybrid files: lossless with
+  their `.wvc` next to them, lossy without it. A save writes one lossless `.wv`;
+  the old `.wvc` is then no longer used. Not read: DSD, files older than
+  WavPack 4.0.
+- A `.wv` made from an AIFF or a CAF takes SpectroCraft's metadata after its own;
+  its original header is left as it is.
+- The library is WavPack 5.9.0 (`extern/wavpack`, BSD 3-Clause), about 115 KB of
+  the executable.
 
 Every document tracks whether its non-audio state differs from what is on disk
 (`FileDoc::metaDirty`, set by marker edits, storing/deleting/importing named
@@ -4140,6 +4164,8 @@ Clean separation into independent components (see `include/` + `src/`):
 | `TablesTrackView` (`src/TablesTrack.cpp`) | The dedicated-tables strip: draws every visible table parameter auto-scaled into its own plot area (same width as the data views, same left-axis width), with vertical zoom/pan driven by a `ValueScrollBar`, the blue time-selection band and red playhead over it, vertical yellow marker delimiter lines (no bracket line or titles on this strip), and hover readout of each curve's unscaled value at the cursor time. |
 | `SoundModel` (`src/SoundModel.cpp`), `ModelPanel` (`src/ModelPanel.cpp`), `src/ApplicationModel.cpp` | The Model panel (issue #40): the sound model's data, analysis (harmonic peaks above the local floor, noise spectra per state, the components above taken out), synthesis (additive lines, shaped noise) and JSON; the panel; and the actions on the active file (parameters from the tables, Compare, Render Selection, Render CSV, Export / Import, spectrogram picking). See `docs/model-panel.md`. |
 | `FlacMeta` (`src/FlacMeta.cpp`) | FLAC files (issue #304): the WAV's metadata chunks in APPLICATION blocks, the `SPECTROCRAFT_SCALE` factor of a signal above 0 dBFS and the reader that applies it, the tags and pictures kept. |
+| `WavpackFile` (`src/WavpackFile.cpp`) | WavPack files (issue #304): the reader (a `juce::AudioFormat` over `extern/wavpack`), the 32-bit float writer, and the WAV's header and metadata chunks in the file's wrapper, rewritten without touching the audio blocks. |
+| `AudioFormats` (`src/AudioFormats.cpp`) | `registerAudioFormats` (the app's FLAC and WavPack, then JUCE's formats) and `openRiffChunks` (the metadata chunks of a WAV, FLAC or WavPack file as one stream). |
 | `FileMeta` (`src/FileMeta.cpp`) | Unified per-file metadata bundle: serialises/parses the JSON that holds markers, saved selections, data tables, scale calibration, axis calibrations and Frequency Analysis settings; scans a WAV for managed RIFF chunks (`cue`, LIST/`adtl`, `SCTT`, `SCMD`). The transcription always travels in its own `SCTT` chunk (see `ScttChunk`). Also provides `migrateFileMetadata` (behind the CLI `--meta-mode` option): moves a WAV's whole metadata bundle between embedded chunks and `.meta.json` without opening it in the editor, reading each category from whichever source currently holds it. |
 | `MergeFiles` (`src/MergeFiles.cpp`) | Multi-file merge engine behind Shift + drag & drop: reads every source at its native rate in streaming chunks (+ markers from sidecar/embedded/cue), resamples all sources to the highest rate with SoXR, computes the sequence/parallel layout and builds the merged audio buffer (silence padding on missing channels) plus the merged marker list. `Application::mergeFilesIntoActiveDoc` applies a result to the active document (undoable append for same-rate sequence, whole-file replacement otherwise); `Application::createDocFromMerged` activates a fresh document from a standalone merge result. |
 | `VideoAudio` (`src/VideoAudio.cpp`, `src/VideoAudio_mac.mm`) | Video-container audio extraction (Windows + FFmpeg; macOS through an `AVAssetReader` reader that continues sequential reads and restarts at the requested time otherwise): a `juce::AudioFormatReader` over libavformat/libavcodec/libswresample that opens the first audio stream of .mp4/.mkv/.avi/etc., decodes it to float and positions reads sample-accurately via frame timestamps (seek-per-read, zero-fill beyond EOF). Registered after JUCE's basic formats so native files keep their usual readers; video-only containers are rejected. |

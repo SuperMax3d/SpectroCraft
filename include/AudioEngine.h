@@ -606,7 +606,11 @@ private:
     bool saveFileImpl (const juce::File& file) const;   // saveFile() without the diagnostic event
     bool saveWavWithMarkers (const juce::File& file) const;
     bool saveFlac (const juce::File& file) const;       // issue #304
-    std::vector<RiffPatchEntry> metadataChunks() const; // what a WAV or a FLAC holds besides the audio
+    bool saveWavpack (const juce::File& file) const;    // issue #304
+    /** Calls fn (samples, their number) with the audio, part by part. False when
+        fn says so, or when the audio cannot be read or no longer has this shape. */
+    bool forEachBlock (int chans, int64_t frames, const std::function<bool (const juce::AudioBuffer<float>&, int)>& fn) const;
+    std::vector<RiffPatchEntry> metadataChunks() const; // what a WAV, a FLAC or a WavPack file holds besides the audio
     bool commitSavedFile (const juce::TemporaryFile& temp, const juce::File& file) const;
 
     // RAII exclusive access to `buffer`: new audio blocks output silence,

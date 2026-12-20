@@ -9,6 +9,7 @@
 #include "AudioCpp.h"
 #include "Diagnostics.h"
 #include "FlacMeta.h"
+#include "WavpackFile.h"
 #include "ContentAwareTimeScale.h"
 #include "Recorder.h"
 #include "StartupTrace.h"
@@ -670,11 +671,15 @@ bool Application::completeSave (FileDoc& d, const juce::File& file, bool saveAs,
 
 juce::String Application::saveFailureText (const FileDoc& d, const juce::File& file)
 {
-    // A FLAC has limits a WAV does not have (issue #304); in a session only
-    // the main file's channels are written, so they are not the cause there.
-    if (sc::flac::isFlacFile (file) && !d.session.active ())
-        if (const auto why = sc::flac::limitNote (d.engine.numChannels (), d.engine.sampleRate ()); why.isNotEmpty ())
-            return "Could not save " + file.getFullPathName () + ". " + why;
+    // FLAC and WavPack have limits a WAV does not have (issue #304); in a
+    // session only the main file's audio is written, so its shape is not the cause.
+    juce::String why;
+    if (!d.session.active () && sc::flac::isFlacFile (file))
+        why = sc::flac::limitNote (d.engine.numChannels (), d.engine.sampleRate ());
+    else if (!d.session.active () && sc::wavpack::isWavpackFile (file))
+        why = sc::wavpack::limitNote (d.engine.numChannels (), d.engine.sampleRate (), d.engine.numSamples ());
+    if (why.isNotEmpty ())
+        return "Could not save " + file.getFullPathName () + ". " + why;
     return "Could not save " + file.getFullPathName () + " (folder not writable, file locked or disk full?)";
 }
 
@@ -1157,7 +1162,7 @@ bool Application::setActiveDocMetaMode (sc::MetaMode mode)
 
     const bool embeds = sc::canEmbedMetadata (d->file);
     if (!embeds && mode == sc::MetaMode::Embedded)
-        return false;   // only WAV and FLAC can carry the metadata
+        return false;   // the other formats cannot carry the metadata
 
     auto deleteLegacySidecars = [&] ()
     {
@@ -1240,7 +1245,7 @@ bool Application::saveActiveDocMeta (std::string* errOut)
     if (!embeds && d->metaMode == sc::MetaMode::Embedded)
     {
         if (errOut != nullptr)
-            *errOut = "Only WAV and FLAC files can carry embedded metadata.";
+            *errOut = "Only WAV, FLAC and WavPack files can carry embedded metadata.";
         return false;
     }
 

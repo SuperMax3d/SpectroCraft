@@ -18,7 +18,10 @@
 #include "Application.h"
 #include "AlertGate.h"
 #include "AudioEngine.h"
+#include "AudioFormats.h"
 #include "FlacMeta.h"
+#include "RiffChunks.h"
+#include "WavpackFile.h"
 #include "SpectralEngine.h"
 #include "MarkerManager.h"
 #include "UndoManager.h"
@@ -32067,6 +32070,7 @@ static void testWriteDataToNewChannels()
 #include "regression/disk_changes.inc"  // files changed / deleted on disk (issue #70)
 #include "regression/file_info.inc"     // File Info panel: WAV text metadata, Markdown (issue #67)
 #include "regression/flac_304.inc"      // FLAC: the level, the metadata and the tags kept in the file (#304)
+#include "regression/wavpack_304.inc"   // WavPack: every bit, the metadata of the WAV (#304)
 #include "regression/bss.inc"           // blind source separation (issue #68)
 #include "regression/stem_98.inc"          // Stem Separation: the simple view's description (issue #98)
 #include "regression/reverb.inc"        // reverberation analysis: the window on a recorded sweep or impulse
@@ -32598,6 +32602,10 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("flac #304: the level of a float file", testFlacLevel304);
     SC_RUN_TEST ("flac #304: the metadata inside the file", testFlacMetadata304);
     SC_RUN_TEST ("flac #304: tags, large chunks, broken files", testFlacBlocks304);
+    SC_RUN_TEST ("wavpack #304: every bit of the samples", testWavpackSamples304);
+    SC_RUN_TEST ("wavpack #304: the metadata inside the file", testWavpackMetadata304);
+    SC_RUN_TEST ("wavpack #304: files of other programs", testWavpackOfficialFiles304);
+    SC_RUN_TEST ("wavpack #304: large chunks, tags, broken files", testWavpackBlocks304);
     SC_RUN_TEST ("blind source separation: AuxIVA, ILRMA, cACGMM, FastMNMF2 (#68)", testBlindSeparation);
     SC_RUN_TEST ("blind source separation: the effect window (#68)", testBlindSeparationWindow);
     SC_RUN_TEST ("bench: blind source separation timings (SC_BENCH=1 only)", testBlindSeparationBench);

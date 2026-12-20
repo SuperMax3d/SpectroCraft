@@ -174,7 +174,7 @@ Outcome saveImpl (Context& ctx, const juce::File& target, bool saveAs)
     {
         if (!sc::canEmbedMetadata (target))
             return invalid ("meta", "\"sidecar\" or \"auto\" for this target",
-                            "embedded metadata needs a .wav or .flac target");
+                            "embedded metadata needs a .wav, .flac or .wv target");
         d.metaMode = sc::MetaMode::Embedded;
     }
     auto resultOf = [] (Application& app, FileDoc& doc, const juce::File& t, bool metaWritten) {

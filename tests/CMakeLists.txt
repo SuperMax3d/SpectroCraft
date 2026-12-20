@@ -74,7 +74,9 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/PitchCorrect.cpp
         ${CMAKE_SOURCE_DIR}/src/NoteSynth.cpp
         ${CMAKE_SOURCE_DIR}/src/PrintImages.cpp
+        ${CMAKE_SOURCE_DIR}/src/AudioFormats.cpp   # the formats read, and those that hold the metadata (issue #304)
         ${CMAKE_SOURCE_DIR}/src/FlacMeta.cpp   # metadata and level of FLAC files (issue #304)
+        ${CMAKE_SOURCE_DIR}/src/WavpackFile.cpp   # WavPack files (issue #304)
         ${CMAKE_SOURCE_DIR}/src/RiffInfo.cpp   # WAV text metadata: LIST/INFO + DISP (issue #67)
         ${CMAKE_SOURCE_DIR}/src/Markdown.cpp   # basic Markdown of the File Info panel (issue #67)
         ${CMAKE_SOURCE_DIR}/src/FileInfoPanel.cpp   # File Info panel (issue #67)
@@ -179,6 +181,7 @@ target_link_libraries (SpectroCraftTests
         sc_video_scaler_core   # Video picture scaling core
         soxr         # SoXR resampler (LGPL-2.1), same engine Audacity uses
         soundtouch   # SoundTouch tempo change (LGPL-2.1)
+        wavpack      # WavPack files (BSD 3-Clause)
         juce::juce_audio_basics
         juce::juce_audio_devices
         juce::juce_audio_formats
