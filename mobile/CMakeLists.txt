@@ -71,6 +71,7 @@ set (SC_ENGINE_SOURCES
     ${SC_ROOT}/src/FlacMeta.cpp          # metadata and level of FLAC files (issue #304)
     ${SC_ROOT}/src/MarkerManager.cpp
     ${SC_ROOT}/src/MusicSheet.cpp        # FileDoc's music sheet (issue #225)
+    ${SC_ROOT}/src/Report.cpp            # FileDoc's reports (issue #311)
     ${SC_ROOT}/src/Measures.cpp
     ${SC_ROOT}/src/Resampler.cpp
     ${SC_ROOT}/src/RiffInfo.cpp

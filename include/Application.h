@@ -999,6 +999,14 @@ public:
         refreshes the Selection panel). */
     std::function<void()> onSavedSelectionsChanged;
 
+    // ---- Reports (issue #311; Window > Report) -----------------------------
+    /** The Report panel re-reads the active document's reports (an edit by AI
+        control, an undo that moved their places). */
+    std::function<void()> onReportsChanged;
+    /** After a change of `d`'s reports (the active document when null): its
+        metadata is dirty; `notify` also calls onReportsChanged. */
+    void reportsChanged (FileDoc* d = nullptr, bool notify = true);
+
     // ---- Issues (issue #258; Window > Issues) ------------------------------
     /** The Issues panel re-reads the active document's list. */
     std::function<void()> onIssuesChanged;
@@ -1455,6 +1463,7 @@ public:
         sc::session::Session session;   // issue #21
         std::vector<sc::issues::Place> issuePlaces;   // issue #258
         sc::csec::SectionList sections;               // issue #283
+        std::vector<sc::report::Place> reportPlaces;  // issue #311
     };
 
     TimeAnchoredState captureTimeAnchored () const;

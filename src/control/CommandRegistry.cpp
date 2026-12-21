@@ -419,6 +419,7 @@ CommandRegistry::CommandRegistry()
     registerPythonCommands (*this);
     registerDiagCommands (*this);
     registerSelectionCommands (*this);
+    registerReportCommands (*this);
 }
 
 void CommandRegistry::add (Spec s)

@@ -457,6 +457,17 @@ public:
     double getFreqHi() const { return fHi_; }
     double getDbTop() const { return dbTop_; }
     double getDbBottom() const { return dbBottom_; }
+    /** Sets both display windows (a Report reference shown again, issue
+        #311); auto zoom-fit goes off. */
+    void setDisplayRanges (double fLo, double fHi, double dbBottom, double dbTop)
+    {
+        if (fHi > fLo) { fLo_ = fLo; fHi_ = fHi; }
+        if (dbTop > dbBottom) { dbBottom_ = dbBottom; dbTop_ = dbTop; }
+        zoomFitAuto_ = false;
+        repaint();
+    }
+    /** The graph with its axes, below the controls (a Report reference's picture). */
+    juce::Rectangle<int> graphArea() const { return getLocalBounds().withTrimmedTop (topHeight()); }
 
     // "Zoom Fit" auto mode: while on, a new or changed time selection zoom-fits
     // both display ranges automatically (including every displayed stored

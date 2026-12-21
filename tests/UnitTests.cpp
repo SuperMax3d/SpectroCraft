@@ -4320,7 +4320,7 @@ const int kNumPanels = 10;
         // +1 "Allow AI control (localhost)" when the control server is built
         // in (separators are not counted by getNumItems). The Diagnostic Log
         // toggle moved to the Help menu (issue #11).
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");   // + Configuration (#234), Issues (#258), Stereo Pan Control (#285), Scale (#307)
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu lists every panel");   // + Configuration (#234), Issues (#258), Stereo Pan Control (#285), Scale (#307), Report (#311)
 
         // The toggle is checked by default; clicking it flips the setting and
         // persists it to the store file immediately.
@@ -4456,7 +4456,7 @@ const int kNumPanels = 10;
 
         const int wIdx = windowMenuIndex (*win);
         juce::PopupMenu wm = win->getMenuForIndex (wIdx, "Window");
-        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");   // + Music Sheet (#225), Configuration (#234), Issues (#258), Stereo Pan Control (#285), Scale (#307)
+        CHECK (wm.getNumItems () == 2 + kNumPanels + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kScControlMenuItems, "Window menu still lists every panel");   // + Music Sheet (#225), Configuration (#234), Issues (#258), Stereo Pan Control (#285), Scale (#307), Report (#311)
 
         // Reopening a closed panel from the Window menu works after restart too.
         win->menuItemSelected (MainWindow::MenuIDs::WindowPanelBase + 4, wIdx);   // tables
@@ -32159,6 +32159,7 @@ static void testWriteDataToNewChannels()
 #include "regression/colour_map_293.inc"   // Spectral Controls > Color Map remembered, per channel count for Stereo Pan (#293)
 #include "regression/ruler_295.inc"        // The top time ruler above the Music Sheet / Tables tracks, not under them (#295)
 #include "regression/scale_307.inc"        // Time rulers in the axis' unit at every zoom, the Scale form as a dock panel (#307)
+#include "regression/report_311.inc"       // The Report panel: reports on pages, references, exports, AI control (#311)
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32478,6 +32479,11 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("top ruler: the window with the Music Sheet track (#295)", testRuler295Window);
     SC_RUN_TEST ("time rulers: the axis' unit at every zoom (#307)", testRulerLabels307);
     SC_RUN_TEST ("scale form: a dock panel, its place remembered (#307)", testScalePanel307);
+    SC_RUN_TEST ("report: the model, markup, edits, JSON, places (#311)", testReportModel311);
+    SC_RUN_TEST ("report: pages, contents, clicks, HTML and PDF (#311)", testReportLayout311);
+    SC_RUN_TEST ("report: saved with the file, places follow the edits and undo (#311)", testReportFile311);
+    SC_RUN_TEST ("report: the panel, typing, references, links, exports (#311)", testReportPanel311);
+    SC_RUN_TEST ("report: AI control report.* (#311)", testReportMcp311);
     SC_RUN_TEST ("colour map: follows the open file's channel count (#293)", testColourMapFollowsChannels293);
     SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);
     SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);

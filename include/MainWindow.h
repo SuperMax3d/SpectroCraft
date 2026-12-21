@@ -31,6 +31,7 @@
 #include "ModelPanel.h"
 #include "MusicSheetPanel.h"
 #include "IssuesPanel.h"   // Window > Issues (issue #258)
+#include "ReportPanel.h"   // Window > Report (issue #311)
 #include "MusicTrack.h"
 #include "FileInfoPanel.h"   // WAV text metadata (issue #67)
 #include "MarkersFolder.h"   // folder-wide marker search panel (#93)
@@ -966,6 +967,20 @@ public:
     /** Window > Stereo Pan Control (issue #285; was a window under Effects):
         opens the dock panel "stereopan". */
     void showStereoPanControlPanel();
+    // ---- Report panel (issue #311; include/ReportPanel.h) ----
+    /** Opens the Report panel (it floats the first time). */
+    void showReportPanel();
+    ReportPanel* getReportPanel() const noexcept { return reportPanel_.get(); }
+    /** A view of the active file as a report reference: its picture and what
+        it takes to show it again (Insert in the panel, report.insertView). */
+    bool captureReportView (sc::report::RefKind kind, sc::report::Block& out, juce::String& error) override;
+    /** Update Picture: the reference's view shown again, then captured. */
+    bool recaptureReportView (const sc::report::Reference& ref, sc::report::Block& out, juce::String& error);
+    /** A double-click on a reference: its view, settings and selection back. */
+    void showReportReference (const sc::report::Reference& ref) override;
+    /** A double-click on a link: its place selected and brought into view. */
+    void followReportLink (const sc::report::LinkTarget& target);
+    void reportsChangedByControl (int reportId) override;
     sc::panctl::PanControlView* stereoPanControlPanel() const noexcept { return panCtlPanel_.get(); }
     /** Effects > Reverberation Analysis...: EDT, T20, T30, clarity per band from a recorded sweep or impulse. */
     void showReverbWindow();
@@ -1318,6 +1333,7 @@ private:
     bool tutorialOpensMenus_ = true;                          // tests: no real popup menus
     std::unique_ptr<ConfigurationPanel> configPanel_;         // Window > Configuration (issue #234); closed by default
     std::unique_ptr<IssuesPanel> issuesPanel_;                // Window > Issues (issue #258); closed by default
+    std::unique_ptr<ReportPanel> reportPanel_;                // Window > Report (issue #311); closed by default
     void submitIssue (const juce::String& description, sc::issues::Severity severity);
     // The Music Sheet's dedicated track (issue #225) above the data views, with its separator.
     std::unique_ptr<MusicTrackView> musicTrack;

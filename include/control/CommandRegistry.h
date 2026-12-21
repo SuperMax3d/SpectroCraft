@@ -244,6 +244,7 @@ void registerViewCommands (CommandRegistry&);
 void registerTransportCommands (CommandRegistry&);
 void registerAiCommands (CommandRegistry&);
 void registerMeasureCommands (CommandRegistry&);
+void registerReportCommands (CommandRegistry&);   // report.* (issue #311)
 void registerEditCommands (CommandRegistry&);
 void registerPythonCommands (CommandRegistry&);
 void registerDiagCommands (CommandRegistry&);

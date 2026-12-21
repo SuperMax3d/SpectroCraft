@@ -581,6 +581,20 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `TrackLayout`, the gaps passed to `drawSystem`; worked out from the first bar so panning keeps the same bars;
   `MusicTrackView::barLineNear` only drags lines drawn at their time); a click on a greyed field of the panel shows
   why in a bubble (`MusicSheetPanel::fieldHint` / `showFieldHint` / `shownHint`). Tests `tests/regression/music_227d.inc`.
+- Report panel (issue #311; Window > Report, dock id `report`, closed by default, floats the first time,
+  `MainWindow::showReportPanel`): word-processor reports kept in `FileDoc::reports` (metadata key `reports`, the
+  pictures' bytes inside; warped by `FileDoc::remapFor*`, places restored by undo through `Patch::oldReportPlaces` /
+  `newReportPlaces`, `Application::reportsChanged` / `onReportsChanged`). The model is the headless
+  `include/Report.h` + `src/Report.cpp` (`sc::report`: `ReportSet` / `Report` / `Block` / `Para` / `Run` / `CharFmt`,
+  JSON, inline markup and `blocksFromMarkdown`, `Pos` / `Slot` and the edits, `numberBlocks`, `placesOf` / `warp`; the
+  mobile app compiles it), the pages `include/ReportLayout.h` (`layoutPara`, `layoutReport` with a `LayoutCache`,
+  `hitTest`, `caretBox`, `selectionBoxes`, `paintPage`, `renderPages`, `toHtml`), the PDF our own
+  `include/ReportPdf.h` (a `LowLevelGraphicsContext` writing PDF operators: glyph outlines as forms, an invisible
+  Helvetica text layer, bookmarks, links), the panel `include/ReportPanel.h` (toolbar, `PageView` with
+  `TextInputTarget` and picture drops, its own undo per report). References are captured and shown again by
+  `MainWindow::captureReportView` / `recaptureReportView` / `showReportReference` / `followReportLink` (also
+  `UiBridge` for AI control `report.*` in `src/control/commands/Report.cpp`). Behaviour: `docs/report.md`; tests
+  `tests/regression/report_311.inc` (`SC_REPORT311_SNAPSHOT=<folder>` writes pages, panel, HTML and PDF).
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation

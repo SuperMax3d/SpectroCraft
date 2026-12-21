@@ -2190,6 +2190,13 @@ int Application::createIssue (const juce::String& description, sc::issues::Sever
     return id;
 }
 
+void Application::reportsChanged (FileDoc* d, bool notify)
+{
+    if (d == nullptr) d = doc();
+    if (d != nullptr) d->metaDirty = true;   // saved with the file's metadata (issue #311)
+    if (notify && onReportsChanged) onReportsChanged();
+}
+
 void Application::issuesChanged()
 {
     if (auto* d = doc()) d->metaDirty = true;   // saved with the file's metadata
@@ -6292,6 +6299,9 @@ void Application::restorePatchSideState (FileDoc* d, const Patch& p, bool isRedo
         d->sections = isRedo ? p.newSections : p.oldSections;
         syncPlaybackSkips ();
         if (onSectionsChanged) onSectionsChanged ();
+        // The reports' places (issue #311).
+        sc::report::restorePlaces (d->reports, isRedo ? p.newReportPlaces : p.oldReportPlaces);
+        if (onReportsChanged) onReportsChanged ();
     }
 
     // The table rows moved back with the audio: refresh the Tables panel and
@@ -6321,6 +6331,7 @@ Application::TimeAnchoredState Application::captureTimeAnchored () const
         t.music         = d->musicSheet;   // issue #225
         t.issuePlaces   = sc::issues::placesOf (d->issues);   // issue #258
         t.sections      = d->sections;                        // issue #283
+        t.reportPlaces  = sc::report::placesOf (d->reports);  // issue #311
         t.session       = d->session;  // file offsets warp too (issue #21)
     }
     return t;
@@ -6341,6 +6352,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
     p.oldMusic     = before.music;
     p.oldIssuePlaces = before.issuePlaces;
     p.oldSections  = before.sections;
+    p.oldReportPlaces = before.reportPlaces;
     p.newPlayhead  = playhead;
     p.newSel       = selection;
     if (d != nullptr)
@@ -6352,6 +6364,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
         p.newMusic     = d->musicSheet;
         p.newIssuePlaces = sc::issues::placesOf (d->issues);
         p.newSections  = d->sections;
+        p.newReportPlaces = sc::report::placesOf (d->reports);
         if (before.session != d->session)
         {
             p.hasSessionState = true;

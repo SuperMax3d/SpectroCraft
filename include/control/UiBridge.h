@@ -5,6 +5,7 @@
 // Rule: no command ever calls menuItemSelected, runModalLoop, a FileChooser or
 // showEditError - the bridge only exposes non-blocking UI operations.
 #include <JuceHeader.h>
+#include "Report.h"
 #include <atomic>
 #include <functional>
 
@@ -82,6 +83,20 @@ public:
     }
     /** Issue #207: the Frequency Analysis panel re-reads its settings. */
     virtual void frequencyAnalysisChanged() {}
+
+    /** Issue #311: a view of the active file as a report reference (the
+        Report panel's Insert): its picture and what shows it again. */
+    virtual bool captureReportView (sc::report::RefKind kind, sc::report::Block& out, juce::String& error)
+    {
+        juce::ignoreUnused (kind, out);
+        error = "needs the open window";
+        return false;
+    }
+    /** Issue #311: a reference's view, settings and selection shown again. */
+    virtual void showReportReference (const sc::report::Reference& ref) { juce::ignoreUnused (ref); }
+    /** Issue #311: a command changed the active file's reports; `reportId` > 0
+        is shown in the panel (and the panel opened). */
+    virtual void reportsChangedByControl (int reportId) { juce::ignoreUnused (reportId); }
 };
 
 } // namespace sc::control

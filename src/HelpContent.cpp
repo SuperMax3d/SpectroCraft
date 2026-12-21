@@ -166,6 +166,18 @@ const std::vector<Topic>& topics()
           "adds a stamped comment; F2 edits the description (or the comment), a slow second click a time, a "
           "description or a comment. Right-click to Resolve / Reopen, change the Severity or Delete (also DEL); Sort and Show "
           "choose what is listed. The issues are saved with the file.", {} },
+        { "p-report", "panels", "Report",
+          "Reports about the file (Window > Report; closed until you open it), written on pages like in a word "
+          "processor and saved with the file. **New** (the + button) starts one with a title block and the table of "
+          "contents; a file can have several. Type on the page; the toolbar sets the paragraph style (headings are "
+          "numbered and listed in the contents), the font, size, colour, bold / italic / underline / strike, the "
+          "alignment and lists. **Insert** adds a picture from a file (or drop it on the page), a view of the file "
+          "(spectrogram, waveform, Frequency Analysis graph, video frame, table graph), a table, a page break, the "
+          "contents, the list of figures and the title block. A **double-click on a view** shows it again: its time "
+          "window, selection and settings; Update Picture (right-click) captures it again. **Ctrl+K** links the "
+          "selected text to the time selection; a double-click on the link goes there. Views and links follow the "
+          "edits of the audio like the markers. Report > Properties sets the title, author, date, page size and "
+          "heading numbers; **Export** saves as HTML or PDF, or prints. Ctrl+wheel zooms the pages.", {} },
         { "p-help", "panels", "Help and tutorials",
           "This panel (F1). **Topics** explain each part; **All Tutorials** play short guided tours that drive the "
           "application while subtitles say what is done. Click the orange play mark of a tutorial or of a topic to "

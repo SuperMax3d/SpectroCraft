@@ -145,7 +145,7 @@ struct MetaBundle
          haveTranscription = false, haveTables = false, haveVideoTracks = false,
          haveAxes = false, haveSession = false, haveSoundModel = false, haveMusicSheet = false,
          haveStoredPlots = false, haveSoundMapPoint = false, haveMicCompensation = false,
-         haveIssues = false, haveSections = false;
+         haveIssues = false, haveSections = false, haveReports = false;
 
     /** Session (issue #21): the referenced files with their lanes and
         offsets, as written by sc::session::toVar (kept as JSON here; the
@@ -177,6 +177,9 @@ struct MetaBundle
     /** Collapsible sections on the time axis (issue #283), each with its
         collapsed state, as written by sc::csec::SectionList::toVar (kept as JSON). */
     juce::var sections;
+    /** Reports (issue #311, Window > Report): the file's reports, pictures
+        included, as written by sc::report::ReportSet::toVar (kept as JSON). */
+    juce::var reports;
 
     /** True when the bundle holds anything worth persisting. */
     bool hasContent() const
@@ -189,7 +192,8 @@ struct MetaBundle
             || (storedPlots.isArray() && storedPlots.size() > 0)
             || soundMapPoint.isObject() || micCompensation.isObject()
             || (issues.isObject() && issues.getProperty ("items", {}).size() > 0)
-            || (sections.isObject() && sections.getProperty ("items", {}).size() > 0);
+            || (sections.isObject() && sections.getProperty ("items", {}).size() > 0)
+            || (reports.isObject() && reports.getProperty ("items", {}).size() > 0);
     }
 };
 
