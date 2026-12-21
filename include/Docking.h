@@ -348,6 +348,10 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     void userTriedToCloseWindow() override;
     int getDesktopWindowStyleFlags() const override;
+    /** Windows: the title strip is the window's caption for the system (it
+        drags the window, so Aero Snap, a double-click maximises), its buttons
+        and a right-click stay ours (Max's review of PR #312). */
+    WindowControlKind findControlAtPoint (juce::Point<float>) const override;
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
@@ -366,7 +370,10 @@ public:
         edges, like a maximised OS window); off restores the former bounds.
         Moving the title strip of a maximised window restores it first. */
     void setMaximised (bool);
-    bool isMaximised() const noexcept { return maximised_; }
+    /** Windows: the system's maximise (Aero Snap to the top of the screen, a
+        double-click on the strip, Win+Up), so the system's state; elsewhere
+        our own. */
+    bool isMaximised() const;
     /** Minimise: collapse to the title strip (it stays on screen, the same
         button brings the panels back). A floating panel has no taskbar
         button, so an OS minimise could leave it out of reach on Windows. */
@@ -388,6 +395,9 @@ private:
     class Holder;
 
     int collapsedHeight() const noexcept { return style::kTitleStripH + 2 * style::kWindowFrame; }
+    /** Windows: keeps the bounds a restore goes back to (the system maximises
+        the window itself: Aero Snap, a double-click on the strip). */
+    void noteNormalBounds();
 
     DockManager& mgr_;
     DockArea area_;
@@ -395,6 +405,7 @@ private:
     std::unique_ptr<Holder> holder_;
     bool maximised_ = false, collapsed_ = false, alwaysOnTop_ = false;
     juce::Rectangle<int> restoreBounds_;   // before maximising
+    bool systemMaximising_ = false;        // Windows: setMaximised is asking the system
     int restoreHeight_ = 0;                // before collapsing
 
     JUCE_DECLARE_NON_COPYABLE (FloatingWindow)
@@ -516,10 +527,23 @@ public:
     std::function<juce::Component*()> getMainWindow;             // floating windows stay near / above it
 
     // ------------------------------------------------------- floating windows
+    /** Whether each floating window has its own taskbar button (Windows;
+        Window > Configuration > View). Off until the owner sets it; a change
+        re-creates the open windows' native windows. Their name, which the
+        taskbar shows, is their panels' titles. */
+    void setFloatersOnTaskbar (bool on);
+    bool floatersOnTaskbar() const noexcept { return floatersOnTaskbar_; }
     int numFloatingWindows() const noexcept { return (int) floaters_.size(); }
     FloatingWindow* floatingWindow (int i) const;
     void bringFloatingWindowsToFront();
     void setFloatingWindowsVisible (bool);
+    /** A floating window made while the main window (getMainWindow) is not
+        shown yet - the layout restored at start - stays hidden until the main
+        window shows: Windows orders the taskbar buttons by when the windows
+        appear, and the main window comes first (Max's review of PR #312). The
+        main window calls this once it is visible. */
+    void showFloatersHeldForMainWindow();
+    int numFloatersHeldForMainWindow() const noexcept { return (int) heldForMain_.size(); }
     void closeFloatingWindow (FloatingWindow&);
     /** All dock areas: the main one, then one per floating window. */
     std::vector<DockArea*> areas() const;
@@ -607,6 +631,9 @@ private:
     juce::StringArray closedByDefault_;
     std::unique_ptr<DockArea> mainArea_;
     std::vector<std::unique_ptr<FloatingWindow>> floaters_;
+    bool floatersOnTaskbar_ = false;
+    std::vector<juce::Component::SafePointer<FloatingWindow>> heldForMain_;   // hidden until the main window shows
+    void nameFloaters();   // each one after its panels (the taskbar's text)
     std::vector<std::unique_ptr<juce::Component>> retired_;
     std::unique_ptr<DragSession> drag_;
     int uidCounter_ = 0;

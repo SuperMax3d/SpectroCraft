@@ -11,6 +11,7 @@
 #include "Session.h"             // sc::session::Session (files of a session, issue #21)
 #include "MusicSheet.h"          // sc::music::Sheet (notes and bar lines, issue #225)
 #include "IssueTracker.h"        // sc::issues::Place (issues' places, issue #258)
+#include "Report.h"              // sc::report::Place (reports' places, issue #311)
 #include "CollapsibleSections.h" // sc::csec::SectionList (collapsible sections, issue #283)
 #include <vector>
 #include <array>
@@ -160,6 +161,9 @@ struct Patch
     std::vector<sc::issues::Place> oldIssuePlaces, newIssuePlaces;
     // The collapsible sections (issue #283), moved by the same edits like the markers.
     sc::csec::SectionList oldSections, newSections;
+    // The places of the reports' references and links (issue #311), warped by
+    // the same edits; only the places come back (the reports' text stays).
+    std::vector<sc::report::Place> oldReportPlaces, newReportPlaces;
     static constexpr int kSnapshotSlots = 8;
     std::array<SnapshotSlotChange, kSnapshotSlots> snapshotSlots {};
     // Same for the curve snapshots stored in the Freq/Amp analysis modes.

@@ -576,6 +576,31 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     issuesPanel_->onCloseRequested = [this] { setPanelVisible ("issues", false); };
     // Window > Scale (issue #307; a window of its own until then): the active
     // file's axes.
+    // Window > Report (issue #311): the active file's reports.
+    reportPanel_ = std::make_unique<ReportPanel> (app);
+    reportPanel_->onCloseRequested = [this] { setPanelVisible ("report", false); };
+    reportPanel_->onCapture = [this] (sc::report::RefKind k, sc::report::Block& b, juce::String& e) { return captureReportView (k, b, e); };
+    reportPanel_->onRecapture = [this] (const sc::report::Reference& r, sc::report::Block& b, juce::String& e) { return recaptureReportView (r, b, e); };
+    reportPanel_->onOpenReference = [this] (const sc::report::Reference& r) { showReportReference (r); };
+    reportPanel_->onFollowLink = [this] (const sc::report::LinkTarget& t) { followReportLink (t); };
+    reportPanel_->currentPlaceLink = [this]
+    {
+        if (! app.audioEngine().isFileLoaded()) return juce::String();
+        double lo = 0.0, hi = 0.0;
+        if (const auto* d = app.doc(); d != nullptr && ! d->spectralSel.empty())
+        {
+            juce::Rectangle<double> b;
+            for (const auto& sh : d->spectralSel.shapes())
+                if (! sh.subtract) b = b.isEmpty() ? sh.boundingBox() : b.getUnion (sh.boundingBox());
+            lo = b.getY();
+            hi = b.getBottom();
+            if (app.selection.isEmpty() && b.getWidth() > 0.0)
+                return sc::report::placeLink (b.getX(), b.getRight(), lo, hi);
+        }
+        if (! app.selection.isEmpty())
+            return sc::report::placeLink (app.selection.getStart(), app.selection.getEnd(), lo, hi);
+        return sc::report::placeLink (app.playhead, -1.0);
+    };
     scalePanel_ = std::make_unique<ScaleFormPanel> (app);
     scalePanel_->onCloseRequested = [this] { setPanelVisible ("scale", false); };
     scalePanel_->onPickRequest = [this] (int entryIndex, ScaleFormPanel::PickAction action)
@@ -766,6 +791,10 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     }
     dock_ = std::make_unique<sc::dock::DockManager> ();
     dock_->getMainWindow = [this] () -> juce::Component* { return this; };
+   #if JUCE_WINDOWS
+    // Configuration > View: a taskbar button per floating window (on for a new user).
+    dock_->setFloatersOnTaskbar (app.settings.floatingTaskbarIcons);
+   #endif
     dock_->registerPanel ({ "editor", "Editor", editorSlots_["editor"].get (), false, 900, 600 });
     // A click on a document's Editor tab makes that document the active one.
     dock_->onActiveTabChanged = [this] (const juce::String& id)
@@ -784,8 +813,9 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
             const bool config = (juce::String (e.id) == "config");  // its rows, no scrolling
             const bool pan = (juce::String (e.id) == "stereopan");  // its map (issue #285)
             const bool scale = (juce::String (e.id) == "scale");    // its three columns, as the window it was (issue #307)
-            dock_->registerPanel ({ e.id, e.name, c, true, scale ? 690 : pan ? 640 : map ? 900 : wide ? 780 : (help || config) ? 440 : 340,
-                                    scale ? 400 + sc::dock::style::kTabStripH : pan ? 490 : map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
+            const bool report = (juce::String (e.id) == "report");  // a page and its toolbar (issue #311)
+            dock_->registerPanel ({ e.id, e.name, c, true, report ? 860 : scale ? 690 : pan ? 640 : map ? 900 : wide ? 780 : (help || config) ? 440 : 340,
+                                    report ? 900 : scale ? 400 + sc::dock::style::kTabStripH : pan ? 490 : map ? 700 : wide ? 480 : help ? 720 : config ? 380 : 300 });
         }
     dock_->setClosedByDefault ("fileinfo");   // issue #67: also in layouts saved before it existed
     dock_->setClosedByDefault ("markersfolder");   // #93: floats on demand from the Folder... button
@@ -796,6 +826,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     dock_->setClosedByDefault ("issues");   // #258: off for new users; the first time, in the top-left group
     dock_->setClosedByDefault ("stereopan");   // #285: off for new users, opened from the Window menu
     dock_->setClosedByDefault ("scale");   // #307: off for new users, opened from the Scale... menu items or the Window menu
+    dock_->setClosedByDefault ("report");   // #311: off for new users, opened from the Window menu
     // A panel with no remembered place joins its default group (the one of
     // Frequency Analysis or Spectral Controls).
     for (const auto& e : leftPanelEntries ())
@@ -803,8 +834,8 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         const juce::String id (e.id);
         if (id == "soundmap" || id == "help")
             continue;   // no buddy: the first time it floats, centred on the main window (#146, #238)
-        if (id == "soundmap" || id == "config" || id == "stereopan" || id == "scale")
-            continue;   // no buddy: the first time it floats, centred on the main window (#146, #234, #285, #307)
+        if (id == "soundmap" || id == "config" || id == "stereopan" || id == "scale" || id == "report")
+            continue;   // no buddy: the first time it floats, centred on the main window (#146, #234, #285, #307, #311)
         dock_->setDefaultBuddy (id, e.defaultTop ? (id == "fft" ? "history" : "fft")
                                                  : (id == "controls" ? "markers" : "controls"));
     }
@@ -1222,6 +1253,11 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     {
         if (issuesPanel_) issuesPanel_->refresh();
     };
+    // Reports (issue #311): an edit by AI control, an undo that moved their places.
+    app.onReportsChanged = [this]
+    {
+        if (reportPanel_) reportPanel_->refresh();
+    };
     // Collapsible sections (issue #283): the time window Application kept
     // (its start and shown length), then every track redraws with the
     // collapsed time skipped.
@@ -1533,6 +1569,7 @@ MainWindow::~MainWindow()
     app.onDrawingSelectionChanged = nullptr;
     app.onSavedSelectionsChanged = nullptr;
     app.onIssuesChanged = nullptr;
+    app.onReportsChanged = nullptr;
     app.onSectionsChanged = nullptr;
     app.issuesPanelShown = nullptr;
     app.onSoundModelChanged = nullptr;
@@ -2071,6 +2108,7 @@ const char* MainWindow::panelIdFor (juce::Component* c) const
     if (c == issuesPanel_.get())        return "issues";
     if (c == panCtlPanel_.get())        return "stereopan";
     if (c == scalePanel_.get())         return "scale";
+    if (c == reportPanel_.get())        return "report";
     return nullptr;
 }
 
@@ -2123,6 +2161,9 @@ std::vector<MainWindow::LeftPanelEntry> MainWindow::leftPanelEntries() const
         // Scale (issue #307; was a window): closed everywhere until opened from
         // a Scale... menu item or the Window menu; floats the first time.
         { "scale",       "Scale",              true  },
+        // Report (issue #311): closed everywhere until opened from the Window
+        // menu; floats the first time.
+        { "report",      "Report",             true  },
     };
 }
 
@@ -2164,6 +2205,7 @@ juce::Component* MainWindow::panelForId (const juce::String& id) const
     if (id == "issues")      return issuesPanel_.get ();
     if (id == "stereopan")   return panCtlPanel_.get ();
     if (id == "scale")       return scalePanel_.get ();
+    if (id == "report")      return reportPanel_.get ();
     return nullptr;
 }
 
@@ -2417,7 +2459,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockGroup ({ "tables", "video" }), 0.26 } }), 0.57 },
             { dockSplit (false, {
                   { dockGroup ({ "controls", "drawing" }), 0.55 },
-                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale" });
+                  { dockGroup ({ "fft" }), 0.45 } }), 0.23 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale", "report" });
 
     if (id == "analysis")
         // A wide Frequency Analysis beside the Editor, three groups below.
@@ -2428,7 +2470,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
             { dockSplit (true, {
                   { dockGroup ({ "controls", "selection", "drawing" }), 0.34 },
                   { dockGroup ({ "markers", "transcription", "history" }), 0.33 },
-                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale" });
+                  { dockGroup ({ "tables", "actions", "python", "video" }), 0.33 } }), 0.34 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale", "report" });
 
     if (id == "video")
         // The picture large above the Editor.
@@ -2440,7 +2482,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
                   { dockSplit (true, {
                         { dockGroup ({ "video" }), 0.55 },
                         { dockGroup ({ "controls", "fft" }), 0.45 } }), 0.46 },
-                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale" });
+                  { dockGroup ({ "editor" }), 0.54 } }), 0.8 } }), { "model", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale", "report" });
 
     // "default": the classic arrangement - a left column with two groups
     // beside the Editor. Frequency Analysis is the selected tab, Model sits
@@ -2450,7 +2492,7 @@ juce::var MainWindow::builtInWorkspaceLayout (const juce::String& id) const
         { dockSplit (false, {
               { dockGroup ({ "fft", "python", "tables", "model", "video" }, "fft"), 0.52 },
               { dockGroup ({ "controls", "markers", "transcription", "selection", "drawing" }), 0.48 } }), 0.245 },
-        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale" });
+        { dockGroup ({ "editor" }), 0.755 } }), { "history", "actions", "fileinfo", "markersfolder", "soundmap", "musicsheet", "help", "config", "issues", "stereopan", "scale", "report" });
 }
 
 std::vector<sc::dock::Workspaces::Entry> MainWindow::builtInWorkspaces() const
@@ -2494,6 +2536,7 @@ juce::var MainWindow::legacyLeftLayout() const
     closed.addIfNotAlreadyThere ("issues");
     closed.addIfNotAlreadyThere ("stereopan");
     closed.addIfNotAlreadyThere ("scale");
+    closed.addIfNotAlreadyThere ("report");
     juce::StringArray top = ids (sep < 0 ? saved : saved.substring (0, sep));
     juce::StringArray bottom = ids (sep < 0 ? juce::String () : saved.substring (sep + 1));
     for (const auto& id : closed)
@@ -2857,6 +2900,10 @@ void MainWindow::timerCallback()
 void MainWindow::visibilityChanged()
 {
     DocumentWindow::visibilityChanged();
+    // The floating windows of the layout restored at start show after this
+    // window, so its taskbar button comes first (Max's review of PR #312).
+    if (isVisible() && dock_ != nullptr)
+        dock_->showFloatersHeldForMainWindow();
 #if JUCE_WINDOWS
     if (isVisible() && !iconApplied)
     {
@@ -4393,6 +4440,7 @@ void MainWindow::activateDocUI()
     if (! app.autotuneShown()) app.stopAutotune();   // the Autotune lines belong to their file
     if (musicPanel) musicPanel->refresh();
     if (issuesPanel_) issuesPanel_->refresh();   // another file, its issues (#258)
+    if (reportPanel_) reportPanel_->refresh();   // another file, its reports (#311)
     if (musicTrack)
     {
         musicTrack->refresh();
@@ -6206,6 +6254,27 @@ void MainWindow::installConfigViewOptions()
     toggles.push_back (toggle ("fileBorders", "Show File Borders", "A session's files: their outlines and names (only while a session is open).",
                                ViewShowFileBorders, [this] { return app.settings.sessionShowBorders; },
                                [this] { const FileDoc* d = app.doc(); return d != nullptr && d->session.active(); }));
+   #if JUCE_WINDOWS
+    {
+        // Max's review of PR #312: a taskbar button for every undocked window (on for a new user, remembered).
+        ConfigurationPanel::ViewToggle t;
+        t.id = "taskbarIcons";
+        t.label = "Taskbar Icon for Each Undocked Window";
+        t.tooltip = "Every floating panel window gets its own button in the Windows taskbar (named after its panels).";
+        t.isOn = [this] { return app.settings.floatingTaskbarIcons; };
+        t.set = [this] (bool on)
+        {
+            if (app.settings.floatingTaskbarIcons != on)
+            {
+                app.settings.floatingTaskbarIcons = on;
+                app.saveSettings();
+                if (dock_ != nullptr) dock_->setFloatersOnTaskbar (on);
+            }
+            if (configPanel_) configPanel_->refreshView();
+        };
+        toggles.push_back (std::move (t));
+    }
+   #endif
 
     ConfigurationPanel::ViewChoice f9;
     f9.id = "f9";
@@ -11285,6 +11354,401 @@ void MainWindow::showDirectionalityWindow()
     }
     dirWin_ = std::make_unique<DirectionalityWindow> (app);
     dirWin_->onCloseRequested = [this] { dirWin_.reset(); };
+}
+
+// ---------------------------------------------------------------------------
+// The Report panel (issue #311): views captured as references, shown again.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+juce::var spectralStateOf (const Application& app)
+{
+    const auto& s = app.settings;
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("fftSize", s.fftSize);
+    o->setProperty ("fftAuto", s.fftAuto);
+    o->setProperty ("fftMultiRes", s.fftMultiRes);
+    o->setProperty ("windowType", s.windowType);
+    o->setProperty ("logFrequency", s.logFrequency);
+    o->setProperty ("dbMin", (double) s.dbMinDb);
+    o->setProperty ("dbMax", (double) s.dbMaxDb);
+    o->setProperty ("gain", (double) s.gain);
+    o->setProperty ("bias", (double) s.bias);
+    o->setProperty ("smoothing", s.smoothing);
+    o->setProperty ("readability", s.readability);
+    o->setProperty ("freqBalance", (double) s.freqBalance);
+    o->setProperty ("timeBalance", (double) s.timeBalance);
+    o->setProperty ("panSens", (double) s.panSens);
+    o->setProperty ("cohSens", (double) s.cohSens);
+    o->setProperty ("cohFftSize", s.cohFftSize);
+    o->setProperty ("panTimeDiff", s.panTimeDiff);
+    o->setProperty ("colourMap", colourMapKey (app.colourMap));
+    return juce::var (o);
+}
+
+void applySpectralState (Application& app, const juce::var& v)
+{
+    if (v.getDynamicObject() == nullptr) return;
+    auto& s = app.settings;
+    const int n = (int) v.getProperty ("fftSize", s.fftSize);
+    if (n >= 64 && n <= 65536 && (n & (n - 1)) == 0) s.fftSize = n;
+    s.fftAuto = (bool) v.getProperty ("fftAuto", s.fftAuto);
+    s.fftMultiRes = (bool) v.getProperty ("fftMultiRes", s.fftMultiRes);
+    s.windowType = juce::jlimit (0, 2, (int) v.getProperty ("windowType", s.windowType));
+    s.logFrequency = (bool) v.getProperty ("logFrequency", s.logFrequency);
+    const float lo = (float) (double) v.getProperty ("dbMin", (double) s.dbMinDb);
+    const float hi = (float) (double) v.getProperty ("dbMax", (double) s.dbMaxDb);
+    if (hi > lo) { s.dbMinDb = lo; s.dbMaxDb = hi; }
+    s.gain = (float) (double) v.getProperty ("gain", (double) s.gain);
+    s.bias = (float) (double) v.getProperty ("bias", (double) s.bias);
+    s.smoothing = (int) v.getProperty ("smoothing", s.smoothing);
+    s.readability = (bool) v.getProperty ("readability", s.readability);
+    s.freqBalance = (float) (double) v.getProperty ("freqBalance", (double) s.freqBalance);
+    s.timeBalance = (float) (double) v.getProperty ("timeBalance", (double) s.timeBalance);
+    s.panSens = (float) (double) v.getProperty ("panSens", (double) s.panSens);
+    s.cohSens = (float) (double) v.getProperty ("cohSens", (double) s.cohSens);
+    s.cohFftSize = (int) v.getProperty ("cohFftSize", s.cohFftSize);
+    s.panTimeDiff = (bool) v.getProperty ("panTimeDiff", s.panTimeDiff);
+    const auto map = v.getProperty ("colourMap", "").toString();
+    if (map.isNotEmpty()) app.chooseColourMap (colourMapFromKey (map, app.colourMap));
+}
+
+juce::var analysisStateOf (const Application& app, const FFTAnalysisView* view)
+{
+    const auto& s = app.settings;
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("axisMode", s.fftAxisMode);
+    o->setProperty ("fftSize", s.fftLocalN);
+    o->setProperty ("thirdOctaveOrder", s.fftThirdOctOrder);
+    o->setProperty ("refTime", s.fftRefTime);
+    o->setProperty ("smooth", s.fftSmooth);
+    o->setProperty ("track", s.fftTrack);
+    o->setProperty ("levelMode", s.fftLevelMode);
+    if (view != nullptr)
+    {
+        o->setProperty ("freqLo", view->getFreqLo());
+        o->setProperty ("freqHi", view->getFreqHi());
+        o->setProperty ("dbBottom", view->getDbBottom());
+        o->setProperty ("dbTop", view->getDbTop());
+    }
+    return juce::var (o);
+}
+
+void applyAnalysisState (Application& app, const juce::var& v)
+{
+    if (v.getDynamicObject() == nullptr) return;
+    auto& s = app.settings;
+    s.fftAxisMode = juce::jlimit (0, 5, (int) v.getProperty ("axisMode", s.fftAxisMode));
+    const int n = (int) v.getProperty ("fftSize", s.fftLocalN);
+    if (n >= 256 && n <= 65536 && (n & (n - 1)) == 0) s.fftLocalN = n;
+    s.fftThirdOctOrder = (int) v.getProperty ("thirdOctaveOrder", s.fftThirdOctOrder);
+    s.fftRefTime = (int) v.getProperty ("refTime", s.fftRefTime);
+    s.fftSmooth = (int) v.getProperty ("smooth", s.fftSmooth);
+    s.fftTrack = (int) v.getProperty ("track", s.fftTrack);
+    s.fftLevelMode = (int) v.getProperty ("levelMode", s.fftLevelMode);
+}
+
+juce::String secondsText (double t) { return juce::String (t, t < 100.0 ? 2 : 1) + " s"; }
+
+juce::String rangeText (double a, double b) { return juce::String (a, a < 100.0 ? 2 : 1) + " - " + secondsText (b); }
+
+const char* analysisGraphName (int mode)
+{
+    static const char* names[] = { "FFT, linear frequency", "FFT, logarithmic frequency", "1/3 octave bands",
+                                   "frequency vs time", "level vs time", "level vs frequency" };
+    return names[juce::jlimit (0, 5, mode)];
+}
+
+juce::Image rotated (const juce::Image& img, int degrees)
+{
+    degrees = ((degrees % 360) + 360) % 360;
+    if (degrees == 0 || ! img.isValid()) return img;
+    const bool swap = degrees == 90 || degrees == 270;
+    juce::Image out (juce::Image::RGB, swap ? img.getHeight() : img.getWidth(), swap ? img.getWidth() : img.getHeight(), true,
+                     juce::SoftwareImageType());
+    juce::Graphics g (out);
+    const auto t = juce::AffineTransform::rotation (juce::degreesToRadians ((float) degrees),
+                                                    (float) img.getWidth() * 0.5f, (float) img.getHeight() * 0.5f)
+                       .translated ((float) (out.getWidth() - img.getWidth()) * 0.5f, (float) (out.getHeight() - img.getHeight()) * 0.5f);
+    g.drawImageTransformed (img, t);
+    return out;
+}
+} // namespace
+
+void MainWindow::showReportPanel()
+{
+    setPanelVisible ("report", true);
+    if (dock_ != nullptr) dock_->showPanel ("report");
+}
+
+bool MainWindow::captureReportView (sc::report::RefKind kind, sc::report::Block& out, juce::String& error)
+{
+    using sc::report::RefKind;
+    auto* d = app.doc();
+    if (d == nullptr || ! app.audioEngine().isFileLoaded())
+    {
+        error = "Open a file first.";
+        return false;
+    }
+    sc::report::Reference ref;
+    ref.kind = kind;
+    ref.viewStart = app.viewStart;
+    ref.viewEnd = app.viewEnd;
+    if (! app.selection.isEmpty())
+    {
+        ref.selStart = app.selection.getStart();
+        ref.selEnd = app.selection.getEnd();
+    }
+    ref.time = app.playhead;
+    ref.channels = app.visibleChannels;
+    ref.captured = juce::Time::currentTimeMillis();
+    if (! d->spectralSel.empty())
+    {
+        SavedSpectralSelection keep;
+        keep.name = "report";
+        keep.data = d->spectralSel;
+        ref.spectral = serialiseSavedSelections ({ keep });
+    }
+    juce::Image img;
+    sc::report::Picture pic;
+    juce::String caption;
+    const auto where = ref.hasSelection() ? "selection " + rangeText (ref.selStart, ref.selEnd) : rangeText (ref.viewStart, ref.viewEnd);
+    switch (kind)
+    {
+        case RefKind::Spectrogram:
+        {
+            if (spectralView == nullptr || ! showSpectralView || spectralView->getWidth() < 40 || spectralView->getHeight() < 30)
+            {
+                error = "Show the spectrogram first (View menu or F9).";
+                return false;
+            }
+            ref.lowHz = spectralView->getFreqMin();
+            ref.highHz = spectralView->getFreqMax();
+            ref.state = spectralStateOf (app);
+            const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("spectrocraft-report", ".png");
+            SpectralExportOptions o;
+            o.axes = o.markers = o.selections = o.drawings = true;
+            auto job = spectralView->preparePngExport (tmp, o);
+            const bool ok = job && job (nullptr);
+            if (ok) pic = sc::report::Picture::fromFile (tmp);
+            tmp.deleteFile();
+            if (! pic.valid())
+            {
+                error = "The spectrogram could not be drawn.";
+                return false;
+            }
+            caption = "Spectrogram of " + d->name + ", " + where;
+            break;
+        }
+        case RefKind::Waveform:
+        {
+            if (waveformView == nullptr || ! showWaveformView || waveformView->getWidth() < 40 || waveformView->getHeight() < 20)
+            {
+                error = "Show the waveform first (View menu or F9).";
+                return false;
+            }
+            img = waveformView->createComponentSnapshot (waveformView->getLocalBounds(), true, 2.0f);
+            caption = "Waveform of " + d->name + ", " + where;
+            break;
+        }
+        case RefKind::Analysis:
+        {
+            if (fftPanel == nullptr)
+            {
+                error = "The Frequency Analysis panel is not available.";
+                return false;
+            }
+            if (! isPanelOpen ("fft")) setPanelVisible ("fft", true);
+            const auto area = fftPanel->graphArea();
+            if (area.getWidth() < 60 || area.getHeight() < 60)
+            {
+                error = "Make the Frequency Analysis panel larger first: its graph is too small to be read.";
+                return false;
+            }
+            fftPanel->recomputeIfNeeded();
+            ref.state = analysisStateOf (app, fftPanel.get());
+            img = fftPanel->createComponentSnapshot (area, true, 2.0f);
+            caption = juce::String ("Frequency analysis (") + analysisGraphName (app.settings.fftAxisMode) + ") of " + d->name + ", "
+                      + (ref.hasSelection() ? "selection " + rangeText (ref.selStart, ref.selEnd) : juce::String ("whole file"));
+            break;
+        }
+        case RefKind::Video:
+        {
+            // No video window yet: the file shows no video (syncVideoWindow makes it for one).
+            const juce::Image* frame = videoWindow != nullptr ? videoWindow->view().image() : nullptr;
+            if (frame == nullptr || ! frame->isValid())
+            {
+                error = "No video frame to capture: the file needs a video, shown in the Video panel.";
+                return false;
+            }
+            img = rotated (*frame, videoWindow->view().totalRotation());
+            caption = "Video frame at " + secondsText (ref.time);
+            break;
+        }
+        case RefKind::Table:
+        {
+            if (tablesPanel == nullptr || d->tables.empty())
+            {
+                error = "The file has no table: import one in the Tables panel first.";
+                return false;
+            }
+            if (! isPanelOpen ("tables")) setPanelVisible ("tables", true);
+            auto& plot = tablesPanel->plotView();
+            const int idx = plot.focusTableIndex();
+            if (idx < 0 || idx >= (int) d->tables.size())
+            {
+                error = "Select a table in the Tables panel first: its graph is captured.";
+                return false;
+            }
+            if (plot.getWidth() < 60 || plot.getHeight() < 40)
+            {
+                error = "Make the Tables panel's graph larger first.";
+                return false;
+            }
+            ref.table = d->tables[(size_t) idx].name;
+            img = plot.createComponentSnapshot (plot.getLocalBounds(), true, 2.0f);
+            caption = "Table " + ref.table;
+            break;
+        }
+    }
+    if (! pic.valid()) pic = sc::report::Picture::fromImage (img);
+    if (! pic.valid())
+    {
+        error = "The view could not be captured.";
+        return false;
+    }
+    out = sc::report::pictureBlock (pic, caption);
+    out.para.align = sc::report::Align::Centre;
+    out.hasRef = true;
+    out.ref = ref;
+    return true;
+}
+
+bool MainWindow::recaptureReportView (const sc::report::Reference& ref, sc::report::Block& out, juce::String& error)
+{
+    showReportReference (ref);
+    return captureReportView (ref.kind, out, error);
+}
+
+void MainWindow::showReportReference (const sc::report::Reference& ref)
+{
+    using sc::report::RefKind;
+    auto* d = app.doc();
+    if (d == nullptr || ! app.audioEngine().isFileLoaded()) return;
+    const double dur = app.audioEngine().duration();
+    // The settings first: they change what the views draw.
+    if (ref.kind == RefKind::Spectrogram)
+    {
+        applySpectralState (app, ref.state);
+        app.saveSettings();
+    }
+    if (ref.kind == RefKind::Analysis)
+    {
+        applyAnalysisState (app, ref.state);
+        app.saveSettings();
+    }
+    std::vector<int> vis;
+    for (int c : ref.channels)
+        if (c >= 0 && c < app.audioEngine().numChannels() && std::find (vis.begin(), vis.end(), c) == vis.end()) vis.push_back (c);
+    if (! vis.empty())
+    {
+        std::sort (vis.begin(), vis.end());
+        app.visibleChannels = vis;
+        app.syncActiveDoc();
+    }
+    std::vector<SavedSpectralSelection> kept;
+    if (ref.spectral.isNotEmpty() && deserialiseSavedSelections (ref.spectral, kept) && ! kept.empty())
+        app.setSpectralSelectionFrom (kept.front().data);
+    else if (! d->spectralSel.empty())
+        app.clearSpectralSelection();
+    if (ref.hasSelection())
+        app.setSelection ({ std::clamp (ref.selStart, 0.0, dur), std::clamp (ref.selEnd, 0.0, dur) });
+    else
+        app.setSelection ({});
+    app.setPlayhead (std::clamp (ref.time, 0.0, dur));
+    if (ref.viewEnd > ref.viewStart)
+    {
+        const double span = std::min (dur, ref.viewEnd - ref.viewStart);
+        const double t0 = std::clamp (ref.viewStart, 0.0, std::max (0.0, dur - span));
+        applyTimeWindow (t0, t0 + span);
+    }
+    switch (ref.kind)
+    {
+        case RefKind::Spectrogram:
+            if (! showSpectralView) setViewVisible ("spectral", true);
+            if (spectralView != nullptr && ref.highHz > ref.lowHz) spectralView->setFrequencyRange (ref.lowHz, ref.highHz);
+            break;
+        case RefKind::Waveform:
+            if (! showWaveformView) setViewVisible ("waveform", true);
+            break;
+        case RefKind::Analysis:
+            setPanelVisible ("fft", true);
+            if (dock_ != nullptr) dock_->showPanel ("fft");
+            if (fftPanel != nullptr)
+            {
+                fftPanel->resyncFromSettings();
+                fftPanel->recomputeIfNeeded();
+                const auto& st = ref.state;
+                if (st.getDynamicObject() != nullptr && st.hasProperty ("freqLo"))
+                    fftPanel->setDisplayRanges ((double) st.getProperty ("freqLo", 20.0), (double) st.getProperty ("freqHi", 20000.0),
+                                                (double) st.getProperty ("dbBottom", -80.0), (double) st.getProperty ("dbTop", 0.0));
+            }
+            break;
+        case RefKind::Video:
+            setPanelVisible ("video", true);
+            if (dock_ != nullptr) dock_->showPanel ("video");
+            break;
+        case RefKind::Table:
+            setPanelVisible ("tables", true);
+            if (dock_ != nullptr) dock_->showPanel ("tables");
+            if (tablesPanel != nullptr)
+                for (size_t i = 0; i < d->tables.size(); ++i)
+                    if (d->tables[i].name == ref.table) { tablesPanel->selectTable ((int) i); break; }
+            break;
+    }
+    refreshPanels();
+    if (app.onStateChange) app.onStateChange();
+    repaintTracks();
+}
+
+void MainWindow::followReportLink (const sc::report::LinkTarget& t)
+{
+    if (! t.isPlace || ! app.audioEngine().isFileLoaded()) return;
+    auto* d = app.doc();
+    const double dur = app.audioEngine().duration();
+    const double s = std::clamp (t.start, 0.0, dur);
+    const double e = t.end > t.start ? std::clamp (t.end, s, dur) : -1.0;
+    if (d != nullptr && t.highHz > t.lowHz && e > s)
+    {
+        d->spectralSel.addRect (s, e, t.lowHz, std::min (t.highHz, 0.5 * app.audioEngine().sampleRate()), false, true);
+        app.refreshSpectralSelectionUI();
+    }
+    else if (d != nullptr && ! d->spectralSel.empty())
+        app.clearSpectralSelection();
+    if (e > s) app.setSelection ({ s, e });
+    else app.setSelection ({});
+    app.setPlayhead (s);
+    if (e > s) app.ensureTimeRangeVisible (s, e);
+    else if (s < app.viewStart || s > app.viewEnd)
+    {
+        const double span = std::min (dur, std::max (1e-3, app.viewEnd - app.viewStart));
+        const double t0 = std::clamp (s - 0.5 * span, 0.0, std::max (0.0, dur - span));
+        applyTimeWindow (t0, t0 + span);
+    }
+    if (app.onStateChange) app.onStateChange();
+    repaintTracks();
+}
+
+void MainWindow::reportsChangedByControl (int reportId)
+{
+    if (reportPanel_ == nullptr) return;
+    reportPanel_->refresh();
+    if (reportId > 0)
+    {
+        if (! isPanelOpen ("report")) showReportPanel();
+        reportPanel_->selectReport (reportId);
+    }
 }
 
 void MainWindow::showStereoPanControlPanel()

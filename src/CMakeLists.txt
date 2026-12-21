@@ -111,6 +111,10 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/ConfigurationPanel.cpp     # ... and the panel
         ${CMAKE_CURRENT_SOURCE_DIR}/TextMacro.cpp              # Shift+F2: the text macro (issue #267)
         ${CMAKE_CURRENT_SOURCE_DIR}/IssuesPanel.cpp            # Window > Issues: the panel and Create Issue's popup (issue #258)
+        ${CMAKE_CURRENT_SOURCE_DIR}/Report.cpp                 # Window > Report: the reports' model (issue #311)
+        ${CMAKE_CURRENT_SOURCE_DIR}/ReportLayout.cpp           # ... laid out on pages, drawn, HTML
+        ${CMAKE_CURRENT_SOURCE_DIR}/ReportPdf.cpp              # ... written as a PDF (our own writer)
+        ${CMAKE_CURRENT_SOURCE_DIR}/ReportPanel.cpp            # ... the panel
         ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceExtract.cpp       # Effects > Coherence Extractor: the DSP (issue #236)
         ${CMAKE_CURRENT_SOURCE_DIR}/CoherenceWindow.cpp        # ... and its window
         ${CMAKE_CURRENT_SOURCE_DIR}/PanControl.cpp             # Effects > Stereo Pan Control: the DSP (issue #247)

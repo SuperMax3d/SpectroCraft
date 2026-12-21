@@ -1514,6 +1514,18 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
 
 ---
 
+## Report panel
+
+**Window > Report** (issue #311; closed for a new user, floating the first time) writes reports
+about the file or the session on pages, like a word processor, saved with the file: styles,
+fonts, sizes, colours, bold / italic / underline / strike, alignment, lists, numbered headings,
+page breaks, tables, pictures (dropped on the page or from a file) and **references** - a view of
+the file (spectrogram, waveform, Frequency Analysis graph, video frame, table graph) captured with
+its settings and shown again by a double-click. Links to a place of the file (Ctrl+K) go there by a
+double-click. References and links follow the edits like the markers. The title block, the
+table of contents and the list of figures (with their pages), page numbers, several reports per
+file, zoom, Save as HTML / PDF and Print; AI control `report.*`. Details: `docs/report.md`.
+
 ## Sessions (experimental)
 
 Drop other WAV files on the tracks of the open file to put them on its

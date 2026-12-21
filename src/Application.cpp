@@ -250,6 +250,8 @@ void Application::loadSettings ()
     // Configuration > View > F9 toggles (issue #260): Both -> Waveform -> Spectrogram for a new user.
     settings.f9WaveformSpectrogramOnly = recentStore->getIntValue ("f9_two_views", 0) != 0;
     settings.textMacro = recentStore->getValue ("text_macro", {});   // issue #267
+    // Configuration > View: a taskbar button per floating window (Windows; on for a new user).
+    settings.floatingTaskbarIcons = recentStore->getIntValue ("floating_taskbar_icons", 1) != 0;
     // Selection > Size in Percentage (PR #203): off for a new user.
     settings.brushSizeInPercent = recentStore->getIntValue ("brush_size_percent", 0) != 0;
     // Selection > Smooth Line (issue #226): on for a new user.
@@ -435,6 +437,7 @@ void Application::saveSettings ()
     recentStore->setValue ("show_transcript_indicators", settings.showTranscriptIndicators ? 1 : 0);
     recentStore->setValue ("f9_two_views", settings.f9WaveformSpectrogramOnly ? 1 : 0);
     recentStore->setValue ("text_macro", settings.textMacro);   // issue #267
+    recentStore->setValue ("floating_taskbar_icons", settings.floatingTaskbarIcons ? 1 : 0);
     recentStore->setValue ("brush_size_percent", settings.brushSizeInPercent ? 1 : 0);
     recentStore->setValue ("smooth_line", settings.smoothLine ? 1 : 0);
     recentStore->setValue ("spec_harm_visible", settings.specHarmVisible ? 1 : 0);
@@ -2188,6 +2191,13 @@ int Application::createIssue (const juce::String& description, sc::issues::Sever
     const int id = d->issues.add (std::move (i)).id;
     issuesChanged();
     return id;
+}
+
+void Application::reportsChanged (FileDoc* d, bool notify)
+{
+    if (d == nullptr) d = doc();
+    if (d != nullptr) d->metaDirty = true;   // saved with the file's metadata (issue #311)
+    if (notify && onReportsChanged) onReportsChanged();
 }
 
 void Application::issuesChanged()
@@ -6292,6 +6302,9 @@ void Application::restorePatchSideState (FileDoc* d, const Patch& p, bool isRedo
         d->sections = isRedo ? p.newSections : p.oldSections;
         syncPlaybackSkips ();
         if (onSectionsChanged) onSectionsChanged ();
+        // The reports' places (issue #311).
+        sc::report::restorePlaces (d->reports, isRedo ? p.newReportPlaces : p.oldReportPlaces);
+        if (onReportsChanged) onReportsChanged ();
     }
 
     // The table rows moved back with the audio: refresh the Tables panel and
@@ -6321,6 +6334,7 @@ Application::TimeAnchoredState Application::captureTimeAnchored () const
         t.music         = d->musicSheet;   // issue #225
         t.issuePlaces   = sc::issues::placesOf (d->issues);   // issue #258
         t.sections      = d->sections;                        // issue #283
+        t.reportPlaces  = sc::report::placesOf (d->reports);  // issue #311
         t.session       = d->session;  // file offsets warp too (issue #21)
     }
     return t;
@@ -6341,6 +6355,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
     p.oldMusic     = before.music;
     p.oldIssuePlaces = before.issuePlaces;
     p.oldSections  = before.sections;
+    p.oldReportPlaces = before.reportPlaces;
     p.newPlayhead  = playhead;
     p.newSel       = selection;
     if (d != nullptr)
@@ -6352,6 +6367,7 @@ void Application::commitTimeAnchoredToPatch (const TimeAnchoredState& before, Pa
         p.newMusic     = d->musicSheet;
         p.newIssuePlaces = sc::issues::placesOf (d->issues);
         p.newSections  = d->sections;
+        p.newReportPlaces = sc::report::placesOf (d->reports);
         if (before.session != d->session)
         {
             p.hasSessionState = true;

@@ -13,6 +13,7 @@
 #include "SoundModel.h"
 #include "MusicSheet.h"
 #include "IssueTracker.h"   // Window > Issues (issue #258)
+#include "Report.h"         // Window > Report (issue #311)
 #include "CollapsibleSections.h"   // collapsible sections on the time axis (issue #283)
 #include "FileWatch.h"
 #include "RiffInfo.h"
@@ -176,6 +177,10 @@ public:
     // state included, persisted with the metadata bundle
     // ("collapsibleSections"); warped by the remapFor* edits like markers.
     sc::csec::SectionList sections;
+    // Report panel (issue #311): the file's reports (any number), their
+    // pictures included, persisted with the metadata bundle ("reports"); the
+    // places of their references and links warped by the remapFor* edits.
+    sc::report::ReportSet reports;
     /** The views' shown time (the collapsed sections taken out), rebuilt
         when `sections` changed since the last call. */
     const sc::csec::Fold& timeFold() const
