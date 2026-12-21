@@ -11,6 +11,11 @@
 // dropped on the pages goes in where it is dropped; a double-click on a
 // reference shows its view again, a double-click on a link its place.
 //
+// Report > Properties... (Max's review of PR #312): the title page, the
+// contents and the lists of figures and tables, where the captions go, the
+// header and the footer (three zones each, with fields). Insert > Field puts
+// a report property in the text; Custom Colour... any colour.
+//
 // The model is include/Report.h (kept in FileDoc::reports), the pages
 // include/ReportLayout.h, the PDF include/ReportPdf.h. MainWindow captures
 // and restores the views (onCapture / onOpenReference / onFollowLink).
@@ -56,9 +61,17 @@ public:
     /** Deletes a report (no question asked here). */
     void deleteReport (int id);
     void duplicateReport (int id);
-    /** Title, subtitle, author, date, page size, heading numbers, font. */
-    void setProperties (const juce::String& title, const juce::String& subtitle, const juce::String& author,
-                        const juce::String& date, sc::report::PageSize page, bool numberHeadings, const juce::String& font);
+    /** Report > Properties...: title, subtitle, author, date, page size, heading
+        numbers, font, the title page and the lists, the captions' places, the
+        header and the footer (one undo step). */
+    void setReportProperties (const sc::report::Properties& p);
+    /** The editor Report > Properties... shows in a dialog: OK calls onOk with
+        what it holds, Cancel onCancel. Its controls are named (getName) after
+        what they edit: "title", "titlePage", "contents", "figureCaptions",
+        "header0" (left)... "footer2", "ok"... */
+    static std::unique_ptr<juce::Component> createPropertiesEditor (const sc::report::Properties& p,
+                                                                    std::function<void (const sc::report::Properties&)> onOk,
+                                                                    std::function<void()> onCancel);
 
     // ---- the caret and the selection -----------------------------------------
     sc::report::Pos caret() const noexcept { return caret_; }
@@ -81,7 +94,7 @@ public:
     void toggleUnderline();
     void toggleStrike();
     void setFontSize (float points);          // 0: the style's
-    void setTextColour (juce::Colour c);      // transparent: the style's
+    void setTextColour (juce::Colour c);      // transparent: the style's (a custom one is remembered)
     void setFontFamily (const juce::String& family);   // "": the style's
     void setParagraphStyle (sc::report::Style s);
     void setAlignment (sc::report::Align a);
@@ -90,6 +103,8 @@ public:
     void setLink (const juce::String& link);
     /** The format the caret types with (for the toolbar). */
     sc::report::CharFmt currentFormat() const;
+    /** The custom colours used last (Custom Colour...), newest first, kept in the settings. */
+    juce::Array<juce::Colour> customColours() const;
 
     // ---- insert ---------------------------------------------------------------
     int insertBlockAtCaret (sc::report::Block b);
@@ -97,6 +112,8 @@ public:
     bool insertPictureFile (const juce::File& f, juce::String* error = nullptr);
     void insertTable (int rows, int cols);
     void insertLinkToSelection();
+    /** Insert > Field: a report property (sc::report::fieldKeys()) at the caret. */
+    void insertField (const juce::String& key);
     /** Captures a reference again with its own settings (its picture changes). */
     bool updatePicture (int block, juce::String* error = nullptr);
     /** What a double-click on block `block` does to a reference: its view. */
@@ -200,6 +217,8 @@ private:
     void showExportMenu();
     void showReportMenu();
     void showColourMenu();
+    void chooseCustomColour();
+    void rememberCustomColour (juce::Colour c);
     void showContextMenu (const sc::report::Hit& hit, juce::Point<int> screenPos);
     void editProperties();
     void askTableSize();

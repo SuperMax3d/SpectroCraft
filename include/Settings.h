@@ -216,6 +216,10 @@ struct Settings
     // Issue #267: the Shift+F2 macro's rules, one "find => replace" per line
     // (include/TextMacro.h; Window > Configuration > View). Empty: none.
     juce::String textMacro;
+    // Window > Configuration > View (Windows, Max's review of PR #312): a
+    // taskbar button for every undocked (floating) panel window, persisted
+    // ("floating_taskbar_icons"); on for a new user.
+    bool floatingTaskbarIcons = true;
     // Selection > Size in Percentage (PR #203), persisted: on, the Paintbrush
     // and the Line bars are sized as a percentage of the frequency under the
     // cursor; off (the default), as a fixed height in Hz.
@@ -355,6 +359,7 @@ struct Settings
             && showTranscriptIndicators == o.showTranscriptIndicators
             && f9WaveformSpectrogramOnly == o.f9WaveformSpectrogramOnly
             && textMacro == o.textMacro
+            && floatingTaskbarIcons == o.floatingTaskbarIcons
             && brushSizeInPercent == o.brushSizeInPercent
             && smoothLine == o.smoothLine
             && specHarmVisible == o.specHarmVisible

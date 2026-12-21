@@ -36,14 +36,23 @@ float textWidth (const juce::Font& f, const juce::String& t)
 StyleSpec specFor (const Para& p, const ParaContext& ctx)
 {
     StyleSpec s = styleSpec (p.style);
+    if (ctx.headerFooter)
+    {
+        s = StyleSpec();
+        s.sizePt = kHeaderFooterPt;
+        s.colour = headerFooterColour();
+        s.spaceBefore = s.spaceAfter = 0.0f;
+        s.lineSpacing = 1.15f;
+        return s;
+    }
     if (ctx.caption)
     {
         s.sizePt = 9.5f;
         s.bold = false;
         s.italic = true;
         s.colour = kCaption;
-        s.spaceBefore = 5.0f;
-        s.spaceAfter = 14.0f;
+        s.spaceBefore = ctx.captionAbove ? 12.0f : 5.0f;
+        s.spaceAfter = ctx.captionAbove ? 5.0f : 14.0f;
         s.lineSpacing = 1.2f;
         s.indent = 0.0f;
     }
@@ -142,13 +151,19 @@ ParaLayout layoutPara (const Report& r, const Para& p, float width, const ParaCo
     if (p.list != List::None) indentL += 26.0f;
     const CharFmt firstFmt = p.fmtAt (0);
     const juce::Font baseFont = fontFor (r, spec, firstFmt);
+    // A number, a bullet or a caption's label takes the first character's
+    // size, colour and font (Max's review of PR #312: numbering can be resized and coloured).
+    CharFmt prefixFmt = firstFmt;
+    prefixFmt.underline = prefixFmt.strike = false;
+    prefixFmt.link.clear();
+    prefixFmt.field.clear();
+    const auto prefixInk = prefixFmt.colour.isTransparent() ? spec.colour : prefixFmt.colour;
     float firstExtra = 0.0f;
     if (ctx.hangingPrefix.isNotEmpty())
     {
-        CharFmt pf;
         pl.prefix = ctx.hangingPrefix;
-        pl.prefixFont = fontFor (r, spec, pf);
-        pl.prefixColour = spec.colour;
+        pl.prefixFont = fontFor (r, spec, prefixFmt);
+        pl.prefixColour = prefixInk;
         const float w = textWidth (pl.prefixFont, pl.prefix);
         if (p.list == List::Bullet)
             pl.prefixX = indentL - 16.0f;
@@ -165,27 +180,73 @@ ParaLayout layoutPara (const Report& r, const Para& p, float width, const ParaCo
         StyleSpec ps = spec;
         ps.bold = true;
         pl.prefix = ctx.inlinePrefix;
-        pl.prefixFont = fontFor (r, ps, {});
-        pl.prefixColour = spec.colour;
+        pl.prefixFont = fontFor (r, ps, prefixFmt);
+        pl.prefixColour = prefixInk;
         firstExtra = textWidth (pl.prefixFont, pl.prefix);
     }
     const float avail = std::max (24.0f, width - indentL);
 
-    // The characters with their runs.
+    // The characters with their runs; a field is one character showing its value.
     std::vector<juce::juce_wchar> chars;
     std::vector<int> runOf;
+    std::vector<juce::String> fieldText;   // per character: a field's value ("" for text)
+    std::vector<char> isField, isPlaceholder;
+    bool anyField = false;
     for (int ri = 0; ri < (int) p.runs.size(); ++ri)
-        for (auto c : p.runs[(size_t) ri].text)
-        {
-            chars.push_back (c);
-            runOf.push_back (ri);
-        }
-    const int n = (int) chars.size();
-    auto sub = [&chars] (int a, int b)
     {
-        std::vector<juce::juce_wchar> buf (chars.begin() + a, chars.begin() + b);
-        buf.push_back (0);
-        return juce::String (juce::CharPointer_UTF32 (buf.data()));
+        const auto& run = p.runs[(size_t) ri];
+        juce::String value;
+        bool placeholder = false;
+        if (run.fmt.field.isNotEmpty())
+        {
+            value = fieldValue (r, run.fmt.field, ctx.page, ctx.pages);
+            if (value.isEmpty() && ctx.screen)
+            {
+                // On the screen an empty field shows which one it is.
+                const int k = fieldKeys().indexOf (run.fmt.field);
+                value = "[" + (k >= 0 ? fieldNames()[k] : run.fmt.field) + "]";
+                placeholder = true;
+            }
+            value = value.replaceCharacters ("\n\r\t", "   ");
+            anyField = true;
+        }
+        for (auto c : run.text)
+        {
+            const bool f = run.fmt.field.isNotEmpty();
+            chars.push_back (f ? (juce::juce_wchar) 'x' : c);
+            runOf.push_back (ri);
+            isField.push_back (f ? 1 : 0);
+            isPlaceholder.push_back (placeholder ? 1 : 0);
+            fieldText.push_back (f ? value : juce::String());
+        }
+    }
+    const int n = (int) chars.size();
+    auto sub = [&] (int a, int b)
+    {
+        juce::String out;
+        std::vector<juce::juce_wchar> buf;
+        auto flush = [&]
+        {
+            if (buf.empty()) return;
+            buf.push_back (0);
+            out += juce::String (juce::CharPointer_UTF32 (buf.data()));
+            buf.clear();
+        };
+        for (int i = a; i < b; ++i)
+        {
+            if (anyField && isField[(size_t) i]) { flush(); out += fieldText[(size_t) i]; }
+            else buf.push_back (chars[(size_t) i]);
+        }
+        flush();
+        return out;
+    };
+    // The end of a piece starting at a: the same run, a field alone.
+    auto pieceEnd = [&] (int a, int k)
+    {
+        int b = a + 1;
+        if (! isField[(size_t) a])
+            while (b < k && runOf[(size_t) b] == runOf[(size_t) a] && ! isField[(size_t) b]) ++b;
+        return b;
     };
     std::vector<juce::Font> runFonts;
     std::vector<juce::Colour> runInks;
@@ -216,8 +277,7 @@ ParaLayout layoutPara (const Report& r, const Para& p, float width, const ParaCo
         w.end = k;
         for (int a = i; a < k;)
         {
-            int b = a;
-            while (b < k && runOf[(size_t) b] == runOf[(size_t) a]) ++b;
+            const int b = pieceEnd (a, k);
             Piece pc;
             pc.run = runOf[(size_t) a];
             pc.start = a;
@@ -269,6 +329,8 @@ ParaLayout layoutPara (const Report& r, const Para& p, float width, const ParaCo
             f.colour = runInks[(size_t) pc.run];
             f.fmt = p.runs[(size_t) pc.run].fmt;
             f.text = sub (pc.start, pc.end).replaceCharacter ('\t', ' ');
+            f.field = pc.end == pc.start + 1 && isField[(size_t) pc.start] != 0;
+            if (f.field && isPlaceholder[(size_t) pc.start] != 0) f.colour = juce::Colour (0xffb0b4ba);
             cur.line.frags.push_back (f);
             cur.fragWord.push_back (wordIndex);
             x += pc.w;
@@ -300,8 +362,7 @@ ParaLayout layoutPara (const Report& r, const Para& p, float width, const ParaCo
                     float sum = 0.0f;
                     for (int a = rest.start; a < e;)
                     {
-                        int b = a;
-                        while (b < e && runOf[(size_t) b] == runOf[(size_t) a]) ++b;
+                        const int b = pieceEnd (a, e);
                         sum += textWidth (runFonts[(size_t) runOf[(size_t) a]], sub (a, b));
                         a = b;
                     }
@@ -319,8 +380,7 @@ ParaLayout layoutPara (const Report& r, const Para& p, float width, const ParaCo
                 part.end = std::max (rest.start + 1, lo);
                 for (int a = part.start; a < part.end;)
                 {
-                    int b = a;
-                    while (b < part.end && runOf[(size_t) b] == runOf[(size_t) a]) ++b;
+                    const int b = pieceEnd (a, part.end);
                     Piece pc { runOf[(size_t) a], a, b, textWidth (runFonts[(size_t) runOf[(size_t) a]], sub (a, b)) };
                     part.w += pc.w;
                     part.pieces.push_back (pc);
@@ -339,6 +399,7 @@ ParaLayout layoutPara (const Report& r, const Para& p, float width, const ParaCo
     finish (n, true);
 
     // Metrics, alignment, positions.
+    const Align align = ctx.align >= 0 ? (Align) ctx.align : p.align;
     float y = 0.0f;
     for (size_t li = 0; li < built.size(); ++li)
     {
@@ -367,13 +428,13 @@ ParaLayout layoutPara (const Report& r, const Para& p, float width, const ParaCo
         const float contentW = b.contentW;
         const float used = contentW + (first ? firstExtra : 0.0f);
         float shift = 0.0f;
-        if (p.align == Align::Centre) shift = (avail - used) * 0.5f;
-        else if (p.align == Align::Right) shift = avail - used;
+        if (align == Align::Centre) shift = (avail - used) * 0.5f;
+        else if (align == Align::Right) shift = avail - used;
         shift = std::max (0.0f, shift);
         const float left = indentL + (first ? firstExtra : 0.0f) + shift;
         if (first) pl.prefixX = ctx.inlinePrefix.isNotEmpty() ? indentL + shift : pl.prefixX;
         float extraPerGap = 0.0f;
-        if (p.align == Align::Justify && ! last && ! b.hard && b.words > 1)
+        if (align == Align::Justify && ! last && ! b.hard && b.words > 1)
             extraPerGap = std::max (0.0f, room - contentW) / (float) (b.words - 1);
         const int firstWord = b.fragWord.empty() ? 0 : b.fragWord.front();
         for (size_t fi = 0; fi < line.frags.size(); ++fi)
@@ -391,7 +452,10 @@ float caretX (const Line& line, int offset)
     if (offset <= line.frags.front().start) return line.frags.front().x;
     for (const auto& f : line.frags)
         if (offset >= f.start && offset <= f.end)
+        {
+            if (f.field) return offset <= f.start ? f.x : f.x + f.width;
             return f.x + textWidth (f.font, f.text.substring (0, offset - f.start));
+        }
     const auto& lastF = line.frags.back();
     return lastF.x + lastF.width;
 }
@@ -409,6 +473,7 @@ int offsetAtX (const Line& line, float x)
     for (const auto& f : line.frags)
     {
         if (x > f.x + f.width) continue;
+        if (f.field) return std::min (x - f.x < f.width * 0.5f ? f.start : f.end, std::max (maxOff, line.start));
         int best = f.start;
         float bestD = std::abs (x - f.x);
         for (int k = 1; k <= f.end - f.start; ++k)
@@ -437,11 +502,16 @@ const ParaLayout& LayoutCache::get (const Report& r, const Para& p, float width,
     juce::String key;
     key << (int) p.style << '|' << (int) p.align << '|' << (int) p.list << '|' << juce::String (width, 2) << '|'
         << ctx.hangingPrefix << '|' << ctx.inlinePrefix << '|' << juce::String (ctx.sizePt, 1) << '|' << (int) ctx.bold
-        << (int) ctx.caption << '|' << r.font << '|';
+        << (int) ctx.caption << (int) ctx.captionAbove << (int) ctx.headerFooter << ctx.align << ':' << ctx.page << ':' << ctx.pages
+        << (int) ctx.screen << '|' << r.font << '|';
     for (const auto& run : p.runs)
+    {
         key << run.text.length() << ':' << run.text << (int) run.fmt.bold << (int) run.fmt.italic << (int) run.fmt.underline
             << (int) run.fmt.strike << juce::String (run.fmt.size, 1) << (int) run.fmt.colour.getARGB() << run.fmt.family
-            << (run.fmt.link.isNotEmpty() ? "L" : "") << '|';
+            << (run.fmt.link.isNotEmpty() ? "L" : "");
+        if (run.fmt.field.isNotEmpty()) key << "F" << run.fmt.field << "=" << fieldValue (r, run.fmt.field, ctx.page, ctx.pages);
+        key << '|';
+    }
     const auto h = key.hashCode64();
     auto it = map_.find (h);
     if (it != map_.end()) { ++hits_; return it->second; }
@@ -459,9 +529,19 @@ struct FlowPiece
     int block = -1, cell = -1, line = -1, row = -1, entry = -1, layout = -1;
     float h = 0.0f, before = 0.0f, after = 0.0f, x = 0.0f, w = 0.0f;
     bool keep = false;
+    bool breakBefore = false;        // a new page starts here (after the title page, after the lists at the start)
 };
 
 juce::String figureLabel (int n, bool withColon) { return "Figure " + juce::String (n) + (withColon ? ": " : ""); }
+juce::String tableLabel (int n, bool withColon) { return "Table " + juce::String (n) + (withColon ? ": " : ""); }
+
+/** A list block's format (its first run): the size scales its lines. */
+const CharFmt& listFmt (const Block& b)
+{
+    static const CharFmt none;
+    return b.para.runs.empty() ? none : b.para.runs.front().fmt;
+}
+float listScale (const Block& b) { return listFmt (b).size > 0.0f ? juce::jlimit (0.5f, 4.0f, listFmt (b).size / 11.0f) : 1.0f; }
 
 Para bylinePara (const Report& r)
 {
@@ -492,14 +572,18 @@ DocLayout layoutReport (const Report& r, const LayoutOptions& opt, LayoutCache* 
     LayoutCache local;
     LayoutCache& C = cache != nullptr ? *cache : local;
 
+    const int cEnd = coverEnd (r), fmEnd = frontMatterEnd (r);
     for (int i = 0; i < (int) r.blocks.size(); ++i)
     {
         const auto& b = r.blocks[(size_t) i];
-        if (b.kind == Kind::Paragraph && isHeading (b.para.style) && b.para.text().trim().isNotEmpty())
-            L.contents.push_back ({ i, headingLevel (b.para.style), L.numbering.heading[(size_t) i], b.para.text().replaceCharacter ('\n', ' ').trim(), 0 });
+        if (b.cover) continue;   // the title page is in no list
+        const auto text = shownText (r, b.para).replaceCharacter ('\n', ' ').trim();
+        if (b.kind == Kind::Paragraph && isHeading (b.para.style) && text.isNotEmpty())
+            L.contents.push_back ({ i, headingLevel (b.para.style), L.numbering.heading[(size_t) i], text, 0 });
         if (b.kind == Kind::Picture)
-            L.figures.push_back ({ i, 1, figureLabel (L.numbering.figure[(size_t) i], b.para.text().trim().isNotEmpty()),
-                                   b.para.text().replaceCharacter ('\n', ' ').trim(), 0 });
+            L.figures.push_back ({ i, 1, figureLabel (L.numbering.figure[(size_t) i], text.isNotEmpty()), text, 0 });
+        if (b.kind == Kind::Table)
+            L.tables.push_back ({ i, 1, tableLabel (L.numbering.table[(size_t) i], text.isNotEmpty()), text, 0 });
     }
 
     std::vector<FlowPiece> flow;
@@ -551,11 +635,15 @@ DocLayout layoutReport (const Report& r, const LayoutOptions& opt, LayoutCache* 
     for (int i = 0; i < (int) r.blocks.size(); ++i)
     {
         const auto& b = r.blocks[(size_t) i];
+        const size_t firstPiece = flow.size();
+        // A new page after the title page, and after the lists at the start.
+        const bool newPageHere = i > 0 && ((i == cEnd && cEnd > 0) || (i == fmEnd && fmEnd > cEnd)) && b.kind != Kind::PageBreak;
         switch (b.kind)
         {
             case Kind::Paragraph:
             {
                 ParaContext ctx;
+                ctx.screen = opt.screen;
                 if (isHeading (b.para.style) && L.numbering.heading[(size_t) i].isNotEmpty())
                     ctx.hangingPrefix = L.numbering.heading[(size_t) i];
                 else if (b.para.list == List::Bullet)
@@ -573,26 +661,40 @@ DocLayout layoutReport (const Report& r, const LayoutOptions& opt, LayoutCache* 
                 float h = b.picture.valid() ? w * (float) b.picture.height / (float) std::max (1, b.picture.width) : 140.0f;
                 const float maxH = G.contentH() * 0.78f;
                 if (h > maxH) { w *= maxH / h; h = maxH; }
+                const bool above = r.figureCaptions == CaptionPlace::Above;
+                // The caption follows the picture's place (Max's review of PR #312), unless it is justified.
+                ParaContext ctx;
+                ctx.caption = true;
+                ctx.captionAbove = above;
+                ctx.screen = opt.screen;
+                ctx.align = (int) (b.para.align == Align::Justify ? Align::Justify : b.align == Align::Justify ? Align::Centre : b.align);
+                if (! b.cover) ctx.inlinePrefix = figureLabel (L.numbering.figure[(size_t) i], ! b.para.empty());
+                const auto& pl = C.get (r, b.para, cw, ctx);
+                if (above) addLines (i, -1, pl, keepParaLayout (pl), 0.0f, true);   // kept with the picture
                 FlowPiece pc;
                 pc.type = Placed::Type::Picture;
                 pc.block = i;
                 pc.h = h;
                 pc.w = w;
                 pc.x = b.align == Align::Left ? 0.0f : b.align == Align::Right ? cw - w : (cw - w) * 0.5f;
-                pc.before = 10.0f;
-                pc.after = 0.0f;
-                pc.keep = true;
+                pc.before = above ? 0.0f : 10.0f;
+                pc.after = above ? 14.0f : 0.0f;
+                pc.keep = ! above;
                 flow.push_back (pc);
-                ParaContext ctx;
-                ctx.caption = true;
-                ctx.inlinePrefix = figureLabel (L.numbering.figure[(size_t) i], ! b.para.empty());
-                const auto& pl = C.get (r, b.para, cw, ctx);
-                addLines (i, -1, pl, keepParaLayout (pl), 0.0f, false);
+                if (! above) addLines (i, -1, pl, keepParaLayout (pl), 0.0f, false);
                 break;
             }
             case Kind::Table:
             {
                 const auto& t = b.table;
+                const bool above = r.tableCaptions == CaptionPlace::Above;
+                ParaContext cctx;
+                cctx.caption = true;
+                cctx.captionAbove = above;
+                cctx.screen = opt.screen;
+                if (! b.cover) cctx.inlinePrefix = tableLabel (L.numbering.table[(size_t) i], ! b.para.empty());
+                const auto& cpl = C.get (r, b.para, cw, cctx);
+                if (above) addLines (i, -1, cpl, keepParaLayout (cpl), 0.0f, true);   // kept with the first row
                 std::vector<float> colW;
                 for (int c = 0; c < t.cols; ++c) colW.push_back (cw * t.widthOf (c));
                 for (int row = 0; row < t.rows; ++row)
@@ -619,11 +721,12 @@ DocLayout layoutReport (const Report& r, const LayoutOptions& opt, LayoutCache* 
                     pc.row = row;
                     pc.h = rowH;
                     pc.w = cw;
-                    pc.before = row == 0 ? 8.0f : 0.0f;
-                    pc.after = row + 1 == t.rows ? 12.0f : 0.0f;
-                    pc.keep = row == 0 && t.header && t.rows > 1;
+                    pc.before = row == 0 ? (above ? 0.0f : 8.0f) : 0.0f;
+                    pc.after = row + 1 == t.rows ? (above ? 12.0f : 0.0f) : 0.0f;
+                    pc.keep = (row == 0 && t.header && t.rows > 1) || (! above && row + 1 == t.rows);
                     flow.push_back (pc);
                 }
+                if (! above) addLines (i, -1, cpl, keepParaLayout (cpl), 0.0f, false);
                 break;
             }
             case Kind::PageBreak:
@@ -636,13 +739,15 @@ DocLayout layoutReport (const Report& r, const LayoutOptions& opt, LayoutCache* 
             }
             case Kind::Contents:
             case Kind::Figures:
+            case Kind::TableList:
             {
                 const bool toc = b.kind == Kind::Contents;
-                const auto& list = toc ? L.contents : L.figures;
+                const auto& list = toc ? L.contents : b.kind == Kind::Figures ? L.figures : L.tables;
+                const float scale = listScale (b);
                 FlowPiece t;
-                t.type = toc ? Placed::Type::ContentsTitle : Placed::Type::FiguresTitle;
+                t.type = toc ? Placed::Type::ContentsTitle : b.kind == Kind::Figures ? Placed::Type::FiguresTitle : Placed::Type::TablesTitle;
                 t.block = i;
-                t.h = listTitleH;
+                t.h = listTitleH * scale;
                 t.before = 12.0f;
                 t.after = 6.0f;
                 t.w = cw;
@@ -655,7 +760,7 @@ DocLayout layoutReport (const Report& r, const LayoutOptions& opt, LayoutCache* 
                         FlowPiece ph;
                         ph.type = Placed::Type::Placeholder;
                         ph.block = i;
-                        ph.h = entryH;
+                        ph.h = entryH * scale;
                         ph.after = 14.0f;
                         ph.w = cw;
                         flow.push_back (ph);
@@ -666,10 +771,10 @@ DocLayout layoutReport (const Report& r, const LayoutOptions& opt, LayoutCache* 
                 for (int k = 0; k < (int) list.size(); ++k)
                 {
                     FlowPiece e;
-                    e.type = toc ? Placed::Type::ContentsEntry : Placed::Type::FiguresEntry;
+                    e.type = toc ? Placed::Type::ContentsEntry : b.kind == Kind::Figures ? Placed::Type::FiguresEntry : Placed::Type::TablesEntry;
                     e.block = i;
                     e.entry = k;
-                    e.h = entryH * (toc && list[(size_t) k].level == 1 ? 1.12f : 1.0f);
+                    e.h = entryH * scale * (toc && list[(size_t) k].level == 1 ? 1.12f : 1.0f);
                     e.after = k + 1 == (int) list.size() ? 16.0f : 0.0f;
                     e.w = cw;
                     flow.push_back (e);
@@ -695,6 +800,7 @@ DocLayout layoutReport (const Report& r, const LayoutOptions& opt, LayoutCache* 
                 break;
             }
         }
+        if (newPageHere && flow.size() > firstPiece) flow[firstPiece].breakBefore = true;
     }
 
     // Pages.
@@ -713,6 +819,7 @@ DocLayout layoutReport (const Report& r, const LayoutOptions& opt, LayoutCache* 
     for (size_t i = 0; i < flow.size(); ++i)
     {
         auto& pc = flow[i];
+        if (pc.breakBefore && y > G.marginT + 0.01f) newPage();
         if (pc.type == Placed::Type::PageBreak)
         {
             Placed m;
@@ -728,7 +835,7 @@ DocLayout layoutReport (const Report& r, const LayoutOptions& opt, LayoutCache* 
         const bool atTop = y <= G.marginT + 0.01f;
         float gap = atTop ? 0.0f : std::max (pendingAfter, pc.before);
         float chain = gap + pc.h;
-        for (size_t j = i; flow[j].keep && j + 1 < flow.size() && flow[j + 1].type != Placed::Type::PageBreak;)
+        for (size_t j = i; flow[j].keep && j + 1 < flow.size() && flow[j + 1].type != Placed::Type::PageBreak && ! flow[j + 1].breakBefore;)
         {
             ++j;
             chain += std::max (flow[j - 1].after, flow[j].before) + flow[j].h;
@@ -791,6 +898,33 @@ DocLayout layoutReport (const Report& r, const LayoutOptions& opt, LayoutCache* 
             e.page = sg->lines.front().page;
     for (auto& e : L.figures)
         e.page = L.blockPage[(size_t) e.block];
+    for (auto& e : L.tables)
+        e.page = L.blockPage[(size_t) e.block];
+
+    // The title page: its content centred on the page, a little above the middle.
+    if (cEnd > 0 && ! L.pages.empty())
+    {
+        bool alone = true;
+        for (int i = 0; i < cEnd; ++i) alone = alone && L.blockPage[(size_t) i] == 0;
+        float top = 1e9f, bottom = 0.0f;
+        for (const auto& it : L.pages.front())
+        {
+            if (it.block < 0 || it.block >= cEnd) { alone = false; break; }
+            top = std::min (top, it.box.getY());
+            bottom = std::max (bottom, it.box.getBottom());
+        }
+        const float dy = alone && bottom > top ? std::max (0.0f, (G.contentH() - (bottom - G.marginT)) * 0.4f) : 0.0f;
+        if (dy > 0.0f)
+        {
+            for (auto& it : L.pages.front()) it.box.translate (0.0f, dy);
+            for (auto& [key, sg] : L.slots)
+            {
+                for (auto& lp : sg.lines)
+                    if (lp.page == 0) lp.y += dy;
+                if (sg.cellPage == 0) sg.cellBox.translate (0.0f, dy);
+            }
+        }
+    }
     return L;
 }
 
@@ -1039,11 +1173,13 @@ void drawParaLine (juce::Graphics& g, const ParaLayout& pl, int li, juce::Point<
     drawLine (g, line, origin, o);
 }
 
-/** A line of the contents / list of figures: the text, dots, the page number. */
+/** A line of the contents / lists: the text, dots, the page number, in the
+    list's format (its block's first run: size, colour, font, bold, italic). */
 void drawEntry (juce::Graphics& g, const juce::Rectangle<float>& box, const juce::String& text, int page, int level,
-                bool bold, const juce::String& family, const PaintOptions& o)
+                bool bold, const juce::String& familyIn, const CharFmt& lf, const PaintOptions& o)
 {
-    const auto font = makeFont (family, 11.0f, bold, false);
+    const auto family = lf.family.isNotEmpty() ? lf.family : familyIn;
+    const auto font = makeFont (family, lf.size > 0.0f ? lf.size : 11.0f, bold || lf.bold, lf.italic);
     const float indent = (float) (level - 1) * 20.0f;
     const auto num = juce::String (page + 1);
     const float numW = textWidth (font, num);
@@ -1053,7 +1189,7 @@ void drawEntry (juce::Graphics& g, const juce::Rectangle<float>& box, const juce
     // Too long for the line: shortened, with "..." (always shorter each time).
     for (int n = text.length() - 1; n > 1 && textWidth (font, t) > maxTextW; --n)
         t = text.substring (0, n).trimEnd() + "...";
-    g.setColour (kInk);
+    g.setColour (lf.colour.isTransparent() ? kInk : lf.colour);
     drawText (g, font, t, box.getX() + indent, baseline);
     const float textEnd = box.getX() + indent + textWidth (font, t) + 6.0f;
     const float numX = box.getRight() - numW;
@@ -1095,34 +1231,37 @@ void paintPage (juce::Graphics& g, const Report& r, const DocLayout& L, int page
     }
 
     const auto family = r.font.isNotEmpty() ? r.font : juce::Font::getDefaultSansSerifFontName();
-    const auto small = makeFont (family, 8.5f, false, false);
-    // Header (after the first page): the title and the date; footer: the page number.
-    if (page > 0 && (r.title.trim().isNotEmpty() || r.date.trim().isNotEmpty()))
+    // The header (from the second page) and the footer; the title page has neither.
+    const bool titlePage = page == 0 && hasTitlePage (r);
+    auto drawZones = [&] (const HeaderFooter& hf, float baseline)
     {
-        g.setColour (kGrey);
-        drawText (g, small, r.title.trim(), G.marginL, G.headerY);
-        const float dw = textWidth (small, r.date.trim());
-        drawText (g, small, r.date.trim(), G.width - G.marginR - dw, G.headerY);
-        if (o.onText)
+        float bottom = 0.0f;
+        for (int z = 0; z < 3; ++z)
         {
-            o.onText (r.title.trim(), G.marginL, G.headerY, textWidth (small, r.title.trim()), small.getHeightInPoints());
-            o.onText (r.date.trim(), G.width - G.marginR - dw, G.headerY, dw, small.getHeightInPoints());
+            if (hf.zones[z].empty()) continue;
+            ParaContext ctx;
+            ctx.headerFooter = true;
+            ctx.align = z == 0 ? (int) Align::Left : z == 1 ? (int) Align::Centre : (int) Align::Right;
+            ctx.page = page;
+            ctx.pages = L.numPages;
+            const auto pl = layoutPara (r, hf.zones[z], G.contentW(), ctx);
+            if (pl.lines.empty()) continue;
+            const auto& l0 = pl.lines.front();
+            const float top = baseline - l0.ascent - (l0.height - l0.ascent - l0.descent) * 0.35f;
+            for (int li = 0; li < (int) pl.lines.size(); ++li)
+                drawParaLine (g, pl, li, { G.marginL, top + pl.lines[(size_t) li].y }, o);
+            bottom = std::max (bottom, top + pl.height);
         }
+        return bottom;
+    };
+    if (page > 0 && ! titlePage && ! r.header.empty())
+    {
+        const float bottom = drawZones (r.header, G.headerY);
         g.setColour (juce::Colour (0xffdadce0));
-        g.fillRect (G.marginL, G.headerY + 7.0f, G.contentW(), 0.75f);
+        g.fillRect (G.marginL, std::max (G.headerY + 7.0f, bottom + 2.0f), G.contentW(), 0.75f);
     }
-    {
-        const auto footer = "Page " + juce::String (page + 1) + " of " + juce::String (L.numPages);
-        const float fw = textWidth (small, footer);
-        g.setColour (kGrey);
-        drawText (g, small, footer, (G.width - fw) * 0.5f, G.footerY);
-        if (o.onText) o.onText (footer, (G.width - fw) * 0.5f, G.footerY, fw, small.getHeightInPoints());
-        if (r.author.trim().isNotEmpty())
-        {
-            drawText (g, small, r.author.trim(), G.marginL, G.footerY);
-            if (o.onText) o.onText (r.author.trim(), G.marginL, G.footerY, textWidth (small, r.author.trim()), small.getHeightInPoints());
-        }
-    }
+    if (! titlePage && ! r.footer.empty())
+        drawZones (r.footer, G.footerY);
 
     for (const auto& it : L.pages[(size_t) page])
     {
@@ -1226,11 +1365,14 @@ void paintPage (juce::Graphics& g, const Report& r, const DocLayout& L, int page
             }
             case Placed::Type::ContentsTitle:
             case Placed::Type::FiguresTitle:
+            case Placed::Type::TablesTitle:
             {
-                const auto f = makeFont (family, 16.0f, true, false);
-                const auto text = it.type == Placed::Type::ContentsTitle ? juce::String ("Contents") : juce::String ("List of Figures");
+                const auto& lf = listFmt (r.blocks[(size_t) it.block]);
+                const auto f = makeFont (lf.family.isNotEmpty() ? lf.family : family, 16.0f * listScale (r.blocks[(size_t) it.block]), true, lf.italic);
+                const auto text = it.type == Placed::Type::ContentsTitle ? juce::String ("Contents")
+                                : it.type == Placed::Type::FiguresTitle ? juce::String ("List of Figures") : juce::String ("List of Tables");
                 const float baseline = it.box.getY() + f.getAscent() + 2.0f;
-                g.setColour (accentColour());
+                g.setColour (lf.colour.isTransparent() ? accentColour() : lf.colour);
                 drawText (g, f, text, it.box.getX(), baseline);
                 if (o.onText) o.onText (text, it.box.getX(), baseline, textWidth (f, text), f.getHeightInPoints());
                 if (o.screen && it.block == o.selectedBlock)
@@ -1244,23 +1386,26 @@ void paintPage (juce::Graphics& g, const Report& r, const DocLayout& L, int page
             {
                 if (it.entry < 0 || it.entry >= (int) L.contents.size()) break;
                 const auto& e = L.contents[(size_t) it.entry];
-                drawEntry (g, it.box, entryText (e), e.page, e.level, e.level == 1, family, o);
+                drawEntry (g, it.box, entryText (e), e.page, e.level, e.level == 1, family, listFmt (r.blocks[(size_t) it.block]), o);
                 break;
             }
             case Placed::Type::FiguresEntry:
+            case Placed::Type::TablesEntry:
             {
-                if (it.entry < 0 || it.entry >= (int) L.figures.size()) break;
-                const auto& e = L.figures[(size_t) it.entry];
-                drawEntry (g, it.box, e.number + e.text, e.page, 1, false, family, o);
+                const auto& list = L.entriesOf (it.type);
+                if (it.entry < 0 || it.entry >= (int) list.size()) break;
+                const auto& e = list[(size_t) it.entry];
+                drawEntry (g, it.box, e.number + e.text, e.page, 1, false, family, listFmt (r.blocks[(size_t) it.block]), o);
                 break;
             }
             case Placed::Type::Placeholder:
             {
                 if (! o.screen) break;
-                const bool toc = it.block >= 0 && r.blocks[(size_t) it.block].kind == Kind::Contents;
+                const auto kind = it.block >= 0 ? r.blocks[(size_t) it.block].kind : Kind::Contents;
                 g.setColour (juce::Colour (0xff9aa0a6));
                 g.setFont (makeFont (family, 10.0f, false, true));
-                g.drawText (toc ? "The headings will be listed here." : "The pictures will be listed here.",
+                g.drawText (kind == Kind::Contents ? "The headings will be listed here."
+                            : kind == Kind::Figures ? "The pictures will be listed here." : "The tables will be listed here.",
                             it.box, juce::Justification::centredLeft, false);
                 break;
             }
@@ -1348,13 +1493,16 @@ juce::String timeText (double t)
     return juce::String (t, t < 10.0 ? 3 : 2) + " s";
 }
 
-juce::String runsHtml (const Para& p)
+juce::String runsHtml (const Report& r, const Para& p)
 {
     juce::String out;
     for (const auto& run : p.runs)
     {
         if (run.text.isEmpty()) continue;
-        juce::String t = esc (run.text).replace ("\n", "<br>");
+        const auto shown = run.fmt.field.isNotEmpty() ? juce::String::repeatedString (fieldValue (r, run.fmt.field), run.text.length())
+                                                      : run.text;
+        if (shown.isEmpty()) continue;
+        juce::String t = esc (shown).replace ("\n", "<br>");
         const auto& f = run.fmt;
         juce::StringArray css;
         if (f.size > 0.0f) css.add ("font-size:" + juce::String (f.size, 1) + "pt");
@@ -1383,6 +1531,56 @@ juce::String runsHtml (const Para& p)
     return out;
 }
 
+/** A label before a caption ("Figure 2: "), in the caption's first character's format. */
+juce::String labelHtml (const Para& caption, const juce::String& label)
+{
+    if (label.isEmpty()) return {};
+    const auto f = caption.fmtAt (0);
+    juce::StringArray css;
+    if (f.size > 0.0f) css.add ("font-size:" + juce::String (f.size, 1) + "pt");
+    if (! f.colour.isTransparent()) css.add ("color:" + cssColour (f.colour));
+    return "<b" + (css.isEmpty() ? juce::String() : " style=\"" + css.joinIntoString (";") + "\"") + ">" + esc (label.trimEnd()) + "</b> ";
+}
+
+/** A header or footer zone as CSS content: quoted text, counter(page), counter(pages). */
+juce::String cssContent (const Report& r, const Para& p)
+{
+    juce::StringArray parts;
+    juce::String text;
+    auto quote = [] (const juce::String& t)
+    {
+        return "\"" + t.replace ("\\", "\\\\").replace ("\"", "\\\"").replace ("\n", "\\A ") + "\"";
+    };
+    auto flush = [&] { if (text.isNotEmpty()) parts.add (quote (text)); text.clear(); };
+    for (const auto& run : p.runs)
+    {
+        if (run.fmt.field == "page" || run.fmt.field == "pages")
+        {
+            flush();
+            for (int i = 0; i < run.text.length(); ++i) parts.add (run.fmt.field == "page" ? "counter(page)" : "counter(pages)");
+        }
+        else if (run.fmt.field.isNotEmpty())
+            text << juce::String::repeatedString (fieldValue (r, run.fmt.field), run.text.length());
+        else
+            text << run.text;
+    }
+    flush();
+    return parts.isEmpty() ? juce::String ("none") : parts.joinIntoString (" ");
+}
+
+juce::String zoneCss (const Para& p)
+{
+    float size = kHeaderFooterPt;
+    juce::Colour colour = headerFooterColour();
+    for (const auto& run : p.runs)
+    {
+        if (run.fmt.size > 0.0f) { size = run.fmt.size; }
+        if (! run.fmt.colour.isTransparent()) { colour = run.fmt.colour; }
+        if (run.text.isNotEmpty()) break;
+    }
+    return "font: " + juce::String (size, 1) + "pt sans-serif; color: " + cssColour (colour) + ";";
+}
+
 juce::String alignCss (Align a)
 {
     switch (a)
@@ -1401,15 +1599,31 @@ juce::String toHtml (const Report& r)
     const auto L = layoutReport (r, { false });
     const auto N = L.numbering;
     const bool letter = r.page == PageSize::Letter;
+    const int cEnd = coverEnd (r), fmEnd = frontMatterEnd (r);
     juce::String h;
     h << "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
       << "<meta name=\"generator\" content=\"SpectroCraft\">\n";
     if (r.author.isNotEmpty()) h << "<meta name=\"author\" content=\"" << esc (r.author) << "\">\n";
+    // The header and the footer as the page's margin boxes (where the browser prints them).
+    const char* top[] = { "@top-left", "@top-center", "@top-right" };
+    const char* bottom[] = { "@bottom-left", "@bottom-center", "@bottom-right" };
+    juce::String boxes, noHeader, noFooter;
+    for (int z = 0; z < 3; ++z)
+    {
+        if (! r.header.zones[z].empty())
+        {
+            boxes << "  " << top[z] << " { content: " << cssContent (r, r.header.zones[z]) << "; " << zoneCss (r.header.zones[z]) << " }\n";
+            noHeader << " " << top[z] << " { content: none; }";
+        }
+        if (! r.footer.zones[z].empty())
+        {
+            boxes << "  " << bottom[z] << " { content: " << cssContent (r, r.footer.zones[z]) << "; " << zoneCss (r.footer.zones[z]) << " }\n";
+            noFooter << " " << bottom[z] << " { content: none; }";
+        }
+    }
     h << "<title>" << esc (r.displayName()) << "</title>\n<style>\n"
-      << "@page { size: " << (letter ? "letter" : "A4") << "; margin: 23mm 22mm;\n"
-      << "  @top-left { content: \"" << esc (r.title).replace ("\\", "\\\\") << "\"; font: 8.5pt sans-serif; color: #5f6368; }\n"
-      << "  @bottom-center { content: \"Page \" counter(page) \" of \" counter(pages); font: 8.5pt sans-serif; color: #5f6368; } }\n"
-      << "@page :first { @top-left { content: none; } }\n"
+      << "@page { size: " << (letter ? "letter" : "A4") << "; margin: 23mm 22mm;\n" << boxes << "}\n"
+      << "@page :first {" << noHeader << (cEnd > 0 ? noFooter : juce::String()) << " }\n"
       << "body { font-family: " << cssFamily (r.font) << "; font-size: 11pt; line-height: 1.3; color: #202124; "
       << "max-width: " << (letter ? "170mm" : "166mm") << "; margin: 24px auto; padding: 0 16px; }\n"
       << "p { margin: 0 0 8px; }\n"
@@ -1424,13 +1638,15 @@ juce::String toHtml (const Report& r)
       << ".rule { border-top: 2px solid #1f3a5f; margin: 8px 0 22px; }\n"
       << "p.ptitle { font-size: 26pt; font-weight: bold; color: #1f3a5f; }\n"
       << "p.psubtitle { font-size: 14pt; color: #5f6368; }\n"
+      << "section.cover { min-height: 80vh; display: flex; flex-direction: column; justify-content: center; }\n"
       << "blockquote { margin: 4px 0 10px 24px; padding-left: 10px; border-left: 3px solid #c5d0e0; font-style: italic; color: #4a4f55; }\n"
       << "pre { font-family: Menlo, Consolas, monospace; font-size: 10pt; white-space: pre-wrap; margin: 0 0 8px; }\n"
       << "figure { margin: 14px 0; break-inside: avoid; page-break-inside: avoid; }\n"
       << "figure img { max-width: 100%; height: auto; }\n"
-      << "figcaption { font-size: 9.5pt; font-style: italic; color: #3c4043; margin-top: 5px; }\n"
-      << "figcaption b { font-style: normal; }\n"
+      << "figcaption { font-size: 9.5pt; font-style: italic; color: #3c4043; margin: 5px 0; }\n"
+      << "figcaption b, caption b { font-style: normal; }\n"
       << "table.grid { border-collapse: collapse; width: 100%; font-size: 10pt; margin: 8px 0 12px; }\n"
+      << "table.grid caption { font-size: 9.5pt; font-style: italic; color: #3c4043; padding: 5px 0; }\n"
       << "table.grid td, table.grid th { border: 0.8px solid #b0b7c3; padding: 5px; vertical-align: top; text-align: left; }\n"
       << "table.grid th { background: #e8eef7; }\n"
       << "nav h2 { font-size: 16pt; color: #1f3a5f; font-style: normal; margin: 16px 0 6px; }\n"
@@ -1438,7 +1654,7 @@ juce::String toHtml (const Report& r)
       << "nav .l1 { font-weight: bold; } nav .l2 { padding-left: 20px; } nav .l3 { padding-left: 40px; }\n"
       << ".place { color: #1a56b8; text-decoration: underline; }\n"
       << ".pagebreak { break-after: page; page-break-after: always; height: 0; }\n"
-      << "@media print { body { max-width: none; margin: 0; padding: 0; } }\n"
+      << "@media print { body { max-width: none; margin: 0; padding: 0; } section.cover { min-height: 230mm; } }\n"
       << "</style>\n</head>\n<body>\n";
 
     juce::String openList;   // "ul" / "ol" while a list is open
@@ -1447,11 +1663,27 @@ juce::String toHtml (const Report& r)
         if (openList.isNotEmpty()) h << "</" << openList << ">\n";
         openList.clear();
     };
+    auto navStyle = [] (const Block& b)
+    {
+        const auto& f = b.para.runs.empty() ? CharFmt {} : b.para.runs.front().fmt;
+        juce::StringArray css;
+        if (f.size > 0.0f) css.add ("font-size:" + juce::String (f.size, 1) + "pt");
+        if (! f.colour.isTransparent()) css.add ("color:" + cssColour (f.colour));
+        if (f.italic) css.add ("font-style:italic");
+        return css.isEmpty() ? juce::String() : " style=\"" + css.joinIntoString (";") + "\"";
+    };
+    if (cEnd > 0) h << "<section class=\"cover\">\n";
     for (int i = 0; i < (int) r.blocks.size(); ++i)
     {
         const auto& b = r.blocks[(size_t) i];
         const bool listItem = b.kind == Kind::Paragraph && b.para.list != List::None;
         if (! listItem) closeList();
+        if (cEnd > 0 && i == cEnd)
+        {
+            closeList();
+            h << "</section>\n<div class=\"pagebreak\"></div>\n";
+        }
+        if (fmEnd > cEnd && i == fmEnd && b.kind != Kind::PageBreak) h << "<div class=\"pagebreak\"></div>\n";
         const juce::String id = "b" + juce::String (i);
         switch (b.kind)
         {
@@ -1463,7 +1695,7 @@ juce::String toHtml (const Report& r)
                 {
                     const juce::String tag = p.list == List::Bullet ? "ul" : "ol";
                     if (openList != tag) { closeList(); h << "<" << tag << ">\n"; openList = tag; }
-                    h << "<li" << style << ">" << runsHtml (p) << "</li>\n";
+                    h << "<li" << style << ">" << runsHtml (r, p) << "</li>\n";
                     break;
                 }
                 if (isHeading (p.style))
@@ -1471,18 +1703,18 @@ juce::String toHtml (const Report& r)
                     const auto tag = "h" + juce::String (headingLevel (p.style));
                     h << "<" << tag << " id=\"" << id << "\"" << style << ">";
                     if (N.heading[(size_t) i].isNotEmpty()) h << "<span class=\"num\">" << N.heading[(size_t) i] << "</span>";
-                    h << runsHtml (p) << "</" << tag << ">\n";
+                    h << runsHtml (r, p) << "</" << tag << ">\n";
                 }
                 else if (p.style == Style::Quote)
-                    h << "<blockquote" << style << ">" << runsHtml (p) << "</blockquote>\n";
+                    h << "<blockquote" << style << ">" << runsHtml (r, p) << "</blockquote>\n";
                 else if (p.style == Style::Code)
-                    h << "<pre>" << runsHtml (p) << "</pre>\n";
-                else if (p.empty())
+                    h << "<pre>" << runsHtml (r, p) << "</pre>\n";
+                else if (shownText (r, p).isEmpty())
                     h << "<p" << style << ">&nbsp;</p>\n";
                 else
                 {
                     const juce::String cls = p.style == Style::Title ? " class=\"ptitle\"" : p.style == Style::Subtitle ? " class=\"psubtitle\"" : "";
-                    h << "<p" << cls << style << ">" << runsHtml (p) << "</p>\n";
+                    h << "<p" << cls << style << ">" << runsHtml (r, p) << "</p>\n";
                 }
                 break;
             }
@@ -1491,19 +1723,29 @@ juce::String toHtml (const Report& r)
                 break;
             case Kind::Picture:
             {
+                const auto capAlign = b.para.align == Align::Justify ? Align::Justify : b.align;
+                const auto label = b.cover ? juce::String() : figureLabel (N.figure[(size_t) i], ! b.para.empty());
+                const juce::String caption = b.cover && b.para.empty() ? juce::String()
+                    : "<figcaption style=\"text-align:" + alignCss (capAlign) + "\">" + labelHtml (b.para, label) + runsHtml (r, b.para) + "</figcaption>";
                 h << "<figure id=\"" << id << "\" style=\"text-align:" << alignCss (b.align) << "\">";
+                if (r.figureCaptions == CaptionPlace::Above) h << caption;
                 if (b.picture.valid())
                     h << "<img src=\"data:" << b.picture.mime() << ";base64," << b.picture.data->bytes.toBase64Encoding()
                       << "\" style=\"width:" << juce::String (juce::jlimit (0.1f, 1.0f, b.width) * 100.0f, 1) << "%\" alt=\""
-                      << esc (b.para.text()) << "\">";
-                h << "<figcaption><b>Figure " << N.figure[(size_t) i] << (b.para.empty() ? "" : ":") << "</b> "
-                  << runsHtml (b.para) << "</figcaption></figure>\n";
+                      << esc (shownText (r, b.para)) << "\">";
+                if (r.figureCaptions != CaptionPlace::Above) h << caption;
+                h << "</figure>\n";
                 break;
             }
             case Kind::Table:
             {
                 const auto& t = b.table;
-                h << "<table class=\"grid\">\n<colgroup>";
+                h << "<table class=\"grid\" id=\"" << id << "\">\n";
+                const auto label = b.cover ? juce::String() : tableLabel (N.table[(size_t) i], ! b.para.empty());
+                if (label.isNotEmpty() || ! b.para.empty())
+                    h << "<caption style=\"caption-side:" << (r.tableCaptions == CaptionPlace::Above ? "top" : "bottom")
+                      << ";text-align:" << alignCss (b.para.align) << "\">" << labelHtml (b.para, label) << runsHtml (r, b.para) << "</caption>\n";
+                h << "<colgroup>";
                 for (int c = 0; c < t.cols; ++c) h << "<col style=\"width:" << juce::String (t.widthOf (c) * 100.0f, 1) << "%\">";
                 h << "</colgroup>\n";
                 for (int row = 0; row < t.rows; ++row)
@@ -1514,7 +1756,7 @@ juce::String toHtml (const Report& r)
                     {
                         const auto& cell = t.cell (row, c);
                         const auto style = cell.align != Align::Left ? " style=\"text-align:" + alignCss (cell.align) + "\"" : juce::String();
-                        h << "<" << tag << style << ">" << runsHtml (cell) << "</" << tag << ">";
+                        h << "<" << tag << style << ">" << runsHtml (r, cell) << "</" << tag << ">";
                     }
                     h << "</tr>\n";
                 }
@@ -1523,16 +1765,19 @@ juce::String toHtml (const Report& r)
             }
             case Kind::Contents:
             {
-                h << "<nav class=\"toc\">\n<h2>Contents</h2>\n";
+                h << "<nav class=\"toc\"" << navStyle (b) << ">\n<h2>Contents</h2>\n";
                 for (const auto& e : L.contents)
                     h << "<p class=\"l" << e.level << "\"><a href=\"#b" << e.block << "\">" << esc (entryText (e)) << "</a></p>\n";
                 h << "</nav>\n";
                 break;
             }
             case Kind::Figures:
+            case Kind::TableList:
             {
-                h << "<nav class=\"figures\">\n<h2>List of Figures</h2>\n";
-                for (const auto& e : L.figures)
+                const bool figs = b.kind == Kind::Figures;
+                h << "<nav class=\"" << (figs ? "figures" : "tables") << "\"" << navStyle (b) << ">\n<h2>"
+                  << (figs ? "List of Figures" : "List of Tables") << "</h2>\n";
+                for (const auto& e : figs ? L.figures : L.tables)
                     h << "<p><a href=\"#b" << e.block << "\">" << esc (e.number + e.text) << "</a></p>\n";
                 h << "</nav>\n";
                 break;
@@ -1551,6 +1796,7 @@ juce::String toHtml (const Report& r)
         }
     }
     closeList();
+    if (cEnd > 0 && cEnd >= (int) r.blocks.size()) h << "</section>\n";
     h << "</body>\n</html>\n";
     return h;
 }

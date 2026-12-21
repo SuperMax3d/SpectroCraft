@@ -791,6 +791,10 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
     }
     dock_ = std::make_unique<sc::dock::DockManager> ();
     dock_->getMainWindow = [this] () -> juce::Component* { return this; };
+   #if JUCE_WINDOWS
+    // Configuration > View: a taskbar button per floating window (on for a new user).
+    dock_->setFloatersOnTaskbar (app.settings.floatingTaskbarIcons);
+   #endif
     dock_->registerPanel ({ "editor", "Editor", editorSlots_["editor"].get (), false, 900, 600 });
     // A click on a document's Editor tab makes that document the active one.
     dock_->onActiveTabChanged = [this] (const juce::String& id)
@@ -6246,6 +6250,27 @@ void MainWindow::installConfigViewOptions()
     toggles.push_back (toggle ("fileBorders", "Show File Borders", "A session's files: their outlines and names (only while a session is open).",
                                ViewShowFileBorders, [this] { return app.settings.sessionShowBorders; },
                                [this] { const FileDoc* d = app.doc(); return d != nullptr && d->session.active(); }));
+   #if JUCE_WINDOWS
+    {
+        // Max's review of PR #312: a taskbar button for every undocked window (on for a new user, remembered).
+        ConfigurationPanel::ViewToggle t;
+        t.id = "taskbarIcons";
+        t.label = "Taskbar Icon for Each Undocked Window";
+        t.tooltip = "Every floating panel window gets its own button in the Windows taskbar (named after its panels).";
+        t.isOn = [this] { return app.settings.floatingTaskbarIcons; };
+        t.set = [this] (bool on)
+        {
+            if (app.settings.floatingTaskbarIcons != on)
+            {
+                app.settings.floatingTaskbarIcons = on;
+                app.saveSettings();
+                if (dock_ != nullptr) dock_->setFloatersOnTaskbar (on);
+            }
+            if (configPanel_) configPanel_->refreshView();
+        };
+        toggles.push_back (std::move (t));
+    }
+   #endif
 
     ConfigurationPanel::ViewChoice f9;
     f9.id = "f9";

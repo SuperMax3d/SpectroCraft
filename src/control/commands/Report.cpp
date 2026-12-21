@@ -80,6 +80,7 @@ juce::var blockSummary (const Report& r, const DocLayout& L, int i, bool images)
 {
     const auto& b = r.blocks[(size_t) i];
     auto v = obj ({ { "index", i }, { "type", kindKeys()[(int) b.kind] }, { "page", L.blockPage[(size_t) i] + 1 } });
+    if (b.cover) set (v, "cover", true);
     if (b.kind == Kind::Paragraph)
     {
         set (v, "style", styleKeys()[(int) b.para.style]);
@@ -108,6 +109,8 @@ juce::var blockSummary (const Report& r, const DocLayout& L, int i, bool images)
     }
     if (b.kind == Kind::Table)
     {
+        if (L.numbering.table[(size_t) i] > 0) set (v, "table", L.numbering.table[(size_t) i]);
+        set (v, "caption", markupOf (b.para));
         set (v, "rows", b.table.rows);
         set (v, "cols", b.table.cols);
         set (v, "header", b.table.header);
@@ -144,6 +147,7 @@ juce::String markdownOf (const Report& r, const DocLayout& L)
             case Kind::PageBreak: out.add ("[pagebreak]"); break;
             case Kind::Contents: out.add ("[toc]"); break;
             case Kind::Figures: out.add ("[figures]"); break;
+            case Kind::TableList: out.add ("[tables]"); break;
             case Kind::TitleBlock: out.add ("[title]"); break;
             case Kind::Picture:
             {
@@ -162,6 +166,8 @@ juce::String markdownOf (const Report& r, const DocLayout& L)
             case Kind::Table:
             {
                 juce::StringArray lines;
+                if (L.numbering.table[(size_t) i] > 0 || ! b.para.empty())
+                    lines.add ("Table " + juce::String (L.numbering.table[(size_t) i]) + (b.para.empty() ? "" : ": " + markupOf (b.para)));
                 for (int rr = 0; rr < b.table.rows; ++rr)
                 {
                     juce::StringArray cells;
@@ -178,13 +184,74 @@ juce::String markdownOf (const Report& r, const DocLayout& L)
     return out.joinIntoString ("\n\n");
 }
 
+juce::var headerFooterSummary (const HeaderFooter& h)
+{
+    return obj ({ { "left", markupOf (h.zones[0]) }, { "center", markupOf (h.zones[1]) }, { "right", markupOf (h.zones[2]) } });
+}
+
 juce::var reportSummary (const Report& r)
 {
     const auto L = layoutReport (r, { false });
     return obj ({ { "id", r.id }, { "title", r.title }, { "subtitle", r.subtitle }, { "author", r.author }, { "date", r.date },
                   { "page", r.page == PageSize::Letter ? "Letter" : "A4" }, { "numberHeadings", r.numberHeadings },
+                  { "parts", obj ({ { "titlePage", hasTitlePage (r) }, { "contents", hasList (r, Kind::Contents) },
+                                    { "figureList", hasList (r, Kind::Figures) }, { "tableList", hasList (r, Kind::TableList) } }) },
+                  { "figureCaptions", r.figureCaptions == CaptionPlace::Above ? "above" : "below" },
+                  { "tableCaptions", r.tableCaptions == CaptionPlace::Above ? "above" : "below" },
+                  { "header", headerFooterSummary (r.header) }, { "footer", headerFooterSummary (r.footer) },
                   { "pages", L.numPages }, { "blocks", (int) r.blocks.size() }, { "figures", (int) L.figures.size() },
-                  { "modified", isoTime (r.modified) } });
+                  { "tables", (int) L.tables.size() }, { "modified", isoTime (r.modified) } });
+}
+
+/** The properties report.create / report.update take (absent: unchanged). */
+Outcome readProperties (Context& ctx, Properties& p)
+{
+    if (ctx.has ("title")) p.title = ctx.str ("title");
+    if (ctx.has ("subtitle")) p.subtitle = ctx.str ("subtitle");
+    if (ctx.has ("author")) p.author = ctx.str ("author");
+    if (ctx.has ("date")) p.date = ctx.str ("date");
+    if (ctx.has ("page")) p.page = ctx.str ("page").equalsIgnoreCase ("letter") ? PageSize::Letter : PageSize::A4;
+    if (ctx.has ("numberHeadings")) p.numberHeadings = ctx.flag ("numberHeadings", true);
+    if (ctx.has ("font"))
+    {
+        const auto f = ctx.str ("font");
+        p.font = f.equalsIgnoreCase ("serif") ? juce::Font::getDefaultSerifFontName()
+               : f.equalsIgnoreCase ("monospace") ? juce::Font::getDefaultMonospacedFontName()
+               : f.equalsIgnoreCase ("default") || f.equalsIgnoreCase ("sans") ? juce::String() : f;
+    }
+    if (ctx.has ("titlePage")) p.titlePage = ctx.flag ("titlePage", true);
+    if (ctx.has ("contents")) p.contents = ctx.flag ("contents", true);
+    if (ctx.has ("figureList")) p.figureList = ctx.flag ("figureList", false);
+    if (ctx.has ("tableList")) p.tableList = ctx.flag ("tableList", false);
+    if (ctx.has ("figureCaptions")) p.figureCaptions = ctx.str ("figureCaptions").equalsIgnoreCase ("above") ? CaptionPlace::Above : CaptionPlace::Below;
+    if (ctx.has ("tableCaptions")) p.tableCaptions = ctx.str ("tableCaptions").equalsIgnoreCase ("below") ? CaptionPlace::Below : CaptionPlace::Above;
+    for (int hf = 0; hf < 2; ++hf)
+    {
+        const char* key = hf == 0 ? "header" : "footer";
+        if (! ctx.has (key)) continue;
+        const auto v = ctx.get (key);
+        if (v.getDynamicObject() == nullptr) return invalid (key, "{left, center, right} texts with fields such as {{page}}", "not an object");
+        auto& dst = hf == 0 ? p.header : p.footer;
+        HeaderFooter given = dst;
+        const char* zones[] = { "left", "center", "right" };
+        for (int z = 0; z < 3; ++z)
+            if (v.hasProperty (zones[z]) || (z == 1 && v.hasProperty ("centre")))
+            {
+                HeaderFooter one;
+                headerFooterFromVar (v, one);
+                given.zones[z] = one.zones[z];
+            }
+        const float size = (float) (double) v.getProperty ("size", 0.0);
+        const auto col = v.getProperty ("color", v.getProperty ("colour", "")).toString().trim().trimCharactersAtStart ("#");
+        for (auto& zp : given.zones)
+            for (auto& run : zp.runs)
+            {
+                if (size > 0.0f) run.fmt.size = juce::jlimit (4.0f, 72.0f, size);
+                if (col.length() == 6) run.fmt.colour = juce::Colour ((juce::uint32) (0xff000000u | (juce::uint32) col.getHexValue32()));
+            }
+        dst = given;
+    }
+    return Outcome::success ({});
 }
 
 Outcome listCmd (Context& ctx)
@@ -215,30 +282,32 @@ Outcome getCmd (Context& ctx)
     juce::Array<juce::var> blocks;
     for (int i = 0; i < (int) r->blocks.size(); ++i) blocks.add (blockSummary (*r, L, i, ctx.flag ("includeImages", false)));
     set (v, "blockList", blocks);
-    juce::Array<juce::var> toc, figs;
+    juce::Array<juce::var> toc, figs, tabs;
     for (const auto& e : L.contents)
         toc.add (obj ({ { "index", e.block }, { "level", e.level }, { "number", e.number }, { "text", e.text }, { "page", e.page + 1 } }));
     for (const auto& e : L.figures)
         figs.add (obj ({ { "index", e.block }, { "figure", L.numbering.figure[(size_t) e.block] }, { "caption", e.text }, { "page", e.page + 1 } }));
+    for (const auto& e : L.tables)
+        tabs.add (obj ({ { "index", e.block }, { "table", L.numbering.table[(size_t) e.block] }, { "caption", e.text }, { "page", e.page + 1 } }));
     set (v, "contents", toc);
     set (v, "figureList", figs);
+    set (v, "tableList", tabs);
     return Outcome::success (v);
 }
 
 Outcome createCmd (Context& ctx)
 {
     auto author = ctx.str ("author", juce::SystemStats::getFullUserName().trim());
-    auto r = newReport (ctx.str ("title", ctx.doc->name.upToLastOccurrenceOf (".", false, false)), author);
-    if (ctx.has ("subtitle")) r.subtitle = ctx.str ("subtitle");
-    if (ctx.has ("date")) r.date = ctx.str ("date");
-    if (ctx.has ("page")) r.page = ctx.str ("page").equalsIgnoreCase ("letter") ? PageSize::Letter : PageSize::A4;
-    if (ctx.has ("numberHeadings")) r.numberHeadings = ctx.flag ("numberHeadings", true);
+    auto r = newReport (ctx.str ("title", ctx.doc->name.upToLastOccurrenceOf (".", false, false)), author, true);
+    auto props = propertiesOf (r);
+    if (auto o = readProperties (ctx, props); ! o.ok) return o;
+    applyProperties (r, props);
     std::vector<Block> content;
     Outcome bad;
     if (! blocksParam (ctx, content, bad)) return bad;
     if (! content.empty())
     {
-        if (ctx.flag ("bare", false)) r.blocks.clear();
+        if (ctx.flag ("bare", false)) r.blocks.erase (std::remove_if (r.blocks.begin(), r.blocks.end(), [] (const Block& b) { return ! b.cover; }), r.blocks.end());
         else if (! r.blocks.empty() && r.blocks.back().kind == Kind::Paragraph && r.blocks.back().para.empty()) r.blocks.pop_back();
         for (auto& b : content) r.blocks.push_back (std::move (b));
     }
@@ -254,19 +323,9 @@ Outcome updateCmd (Context& ctx)
     Outcome bad;
     auto* r = reportOf (ctx, bad);
     if (r == nullptr) return bad;
-    if (ctx.has ("title")) r->title = ctx.str ("title");
-    if (ctx.has ("subtitle")) r->subtitle = ctx.str ("subtitle");
-    if (ctx.has ("author")) r->author = ctx.str ("author");
-    if (ctx.has ("date")) r->date = ctx.str ("date");
-    if (ctx.has ("page")) r->page = ctx.str ("page").equalsIgnoreCase ("letter") ? PageSize::Letter : PageSize::A4;
-    if (ctx.has ("numberHeadings")) r->numberHeadings = ctx.flag ("numberHeadings", true);
-    if (ctx.has ("font"))
-    {
-        const auto f = ctx.str ("font");
-        r->font = f.equalsIgnoreCase ("serif") ? juce::Font::getDefaultSerifFontName()
-                : f.equalsIgnoreCase ("monospace") ? juce::Font::getDefaultMonospacedFontName()
-                : f.equalsIgnoreCase ("default") || f.equalsIgnoreCase ("sans") ? juce::String() : f;
-    }
+    auto props = propertiesOf (*r);
+    if (auto o = readProperties (ctx, props); ! o.ok) return o;
+    applyProperties (*r, props);
     r->modified = juce::Time::currentTimeMillis();
     const auto v = reportSummary (*r);
     changed (ctx);
@@ -494,28 +553,42 @@ void registerReportCommands (CommandRegistry& r)
     const auto at = P ("at", PType::Integer).min (0).describe ("Block index to insert before (default: the end)");
     const auto md = P ("markdown", PType::String).describe (
         "Blocks as Markdown-like text: # / ## / ### headings, '- ' bullets, '1. ' numbered items, '> ' quotes, pipe tables, "
-        "[pagebreak], [toc], [figures], [title]; inline **bold**, *italic*, <u>underline</u>, ~~strike~~, "
-        "[text](t:12.5-14) links to a place of the file (t:start[-end][;f:lowHz-highHz]) or to a web address");
+        "[pagebreak], [toc], [figures], [tables], [title]; inline **bold**, *italic*, <u>underline</u>, ~~strike~~, "
+        "[text](t:12.5-14) links to a place of the file (t:start[-end][;f:lowHz-highHz]) or to a web address, "
+        "{{title}} / {{subtitle}} / {{author}} / {{date}} fields (they follow the report's properties)");
     const auto blocks = P ("blocks", PType::Array).items (PType::Any).describe (
-        "Block objects: {type: paragraph|heading|pagebreak|picture|table|contents|figures|title, text (inline markup), style "
+        "Block objects: {type: paragraph|heading|pagebreak|picture|table|contents|figures|tablelist|title, text (inline markup), style "
         "(normal, title, subtitle, h1, h2, h3, quote, code), level (heading), align, list (bullet|number), runs [{text, b, i, u, s, size, "
-        "color, font, link}], caption, data (base64 picture), width (0.1..1), rows / cols / header / cells (table: rows of texts)}");
+        "color, font, link, field}], caption (picture, table), data (base64 picture), width (0.1..1), rows / cols / header / cells "
+        "(table: rows of texts), cover (on the title page)}");
+    const std::vector<ParamSpec> props {
+        P ("title", PType::String), P ("subtitle", PType::String), P ("author", PType::String), P ("date", PType::String),
+        P ("page", PType::String).oneOf ({ "A4", "Letter" }), P ("numberHeadings", PType::Boolean),
+        P ("font", PType::String).describe ("default, serif, monospace or a font family"),
+        P ("titlePage", PType::Boolean).describe ("A title page (the title, subtitle, author and date; no header or footer on it)"),
+        P ("contents", PType::Boolean).describe ("The table of contents at the start (a new page after it)"),
+        P ("figureList", PType::Boolean).describe ("The list of figures at the start"),
+        P ("tableList", PType::Boolean).describe ("The list of tables at the start"),
+        P ("figureCaptions", PType::String).oneOf ({ "below", "above" }),
+        P ("tableCaptions", PType::String).oneOf ({ "above", "below" }),
+        P ("header", PType::Object).describe ("{left, center, right}: inline markup with fields {{title}}, {{subtitle}}, {{author}}, "
+                                              "{{date}}, {{page}}, {{pages}}; size (pt), color (#rrggbb). Shown from the second page"),
+        P ("footer", PType::Object).describe ("As header; default: center \"Page {{page}} of {{pages}}\"") };
     r.add ({ "report.list", "Reports of a document (Report panel): id, title, pages, figures", "report", {}, {}, NeedsDoc | Query, {}, listCmd });
-    r.add ({ "report.get", "A report's content: blocks with their index, page, text in inline markup, figures with their reference "
-                           "(format json), or the whole report as markdown or html", "report",
+    r.add ({ "report.get", "A report's content: blocks with their index, page, text in inline markup, figures with their reference, "
+                           "the contents and the lists of figures and tables (format json; the properties' parts are under 'parts'), "
+                           "or the whole report as markdown or html", "report",
              { id, P ("format", PType::String).oneOf ({ "json", "markdown", "html" }).def ("json"),
                P ("includeImages", PType::Boolean).def (false).describe ("json: the pictures' base64 data too") },
              {}, NeedsDoc | Query, {}, getCmd });
-    r.add ({ "report.create", "Make a report (title block, contents, then the given blocks); shown in the Report panel", "report",
-             { P ("title", PType::String), P ("subtitle", PType::String), P ("author", PType::String), P ("date", PType::String),
-               P ("page", PType::String).oneOf ({ "A4", "Letter" }), P ("numberHeadings", PType::Boolean), md, blocks,
-               P ("bare", PType::Boolean).def (false).describe ("Only the given blocks (no title block or contents)") },
+    auto with = [&props] (std::vector<ParamSpec> ps) { ps.insert (ps.end(), props.begin(), props.end()); return ps; };
+    r.add ({ "report.create", "Make a report (title page, contents on the next page, then the given blocks); shown in the Report panel",
+             "report",
+             with ({ md, blocks, P ("bare", PType::Boolean).def (false).describe ("Only the given blocks (and the title page, if any)") }),
              {}, NeedsDoc, {}, createCmd });
-    r.add ({ "report.update", "Change a report's title, subtitle, author, date, page size, heading numbers or font", "report",
-             { id, P ("title", PType::String), P ("subtitle", PType::String), P ("author", PType::String), P ("date", PType::String),
-               P ("page", PType::String).oneOf ({ "A4", "Letter" }), P ("numberHeadings", PType::Boolean),
-               P ("font", PType::String).describe ("default, serif, monospace or a font family") },
-             {}, NeedsDoc, {}, updateCmd });
+    r.add ({ "report.update", "Change a report's properties: title, subtitle, author, date, page size, heading numbers, font, the title "
+                              "page and the lists at the start, the captions' places, the header and the footer", "report",
+             with ({ id }), {}, NeedsDoc, {}, updateCmd });
     r.add ({ "report.delete", "Delete a report", "report", { P ("id", PType::Integer).req() }, {}, NeedsDoc, {}, deleteCmd });
     r.add ({ "report.append", "Add blocks (markdown or block objects) to a report, at the end or before block 'at'", "report",
              { id, md, blocks, at }, {}, NeedsDoc, {}, appendCmd });

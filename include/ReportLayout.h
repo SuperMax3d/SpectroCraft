@@ -49,7 +49,8 @@ struct Frag
     juce::Font font { juce::FontOptions() };
     juce::Colour colour;
     CharFmt fmt;
-    juce::String text;               // what is drawn (no '\n')
+    juce::String text;               // what is drawn (no '\n'); a field: its value
+    bool field = false;              // one kFieldChar (start + 1 == end): the caret goes before or after it
 };
 
 struct Line
@@ -74,7 +75,8 @@ struct ParaLayout
 };
 
 /** How a paragraph is set apart from its style: a caption's prefix, a
-    table's text size, a header cell's bold. */
+    table's text size, a header cell's bold. The prefixes take the format of
+    the paragraph's first character (its size, colour, font). */
 struct ParaContext
 {
     juce::String hangingPrefix;      // drawn left of the text (heading numbers, list marks)
@@ -82,6 +84,11 @@ struct ParaContext
     float sizePt = 0.0f;             // 0: the style's
     bool bold = false;               // forced (header cells)
     bool caption = false;            // the caption style
+    bool captionAbove = false;       // a caption above its picture or table (its spacing)
+    bool headerFooter = false;       // a zone of the header or the footer
+    int align = -1;                  // >= 0: this Align instead of the paragraph's (a figure's caption)
+    int page = -1, pages = -1;       // the page fields' values (-1: unknown)
+    bool screen = false;             // an empty field shows its name, greyed
 };
 
 /** Lays out one paragraph `width` px wide. */
@@ -98,13 +105,18 @@ int lineOf (const ParaLayout& pl, int offset);
 struct Placed
 {
     enum class Type { Line, Picture, TableRow, ContentsTitle, ContentsEntry, FiguresTitle, FiguresEntry,
-                      Title, Subtitle, Byline, TitleRule, PageBreak, Placeholder };
+                      Title, Subtitle, Byline, TitleRule, PageBreak, Placeholder, TablesTitle, TablesEntry };
     Type type = Type::Line;
     int block = -1, cell = -1, line = -1, row = -1, entry = -1;
     juce::Rectangle<float> box;      // page coordinates
 };
 
-struct Entry          // a line of the contents or of the list of figures
+inline bool isEntry (Placed::Type t)
+{
+    return t == Placed::Type::ContentsEntry || t == Placed::Type::FiguresEntry || t == Placed::Type::TablesEntry;
+}
+
+struct Entry          // a line of the contents or of the lists of figures and tables
 {
     int block = -1;
     int level = 1;                   // headings: 1..3
@@ -129,7 +141,12 @@ struct DocLayout
     std::vector<std::vector<Placed>> pages;
     std::vector<ParaLayout> paras;
     std::map<std::pair<int, int>, SlotGeom> slots;   // (block, cell)
-    std::vector<Entry> contents, figures;
+    std::vector<Entry> contents, figures, tables;
+    /** The entries a list's line points to. */
+    const std::vector<Entry>& entriesOf (Placed::Type t) const
+    {
+        return t == Placed::Type::ContentsEntry ? contents : t == Placed::Type::FiguresEntry ? figures : tables;
+    }
     std::vector<int> blockPage;      // per block: the page it starts on
     std::vector<std::vector<float>> rowHeights;   // per block (tables): each row's height
     Numbering numbering;
@@ -202,7 +219,7 @@ std::vector<juce::Image> renderPages (const Report& r, float scale);
 // ---------------------------------------------------------------- HTML
 
 /** The report as one HTML file: the pictures inside (data: URLs), print
-    styles (page size, page breaks, page numbers where the browser supports
-    them), the contents and the list of figures as links. */
+    styles (page size, page breaks, the header and footer where the browser
+    supports them), the contents and the lists of figures and tables as links. */
 juce::String toHtml (const Report& r);
 } // namespace sc::report

@@ -595,6 +595,20 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `MainWindow::captureReportView` / `recaptureReportView` / `showReportReference` / `followReportLink` (also
   `UiBridge` for AI control `report.*` in `src/control/commands/Report.cpp`). Behaviour: `docs/report.md`; tests
   `tests/regression/report_311.inc` (`SC_REPORT311_SNAPSHOT=<folder>` writes pages, panel, HTML and PDF).
+  Max's review of PR #312: the title page is the leading blocks flagged `Block::cover` (`coverEnd`, `setTitlePage`; kept
+  first by `ensureEditable`, not numbered or listed, no header / footer on its page, centred by `layoutReport`); a new
+  page starts after it and after the lists at the start (`frontMatterEnd`, `FlowPiece::breakBefore`); `Properties` /
+  `propertiesOf` / `applyProperties` (Report > Properties..., `ReportPanel::createPropertiesEditor`, AI `report.update`).
+  A table's caption is its `Block::para`, slot cell -1 (first in slot order whatever its place); captions above / below
+  per kind (`Report::figureCaptions` / `tableCaptions`, `ParaContext::captionAbove`); a figure's caption is aligned with
+  its picture (`ParaContext::align`). Fields are one `kFieldChar` whose run has `CharFmt::field`, shown by `layoutPara`
+  (`Frag::field`, `fieldValue`, `shownText`; `{{title}}` in markup). Header / footer: `Report::header` / `footer`
+  (`HeaderFooter`, three zones laid out per page with the page fields). Tests `tests/regression/report_312.inc`
+  (`SC_REPORT312_SNAPSHOT=<folder>`).
+- Floating windows' taskbar buttons (Windows; Configuration > View, `Settings::floatingTaskbarIcons`, key
+  `floating_taskbar_icons`, on for a new user): `DockManager::setFloatersOnTaskbar` (re-creates the open windows' peers),
+  read by `FloatingWindow::getDesktopWindowStyleFlags`; a floater is named after its panels (`nameFloaters`). Tests
+  `testTaskbarIcons312` in `tests/regression/report_312.inc`.
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation

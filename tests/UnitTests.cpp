@@ -32160,6 +32160,7 @@ static void testWriteDataToNewChannels()
 #include "regression/ruler_295.inc"        // The top time ruler above the Music Sheet / Tables tracks, not under them (#295)
 #include "regression/scale_307.inc"        // Time rulers in the axis' unit at every zoom, the Scale form as a dock panel (#307)
 #include "regression/report_311.inc"       // The Report panel: reports on pages, references, exports, AI control (#311)
+#include "regression/report_312.inc"       // Max's review of PR #312: title page, captions, header / footer, fields, taskbar icons
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32484,6 +32485,11 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("report: saved with the file, places follow the edits and undo (#311)", testReportFile311);
     SC_RUN_TEST ("report: the panel, typing, references, links, exports (#311)", testReportPanel311);
     SC_RUN_TEST ("report: AI control report.* (#311)", testReportMcp311);
+    SC_RUN_TEST ("report: fields, title page, table captions, properties (#312 review)", testReportModel312);
+    SC_RUN_TEST ("report: captions follow pictures, title page, header and footer (#312 review)", testReportLayout312);
+    SC_RUN_TEST ("report: the panel, Properties, fields, table captions (#312 review)", testReportPanel312);
+    SC_RUN_TEST ("report: AI control properties (#312 review)", testReportMcp312);
+    SC_RUN_TEST ("taskbar icons for floating windows (#312 review)", testTaskbarIcons312);
     SC_RUN_TEST ("colour map: follows the open file's channel count (#293)", testColourMapFollowsChannels293);
     SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);
     SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);

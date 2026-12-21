@@ -11,6 +11,12 @@
 // frame, table graph) with what it takes to show that view again. The places
 // of references and links follow the edits of the audio like the markers.
 //
+// Max's review of PR #312: a title page (the first blocks, flagged `cover`;
+// no header or footer on it), the contents and the lists of figures and
+// tables at the start each followed by a new page, table captions, the
+// captions above or below per kind, fields (a report property shown in the
+// text: kFieldChar runs), a header and a footer of three zones each.
+//
 // A file keeps any number of reports (ReportSet), saved with its metadata
 // (key "reports"). No UI and no Application here: FileDoc keeps the set and
 // the mobile app compiles it. The layout, the drawing and the exports are
@@ -28,6 +34,8 @@ enum class Style { Normal = 0, Title, Subtitle, Heading1, Heading2, Heading3, Qu
 enum class Align { Left = 0, Centre, Right, Justify };
 enum class List { None = 0, Bullet, Number };
 enum class PageSize { A4 = 0, Letter };
+/** Where the captions of a kind (figures, tables) go. */
+enum class CaptionPlace { Below = 0, Above };
 
 /** The styles' names as the panel shows them ("Normal", "Heading 1"...) and
     their keys in JSON ("normal", "h1"...), in the order of Style. */
@@ -39,6 +47,16 @@ bool alignFromKey (const juce::String& key, Align& out);
 inline bool isHeading (Style s) { return s == Style::Heading1 || s == Style::Heading2 || s == Style::Heading3; }
 inline int headingLevel (Style s) { return s == Style::Heading1 ? 1 : s == Style::Heading2 ? 2 : s == Style::Heading3 ? 3 : 0; }
 
+// ---------------------------------------------------------------- fields
+
+/** A field is one kFieldChar whose run has CharFmt::field: it shows a report
+    property (the title...) and follows its changes; the caret steps over it
+    as over one character. */
+constexpr juce::juce_wchar kFieldChar = 0xfffc;
+const juce::StringArray& fieldKeys();    // "title", "subtitle", "author", "date", "page", "pages"
+const juce::StringArray& fieldNames();   // "Title", "Subtitle", "Author", "Date", "Page Number", "Number of Pages"
+inline bool isPageField (const juce::String& key) { return key == "page" || key == "pages"; }
+
 /** The format of a run of characters. Defaults mean "the paragraph style's". */
 struct CharFmt
 {
@@ -48,6 +66,7 @@ struct CharFmt
     juce::String family;          // "" = the style's (or the report's font)
     juce::String link;            // "" none; "t:<s>-<e>[;f:<lo>-<hi>]" a place of the file; else a web address
     int anchor = 0;               // a link's place id (warped by edits, restored by undo); 0 = none
+    juce::String field;           // "" plain text; a field's key (fieldKeys()): the run is one kFieldChar
 
     bool operator== (const CharFmt& o) const;
     bool operator!= (const CharFmt& o) const { return ! (*this == o); }
@@ -72,12 +91,15 @@ struct Para
     int length() const;
     juce::String text() const;
     bool empty() const { return length() == 0; }
-    /** Neighbouring runs of the same format merged, empty runs dropped (an
-        empty paragraph keeps one empty run: the format typing continues with). */
+    /** Neighbouring runs of the same format merged (never fields), empty runs
+        dropped (an empty paragraph keeps one empty run: the format typing
+        continues with). */
     void normalise();
     /** The format typing at `offset` continues with: the character before it
         (the first one at 0). */
     CharFmt fmtAt (int offset) const;
+    /** Typed text never makes a field (fmt.field is dropped, and so are stray
+        kFieldChar); a lone kFieldChar with fmt.field is one. */
     void insert (int offset, const juce::String& text, const CharFmt& fmt);
     void erase (int from, int to);
     /** The characters [from, to) with this paragraph's style. */
@@ -146,8 +168,9 @@ struct Reference
 
 // ---------------------------------------------------------------- blocks
 
-enum class Kind { Paragraph = 0, PageBreak, Picture, Table, Contents, Figures, TitleBlock };
-const juce::StringArray& kindKeys();   // "paragraph", "pagebreak", "picture", "table", "contents", "figures", "title"
+enum class Kind { Paragraph = 0, PageBreak, Picture, Table, Contents, Figures, TitleBlock, TableList };
+const juce::StringArray& kindKeys();   // "paragraph", "pagebreak", "picture", "table", "contents", "figures", "title", "tablelist"
+inline bool isListKind (Kind k) { return k == Kind::Contents || k == Kind::Figures || k == Kind::TableList; }
 
 struct Table
 {
@@ -165,16 +188,19 @@ struct Table
 struct Block
 {
     Kind kind = Kind::Paragraph;
-    Para para;                     // Paragraph: its text; Picture: its caption
+    Para para;                     // Paragraph: its text; Picture, Table: its caption; Contents,
+                                   // Figures, TableList: its first run's format is the list's
     Picture picture;               // Picture
     bool hasRef = false;           // Picture: a reference rather than a plain picture
     Reference ref;
     float width = 1.0f;            // Picture: its share of the text width (0.1..1)
-    Align align = Align::Centre;   // Picture: where it sits
+    Align align = Align::Centre;   // Picture: where it sits (its caption follows it)
     Table table;                   // Table
+    bool cover = false;            // a block of the title page (they come first)
 
     /** The editable texts of the block: Paragraph and Picture 1 (its text, its
-        caption), Table one per cell, the others none. */
+        caption), Table its caption (cell -1, first) and one per cell, the
+        others none. */
     int numSlots() const;
     bool hasText() const { return numSlots() > 0; }
 };
@@ -186,13 +212,28 @@ Block pictureBlock (const Picture& pic, const juce::String& caption = {});
 
 // ---------------------------------------------------------------- reports
 
+/** A header or a footer: three zones on one line (left, centre, right), with
+    fields ("Page {{page}} of {{pages}}"). Runs without a size or a colour take
+    kHeaderFooterPt and the grey of headerFooterColour(). */
+struct HeaderFooter
+{
+    Para zones[3];                 // left, centre, right
+    bool empty() const;
+};
+constexpr float kHeaderFooterPt = 8.5f;
+juce::Colour headerFooterColour();
+HeaderFooter defaultHeader();      // the title on the left, the date on the right
+HeaderFooter defaultFooter();      // "Page N of M" in the centre
+
 struct Report
 {
     int id = 0;
-    juce::String title, subtitle, author, date;   // the title block, the header
+    juce::String title, subtitle, author, date;   // the title page / block, the fields
     PageSize page = PageSize::A4;
     bool numberHeadings = true;    // "1", "1.1", "1.1.1"
     juce::String font;             // the body's family ("" = the app's sans-serif)
+    CaptionPlace figureCaptions = CaptionPlace::Below, tableCaptions = CaptionPlace::Above;
+    HeaderFooter header = defaultHeader(), footer = defaultFooter();
     std::vector<Block> blocks;
     juce::int64 created = 0, modified = 0;
 
@@ -200,8 +241,49 @@ struct Report
     juce::String displayName() const;
 };
 
-/** A new report: the title block, the table of contents and a paragraph. */
-Report newReport (const juce::String& title, const juce::String& author = {});
+/** A new report: the title page (or, without one, the title block), the table
+    of contents and a paragraph. */
+Report newReport (const juce::String& title, const juce::String& author = {}, bool titlePage = false);
+
+// ---------------------------------------------------------------- the title page, the lists at the start
+
+/** The title page's blocks: the title, subtitle, author and date as fields,
+    centred (flagged cover). */
+std::vector<Block> defaultTitlePage();
+/** The number of title page blocks (they are the first ones). */
+int coverEnd (const Report& r);
+inline bool hasTitlePage (const Report& r) { return coverEnd (r) > 0; }
+/** On: the default title page at the start (when there is none); off: its
+    blocks removed. */
+void setTitlePage (Report& r, bool on);
+bool hasList (const Report& r, Kind listKind);
+/** On: a list block (Contents, Figures, TableList) put with the lists at the
+    start of the body (contents, figures, tables in that order); off: every
+    block of that kind removed. */
+void setList (Report& r, Kind listKind, bool on);
+/** Where the body starts: after the title page and, when the body starts
+    with lists (after a title block, if any), after them. A new page starts
+    after the title page and here. */
+int frontMatterEnd (const Report& r);
+
+/** What Report > Properties... edits (and AI control's report.update). */
+struct Properties
+{
+    juce::String title, subtitle, author, date, font;
+    PageSize page = PageSize::A4;
+    bool numberHeadings = true, titlePage = false, contents = true, figureList = false, tableList = false;
+    CaptionPlace figureCaptions = CaptionPlace::Below, tableCaptions = CaptionPlace::Above;
+    HeaderFooter header, footer;
+};
+Properties propertiesOf (const Report& r);
+/** Applies them: the title page and the lists are added or removed. */
+void applyProperties (Report& r, const Properties& p);
+
+/** A field's value: a property of the report, or the page (page + 1) and the
+    number of pages when known (-1: "#"). */
+juce::String fieldValue (const Report& r, const juce::String& key, int page = -1, int pages = -1);
+/** A paragraph's text with its fields' values. */
+juce::String shownText (const Report& r, const Para& p, int page = -1, int pages = -1);
 
 struct ReportSet
 {
@@ -233,21 +315,25 @@ bool blockFromVar (const juce::var& v, Block& out, juce::String* err = nullptr);
 juce::var paraToVar (const Para& p);
 bool paraFromVar (const juce::var& v, Para& out);
 juce::var referenceToVar (const Reference& r);
+juce::var headerFooterToVar (const HeaderFooter& h);
+/** Reads "left", "center" and "right" (markup texts or paragraph objects). */
+bool headerFooterFromVar (const juce::var& v, HeaderFooter& out);
 Reference referenceFromVar (const juce::var& v);
 
 // ---------------------------------------------------------------- markup
 
 /** Inline markup (the AI control's texts): **bold**, *italic* or _italic_,
     <u>underline</u>, ~~strike~~, [text](link) where link is a place of the
-    file ("t:12.5-14", "t:3.2", "t:1-2;f:100-4000") or a web address. A
-    backslash escapes the next character. Links get no place id here. */
+    file ("t:12.5-14", "t:3.2", "t:1-2;f:100-4000") or a web address,
+    {{title}} a field (fieldKeys()). A backslash escapes the next character.
+    Links get no place id here. */
 Para paraFromMarkup (const juce::String& text, Style style = Style::Normal);
 /** The other way (sizes, colours and fonts are left out). */
 juce::String markupOf (const Para& p);
 /** Blocks of a Markdown-like text: "#", "##", "###" headings, "- " / "* "
     bullets, "1. " numbered items, "> " quotes, pipe tables ("| a | b |" with a
     "|---|" line under the header), "[pagebreak]", "[toc]", "[figures]",
-    "[title]"; other lines are paragraphs (lines next to each other joined,
+    "[tables]", "[title]"; other lines are paragraphs (lines next to each other joined,
     a blank line between paragraphs). */
 std::vector<Block> blocksFromMarkdown (const juce::String& text);
 
@@ -343,6 +429,9 @@ std::vector<Block> blocksBetween (const Report& r, Pos a, Pos b);
 /** Pastes blocks (from blocksBetween) at `at`; returns the caret after them. */
 Pos pasteBlocks (Report& r, Pos at, const std::vector<Block>& blocks);
 
+/** A field at `at` (the caret after it). */
+Pos insertField (Report& r, Pos at, const juce::String& key, CharFmt fmt);
+
 /** Word boundaries in a paragraph's text (Ctrl / Alt + arrows, double-click). */
 int wordStart (const juce::String& text, int offset);
 int wordEnd (const juce::String& text, int offset);
@@ -352,7 +441,8 @@ int wordEnd (const juce::String& text, int offset);
 struct Numbering
 {
     std::vector<juce::String> heading;   // per block: "2.1" for a numbered heading, "" else
-    std::vector<int> figure;             // per block: a picture's number (1...), 0 else
+    std::vector<int> figure;             // per block: a picture's number (1...), 0 else (the title page's too)
+    std::vector<int> table;              // per block: a table's number (1...), 0 else
     std::vector<int> listItem;           // per block: a numbered list item's number, 0 else
 };
 Numbering numberBlocks (const Report& r);

@@ -32,6 +32,9 @@ static void testConfigurationViewTab260()
                                  "Show Frequency Grid", "Show 1/3 Octave Grid", "Show Dedicated Track Grid",
                                  "Marker Indicators", "Transcription Indicators", "Show File Borders" };
         if (MainWindow::titleBarHidingSupported()) want.insert (1, "Hide Title Bar");
+       #if JUCE_WINDOWS
+        want.add ("Taskbar Icon for Each Undocked Window");   // Max's review of PR #312
+       #endif
         CHECK (cfg->viewToggleLabels() == want, "#260: the View tab: " + cfg->viewToggleLabels().joinIntoString (", "));
         const int vIdx = win->getMenuBarNames().indexOf ("View");
         const auto vm = win->getMenuForIndex (vIdx, "View");

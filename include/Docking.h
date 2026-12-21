@@ -516,6 +516,12 @@ public:
     std::function<juce::Component*()> getMainWindow;             // floating windows stay near / above it
 
     // ------------------------------------------------------- floating windows
+    /** Whether each floating window has its own taskbar button (Windows;
+        Window > Configuration > View). Off until the owner sets it; a change
+        re-creates the open windows' native windows. Their name, which the
+        taskbar shows, is their panels' titles. */
+    void setFloatersOnTaskbar (bool on);
+    bool floatersOnTaskbar() const noexcept { return floatersOnTaskbar_; }
     int numFloatingWindows() const noexcept { return (int) floaters_.size(); }
     FloatingWindow* floatingWindow (int i) const;
     void bringFloatingWindowsToFront();
@@ -607,6 +613,8 @@ private:
     juce::StringArray closedByDefault_;
     std::unique_ptr<DockArea> mainArea_;
     std::vector<std::unique_ptr<FloatingWindow>> floaters_;
+    bool floatersOnTaskbar_ = false;
+    void nameFloaters();   // each one after its panels (the taskbar's text)
     std::vector<std::unique_ptr<juce::Component>> retired_;
     std::unique_ptr<DragSession> drag_;
     int uidCounter_ = 0;

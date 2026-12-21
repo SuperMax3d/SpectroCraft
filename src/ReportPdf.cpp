@@ -586,12 +586,9 @@ juce::MemoryBlock pdfBytes (const Report& r)
         juce::StringArray annots;
         for (const auto& it : L.pages[(size_t) p])
         {
-            if (it.type == Placed::Type::ContentsEntry && it.entry >= 0 && it.entry < (int) L.contents.size())
+            if (isEntry (it.type) && it.entry >= 0 && it.entry < (int) L.entriesOf (it.type).size())
                 annots.add (juce::String (file.add ("<< /Type /Annot /Subtype /Link /Rect " + rectPt (it.box) + " /Border [0 0 0] /Dest "
-                                                    + destOf (L.contents[(size_t) it.entry].block) + " >>")) + " 0 R");
-            if (it.type == Placed::Type::FiguresEntry && it.entry >= 0 && it.entry < (int) L.figures.size())
-                annots.add (juce::String (file.add ("<< /Type /Annot /Subtype /Link /Rect " + rectPt (it.box) + " /Border [0 0 0] /Dest "
-                                                    + destOf (L.figures[(size_t) it.entry].block) + " >>")) + " 0 R");
+                                                    + destOf (L.entriesOf (it.type)[(size_t) it.entry].block) + " >>")) + " 0 R");
             if (it.type == Placed::Type::Line)
             {
                 const auto* sg = L.slot ({ it.block, it.cell });

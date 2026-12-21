@@ -1643,8 +1643,11 @@ juce::Rectangle<int> FloatingWindow::normalBounds() const
 
 int FloatingWindow::getDesktopWindowStyleFlags() const
 {
-    // No taskbar button: a floating panel belongs to the main window.
-    return juce::ResizableWindow::getDesktopWindowStyleFlags() & ~juce::ComponentPeer::windowAppearsOnTaskbar;
+    // A taskbar button of its own when the user wants one (Configuration > View),
+    // else none: a floating panel belongs to the main window.
+    const int flags = juce::ResizableWindow::getDesktopWindowStyleFlags();
+    return mgr_.floatersOnTaskbar() ? (flags | juce::ComponentPeer::windowAppearsOnTaskbar)
+                                    : (flags & ~juce::ComponentPeer::windowAppearsOnTaskbar);
 }
 
 void FloatingWindow::paint (juce::Graphics& g)
@@ -1939,10 +1942,41 @@ void DockManager::handleAsyncUpdate()
     retired_.clear();
 }
 
+void DockManager::setFloatersOnTaskbar (bool on)
+{
+    if (floatersOnTaskbar_ == on)
+        return;
+    floatersOnTaskbar_ = on;
+    for (auto& fw : floaters_)
+        if (fw != nullptr && fw->isOnDesktop())
+            fw->addToDesktop (fw->getDesktopWindowStyleFlags());   // a new native window with the new style
+}
+
+void DockManager::nameFloaters()
+{
+    for (auto& fw : floaters_)
+    {
+        if (fw == nullptr) continue;
+        juce::StringArray titles;
+        std::function<void (const Node*)> walk = [&] (const Node* n)
+        {
+            if (n == nullptr) return;
+            if (n->isGroup())
+                for (const auto& id : n->tabs)
+                    if (const auto* d = panel (id)) titles.add (d->title);
+            for (const auto& c : n->children) walk (c.get());
+        };
+        walk (fw->area().root.get());
+        const auto name = titles.isEmpty() ? juce::String ("Panels") : titles.joinIntoString (", ");
+        if (fw->getName() != name) fw->setName (name);
+    }
+}
+
 void DockManager::layoutChanged()
 {
     for (auto* a : areas())
         a->sync();
+    nameFloaters();
     if (! loading_ && onLayoutChanged)
         onLayoutChanged();
 }

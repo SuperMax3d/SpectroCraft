@@ -122,8 +122,18 @@ bool refKindFromKey (const juce::String& key, RefKind& out)
 }
 const juce::StringArray& kindKeys()
 {
-    static const juce::StringArray k { "paragraph", "pagebreak", "picture", "table", "contents", "figures", "title" };
+    static const juce::StringArray k { "paragraph", "pagebreak", "picture", "table", "contents", "figures", "title", "tablelist" };
     return k;
+}
+const juce::StringArray& fieldKeys()
+{
+    static const juce::StringArray k { "title", "subtitle", "author", "date", "page", "pages" };
+    return k;
+}
+const juce::StringArray& fieldNames()
+{
+    static const juce::StringArray n { "Title", "Subtitle", "Author", "Date", "Page Number", "Number of Pages" };
+    return n;
 }
 
 // ---------------------------------------------------------------- CharFmt / Para
@@ -132,7 +142,7 @@ bool CharFmt::operator== (const CharFmt& o) const
 {
     return bold == o.bold && italic == o.italic && underline == o.underline && strike == o.strike
            && juce::exactlyEqual (size, o.size) && colour.getARGB() == o.colour.getARGB() && family == o.family
-           && link == o.link && anchor == o.anchor;
+           && link == o.link && anchor == o.anchor && field == o.field;
 }
 
 int Para::length() const
@@ -158,7 +168,7 @@ void Para::normalise()
     for (auto& r : runs)
     {
         if (r.text.isEmpty()) continue;
-        if (! out.empty() && out.back().fmt == r.fmt)
+        if (! out.empty() && out.back().fmt == r.fmt && r.fmt.field.isEmpty())
             out.back().text += r.text;
         else
             out.push_back (std::move (r));
@@ -199,8 +209,12 @@ int Para::splitAt (int offset)
     return (int) runs.size();
 }
 
-void Para::insert (int offset, const juce::String& t, const CharFmt& fmt)
+void Para::insert (int offset, const juce::String& tIn, const CharFmt& fmtIn)
 {
+    const bool field = fmtIn.field.isNotEmpty() && tIn.length() == 1 && tIn[0] == kFieldChar;
+    const auto t = field ? tIn : tIn.removeCharacters (juce::String::charToString (kFieldChar));
+    CharFmt fmt = fmtIn;
+    if (! field) fmt.field.clear();
     if (t.isEmpty()) return;
     offset = juce::jlimit (0, length(), offset);
     // An empty paragraph's lone run only carries the format: replace it.
@@ -412,11 +426,12 @@ int Block::numSlots() const
     {
         case Kind::Paragraph:
         case Kind::Picture:   return 1;
-        case Kind::Table:     return table.rows * table.cols;
+        case Kind::Table:     return table.rows * table.cols + 1;   // the caption, the cells
         case Kind::PageBreak:
         case Kind::Contents:
         case Kind::Figures:
         case Kind::TitleBlock:
+        case Kind::TableList:
         default:              return 0;
     }
 }
@@ -442,6 +457,7 @@ Block tableBlock (int rows, int cols)
 {
     Block b = simpleBlock (Kind::Table);
     b.table.resize (rows, cols);
+    b.para.align = Align::Centre;   // its caption
     return b;
 }
 
@@ -460,18 +476,216 @@ juce::String Report::displayName() const
     return title.trim().isNotEmpty() ? title.trim() : juce::String ("Untitled report");
 }
 
-Report newReport (const juce::String& title, const juce::String& author)
+juce::Colour headerFooterColour() { return juce::Colour (0xff5f6368); }
+
+bool HeaderFooter::empty() const
+{
+    for (const auto& z : zones)
+        if (! z.empty()) return false;
+    return true;
+}
+
+namespace
+{
+Para fieldPara (const juce::String& before, const juce::String& key, const juce::String& after = {}, Style style = Style::Normal)
+{
+    Para p;
+    p.style = style;
+    if (before.isNotEmpty()) p.runs.push_back ({ before, {} });
+    CharFmt f;
+    f.field = key;
+    p.runs.push_back ({ juce::String::charToString (kFieldChar), f });
+    if (after.isNotEmpty()) p.runs.push_back ({ after, {} });
+    return p;
+}
+} // namespace
+
+HeaderFooter defaultHeader()
+{
+    HeaderFooter h;
+    h.zones[0] = fieldPara ({}, "title");
+    h.zones[1] = plainPara ({});
+    h.zones[2] = fieldPara ({}, "date");
+    h.zones[1].align = Align::Centre;
+    h.zones[2].align = Align::Right;
+    return h;
+}
+
+HeaderFooter defaultFooter()
+{
+    HeaderFooter h;
+    h.zones[0] = plainPara ({});
+    h.zones[1] = fieldPara ("Page ", "page");
+    h.zones[1].runs.push_back ({ " of ", {} });
+    h.zones[1].runs.push_back ({ juce::String::charToString (kFieldChar), [] { CharFmt f; f.field = "pages"; return f; }() });
+    h.zones[2] = plainPara ({});
+    h.zones[1].align = Align::Centre;
+    h.zones[2].align = Align::Right;
+    return h;
+}
+
+std::vector<Block> defaultTitlePage()
+{
+    auto centred = [] (Para p, float size, juce::Colour c = {})
+    {
+        p.align = Align::Centre;
+        for (auto& run : p.runs)
+        {
+            run.fmt.size = size;
+            run.fmt.colour = c;
+        }
+        Block b = paragraphBlock (std::move (p));
+        b.cover = true;
+        return b;
+    };
+    std::vector<Block> out;
+    out.push_back (centred (fieldPara ({}, "title", {}, Style::Title), 32.0f));
+    out.push_back (centred (fieldPara ({}, "subtitle", {}, Style::Subtitle), 16.0f));
+    out.push_back (centred (plainPara ({}), 0.0f));
+    out.push_back (centred (fieldPara ({}, "author"), 13.0f));
+    out.push_back (centred (fieldPara ({}, "date"), 11.0f, juce::Colour (0xff5f6368)));
+    return out;
+}
+
+Report newReport (const juce::String& title, const juce::String& author, bool titlePage)
 {
     Report r;
     r.title = title;
     r.author = author;
     r.date = juce::Time::getCurrentTime().formatted ("%Y-%m-%d");
     r.created = r.modified = juce::Time::currentTimeMillis();
-    r.blocks.push_back (simpleBlock (Kind::TitleBlock));
+    if (titlePage) r.blocks = defaultTitlePage();
+    else r.blocks.push_back (simpleBlock (Kind::TitleBlock));
     r.blocks.push_back (simpleBlock (Kind::Contents));
     r.blocks.push_back (paragraphBlock ({}));
     ensureEditable (r);
     return r;
+}
+
+int coverEnd (const Report& r)
+{
+    int n = 0;
+    while (n < (int) r.blocks.size() && r.blocks[(size_t) n].cover) ++n;
+    return n;
+}
+
+void setTitlePage (Report& r, bool on)
+{
+    if (on == hasTitlePage (r)) return;
+    if (on)
+    {
+        auto cover = defaultTitlePage();
+        r.blocks.insert (r.blocks.begin(), cover.begin(), cover.end());
+    }
+    else
+        r.blocks.erase (r.blocks.begin(), r.blocks.begin() + coverEnd (r));
+    ensureEditable (r);
+}
+
+bool hasList (const Report& r, Kind k)
+{
+    for (const auto& b : r.blocks)
+        if (b.kind == k) return true;
+    return false;
+}
+
+namespace
+{
+int listOrder (Kind k) { return k == Kind::Contents ? 0 : k == Kind::Figures ? 1 : 2; }
+} // namespace
+
+void setList (Report& r, Kind k, bool on)
+{
+    if (! isListKind (k) || on == hasList (r, k)) return;
+    if (! on)
+    {
+        r.blocks.erase (std::remove_if (r.blocks.begin(), r.blocks.end(), [k] (const Block& b) { return b.kind == k; }), r.blocks.end());
+        ensureEditable (r);
+        return;
+    }
+    int i = coverEnd (r);
+    if (i < (int) r.blocks.size() && r.blocks[(size_t) i].kind == Kind::TitleBlock) ++i;
+    while (i < (int) r.blocks.size() && isListKind (r.blocks[(size_t) i].kind) && listOrder (r.blocks[(size_t) i].kind) < listOrder (k)) ++i;
+    r.blocks.insert (r.blocks.begin() + i, simpleBlock (k));
+    ensureEditable (r);
+}
+
+int frontMatterEnd (const Report& r)
+{
+    const int start = coverEnd (r);
+    int i = start;
+    if (i < (int) r.blocks.size() && r.blocks[(size_t) i].kind == Kind::TitleBlock) ++i;
+    int j = i;
+    while (j < (int) r.blocks.size() && isListKind (r.blocks[(size_t) j].kind)) ++j;
+    return j > i ? j : start;
+}
+
+Properties propertiesOf (const Report& r)
+{
+    Properties p;
+    p.title = r.title;
+    p.subtitle = r.subtitle;
+    p.author = r.author;
+    p.date = r.date;
+    p.font = r.font;
+    p.page = r.page;
+    p.numberHeadings = r.numberHeadings;
+    p.titlePage = hasTitlePage (r);
+    p.contents = hasList (r, Kind::Contents);
+    p.figureList = hasList (r, Kind::Figures);
+    p.tableList = hasList (r, Kind::TableList);
+    p.figureCaptions = r.figureCaptions;
+    p.tableCaptions = r.tableCaptions;
+    p.header = r.header;
+    p.footer = r.footer;
+    return p;
+}
+
+void applyProperties (Report& r, const Properties& p)
+{
+    r.title = p.title.trim();
+    r.subtitle = p.subtitle.trim();
+    r.author = p.author.trim();
+    r.date = p.date.trim();
+    r.font = p.font;
+    r.page = p.page;
+    r.numberHeadings = p.numberHeadings;
+    r.figureCaptions = p.figureCaptions;
+    r.tableCaptions = p.tableCaptions;
+    r.header = p.header;
+    r.footer = p.footer;
+    setTitlePage (r, p.titlePage);
+    setList (r, Kind::Contents, p.contents);
+    setList (r, Kind::Figures, p.figureList);
+    setList (r, Kind::TableList, p.tableList);
+    ensureEditable (r);
+}
+
+juce::String fieldValue (const Report& r, const juce::String& key, int page, int pages)
+{
+    if (key == "title") return r.title.trim();
+    if (key == "subtitle") return r.subtitle.trim();
+    if (key == "author") return r.author.trim();
+    if (key == "date") return r.date.trim();
+    if (key == "page") return page >= 0 ? juce::String (page + 1) : juce::String ("#");
+    if (key == "pages") return pages > 0 ? juce::String (pages) : juce::String ("#");
+    return {};
+}
+
+juce::String shownText (const Report& r, const Para& p, int page, int pages)
+{
+    juce::String s;
+    for (const auto& run : p.runs)
+    {
+        if (run.fmt.field.isNotEmpty())
+        {
+            const auto v = fieldValue (r, run.fmt.field, page, pages);
+            for (int i = 0; i < run.text.length(); ++i) s += v;
+        }
+        else
+            s += run.text;
+    }
+    return s;
 }
 
 int ReportSet::indexOf (int id) const
@@ -504,14 +718,14 @@ namespace
 template <typename Fn>
 void forEachPara (Block& b, Fn&& fn)
 {
-    if (b.kind == Kind::Paragraph || b.kind == Kind::Picture) fn (b.para);
+    if (b.kind == Kind::Paragraph || b.kind == Kind::Picture || b.kind == Kind::Table) fn (b.para);
     if (b.kind == Kind::Table)
         for (auto& c : b.table.cells) fn (c);
 }
 template <typename Fn>
 void forEachPara (const Block& b, Fn&& fn)
 {
-    if (b.kind == Kind::Paragraph || b.kind == Kind::Picture) fn (b.para);
+    if (b.kind == Kind::Paragraph || b.kind == Kind::Picture || b.kind == Kind::Table) fn (b.para);
     if (b.kind == Kind::Table)
         for (const auto& c : b.table.cells) fn (c);
 }
@@ -562,6 +776,7 @@ juce::var paraToVar (const Para& p)
         if (r.fmt.family.isNotEmpty()) ro->setProperty ("font", r.fmt.family);
         if (r.fmt.link.isNotEmpty()) ro->setProperty ("link", r.fmt.link);
         if (r.fmt.anchor != 0) ro->setProperty ("anchor", r.fmt.anchor);
+        if (r.fmt.field.isNotEmpty()) ro->setProperty ("field", r.fmt.field);
         runs.add (juce::var (ro));
     }
     o->setProperty ("runs", runs);
@@ -617,6 +832,15 @@ bool paraFromVar (const juce::var& v, Para& out)
             r.fmt.family = rv.getProperty ("font", "").toString();
             r.fmt.link = rv.getProperty ("link", "").toString();
             r.fmt.anchor = (int) rv.getProperty ("anchor", 0);
+            const auto field = rv.getProperty ("field", "").toString().trim().toLowerCase();
+            if (field.isNotEmpty())
+            {
+                if (! fieldKeys().contains (field)) continue;   // a field this version does not know
+                r.fmt.field = field;
+                r.text = juce::String::charToString (kFieldChar);
+            }
+            else
+                r.text = r.text.removeCharacters (juce::String::charToString (kFieldChar));
             out.runs.push_back (r);
         }
     }
@@ -689,6 +913,9 @@ juce::var blockToVar (const Block& b)
         v = juce::var (new juce::DynamicObject());
     auto* o = v.getDynamicObject();
     o->setProperty ("type", kindKeys()[(int) b.kind]);
+    if (b.cover) o->setProperty ("cover", true);
+    if (isListKind (b.kind) && ! b.para.runs.empty() && b.para.runs.front().fmt != CharFmt {})
+        o->setProperty ("format", paraToVar (b.para));
     if (b.kind == Kind::Picture)
     {
         if (b.picture.valid())
@@ -717,6 +944,7 @@ juce::var blockToVar (const Block& b)
         juce::Array<juce::var> cells;
         for (const auto& c : b.table.cells) cells.add (paraToVar (c));
         o->setProperty ("cells", cells);
+        o->setProperty ("caption", paraToVar (b.para));
     }
     return v;
 }
@@ -736,6 +964,7 @@ bool blockFromVar (const juce::var& v, Block& out, juce::String* err)
     if (type == "image") type = "picture";
     if (type == "toc" || type == "tableofcontents") type = "contents";
     if (type == "tableoffigures" || type == "listoffigures") type = "figures";
+    if (type == "listoftables" || type == "tables") type = "tablelist";
     if (type == "page_break" || type == "break") type = "pagebreak";
     if (type == "heading")
     {
@@ -747,8 +976,9 @@ bool blockFromVar (const juce::var& v, Block& out, juce::String* err)
         return true;
     }
     const int k = kindKeys().indexOf (type);
-    if (k < 0) return fail ("unknown block type \"" + type + "\" (paragraph, heading, pagebreak, picture, table, contents, figures, title)");
+    if (k < 0) return fail ("unknown block type \"" + type + "\" (paragraph, heading, pagebreak, picture, table, contents, figures, tablelist, title)");
     out.kind = (Kind) k;
+    out.cover = truthy (v.getProperty ("cover", false));
     switch (out.kind)
     {
         case Kind::Paragraph:
@@ -827,6 +1057,17 @@ bool blockFromVar (const juce::var& v, Block& out, juce::String* err)
                     if (out.table.cell (r, c).runs.empty()) out.table.cell (r, c).runs.push_back ({});
                 }
             out.table.header = ! v.hasProperty ("header") || truthy (v.getProperty ("header", true));
+            // Its caption (a text: centred; a paragraph object: as written).
+            const auto cv = v.getProperty ("caption", {});
+            if (! cv.isVoid() && paraFromVar (cv, out.para))
+            {
+                if (cv.isString()) out.para.align = Align::Centre;
+            }
+            else
+            {
+                out.para = plainPara ({});
+                out.para.align = Align::Centre;
+            }
             if (const auto* w = v.getProperty ("widths", {}).getArray())
                 if (w->size() == cols)
                 {
@@ -835,15 +1076,56 @@ bool blockFromVar (const juce::var& v, Block& out, juce::String* err)
                 }
             break;
         }
-        case Kind::PageBreak:
         case Kind::Contents:
         case Kind::Figures:
+        case Kind::TableList:
+            if (v.hasProperty ("format")) paraFromVar (v.getProperty ("format", {}), out.para);
+            if (out.para.runs.size() > 1) out.para.runs.resize (1);
+            if (! out.para.runs.empty()) out.para.runs.front().text.clear();
+            if (out.para.runs.empty()) out.para.runs.push_back ({});
+            break;
+        case Kind::PageBreak:
         case Kind::TitleBlock:
         default:
             out.para.runs.push_back ({});
             break;
     }
     if (out.para.runs.empty()) out.para.runs.push_back ({});
+    return true;
+}
+
+juce::var headerFooterToVar (const HeaderFooter& h)
+{
+    auto* o = new juce::DynamicObject();
+    const char* keys[] = { "left", "center", "right" };
+    const Align aligns[] = { Align::Left, Align::Centre, Align::Right };
+    for (int i = 0; i < 3; ++i)
+    {
+        Para p = h.zones[i];   // a zone's alignment is its place
+        p.align = aligns[i];
+        p.style = Style::Normal;
+        p.list = List::None;
+        o->setProperty (keys[i], paraToVar (p));
+    }
+    return juce::var (o);
+}
+
+bool headerFooterFromVar (const juce::var& v, HeaderFooter& out)
+{
+    if (v.getDynamicObject() == nullptr) return false;
+    const char* keys[] = { "left", "center", "right" };
+    const Align aligns[] = { Align::Left, Align::Centre, Align::Right };
+    for (int i = 0; i < 3; ++i)
+    {
+        auto zv = v.getProperty (keys[i], {});
+        if (i == 1 && zv.isVoid()) zv = v.getProperty ("centre", {});
+        Para p;
+        if (zv.isVoid() || ! paraFromVar (zv, p)) p = plainPara ({});
+        p.align = aligns[i];
+        p.style = Style::Normal;
+        p.list = List::None;
+        out.zones[i] = p;
+    }
     return true;
 }
 
@@ -858,6 +1140,10 @@ juce::var reportToVar (const Report& r)
     o->setProperty ("page", r.page == PageSize::Letter ? "Letter" : "A4");
     o->setProperty ("numberHeadings", r.numberHeadings);
     if (r.font.isNotEmpty()) o->setProperty ("font", r.font);
+    o->setProperty ("figureCaptions", r.figureCaptions == CaptionPlace::Above ? "above" : "below");
+    o->setProperty ("tableCaptions", r.tableCaptions == CaptionPlace::Above ? "above" : "below");
+    o->setProperty ("header", headerFooterToVar (r.header));
+    o->setProperty ("footer", headerFooterToVar (r.footer));
     o->setProperty ("created", r.created);
     o->setProperty ("modified", r.modified);
     juce::Array<juce::var> blocks;
@@ -882,6 +1168,10 @@ bool reportFromVar (const juce::var& v, Report& out, juce::String* err)
     out.page = v.getProperty ("page", "A4").toString().equalsIgnoreCase ("letter") ? PageSize::Letter : PageSize::A4;
     out.numberHeadings = ! v.hasProperty ("numberHeadings") || truthy (v.getProperty ("numberHeadings", true));
     out.font = v.getProperty ("font", "").toString();
+    out.figureCaptions = v.getProperty ("figureCaptions", "below").toString().equalsIgnoreCase ("above") ? CaptionPlace::Above : CaptionPlace::Below;
+    out.tableCaptions = v.getProperty ("tableCaptions", "above").toString().equalsIgnoreCase ("below") ? CaptionPlace::Below : CaptionPlace::Above;
+    if (v.hasProperty ("header")) headerFooterFromVar (v.getProperty ("header", {}), out.header);
+    if (v.hasProperty ("footer")) headerFooterFromVar (v.getProperty ("footer", {}), out.footer);
     out.created = (juce::int64) v.getProperty ("created", (juce::int64) 0);
     out.modified = (juce::int64) v.getProperty ("modified", (juce::int64) 0);
     if (const auto* blocks = v.getProperty ("blocks", {}).getArray())
@@ -1018,6 +1308,25 @@ struct MarkupParser
             if (span ("<u>", "</u>", [] (CharFmt& f) { f.underline = true; })) continue;
             if (c == U'_' && (i == from || ! alnum (s[i - 1])) && span ("_", "_", [] (CharFmt& f) { f.italic = true; })) continue;
             if (c == U'*' && span ("*", "*", [] (CharFmt& f) { f.italic = true; })) continue;
+            if (c == U'{' && at (i, "{{"))
+            {
+                // {{key}}: a field
+                size_t k = i + 2;
+                while (k + 1 < end && ! (s[k] == U'}' && s[k + 1] == U'}')) ++k;
+                if (k + 1 < end)
+                {
+                    const auto key = fromU32 (s, i + 2, k - (i + 2)).trim().toLowerCase();
+                    if (fieldKeys().contains (key))
+                    {
+                        flush();
+                        CharFmt f = fmt;
+                        f.field = key;
+                        out.push_back ({ juce::String::charToString (kFieldChar), f });
+                        i = k + 2;
+                        continue;
+                    }
+                }
+            }
             if (c == U'[')
             {
                 // [text](link)
@@ -1061,7 +1370,9 @@ juce::String escapeMarkup (const juce::String& t)
     for (auto p = t.getCharPointer(); ! p.isEmpty();)
     {
         const auto c = p.getAndAdvance();
+        if (c == kFieldChar) continue;
         if (c == '\\' || c == '*' || c == '_' || c == '~' || c == '[' || c == ']') out << '\\';
+        else if (c == '{' && *p == '{') out << '\\';
         else if (c == '<' && (p.compareUpTo (juce::CharPointer_ASCII ("u>"), 2) == 0
                               || p.compareUpTo (juce::CharPointer_ASCII ("/u>"), 3) == 0))
             out << '\\';
@@ -1088,6 +1399,17 @@ juce::String markupOf (const Para& p)
     for (const auto& r : p.runs)
     {
         if (r.text.isEmpty()) continue;
+        if (r.fmt.field.isNotEmpty())
+        {
+            juce::String t;
+            for (int i = 0; i < r.text.length(); ++i) t << "{{" << r.fmt.field << "}}";
+            if (r.fmt.italic) t = r.fmt.bold ? "_" + t + "_" : "*" + t + "*";
+            if (r.fmt.bold) t = "**" + t + "**";
+            if (r.fmt.strike) t = "~~" + t + "~~";
+            if (r.fmt.underline) t = "<u>" + t + "</u>";
+            out << t;
+            continue;
+        }
         // Spaces at the ends stay outside the markers ("** x**" does not read back).
         auto core = r.text;
         juce::String lead, trail;
@@ -1156,6 +1478,7 @@ std::vector<Block> blocksFromMarkdown (const juce::String& text)
         if (lower == "[pagebreak]" || lower == "[page break]") { flush(); out.push_back (simpleBlock (Kind::PageBreak)); continue; }
         if (lower == "[toc]" || lower == "[contents]") { flush(); out.push_back (simpleBlock (Kind::Contents)); continue; }
         if (lower == "[figures]") { flush(); out.push_back (simpleBlock (Kind::Figures)); continue; }
+        if (lower == "[tables]") { flush(); out.push_back (simpleBlock (Kind::TableList)); continue; }
         if (lower == "[title]") { flush(); out.push_back (simpleBlock (Kind::TitleBlock)); continue; }
         if (isTableLine (t))
         {
@@ -1380,7 +1703,7 @@ Para* paraAt (Report& r, const Slot& s)
 {
     if (s.block < 0 || s.block >= (int) r.blocks.size()) return nullptr;
     auto& b = r.blocks[(size_t) s.block];
-    if ((b.kind == Kind::Paragraph || b.kind == Kind::Picture) && s.cell == -1) return &b.para;
+    if ((b.kind == Kind::Paragraph || b.kind == Kind::Picture || b.kind == Kind::Table) && s.cell == -1) return &b.para;
     if (b.kind == Kind::Table && s.cell >= 0 && s.cell < (int) b.table.cells.size()) return &b.table.cells[(size_t) s.cell];
     return nullptr;
 }
@@ -1394,7 +1717,7 @@ bool validSlot (const Report& r, const Slot& s) { return paraAt (r, s) != nullpt
 
 namespace
 {
-int firstCellOf (const Block& b) { return b.kind == Kind::Table ? 0 : -1; }
+int firstCellOf (const Block&) { return -1; }   // a table's caption comes first
 int lastCellOf (const Block& b) { return b.kind == Kind::Table ? (int) b.table.cells.size() - 1 : -1; }
 bool isBody (const Report& r, const Slot& s)
 {
@@ -1433,7 +1756,7 @@ bool prevSlot (const Report& r, Slot& s)
     if (s.block >= 0 && s.block < (int) r.blocks.size())
     {
         const auto& b = r.blocks[(size_t) s.block];
-        if (b.kind == Kind::Table && s.cell > 0) { --s.cell; return true; }
+        if (b.kind == Kind::Table && s.cell >= 0) { --s.cell; return true; }   // cell 0 -> the caption
     }
     for (int i = std::min (s.block, (int) r.blocks.size()) - 1; i >= 0; --i)
         if (r.blocks[(size_t) i].hasText()) { s = { i, lastCellOf (r.blocks[(size_t) i]) }; return true; }
@@ -1448,7 +1771,7 @@ Pos clampPos (const Report& r, Pos p)
     {
         const auto& b = r.blocks[(size_t) p.block];
         if (b.kind == Kind::Table && ! b.table.cells.empty())
-            p.cell = juce::jlimit (0, (int) b.table.cells.size() - 1, p.cell);
+            p.cell = juce::jlimit (-1, (int) b.table.cells.size() - 1, p.cell);
         else if (b.hasText())
             p.cell = -1;
         else
@@ -1471,6 +1794,8 @@ Pos endOf (const Report& r, const Slot& s)
 
 void ensureEditable (Report& r)
 {
+    // The title page's blocks come first; a report with a title page keeps a body.
+    std::stable_partition (r.blocks.begin(), r.blocks.end(), [] (const Block& b) { return b.cover; });
     for (size_t i = 0; i < r.blocks.size(); ++i)
     {
         auto& b = r.blocks[i];
@@ -1485,10 +1810,22 @@ void ensureEditable (Report& r)
         // A table is followed by a paragraph (the caret leaves its last cell
         // there); a page break, the contents or the title block need none (a
         // selected one takes Enter for a paragraph after it).
-        if (b.kind == Kind::Table && (i + 1 == r.blocks.size() || r.blocks[i + 1].kind != Kind::Paragraph))
-            r.blocks.insert (r.blocks.begin() + (long) i + 1, paragraphBlock ({}));
+        if (b.kind == Kind::Table && (i + 1 == r.blocks.size() || r.blocks[i + 1].kind != Kind::Paragraph
+                                      || r.blocks[i + 1].cover != b.cover))
+        {
+            Block after = paragraphBlock ({});
+            after.cover = b.cover;
+            r.blocks.insert (r.blocks.begin() + (long) i + 1, std::move (after));
+        }
+        if (isListKind (r.blocks[i].kind))
+        {
+            auto& lp = r.blocks[i].para;
+            if (lp.runs.size() > 1) lp.runs.resize (1);
+            lp.runs.front().text.clear();
+            lp.runs.front().fmt.field.clear();
+        }
     }
-    if (r.blocks.empty() || r.blocks.back().kind != Kind::Paragraph)
+    if (r.blocks.empty() || r.blocks.back().kind != Kind::Paragraph || r.blocks.back().cover)
         r.blocks.push_back (paragraphBlock ({}));
 }
 
@@ -1554,7 +1891,8 @@ Pos eraseRange (Report& r, Pos a, Pos b)
         return a;
     }
     if (auto* p = paraAt (r, a.slot())) p->erase (a.offset, p->length());
-    if (a.cell >= 0) clearCells (a.block, a.cell + 1, (int) r.blocks[(size_t) a.block].table.cells.size());
+    if (r.blocks[(size_t) a.block].kind == Kind::Table)   // from a cell or the caption (-1): the cells after it
+        clearCells (a.block, a.cell + 1, (int) r.blocks[(size_t) a.block].table.cells.size());
     if (auto* p = paraAt (r, b.slot())) p->erase (0, b.offset);
     if (b.cell >= 0) clearCells (b.block, 0, b.cell);
     // The blocks in between go.
@@ -1578,9 +1916,12 @@ Pos splitParagraph (Report& r, Pos at)
     const auto kind = r.blocks[(size_t) at.block].kind;
     if (kind == Kind::Table)
         return insertText (r, at, "\n", paraAt (r, at.slot()) != nullptr ? paraAt (r, at.slot())->fmtAt (at.offset) : CharFmt {});
+    const bool cover = r.blocks[(size_t) at.block].cover;
     if (kind == Kind::Picture)
     {
-        r.blocks.insert (r.blocks.begin() + at.block + 1, paragraphBlock ({}));
+        Block after = paragraphBlock ({});
+        after.cover = cover;
+        r.blocks.insert (r.blocks.begin() + at.block + 1, std::move (after));
         return { at.block + 1, -1, 0 };
     }
     auto& p = r.blocks[(size_t) at.block].para;
@@ -1608,7 +1949,9 @@ Pos splitParagraph (Report& r, Pos at)
             second.runs.front().fmt = {};
         }
     }
-    r.blocks.insert (r.blocks.begin() + at.block + 1, paragraphBlock (second));
+    Block next = paragraphBlock (second);
+    next.cover = cover;
+    r.blocks.insert (r.blocks.begin() + at.block + 1, std::move (next));
     return { at.block + 1, -1, 0 };
 }
 
@@ -1618,6 +1961,7 @@ int insertBlock (Report& r, Pos at, Block b, Pos* caretAfter)
     int index = (int) r.blocks.size();
     if (! r.blocks.empty())
     {
+        b.cover = r.blocks[(size_t) at.block].cover;   // on the title page when the caret is
         if (isBody (r, at.slot()))
         {
             auto& p = r.blocks[(size_t) at.block].para;
@@ -1691,7 +2035,7 @@ juce::String textBetween (const Report& r, Pos a, Pos b)
     juce::StringArray parts;
     forSlotsBetween (r, a, b, [&] (const Slot& s, int from, int to)
     {
-        if (const auto* p = paraAt (r, s)) parts.add (p->text().substring (from, to));
+        if (const auto* p = paraAt (r, s)) parts.add (shownText (r, p->slice (from, to)));
     });
     return parts.joinIntoString ("\n");
 }
@@ -1763,14 +2107,32 @@ Pos pasteBlocks (Report& r, Pos at, const std::vector<Block>& blocks)
     const bool lastIsPara = n > 1 && blocks[(size_t) (n - 1)].kind == Kind::Paragraph;
     if (lastIsPara) endI = n - 1;
     int idx = at.block + 1;
+    const bool cover = r.blocks[(size_t) at.block].cover;
     for (int i = startI; i < endI; ++i)
-        r.blocks.insert (r.blocks.begin() + idx++, blocks[(size_t) i]);
+    {
+        r.blocks.insert (r.blocks.begin() + idx, blocks[(size_t) i]);
+        r.blocks[(size_t) idx++].cover = cover;
+    }
     Para last = lastIsPara ? blocks[(size_t) (n - 1)].para : tail;
     const int caretOffset = lastIsPara ? last.length() : 0;
     if (lastIsPara) last.append (tail);
-    r.blocks.insert (r.blocks.begin() + idx, paragraphBlock (last));
+    Block lastBlock = paragraphBlock (last);
+    lastBlock.cover = cover;
+    r.blocks.insert (r.blocks.begin() + idx, std::move (lastBlock));
     ensureEditable (r);
     return clampPos (r, { idx, -1, caretOffset });
+}
+
+Pos insertField (Report& r, Pos at, const juce::String& key, CharFmt fmt)
+{
+    at = clampPos (r, at);
+    auto* p = paraAt (r, at.slot());
+    if (p == nullptr || ! fieldKeys().contains (key)) return at;
+    fmt.field = key;
+    fmt.link.clear();
+    fmt.anchor = 0;
+    p->insert (at.offset, juce::String::charToString (kFieldChar), fmt);
+    return { at.block, at.cell, at.offset + 1 };
 }
 
 int wordStart (const juce::String& text, int offset)
@@ -1798,17 +2160,20 @@ Numbering numberBlocks (const Report& r)
     Numbering n;
     n.heading.resize (r.blocks.size());
     n.figure.assign (r.blocks.size(), 0);
+    n.table.assign (r.blocks.size(), 0);
     n.listItem.assign (r.blocks.size(), 0);
     int h[3] = { 0, 0, 0 };
-    int fig = 0, item = 0;
+    int fig = 0, tab = 0, item = 0;
     for (size_t i = 0; i < r.blocks.size(); ++i)
     {
         const auto& b = r.blocks[i];
-        if (b.kind == Kind::Picture) n.figure[i] = ++fig;
         if (b.kind == Kind::Paragraph && b.para.list == List::Number)
             n.listItem[i] = ++item;
         else if (! (b.kind == Kind::Paragraph && b.para.list == List::Bullet))
             item = 0;
+        if (b.cover) continue;   // the title page: no numbers
+        if (b.kind == Kind::Picture) n.figure[i] = ++fig;
+        if (b.kind == Kind::Table) n.table[i] = ++tab;
         if (b.kind == Kind::Paragraph && isHeading (b.para.style))
         {
             const int lv = headingLevel (b.para.style);

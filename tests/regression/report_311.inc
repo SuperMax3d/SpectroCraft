@@ -318,7 +318,7 @@ static void testReportLayout311()
     // ---- HTML --------------------------------------------------------------------
     const auto html = toHtml (r);
     CHECK (html.contains ("<h1 id=") && html.contains ("<span class=\"num\">1.1</span>") && html.contains ("data:image/png;base64,")
-               && html.contains ("<table class=\"grid\">") && html.contains ("<th>Band</th>") && html.contains ("class=\"pagebreak\"")
+               && html.contains ("<table class=\"grid\"") && html.contains ("<th>Band</th>") && html.contains ("class=\"pagebreak\"")
                && html.contains ("<nav class=\"toc\">") && html.contains ("<ol>") && html.contains ("<strong>Bold end.</strong>")
                && html.contains ("counter(page)") && html.contains ("Engine run-up"),
            "#311: the HTML has every part");
@@ -652,7 +652,8 @@ static void testReportMcp311()
     int link = -1;
     for (int i = 0; i < blocks.size(); ++i)
         if (blocks[i]["text"].toString().contains ("](t:1.2-1.3)")) link = i;
-    CHECK (ctlOk (r) && (int) ctlResult (r)["pages"] == 1 && ctlResult (r)["contents"].size() == 2 && link > 0
+    // A title page, the contents, then the body (each from a new page since Max's review of PR #312).
+    CHECK (ctlOk (r) && (int) ctlResult (r)["pages"] == 3 && ctlResult (r)["contents"].size() == 2 && link > 0
                && blocks[link]["text"].toString().contains ("**loud**"),
            "#311: report.get: blocks in markup, the contents: " + scctl::toLine (r).substring (0, 400));
     CHECK (d->reports.reports[0].blocks[(size_t) link].para.runs.back().fmt.anchor > 0 || d->reports.reports[0].blocks[(size_t) link].para.runs[3].fmt.anchor > 0,
