@@ -395,6 +395,9 @@ private:
     class Holder;
 
     int collapsedHeight() const noexcept { return style::kTitleStripH + 2 * style::kWindowFrame; }
+    /** Windows: keeps the bounds a restore goes back to (the system maximises
+        the window itself: Aero Snap, a double-click on the strip). */
+    void noteNormalBounds();
 
     DockManager& mgr_;
     DockArea area_;
@@ -402,6 +405,7 @@ private:
     std::unique_ptr<Holder> holder_;
     bool maximised_ = false, collapsed_ = false, alwaysOnTop_ = false;
     juce::Rectangle<int> restoreBounds_;   // before maximising
+    bool systemMaximising_ = false;        // Windows: setMaximised is asking the system
     int restoreHeight_ = 0;                // before collapsing
 
     JUCE_DECLARE_NON_COPYABLE (FloatingWindow)

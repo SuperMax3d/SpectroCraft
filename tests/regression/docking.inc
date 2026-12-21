@@ -782,7 +782,18 @@ static void dockTest_resizeHandles()
     const auto* display = juce::Desktop::getInstance ().getDisplays ().getDisplayForRect (fw->getScreenBounds ());
 
     click (2);   // maximise
-    CHECK (fw->isMaximised () && ! fw->isResizable () && display != nullptr
+    // No resize edges: ours are off, or (Windows: the system maximises the
+    // window, PR #312) JUCE hides the resize border of a maximised window.
+    auto noResizeEdges = [fw]
+    {
+        if (! fw->isResizable ())
+            return true;
+        for (auto* c : fw->getChildren ())
+            if (dynamic_cast<juce::ResizableBorderComponent*> (c) != nullptr && c->isVisible ())
+                return false;
+        return true;
+    };
+    CHECK (fw->isMaximised () && noResizeEdges () && display != nullptr
                && fw->getBounds ().getWidth () >= display->userBounds.toNearestInt ().getWidth () - 2,
            "dock window: Maximise fills the work area, without resize edges");
     {

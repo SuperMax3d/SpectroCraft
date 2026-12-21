@@ -1605,8 +1605,13 @@ void FloatingWindow::setMaximised (bool shouldBeMaximised)
         return;
     if (shouldBeMaximised && collapsed_)
         setCollapsed (false);
-    maximised_ = shouldBeMaximised;
-    setFullScreen (shouldBeMaximised);
+    if (shouldBeMaximised)
+        restoreBounds_ = getBounds();
+    {
+        const juce::ScopedValueSetter<bool> asking (systemMaximising_, true);
+        maximised_ = shouldBeMaximised;
+        setFullScreen (shouldBeMaximised);
+    }
     if (title_ != nullptr)
         title_->repaint();
     mgr_.geometryChanged();
@@ -1705,14 +1710,29 @@ void FloatingWindow::paint (juce::Graphics& g)
     g.drawRect (getLocalBounds(), 1);
 }
 
+void FloatingWindow::noteNormalBounds()
+{
+#if JUCE_WINDOWS
+    // The system maximises and restores the window itself: keep its normal
+    // bounds, never the work area it fills while the system maximises it.
+    if (systemMaximising_ || collapsed_ || isMaximised())
+        return;   // (bounds set before the window is on the desktop count: they are its first normal ones)
+    const auto b = getBounds();
+    if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (b))
+    {
+        const auto work = d->userBounds.toNearestInt();
+        if (std::abs (b.getX() - work.getX()) <= 2 && std::abs (b.getY() - work.getY()) <= 2
+            && std::abs (b.getRight() - work.getRight()) <= 2 && std::abs (b.getBottom() - work.getBottom()) <= 2)
+            return;
+    }
+    restoreBounds_ = b;
+#endif
+}
+
 void FloatingWindow::resized()
 {
     juce::ResizableWindow::resized();
-#if JUCE_WINDOWS
-    // The system maximises and restores the window itself: keep its normal bounds.
-    if (isOnDesktop() && ! isMaximised() && ! collapsed_)
-        restoreBounds_ = getBounds();
-#endif
+    noteNormalBounds();
     if (title_ != nullptr)
         title_->repaint();   // the maximise button's picture
     mgr_.geometryChanged();   // persist the new size
@@ -1721,10 +1741,7 @@ void FloatingWindow::resized()
 void FloatingWindow::moved()
 {
     juce::ResizableWindow::moved();
-#if JUCE_WINDOWS
-    if (isOnDesktop() && ! isMaximised() && ! collapsed_)
-        restoreBounds_ = getBounds();
-#endif
+    noteNormalBounds();
     mgr_.geometryChanged();
 }
 
