@@ -1503,7 +1503,7 @@ public:
         component; the title strip's buttons stay whole. */
     bool hitTest (int x, int y) override
     {
-        if (owner.isResizable())
+        if (owner.isResizable() && ! owner.isMaximised())
         {
             const int band = style::kWindowGrab - style::kWindowFrame;
             const bool overButtons = x >= getWidth() - 3 * TitleStrip::kButtonW && y < style::kTitleStripH;
@@ -1567,8 +1567,50 @@ juce::BorderSize<int> FloatingWindow::getContentComponentBorder() const
     return juce::BorderSize<int> (style::kWindowFrame);
 }
 
+bool FloatingWindow::isMaximised() const
+{
+#if JUCE_WINDOWS
+    return isOnDesktop() && isFullScreen();   // the system's state (Aero Snap, a double-click on the strip)
+#else
+    return maximised_;
+#endif
+}
+
+juce::Component::WindowControlKind FloatingWindow::findControlAtPoint (juce::Point<float> pt) const
+{
+#if JUCE_WINDOWS
+    using Kind = WindowControlKind;
+    // Rectangle tests only: Component::contains could call back into the
+    // system hit test (see Component::findControlAtPoint). A right-click keeps
+    // the strip's own menu (the button is already down while the system routes it).
+    if (collapsed_ || juce::ModifierKeys::getCurrentModifiersRealtime().isRightButtonDown())
+        return Kind::client;
+    const float frame = (float) style::kWindowFrame;
+    const juce::Rectangle<float> strip (frame, frame, (float) getWidth() - 2.0f * frame, (float) style::kTitleStripH);
+    if (! strip.contains (pt) || pt.x >= strip.getRight() - 3.0f * (float) TitleStrip::kButtonW)
+        return Kind::client;   // the panels, or the strip's buttons
+    if (! isMaximised() && isResizable() && pt.y < (float) style::kWindowGrab)
+        return Kind::client;   // the top edge resizes
+    return Kind::caption;      // the system moves the window: Aero Snap, a double-click maximises
+#else
+    return juce::ResizableWindow::findControlAtPoint (pt);
+#endif
+}
+
 void FloatingWindow::setMaximised (bool shouldBeMaximised)
 {
+#if JUCE_WINDOWS
+    // The system's maximise, which Aero Snap and the strip's double-click use too.
+    if (shouldBeMaximised == isMaximised() || ! isOnDesktop())
+        return;
+    if (shouldBeMaximised && collapsed_)
+        setCollapsed (false);
+    maximised_ = shouldBeMaximised;
+    setFullScreen (shouldBeMaximised);
+    if (title_ != nullptr)
+        title_->repaint();
+    mgr_.geometryChanged();
+#else
     if (shouldBeMaximised == maximised_)
         return;
     if (shouldBeMaximised)
@@ -1595,6 +1637,7 @@ void FloatingWindow::setMaximised (bool shouldBeMaximised)
     if (title_ != nullptr)
         title_->repaint();
     mgr_.geometryChanged();
+#endif
 }
 
 void FloatingWindow::setAlwaysOnTop (bool on)
@@ -1610,7 +1653,7 @@ void FloatingWindow::setCollapsed (bool shouldBeCollapsed)
         return;
     if (shouldBeCollapsed)
     {
-        if (maximised_)
+        if (isMaximised())
             setMaximised (false);
         restoreHeight_ = getHeight();
         collapsed_ = true;
@@ -1634,8 +1677,8 @@ void FloatingWindow::setCollapsed (bool shouldBeCollapsed)
 
 juce::Rectangle<int> FloatingWindow::normalBounds() const
 {
-    if (maximised_)
-        return restoreBounds_;
+    if (isMaximised())
+        return restoreBounds_.isEmpty() ? getBounds() : restoreBounds_;
     if (collapsed_)
         return getBounds().withHeight (std::max (140, restoreHeight_));
     return getBounds();
@@ -1645,7 +1688,12 @@ int FloatingWindow::getDesktopWindowStyleFlags() const
 {
     // A taskbar button of its own when the user wants one (Configuration > View),
     // else none: a floating panel belongs to the main window.
-    const int flags = juce::ResizableWindow::getDesktopWindowStyleFlags();
+    int flags = juce::ResizableWindow::getDesktopWindowStyleFlags();
+#if JUCE_WINDOWS
+    // A window the system may maximise: Aero Snap to the top of the screen
+    // (the strip is its caption, findControlAtPoint).
+    flags |= juce::ComponentPeer::windowHasMaximiseButton;
+#endif
     return mgr_.floatersOnTaskbar() ? (flags | juce::ComponentPeer::windowAppearsOnTaskbar)
                                     : (flags & ~juce::ComponentPeer::windowAppearsOnTaskbar);
 }
@@ -1660,12 +1708,23 @@ void FloatingWindow::paint (juce::Graphics& g)
 void FloatingWindow::resized()
 {
     juce::ResizableWindow::resized();
+#if JUCE_WINDOWS
+    // The system maximises and restores the window itself: keep its normal bounds.
+    if (isOnDesktop() && ! isMaximised() && ! collapsed_)
+        restoreBounds_ = getBounds();
+#endif
+    if (title_ != nullptr)
+        title_->repaint();   // the maximise button's picture
     mgr_.geometryChanged();   // persist the new size
 }
 
 void FloatingWindow::moved()
 {
     juce::ResizableWindow::moved();
+#if JUCE_WINDOWS
+    if (isOnDesktop() && ! isMaximised() && ! collapsed_)
+        restoreBounds_ = getBounds();
+#endif
     mgr_.geometryChanged();
 }
 
@@ -2405,7 +2464,13 @@ FloatingWindow& DockManager::createFloater (juce::Rectangle<int> areaScreenBound
     auto fw = std::make_unique<FloatingWindow> (*this);
     fw->setBounds (FloatingWindow::windowBoundsForArea (constrainToScreen (areaScreenBounds)));
     fw->addToDesktop (fw->getDesktopWindowStyleFlags());
-    fw->setVisible (true);
+    // Before the main window shows (the layout restored at start), the window
+    // waits for it: the main window's taskbar button comes first.
+    auto* main = getMainWindow ? getMainWindow() : nullptr;
+    if (main != nullptr && ! main->isVisible())
+        heldForMain_.push_back (fw.get());
+    else
+        fw->setVisible (true);
     floaters_.push_back (std::move (fw));
     return *floaters_.back();
 }
@@ -2937,6 +3002,15 @@ void DockManager::bringFloatingWindowsToFront()
     for (auto& f : floaters_)
         if (f->isVisible())
             f->toFront (false);
+}
+
+void DockManager::showFloatersHeldForMainWindow()
+{
+    auto held = std::move (heldForMain_);
+    heldForMain_.clear();
+    for (auto& f : held)
+        if (f != nullptr && f->area().root != nullptr)
+            f->setVisible (true);
 }
 
 void DockManager::setFloatingWindowsVisible (bool visible)

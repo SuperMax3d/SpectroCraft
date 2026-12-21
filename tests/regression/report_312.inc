@@ -479,34 +479,26 @@ static void testReportPanel312()
             };
             return walk (*editor);
         };
-        // The Document tab, then the Header and Footer tab (a tab's controls are there while it shows).
+        // One page since Max's second review (the header and the footer are edited on the page).
         auto* titlePage = dynamic_cast<juce::ToggleButton*> (find ("titlePage"));
         auto* figList = dynamic_cast<juce::ToggleButton*> (find ("figureList"));
         auto* figCaps = dynamic_cast<juce::ComboBox*> (find ("figureCaptions"));
         auto* title = dynamic_cast<juce::TextEditor*> (find ("title"));
         auto* ok = dynamic_cast<juce::TextButton*> (find ("ok"));
-        auto* tabs = dynamic_cast<juce::TabbedComponent*> (find ("tabs"));
-        CHECK (titlePage != nullptr && figList != nullptr && figCaps != nullptr && title != nullptr && ok != nullptr && tabs != nullptr
+        CHECK (titlePage != nullptr && figList != nullptr && figCaps != nullptr && title != nullptr && ok != nullptr
                    && titlePage->getToggleState() && ! figList->getToggleState() && title->getText() == "Review",
                "#312: the editor shows the properties");
         snapshot (editor->createComponentSnapshot (editor->getLocalBounds()), "report312_properties");
-        if (tabs != nullptr) tabs->setCurrentTabIndex (1);
-        auto* footer0 = dynamic_cast<juce::TextEditor*> (find ("footer0"));
-        CHECK (footer0 != nullptr && footer0->getText() == "{{author}}" && find ("header2") != nullptr && find ("insertField") != nullptr
-                   && find ("footerColour") != nullptr && find ("headerSize") != nullptr,
-               "#312: the header and footer tab");
-        snapshot (editor->createComponentSnapshot (editor->getLocalBounds()), "report312_properties_header_footer");
-        if (titlePage != nullptr && figList != nullptr && footer0 != nullptr && figCaps != nullptr && title != nullptr && ok != nullptr)
+        if (titlePage != nullptr && figList != nullptr && figCaps != nullptr && title != nullptr && ok != nullptr)
         {
             titlePage->setToggleState (false, juce::dontSendNotification);
             figList->setToggleState (true, juce::dontSendNotification);
-            footer0->setText ("Draft {{page}}", false);
             figCaps->setSelectedItemIndex (1, juce::dontSendNotification);
             title->setText ("New title", false);
             ok->onClick();
             CHECK (okCalled && ! got.titlePage && got.figureList && got.title == "New title" && got.figureCaptions == CaptionPlace::Above
-                       && got.footer.zones[0].runs.size() == 2 && got.footer.zones[0].runs[1].fmt.field == "page",
-                   "#312: OK hands back what the editor holds");
+                       && got.footer.zones[0].runs.size() == 1 && got.footer.zones[0].runs[0].fmt.field == "author",
+                   "#312: OK hands back what the editor holds (the footer as it was)");
             panel->setReportProperties (got);
             r = panel->report();
             CHECK (! hasTitlePage (*r) && hasList (*r, Kind::Figures) && r->title == "New title", "#312: applied to the report");

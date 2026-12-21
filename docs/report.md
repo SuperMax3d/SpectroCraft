@@ -11,18 +11,24 @@ reviews it, jumps to the places it shows and fine-tunes the text.
   so they travel with the WAV, the FLAC, the WavPack or the session file. The box at the top
   left picks the report shown; **+** makes a new one (a title page, the table of contents and an
   empty paragraph; its title is the file's name, its author the computer user's name).
-- **Report > Properties...** (two tabs; double-click the title block or a field for the same
-  window). **Duplicate** and **Delete Report...** are in the same menu.
-  - **Document**: the title, subtitle, author and date (the title page, the fields, the PDF's
-    details), the page size (A4 or Letter), the font of the whole report, whether the headings
-    are numbered (1, 1.1, 1.1.1); what comes at the start: a **title page**, the **table of
-    contents** (on by default), the **list of figures**, the **list of tables**; where the
-    **figure captions** (below by default) and the **table captions** (above by default) go.
-  - **Header and Footer**: three zones each (left, centre, right), typed with fields
-    (`{{title}}`, `{{subtitle}}`, `{{author}}`, `{{date}}`, `{{page}}`, `{{pages}}`, or Insert
-    Field) and `**bold**` / `*italic*`, a size and a colour for each. By default the header has
-    the title and the date (from the second page) and the footer "Page N of M" in the centre,
-    without the author.
+- **Report > Properties...** (double-click the title block or a field for the same window):
+  the title, subtitle, author and date (the title page, the fields, the PDF's details), the page
+  size (A4 or Letter), the font of the whole report, whether the headings are numbered (1, 1.1,
+  1.1.1); what comes at the start: a **title page** (on for a new report), the **table of
+  contents** (on by default), the **list of figures**, the **list of tables**; for the **figure
+  captions** and the **table captions**, whether they **show** and where (below the figure, above
+  the table by default). A hidden caption is not drawn, numbered or listed; its text is kept for
+  when it shows again. **Duplicate** and **Delete Report...** are in the same menu.
+- **The header and the footer** are edited on the page, like the text: click their text, or
+  double-click above or below the text of a page (or Insert > Header / Footer); the band is
+  outlined and named in the margin. Each has three zones (left, centre, right; Tab goes to the
+  next one). The toolbar formats them (bold, italic, size, colour, font); an alignment button
+  moves the text to that zone (the zones swap when that one has text). Insert > Field puts the
+  title, subtitle, author, date, the page number or the number of pages; Insert > Picture from
+  File... (or a picture dropped on them) puts a picture in their text, a logo, 24 pt high (its
+  right-click menu: Picture Height, Delete Picture). Esc or a click in the text goes back to the
+  text. By default the header has the title and the date (from the second page) and the footer
+  "Page N of M" in the centre, without the author; the title page has neither.
 
 ## The start of a report
 
@@ -117,10 +123,14 @@ contents and the list of figures show the pages and their entries are links. The
 markup, markdown or html), `report.create` (the properties, `markdown` or `blocks`; a title page
 and the contents unless `titlePage` / `contents` are false), `report.update` (title, subtitle,
 author, date, page, font, numberHeadings, titlePage, contents, figureList, tableList,
-figureCaptions / tableCaptions `above` or `below`, `header` / `footer` `{left, center, right,
-size, color}`), `report.delete`, `report.append`, `report.setBlock`, `report.deleteBlocks`,
-`report.insertView` (`kind`: spectrogram, waveform, analysis, video, table; `start` / `end`,
-`selStart` / `selEnd`, `lowHz` / `highHz` set the view first), `report.insertPicture`,
+figureCaptions / tableCaptions `above`, `below` or `hidden`, showFigureCaptions /
+showTableCaptions, `header` / `footer` `{left, center, right, size, color}`: a zone is markup or a
+paragraph object whose runs may hold a picture `{data: base64 PNG / JPEG, height: pt}`),
+`report.delete`, `report.append`, `report.setBlock`, `report.deleteBlocks`, `report.insertView`
+(`kind`: spectrogram, waveform, analysis, video, table; `start` / `end`, `selStart` / `selEnd`,
+`lowHz` / `highHz` set the view first), `report.insertPicture` (a figure, or with `place` header /
+footer, `zone` and `height` a logo at the start of that zone; `report.get` lists the header's and
+footer's pictures),
 `report.export` (html or pdf), `report.show`, `report.openReference`. See `docs/commands.md`.
 
 The text of a block is inline markup: `**bold**`, `*italic*`, `<u>underline</u>`, `~~strike~~`,
@@ -139,10 +149,10 @@ numbered items, `> ` quotes, pipe tables, `[pagebreak]`, `[toc]`, `[figures]`, `
 - Table cells hold one paragraph each (Shift+Enter or Enter adds a line in a cell); cells are not
   merged. The left and right arrows skip a table's caption when it is under the table (up and
   down reach it, and a click).
-- The header and the footer are edited in Report > Properties, not on the page; `{{page}}` in the
-  body shows "#".
+- `{{page}}` in the body shows "#" (the page fields belong in the header and the footer).
 - The HTML's header and footer are the page's margin boxes: browsers that do not print them
-  leave them out.
+  leave them out, and their pictures (a logo) are left out of the HTML (the PDF and printing keep
+  them).
 
 ## Code
 
@@ -154,4 +164,10 @@ drawing, hit tests and HTML are `include/ReportLayout.h` + `src/ReportLayout.cpp
 `showReportReference` / `followReportLink`; AI control `src/control/commands/Report.cpp`. Tests
 `tests/regression/report_311.inc` (`SC_REPORT311_SNAPSHOT=<folder>` writes the pages, the panel,
 the HTML and the PDF) and, for Max's review of PR #312 (title page, captions, header and footer,
-fields), `tests/regression/report_312.inc` (`SC_REPORT312_SNAPSHOT=<folder>`).
+fields), `tests/regression/report_312.inc` (`SC_REPORT312_SNAPSHOT=<folder>`); for the second
+review (the header and the footer on the page, pictures in the text, hidden captions, the Undo
+icon, floating windows), `tests/regression/report_312b.inc` (`SC_REPORT312B_SNAPSHOT=<folder>`).
+A zone of the header / footer is the slot `{ kHeaderBlock or kFooterBlock, zone }` (no next or
+previous slot), laid out per page by `zoneLayout` (the slots on `LayoutOptions::zonePage`), hit
+by `hitTest (..., zones = true)`; a picture in the text is a run of one `kFieldChar` with the field
+`picture`, `Run::picture` and `Run::pictureHeight`.

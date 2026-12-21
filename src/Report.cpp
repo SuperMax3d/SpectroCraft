@@ -56,6 +56,23 @@ juce::String num (double v)
     return s;
 }
 
+/** A picture's bytes from text: JUCE's MemoryBlock encoding ("<size>.<data>",
+    what the reports store) or standard base64 (what an AI or a browser gives). */
+bool bytesFromBase64 (const juce::String& text, juce::MemoryBlock& out)
+{
+    out.reset();
+    const auto t = text.trim();
+    if (t.isEmpty()) return false;
+    const int dot = t.indexOfChar ('.');
+    if (dot > 0 && dot < 12 && t.substring (0, dot).containsOnly ("0123456789") && out.fromBase64Encoding (t))
+        return out.getSize() > 0;
+    out.reset();
+    juce::MemoryOutputStream mo (out, false);
+    if (! juce::Base64::convertFromBase64 (mo, t.removeCharacters (" \r\n\t"))) return false;
+    mo.flush();
+    return out.getSize() > 0;
+}
+
 bool isWordChar (juce::juce_wchar c) { return juce::CharacterFunctions::isLetterOrDigit (c) || c == '\''; }
 } // namespace
 
@@ -211,7 +228,7 @@ int Para::splitAt (int offset)
 
 void Para::insert (int offset, const juce::String& tIn, const CharFmt& fmtIn)
 {
-    const bool field = fmtIn.field.isNotEmpty() && tIn.length() == 1 && tIn[0] == kFieldChar;
+    const bool field = fmtIn.field.isNotEmpty() && fmtIn.field != pictureFieldKey() && tIn.length() == 1 && tIn[0] == kFieldChar;
     const auto t = field ? tIn : tIn.removeCharacters (juce::String::charToString (kFieldChar));
     CharFmt fmt = fmtIn;
     if (! field) fmt.field.clear();
@@ -221,6 +238,22 @@ void Para::insert (int offset, const juce::String& tIn, const CharFmt& fmtIn)
     if (runs.size() == 1 && runs[0].text.isEmpty()) runs.clear();
     const int i = splitAt (offset);
     runs.insert (runs.begin() + i, Run { t, fmt });
+    normalise();
+}
+
+void Para::insertPicture (int offset, const Picture& picture, float heightPt, CharFmt fmt)
+{
+    if (! picture.valid()) return;
+    offset = juce::jlimit (0, length(), offset);
+    fmt.field = pictureFieldKey();
+    fmt.link.clear();
+    fmt.anchor = 0;
+    if (runs.size() == 1 && runs[0].text.isEmpty()) runs.clear();
+    const int i = splitAt (offset);
+    Run run { juce::String::charToString (kFieldChar), fmt };
+    run.picture = picture;
+    run.pictureHeight = heightPt > 0.0f ? juce::jlimit (6.0f, 200.0f, heightPt) : 0.0f;
+    runs.insert (runs.begin() + i, std::move (run));
     normalise();
 }
 
@@ -249,7 +282,12 @@ Para Para::slice (int from, int to) const
     {
         const int len = r.text.length();
         const int a = std::max (from, pos), b = std::min (to, pos + len);
-        if (b > a) p.runs.push_back ({ r.text.substring (a - pos, b - pos), r.fmt });
+        if (b > a)
+        {
+            Run part = r;   // a picture keeps its picture
+            part.text = r.text.substring (a - pos, b - pos);
+            p.runs.push_back (std::move (part));
+        }
         pos += len;
     }
     if (p.runs.empty()) p.runs.push_back ({ {}, fmtAt (from) });
@@ -636,6 +674,8 @@ Properties propertiesOf (const Report& r)
     p.tableList = hasList (r, Kind::TableList);
     p.figureCaptions = r.figureCaptions;
     p.tableCaptions = r.tableCaptions;
+    p.showFigureCaptions = r.showFigureCaptions;
+    p.showTableCaptions = r.showTableCaptions;
     p.header = r.header;
     p.footer = r.footer;
     return p;
@@ -652,6 +692,8 @@ void applyProperties (Report& r, const Properties& p)
     r.numberHeadings = p.numberHeadings;
     r.figureCaptions = p.figureCaptions;
     r.tableCaptions = p.tableCaptions;
+    r.showFigureCaptions = p.showFigureCaptions;
+    r.showTableCaptions = p.showTableCaptions;
     r.header = p.header;
     r.footer = p.footer;
     setTitlePage (r, p.titlePage);
@@ -777,6 +819,13 @@ juce::var paraToVar (const Para& p)
         if (r.fmt.link.isNotEmpty()) ro->setProperty ("link", r.fmt.link);
         if (r.fmt.anchor != 0) ro->setProperty ("anchor", r.fmt.anchor);
         if (r.fmt.field.isNotEmpty()) ro->setProperty ("field", r.fmt.field);
+        if (r.isPicture() && r.picture.valid())
+        {
+            ro->setProperty ("text", juce::String());
+            ro->setProperty ("data", r.picture.data->bytes.toBase64Encoding());
+            ro->setProperty ("mime", r.picture.mime());
+            if (r.pictureHeight > 0.0f) ro->setProperty ("height", (double) r.pictureHeight);
+        }
         runs.add (juce::var (ro));
     }
     o->setProperty ("runs", runs);
@@ -833,6 +882,22 @@ bool paraFromVar (const juce::var& v, Para& out)
             r.fmt.link = rv.getProperty ("link", "").toString();
             r.fmt.anchor = (int) rv.getProperty ("anchor", 0);
             const auto field = rv.getProperty ("field", "").toString().trim().toLowerCase();
+            if (field == pictureFieldKey() || rv.hasProperty ("data"))
+            {
+                // A picture inside the text: its bytes in base64 (a logo in the header).
+                juce::MemoryBlock bytes;
+                if (! bytesFromBase64 (rv.getProperty ("data", "").toString(), bytes)) continue;
+                r.picture = Picture::fromBytes (bytes.getData(), bytes.getSize());
+                if (! r.picture.valid()) continue;
+                r.fmt.field = pictureFieldKey();
+                r.fmt.link.clear();
+                r.fmt.anchor = 0;
+                r.text = juce::String::charToString (kFieldChar);
+                const float h = (float) (double) rv.getProperty ("height", 0.0);
+                r.pictureHeight = h > 0.0f ? juce::jlimit (6.0f, 200.0f, h) : 0.0f;
+                out.runs.push_back (r);
+                continue;
+            }
             if (field.isNotEmpty())
             {
                 if (! fieldKeys().contains (field)) continue;   // a field this version does not know
@@ -990,7 +1055,7 @@ bool blockFromVar (const juce::var& v, Block& out, juce::String* err)
             if (data.isNotEmpty())
             {
                 juce::MemoryBlock mb;
-                if (! mb.fromBase64Encoding (data)) return fail ("the picture's data is not base64");
+                if (! bytesFromBase64 (data, mb)) return fail ("the picture's data is not base64");
                 juce::String e;
                 out.picture = Picture::fromBytes (mb.getData(), mb.getSize(), &e);
                 if (! out.picture.valid()) return fail (e);
@@ -1142,6 +1207,8 @@ juce::var reportToVar (const Report& r)
     if (r.font.isNotEmpty()) o->setProperty ("font", r.font);
     o->setProperty ("figureCaptions", r.figureCaptions == CaptionPlace::Above ? "above" : "below");
     o->setProperty ("tableCaptions", r.tableCaptions == CaptionPlace::Above ? "above" : "below");
+    if (! r.showFigureCaptions) o->setProperty ("showFigureCaptions", false);
+    if (! r.showTableCaptions) o->setProperty ("showTableCaptions", false);
     o->setProperty ("header", headerFooterToVar (r.header));
     o->setProperty ("footer", headerFooterToVar (r.footer));
     o->setProperty ("created", r.created);
@@ -1170,6 +1237,8 @@ bool reportFromVar (const juce::var& v, Report& out, juce::String* err)
     out.font = v.getProperty ("font", "").toString();
     out.figureCaptions = v.getProperty ("figureCaptions", "below").toString().equalsIgnoreCase ("above") ? CaptionPlace::Above : CaptionPlace::Below;
     out.tableCaptions = v.getProperty ("tableCaptions", "above").toString().equalsIgnoreCase ("below") ? CaptionPlace::Below : CaptionPlace::Above;
+    out.showFigureCaptions = ! v.hasProperty ("showFigureCaptions") || truthy (v.getProperty ("showFigureCaptions", true));
+    out.showTableCaptions = ! v.hasProperty ("showTableCaptions") || truthy (v.getProperty ("showTableCaptions", true));
     if (v.hasProperty ("header")) headerFooterFromVar (v.getProperty ("header", {}), out.header);
     if (v.hasProperty ("footer")) headerFooterFromVar (v.getProperty ("footer", {}), out.footer);
     out.created = (juce::int64) v.getProperty ("created", (juce::int64) 0);
@@ -1398,7 +1467,7 @@ juce::String markupOf (const Para& p)
     juce::String out;
     for (const auto& r : p.runs)
     {
-        if (r.text.isEmpty()) continue;
+        if (r.text.isEmpty() || r.isPicture()) continue;   // a picture has no markup
         if (r.fmt.field.isNotEmpty())
         {
             juce::String t;
@@ -1699,8 +1768,16 @@ bool slotBefore (const Slot& a, const Slot& b)
     return a.cell < b.cell;
 }
 
+bool isHiddenCaption (const Report& r, const Slot& s)
+{
+    if (s.cell != -1 || s.block < 0 || s.block >= (int) r.blocks.size()) return false;
+    const auto k = r.blocks[(size_t) s.block].kind;
+    return (k == Kind::Picture && ! r.showFigureCaptions) || (k == Kind::Table && ! r.showTableCaptions);
+}
+
 Para* paraAt (Report& r, const Slot& s)
 {
+    if (isZoneSlot (s)) return &(s.block == kHeaderBlock ? r.header : r.footer).zones[s.cell];
     if (s.block < 0 || s.block >= (int) r.blocks.size()) return nullptr;
     auto& b = r.blocks[(size_t) s.block];
     if ((b.kind == Kind::Paragraph || b.kind == Kind::Picture || b.kind == Kind::Table) && s.cell == -1) return &b.para;
@@ -1713,7 +1790,7 @@ const Para* paraAt (const Report& r, const Slot& s)
     return paraAt (const_cast<Report&> (r), s);
 }
 
-bool validSlot (const Report& r, const Slot& s) { return paraAt (r, s) != nullptr; }
+bool validSlot (const Report& r, const Slot& s) { return paraAt (r, s) != nullptr && ! isHiddenCaption (r, s); }
 
 namespace
 {
@@ -1725,56 +1802,80 @@ bool isBody (const Report& r, const Slot& s)
 }
 } // namespace
 
+namespace
+{
+/** The next / previous slot in document order, hidden captions included. */
+bool stepSlot (const Report& r, Slot& s, bool forward)
+{
+    if (isZoneSlot (s)) return false;   // a zone of the header or the footer stands alone
+    if (s.block >= 0 && s.block < (int) r.blocks.size())
+    {
+        const auto& b = r.blocks[(size_t) s.block];
+        if (forward && b.kind == Kind::Table && s.cell + 1 < (int) b.table.cells.size()) { ++s.cell; return true; }
+        if (! forward && b.kind == Kind::Table && s.cell >= 0) { --s.cell; return true; }   // cell 0 -> the caption
+    }
+    if (forward)
+    {
+        for (int i = std::max (-1, s.block) + 1; i < (int) r.blocks.size(); ++i)
+            if (r.blocks[(size_t) i].hasText()) { s = { i, firstCellOf (r.blocks[(size_t) i]) }; return true; }
+    }
+    else
+    {
+        for (int i = std::min (s.block, (int) r.blocks.size()) - 1; i >= 0; --i)
+            if (r.blocks[(size_t) i].hasText()) { s = { i, lastCellOf (r.blocks[(size_t) i]) }; return true; }
+    }
+    return false;
+}
+
+/** Steps over the slots the caret cannot be in (hidden captions). */
+bool stepShown (const Report& r, Slot& s, bool forward)
+{
+    Slot t = s;
+    for (int guard = 0; guard < 1000000; ++guard)
+    {
+        if (! stepSlot (r, t, forward)) return false;
+        if (! isHiddenCaption (r, t)) { s = t; return true; }
+    }
+    return false;
+}
+} // namespace
+
 bool firstSlot (const Report& r, Slot& s)
 {
-    for (int i = 0; i < (int) r.blocks.size(); ++i)
-        if (r.blocks[(size_t) i].hasText()) { s = { i, firstCellOf (r.blocks[(size_t) i]) }; return true; }
-    return false;
+    Slot t { -1, -1 };
+    if (! stepShown (r, t, true)) return false;
+    s = t;
+    return true;
 }
 
 bool lastSlot (const Report& r, Slot& s)
 {
-    for (int i = (int) r.blocks.size() - 1; i >= 0; --i)
-        if (r.blocks[(size_t) i].hasText()) { s = { i, lastCellOf (r.blocks[(size_t) i]) }; return true; }
-    return false;
+    Slot t { (int) r.blocks.size(), -1 };
+    if (! stepShown (r, t, false)) return false;
+    s = t;
+    return true;
 }
 
-bool nextSlot (const Report& r, Slot& s)
-{
-    if (s.block >= 0 && s.block < (int) r.blocks.size())
-    {
-        const auto& b = r.blocks[(size_t) s.block];
-        if (b.kind == Kind::Table && s.cell + 1 < (int) b.table.cells.size()) { ++s.cell; return true; }
-    }
-    for (int i = s.block + 1; i < (int) r.blocks.size(); ++i)
-        if (r.blocks[(size_t) i].hasText()) { s = { i, firstCellOf (r.blocks[(size_t) i]) }; return true; }
-    return false;
-}
-
-bool prevSlot (const Report& r, Slot& s)
-{
-    if (s.block >= 0 && s.block < (int) r.blocks.size())
-    {
-        const auto& b = r.blocks[(size_t) s.block];
-        if (b.kind == Kind::Table && s.cell >= 0) { --s.cell; return true; }   // cell 0 -> the caption
-    }
-    for (int i = std::min (s.block, (int) r.blocks.size()) - 1; i >= 0; --i)
-        if (r.blocks[(size_t) i].hasText()) { s = { i, lastCellOf (r.blocks[(size_t) i]) }; return true; }
-    return false;
-}
+bool nextSlot (const Report& r, Slot& s) { return stepShown (r, s, true); }
+bool prevSlot (const Report& r, Slot& s) { return stepShown (r, s, false); }
 
 Pos clampPos (const Report& r, Pos p)
 {
+    if (isZoneSlot (p.slot()))
+    {
+        p.offset = juce::jlimit (0, paraAt (r, p.slot())->length(), p.offset);
+        return p;
+    }
     if (r.blocks.empty()) return {};
     p.block = juce::jlimit (0, (int) r.blocks.size() - 1, p.block);
     if (! validSlot (r, p.slot()))
     {
         const auto& b = r.blocks[(size_t) p.block];
         if (b.kind == Kind::Table && ! b.table.cells.empty())
-            p.cell = juce::jlimit (-1, (int) b.table.cells.size() - 1, p.cell);
+            p.cell = juce::jlimit (r.showTableCaptions ? -1 : 0, (int) b.table.cells.size() - 1, p.cell);
         else if (b.hasText())
             p.cell = -1;
-        else
+        if (! validSlot (r, p.slot()))
         {
             Slot s { p.block, -1 };
             if (! nextSlot (r, s) && ! prevSlot (r, s) && ! firstSlot (r, s)) return {};
@@ -1827,6 +1928,15 @@ void ensureEditable (Report& r)
     }
     if (r.blocks.empty() || r.blocks.back().kind != Kind::Paragraph || r.blocks.back().cover)
         r.blocks.push_back (paragraphBlock ({}));
+    for (auto* hf : { &r.header, &r.footer })
+        for (int z = 0; z < 3; ++z)
+        {
+            auto& zp = hf->zones[z];
+            if (zp.runs.empty()) zp.runs.push_back ({});
+            zp.align = z == 0 ? Align::Left : z == 1 ? Align::Centre : Align::Right;   // a zone's place is its alignment
+            zp.style = Style::Normal;
+            zp.list = List::None;
+        }
 }
 
 // ---------------------------------------------------------------- edits
@@ -1912,6 +2022,8 @@ Pos eraseRange (Report& r, Pos a, Pos b)
 Pos splitParagraph (Report& r, Pos at)
 {
     at = clampPos (r, at);
+    if (isZoneSlot (at.slot()))   // a zone of the header or the footer: a line break
+        return insertText (r, at, "\n", paraAt (r, at.slot())->fmtAt (at.offset));
     if (r.blocks.empty()) return at;
     const auto kind = r.blocks[(size_t) at.block].kind;
     if (kind == Kind::Table)
@@ -1957,6 +2069,11 @@ Pos splitParagraph (Report& r, Pos at)
 
 int insertBlock (Report& r, Pos at, Block b, Pos* caretAfter)
 {
+    if (isZoneSlot (at.slot()))   // no block in the header or the footer: at the start of the body
+    {
+        Slot s;
+        at = firstSlot (r, s) ? Pos { s.block, s.cell, 0 } : Pos {};
+    }
     at = clampPos (r, at);
     int index = (int) r.blocks.size();
     if (! r.blocks.empty())
@@ -2074,8 +2191,24 @@ Pos pasteBlocks (Report& r, Pos at, const std::vector<Block>& blocks)
 {
     at = clampPos (r, at);
     if (blocks.empty() || r.blocks.empty()) return at;
+    // A run pasted with its format; a picture inside the text with its picture.
+    auto pasteRun = [] (Para& p, int off, const Run& run)
+    {
+        const int before = p.length();
+        if (run.isPicture()) p.insertPicture (off, run.picture, run.pictureHeight, run.fmt);
+        else p.insert (off, run.text, run.fmt);
+        return p.length() - before;
+    };
     if (! isBody (r, at.slot()))
     {
+        if (blocks.size() == 1 && blocks[0].kind == Kind::Paragraph)
+        {
+            // One piece of a paragraph (in a caption, a cell, the header): its formats and pictures.
+            auto* p = paraAt (r, at.slot());
+            int off = at.offset;
+            for (const auto& run : blocks[0].para.runs) off += pasteRun (*p, off, run);
+            return { at.block, at.cell, off };
+        }
         juce::StringArray parts;
         for (const auto& b : blocks)
             forEachPara (b, [&] (const Para& p) { parts.add (p.text()); });
@@ -2086,11 +2219,7 @@ Pos pasteBlocks (Report& r, Pos at, const std::vector<Block>& blocks)
     {
         auto& p = r.blocks[(size_t) at.block].para;
         int off = at.offset;
-        for (const auto& run : blocks[0].para.runs)
-        {
-            p.insert (off, run.text, run.fmt);
-            off += run.text.length();
-        }
+        for (const auto& run : blocks[0].para.runs) off += pasteRun (p, off, run);
         if (p.empty()) { p.style = blocks[0].para.style; p.list = blocks[0].para.list; p.align = blocks[0].para.align; }
         return { at.block, -1, off };
     }
@@ -2135,6 +2264,43 @@ Pos insertField (Report& r, Pos at, const juce::String& key, CharFmt fmt)
     return { at.block, at.cell, at.offset + 1 };
 }
 
+namespace
+{
+template <typename Fn>
+void forPictureRuns (const Report& r, Pos a, Pos b, Fn&& fn)
+{
+    forSlotsBetween (r, a, b, [&] (const Slot& s, int from, int to)
+    {
+        if (const auto* p = paraAt (r, s))
+        {
+            int pos = 0;
+            for (size_t i = 0; i < p->runs.size(); ++i)
+            {
+                const auto& run = p->runs[i];
+                if (run.isPicture() && pos >= from && pos < to) fn (s, i);
+                pos += run.text.length();
+            }
+        }
+    });
+}
+} // namespace
+
+int picturesBetween (const Report& r, Pos a, Pos b)
+{
+    int n = 0;
+    forPictureRuns (r, a, b, [&n] (const Slot&, size_t) { ++n; });
+    return n;
+}
+
+void setPictureHeight (Report& r, Pos a, Pos b, float heightPt)
+{
+    const float h = heightPt > 0.0f ? juce::jlimit (6.0f, 200.0f, heightPt) : 0.0f;
+    forPictureRuns (r, a, b, [&r, h] (const Slot& s, size_t i)
+    {
+        if (auto* p = paraAt (r, s)) p->runs[i].pictureHeight = h;
+    });
+}
+
 int wordStart (const juce::String& text, int offset)
 {
     offset = juce::jlimit (0, text.length(), offset);
@@ -2172,8 +2338,8 @@ Numbering numberBlocks (const Report& r)
         else if (! (b.kind == Kind::Paragraph && b.para.list == List::Bullet))
             item = 0;
         if (b.cover) continue;   // the title page: no numbers
-        if (b.kind == Kind::Picture) n.figure[i] = ++fig;
-        if (b.kind == Kind::Table) n.table[i] = ++tab;
+        if (b.kind == Kind::Picture && r.showFigureCaptions) n.figure[i] = ++fig;   // hidden captions: no numbers
+        if (b.kind == Kind::Table && r.showTableCaptions) n.table[i] = ++tab;
         if (b.kind == Kind::Paragraph && isHeading (b.para.style))
         {
             const int lv = headingLevel (b.para.style);

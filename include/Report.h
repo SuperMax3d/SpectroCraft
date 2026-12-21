@@ -17,6 +17,12 @@
 // captions above or below per kind, fields (a report property shown in the
 // text: kFieldChar runs), a header and a footer of three zones each.
 //
+// Max's second review of PR #312: captions shown or hidden per kind; the
+// header and the footer are edited on the page (their zones are slots:
+// kHeaderBlock / kFooterBlock, the zone as the cell) and take pictures (a
+// logo): a picture inside the text is one kFieldChar whose run has the field
+// "picture" and the picture (Run::picture, its height Run::pictureHeight).
+//
 // A file keeps any number of reports (ReportSet), saved with its metadata
 // (key "reports"). No UI and no Application here: FileDoc keeps the set and
 // the mobile app compiles it. The layout, the drawing and the exports are
@@ -56,6 +62,8 @@ constexpr juce::juce_wchar kFieldChar = 0xfffc;
 const juce::StringArray& fieldKeys();    // "title", "subtitle", "author", "date", "page", "pages"
 const juce::StringArray& fieldNames();   // "Title", "Subtitle", "Author", "Date", "Page Number", "Number of Pages"
 inline bool isPageField (const juce::String& key) { return key == "page" || key == "pages"; }
+/** The field of a picture inside the text (not in fieldKeys(): no value). */
+inline const char* pictureFieldKey() { return "picture"; }
 
 /** The format of a run of characters. Defaults mean "the paragraph style's". */
 struct CharFmt
@@ -72,46 +80,6 @@ struct CharFmt
     bool operator!= (const CharFmt& o) const { return ! (*this == o); }
 };
 
-struct Run
-{
-    juce::String text;
-    CharFmt fmt;
-};
-
-/** A paragraph: a style, an alignment, a list kind and its runs. Inside a
-    paragraph '\n' is a line break (Shift+Enter); a new paragraph is another
-    Para. Offsets count characters (juce_wchar). */
-struct Para
-{
-    Style style = Style::Normal;
-    Align align = Align::Left;
-    List list = List::None;
-    std::vector<Run> runs;
-
-    int length() const;
-    juce::String text() const;
-    bool empty() const { return length() == 0; }
-    /** Neighbouring runs of the same format merged (never fields), empty runs
-        dropped (an empty paragraph keeps one empty run: the format typing
-        continues with). */
-    void normalise();
-    /** The format typing at `offset` continues with: the character before it
-        (the first one at 0). */
-    CharFmt fmtAt (int offset) const;
-    /** Typed text never makes a field (fmt.field is dropped, and so are stray
-        kFieldChar); a lone kFieldChar with fmt.field is one. */
-    void insert (int offset, const juce::String& text, const CharFmt& fmt);
-    void erase (int from, int to);
-    /** The characters [from, to) with this paragraph's style. */
-    Para slice (int from, int to) const;
-    void append (const Para& other);
-    /** Calls fn on the format of every character in [from, to). */
-    void applyFmt (int from, int to, const std::function<void (CharFmt&)>& fn);
-    /** Splits the runs so that one starts at `offset`; returns its index. */
-    int splitAt (int offset);
-};
-
-Para plainPara (const juce::String& text, Style style = Style::Normal);
 
 // ---------------------------------------------------------------- pictures
 
@@ -140,6 +108,64 @@ struct Picture
 };
 /** Picture files the panel accepts (a drop, Insert > Picture from File...). */
 bool isPictureFile (const juce::File& f);
+
+/** A run of characters with one format. A picture inside the text (a logo in
+    the header) is a run of one kFieldChar with fmt.field "picture", its
+    picture and its height in points. */
+struct Run
+{
+    Run() = default;
+    Run (juce::String t, CharFmt f = {}) : text (std::move (t)), fmt (std::move (f)) {}
+
+    juce::String text;
+    CharFmt fmt;
+    Picture picture;               // a picture run only
+    float pictureHeight = 0.0f;    // points; 0: kInlinePicturePt
+
+    bool isPicture() const { return fmt.field == pictureFieldKey(); }
+};
+constexpr float kInlinePicturePt = 24.0f;
+/** The height a picture inside the text is drawn at, in points. */
+inline float inlinePictureHeight (const Run& r) { return r.pictureHeight > 0.0f ? r.pictureHeight : kInlinePicturePt; }
+
+// ---------------------------------------------------------------- paragraphs
+
+/** A paragraph: a style, an alignment, a list kind and its runs. Inside a
+    paragraph '\n' is a line break (Shift+Enter); a new paragraph is another
+    Para. Offsets count characters (juce_wchar). */
+struct Para
+{
+    Style style = Style::Normal;
+    Align align = Align::Left;
+    List list = List::None;
+    std::vector<Run> runs;
+
+    int length() const;
+    juce::String text() const;
+    bool empty() const { return length() == 0; }
+    /** Neighbouring runs of the same format merged (never fields), empty runs
+        dropped (an empty paragraph keeps one empty run: the format typing
+        continues with). */
+    void normalise();
+    /** The format typing at `offset` continues with: the character before it
+        (the first one at 0). */
+    CharFmt fmtAt (int offset) const;
+    /** Typed text never makes a field (fmt.field is dropped, and so are stray
+        kFieldChar); a lone kFieldChar with fmt.field is one. */
+    void insert (int offset, const juce::String& text, const CharFmt& fmt);
+    /** A picture inside the text at `offset` (height in points, 0: the default). */
+    void insertPicture (int offset, const Picture& picture, float heightPt, CharFmt fmt);
+    void erase (int from, int to);
+    /** The characters [from, to) with this paragraph's style. */
+    Para slice (int from, int to) const;
+    void append (const Para& other);
+    /** Calls fn on the format of every character in [from, to). */
+    void applyFmt (int from, int to, const std::function<void (CharFmt&)>& fn);
+    /** Splits the runs so that one starts at `offset`; returns its index. */
+    int splitAt (int offset);
+};
+
+Para plainPara (const juce::String& text, Style style = Style::Normal);
 
 // ---------------------------------------------------------------- references
 
@@ -213,13 +239,16 @@ Block pictureBlock (const Picture& pic, const juce::String& caption = {});
 // ---------------------------------------------------------------- reports
 
 /** A header or a footer: three zones on one line (left, centre, right), with
-    fields ("Page {{page}} of {{pages}}"). Runs without a size or a colour take
-    kHeaderFooterPt and the grey of headerFooterColour(). */
+    fields ("Page {{page}} of {{pages}}") and pictures (a logo). Runs without a
+    size or a colour take kHeaderFooterPt and the grey of headerFooterColour().
+    They are edited on the page: a zone is the slot { kHeaderBlock or
+    kFooterBlock, zone }. */
 struct HeaderFooter
 {
     Para zones[3];                 // left, centre, right
     bool empty() const;
 };
+constexpr int kHeaderBlock = -2, kFooterBlock = -3;
 constexpr float kHeaderFooterPt = 8.5f;
 juce::Colour headerFooterColour();
 HeaderFooter defaultHeader();      // the title on the left, the date on the right
@@ -233,6 +262,8 @@ struct Report
     bool numberHeadings = true;    // "1", "1.1", "1.1.1"
     juce::String font;             // the body's family ("" = the app's sans-serif)
     CaptionPlace figureCaptions = CaptionPlace::Below, tableCaptions = CaptionPlace::Above;
+    /** Captions shown, per kind (hidden: not drawn, not numbered, not listed; their text kept). */
+    bool showFigureCaptions = true, showTableCaptions = true;
     HeaderFooter header = defaultHeader(), footer = defaultFooter();
     std::vector<Block> blocks;
     juce::int64 created = 0, modified = 0;
@@ -273,6 +304,7 @@ struct Properties
     PageSize page = PageSize::A4;
     bool numberHeadings = true, titlePage = false, contents = true, figureList = false, tableList = false;
     CaptionPlace figureCaptions = CaptionPlace::Below, tableCaptions = CaptionPlace::Above;
+    bool showFigureCaptions = true, showTableCaptions = true;
     HeaderFooter header, footer;
 };
 Properties propertiesOf (const Report& r);
@@ -368,7 +400,9 @@ void warp (ReportSet& set, const std::function<double (double)>& W);
 // ---------------------------------------------------------------- positions and edits
 
 /** An editable text of a report: a block and, in a table, its cell (-1: the
-    paragraph or the caption). */
+    paragraph or the caption). A zone of the header or the footer is the block
+    kHeaderBlock / kFooterBlock with the zone (0 left, 1 centre, 2 right) as
+    its cell: it has no next or previous slot. */
 struct Slot
 {
     int block = 0, cell = -1;
@@ -387,8 +421,14 @@ struct Pos
 bool before (const Pos& a, const Pos& b);
 bool slotBefore (const Slot& a, const Slot& b);
 
+inline bool isZoneSlot (int block, int cell) { return (block == kHeaderBlock || block == kFooterBlock) && cell >= 0 && cell < 3; }
+inline bool isZoneSlot (const Slot& s) { return isZoneSlot (s.block, s.cell); }
+/** A figure's or a table's caption that Report::showFigureCaptions / showTableCaptions hide. */
+bool isHiddenCaption (const Report& r, const Slot& s);
+
 Para* paraAt (Report& r, const Slot& s);
 const Para* paraAt (const Report& r, const Slot& s);
+/** A slot the caret can be in: a paragraph, a cell, a shown caption, a zone. */
 bool validSlot (const Report& r, const Slot& s);
 /** The first / last slot of the report; the next / previous one (false at the end). */
 bool firstSlot (const Report& r, Slot& s);
@@ -431,6 +471,9 @@ Pos pasteBlocks (Report& r, Pos at, const std::vector<Block>& blocks);
 
 /** A field at `at` (the caret after it). */
 Pos insertField (Report& r, Pos at, const juce::String& key, CharFmt fmt);
+/** The pictures inside the text between a and b; setPictureHeight gives them a height (points, 0: the default). */
+int picturesBetween (const Report& r, Pos a, Pos b);
+void setPictureHeight (Report& r, Pos a, Pos b, float heightPt);
 
 /** Word boundaries in a paragraph's text (Ctrl / Alt + arrows, double-click). */
 int wordStart (const juce::String& text, int offset);

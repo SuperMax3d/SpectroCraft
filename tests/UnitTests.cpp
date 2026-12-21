@@ -32161,6 +32161,7 @@ static void testWriteDataToNewChannels()
 #include "regression/scale_307.inc"        // Time rulers in the axis' unit at every zoom, the Scale form as a dock panel (#307)
 #include "regression/report_311.inc"       // The Report panel: reports on pages, references, exports, AI control (#311)
 #include "regression/report_312.inc"       // Max's review of PR #312: title page, captions, header / footer, fields, taskbar icons
+#include "regression/report_312b.inc"      // Max's second review of PR #312: header / footer on the page, logos, hidden captions
 
 
 // SC_TEST_FILTER=<substring>[,<substring>...] runs only the tests whose
@@ -32490,6 +32491,11 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("report: the panel, Properties, fields, table captions (#312 review)", testReportPanel312);
     SC_RUN_TEST ("report: AI control properties (#312 review)", testReportMcp312);
     SC_RUN_TEST ("taskbar icons for floating windows (#312 review)", testTaskbarIcons312);
+    SC_RUN_TEST ("report: pictures in the text, header and footer slots, hidden captions (#312 second review)", testReportModel312b);
+    SC_RUN_TEST ("report: logos, header and footer zones on the pages, HTML base64 (#312 second review)", testReportLayout312b);
+    SC_RUN_TEST ("report: the header and footer edited on the page, Properties, Undo icon (#312 second review)", testReportPanel312b);
+    SC_RUN_TEST ("report: AI control logos and hidden captions (#312 second review)", testReportMcp312b);
+    SC_RUN_TEST ("floating windows wait for the main window, Aero Snap caption (#312 second review)", testFloaters312b);
     SC_RUN_TEST ("colour map: follows the open file's channel count (#293)", testColourMapFollowsChannels293);
     SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);
     SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);

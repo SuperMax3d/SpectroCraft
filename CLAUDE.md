@@ -604,11 +604,26 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   its picture (`ParaContext::align`). Fields are one `kFieldChar` whose run has `CharFmt::field`, shown by `layoutPara`
   (`Frag::field`, `fieldValue`, `shownText`; `{{title}}` in markup). Header / footer: `Report::header` / `footer`
   (`HeaderFooter`, three zones laid out per page with the page fields). Tests `tests/regression/report_312.inc`
-  (`SC_REPORT312_SNAPSHOT=<folder>`).
+  (`SC_REPORT312_SNAPSHOT=<folder>`). Max's second review: captions shown or hidden per kind (`Report::showFigureCaptions` /
+  `showTableCaptions`; hidden: not numbered, not listed, `isHiddenCaption` slots skipped by `nextSlot` / `prevSlot` /
+  `validSlot`). The header and the footer are edited on the page: a zone is the slot `{ kHeaderBlock / kFooterBlock, zone }`
+  (`isZoneSlot`; `paraAt` gives it, it has no next or previous slot, Enter is a line break, no block goes there), laid out by
+  `zoneLayout` (one baseline for the three zones; the slots on `LayoutOptions::zonePage`), hit by `hitTest (..., zones = true)`
+  (`Hit::inZone` / `onZoneText` / `inlinePicture`); the panel's `editHeaderFooter` / `leaveHeaderFooter` /
+  `editingHeaderFooter` (an alignment moves the text to that zone, Tab the next zone, Esc back). A picture in the text (a
+  logo) is a run of one `kFieldChar` with the field `picture` and `Run::picture` / `pictureHeight` (`Para::insertPicture`,
+  `setPictureHeight`, JSON `data` in standard or JUCE base64), drawn standing on the baseline; AI control
+  `report.insertPicture {place: header|footer, zone, height}`. Tests `tests/regression/report_312b.inc`
+  (`SC_REPORT312B_SNAPSHOT=<folder>`).
 - Floating windows' taskbar buttons (Windows; Configuration > View, `Settings::floatingTaskbarIcons`, key
   `floating_taskbar_icons`, on for a new user): `DockManager::setFloatersOnTaskbar` (re-creates the open windows' peers),
   read by `FloatingWindow::getDesktopWindowStyleFlags`; a floater is named after its panels (`nameFloaters`). Tests
-  `testTaskbarIcons312` in `tests/regression/report_312.inc`.
+  `testTaskbarIcons312` in `tests/regression/report_312.inc`. A floater made while the main window is not shown yet (the
+  layout restored at start) stays hidden until `MainWindow::visibilityChanged` calls
+  `DockManager::showFloatersHeldForMainWindow` (the main window's taskbar button first). On Windows a floater's title strip is
+  the system's caption (`FloatingWindow::findControlAtPoint`, the strip's buttons and a right-click excepted) and the window
+  has `windowHasMaximiseButton`: Aero Snap, a double-click and Win+Up maximise it through the system, so `isMaximised` is
+  the peer's state there (our own maximise elsewhere). Tests `testFloaters312b` in `tests/regression/report_312b.inc`.
 - Reverberation (EDT, T20, T30, clarity per band from a recorded sweep or impulse; the strongest reflections): the maths is the headless
   `include/RoomAcoustics.h` + `src/RoomAcoustics.cpp` (`sc::room`: `makeSweep`, `fromSweep`, `fromImpulse`, `analyse`, `findReflections`),
   compiled by the desktop and the mobile app; the desktop window is `include/ReverbWindow.h` (Effects > Reverberation

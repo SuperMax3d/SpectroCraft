@@ -12,9 +12,16 @@
 // reference shows its view again, a double-click on a link its place.
 //
 // Report > Properties... (Max's review of PR #312): the title page, the
-// contents and the lists of figures and tables, where the captions go, the
-// header and the footer (three zones each, with fields). Insert > Field puts
-// a report property in the text; Custom Colour... any colour.
+// contents and the lists of figures and tables, where the captions go and
+// whether they show. Insert > Field puts a report property in the text;
+// Custom Colour... any colour.
+//
+// The header and the footer (three zones each: left, centre, right) are
+// edited on the page (Max's second review): a click on their text, a
+// double-click in their band or Insert > Header / Footer puts the caret in a
+// zone; the toolbar formats it, an alignment button moves its text to that
+// zone, Insert > Picture puts a picture (a logo) in the text, Insert > Field
+// the page number. Esc or a click in the body goes back to the body.
 //
 // The model is include/Report.h (kept in FileDoc::reports), the pages
 // include/ReportLayout.h, the PDF include/ReportPdf.h. MainWindow captures
@@ -68,7 +75,7 @@ public:
     /** The editor Report > Properties... shows in a dialog: OK calls onOk with
         what it holds, Cancel onCancel. Its controls are named (getName) after
         what they edit: "title", "titlePage", "contents", "figureCaptions",
-        "header0" (left)... "footer2", "ok"... */
+        "showFigureCaptions", "showTableCaptions", "ok"... */
     static std::unique_ptr<juce::Component> createPropertiesEditor (const sc::report::Properties& p,
                                                                     std::function<void (const sc::report::Properties&)> onOk,
                                                                     std::function<void()> onCancel);
@@ -81,6 +88,14 @@ public:
     void setCaret (sc::report::Pos p, bool extendSelection = false);
     void selectBlock (int block);
     void selectAll();
+    /** The caret in a zone of the header (kHeaderBlock) or the footer
+        (kFooterBlock) as shown on page `page` (-1: the caret's page, else the
+        first that shows it). False when no page shows it. */
+    bool editHeaderFooter (int block, int zone = 1, int page = -1);
+    /** The caret back in the body (where it was before the header or footer). */
+    void leaveHeaderFooter();
+    /** kHeaderBlock / kFooterBlock while the caret is in one of its zones, else 0. */
+    int editingHeaderFooter() const noexcept;
     /** Types text at the caret (replacing the selection). */
     void typeText (const juce::String& text);
     /** A key as the pages get it (arrows, Enter, Backspace, shortcuts...). */
@@ -109,7 +124,10 @@ public:
     // ---- insert ---------------------------------------------------------------
     int insertBlockAtCaret (sc::report::Block b);
     bool insertReference (sc::report::RefKind kind, juce::String* error = nullptr);
+    /** In the body a figure; in the header or the footer a picture in the text (a logo). */
     bool insertPictureFile (const juce::File& f, juce::String* error = nullptr);
+    /** The pictures inside the selected text (a logo) get this height in points. */
+    void setInlinePictureHeight (float points);
     void insertTable (int rows, int cols);
     void insertLinkToSelection();
     /** Insert > Field: a report property (sc::report::fieldKeys()) at the caret. */
@@ -167,6 +185,8 @@ private:
     int docId_ = -1;
     std::map<int, int> activeByDoc_;          // docId -> report id
     sc::report::Pos caret_, anchor_;
+    sc::report::Pos bodyCaret_;              // where the caret was before the header or the footer
+    int zonePage_ = -1;                       // the page the header / footer is edited on
     int selectedBlock_ = -1;
     int hoverBlock_ = -1;
     std::optional<sc::report::CharFmt> pendingFmt_;   // toggled with no selection

@@ -3,6 +3,7 @@
 #include "ReportPdf.h"
 #include "Application.h"
 #include "FileDialogs.h"
+#include "MainToolbar.h"
 #include "PrintImages.h"
 
 using namespace sc::report;
@@ -183,6 +184,7 @@ public:
             po.screen = true;
             po.selectedBlock = owner.selectedBlock_;
             po.hoverBlock = owner.hoverBlock_;
+            po.editingZones = owner.editingHeaderFooter();
             auto it = sel.find (i);
             if (it != sel.end()) po.highlights = &it->second;
             paintPage (g, *r, L, i, po);
@@ -204,8 +206,33 @@ public:
         const auto pp = toPage (e.position, page);
         if (e.mods.isPopupMenu())
         {
-            const auto hit = sc::report::hitTest (*r, owner.layout_, page, pp);
-            if (hit.hasPos && ! owner.hasSelection()) owner.setCaret (hit.pos);
+            auto hit = sc::report::hitTest (*r, owner.layout_, page, pp, true);
+            if (hit.inZone)
+            {
+                // The header or the footer: its zone (a picture in it selected), then its menu.
+                const bool here = owner.hasSelection() && owner.anchor_.slot() == hit.pos.slot()
+                                  && hit.inlinePicture < 0;
+                if (! here)
+                {
+                    owner.editHeaderFooter (hit.pos.block, hit.pos.cell, page);
+                    owner.setCaret (hit.pos);
+                    if (hit.inlinePicture >= 0)
+                    {
+                        owner.setCaret ({ hit.pos.block, hit.pos.cell, hit.inlinePicture });
+                        owner.setCaret ({ hit.pos.block, hit.pos.cell, hit.inlinePicture + 1 }, true);
+                    }
+                }
+                repaint();
+                owner.showContextMenu (hit, e.getScreenPosition());
+                return;
+            }
+            hit = sc::report::hitTest (*r, owner.layout_, page, pp);
+            if (hit.inlinePicture >= 0)
+            {
+                owner.setCaret ({ hit.pos.block, hit.pos.cell, hit.inlinePicture });
+                owner.setCaret ({ hit.pos.block, hit.pos.cell, hit.inlinePicture + 1 }, true);
+            }
+            else if (hit.hasPos && ! owner.hasSelection()) owner.setCaret (hit.pos);
             if (hit.onPicture || hit.type == Placed::Type::TableRow) owner.selectedBlock_ = hit.onPicture ? hit.block : -1;
             repaint();
             owner.showContextMenu (hit, e.getScreenPosition());
@@ -220,7 +247,8 @@ public:
             return;
         }
         owner.clickAt (page, pp, e.getNumberOfClicks(), e.mods);
-        owner.dragSelecting_ = ! hit.onPicture && hit.hasPos;
+        owner.dragSelecting_ = owner.editingHeaderFooter() != 0 ? ! owner.hasSelection() || e.mods.isShiftDown()
+                                                                : ! hit.onPicture && hit.hasPos && hit.inlinePicture < 0;
     }
 
     void mouseDrag (const juce::MouseEvent& e) override
@@ -245,6 +273,13 @@ public:
             return;
         }
         if (! owner.dragSelecting_) return;
+        if (owner.editingHeaderFooter() != 0)
+        {
+            // In the header or the footer: inside the zone being edited only.
+            const auto zh = sc::report::hitTest (*r, owner.layout_, page, pp, true);
+            if (zh.inZone && zh.pos.slot() == owner.anchor_.slot()) owner.moveCaret (zh.pos, true);
+            return;
+        }
         const auto hit = sc::report::hitTest (*r, owner.layout_, page, pp);
         if (hit.hasPos) owner.moveCaret (hit.pos, true);
         // Scroll while dragging past the view's edges.
@@ -267,6 +302,13 @@ public:
         if (r == nullptr) { setMouseCursor (juce::MouseCursor::NormalCursor); return; }
         int page = 0;
         const auto pp = toPage (e.position, page);
+        if (const auto zh = sc::report::hitTest (*r, owner.layout_, page, pp, true);
+            zh.inZone && (zh.onZoneText || owner.editingHeaderFooter() == zh.pos.block))
+        {
+            setMouseCursor (zh.inlinePicture >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::IBeamCursor);
+            if (owner.hoverBlock_ >= 0) { owner.hoverBlock_ = -1; repaint(); }
+            return;
+        }
         const auto hit = sc::report::hitTest (*r, owner.layout_, page, pp);
         int hover = hit.onPicture ? hit.block : -1;
         juce::MouseCursor cursor = juce::MouseCursor::IBeamCursor;
@@ -385,7 +427,9 @@ public:
         if (r == nullptr) return;
         int page = 0;
         const auto pp = toPage ({ (float) x, (float) y }, page);
-        const auto hit = sc::report::hitTest (*r, owner.layout_, page, pp);
+        const auto zh = sc::report::hitTest (*r, owner.layout_, page, pp, true);
+        const auto hit = zh.inZone ? zh : sc::report::hitTest (*r, owner.layout_, page, pp);
+        if (zh.inZone) owner.editHeaderFooter (zh.pos.block, zh.pos.cell, page);   // a logo in the header / footer
         if (hit.hasPos) owner.setCaret (hit.pos);
         else if (hit.block >= 0)
         {
@@ -451,28 +495,16 @@ ReportPanel::ReportPanel (Application& a) : app (a)
     mk (exportBtn_, "export", "Save as HTML or PDF, print",
         [] (juce::Graphics& g, juce::Rectangle<float> b, juce::Colour c) { drawChevronLabel (g, b, c, "Export"); }, 70);
     exportBtn_->onClick = [this] { showExportMenu(); };
+    // The main toolbar's Undo / Redo pictures: the arrow's head ends the line
+    // (the former arc ran on past its head, Max's review of PR #312).
     mk (undoBtn_, "undo", "Undo (Ctrl+Z)", [] (juce::Graphics& g, juce::Rectangle<float> b, juce::Colour c)
     {
-        juce::Path p;
-        const auto ctr = b.getCentre();
-        p.addCentredArc (ctr.x + 1.0f, ctr.y + 1.0f, 5.0f, 5.0f, 0.0f, -2.2f, 1.2f, true);
-        g.setColour (c);
-        g.strokePath (p, juce::PathStrokeType (1.6f));
-        juce::Path t;
-        t.addTriangle (ctr.x - 7.5f, ctr.y - 3.0f, ctr.x - 2.5f, ctr.y - 5.5f, ctr.x - 3.0f, ctr.y + 0.5f);
-        g.fillPath (t);
+        sc::toolbar::drawIcon (g, sc::toolbar::Icon::undo, b.withSizeKeepingCentre (16.0f, 16.0f), c);
     }, 26);
     undoBtn_->onClick = [this] { undo(); };
     mk (redoBtn_, "redo", "Redo (Ctrl+Shift+Z)", [] (juce::Graphics& g, juce::Rectangle<float> b, juce::Colour c)
     {
-        juce::Path p;
-        const auto ctr = b.getCentre();
-        p.addCentredArc (ctr.x - 1.0f, ctr.y + 1.0f, 5.0f, 5.0f, 0.0f, 2.2f, -1.2f, true);
-        g.setColour (c);
-        g.strokePath (p, juce::PathStrokeType (1.6f));
-        juce::Path t;
-        t.addTriangle (ctr.x + 7.5f, ctr.y - 3.0f, ctr.x + 2.5f, ctr.y - 5.5f, ctr.x + 3.0f, ctr.y + 0.5f);
-        g.fillPath (t);
+        sc::toolbar::drawIcon (g, sc::toolbar::Icon::redo, b.withSizeKeepingCentre (16.0f, 16.0f), c);
     }, 26);
     redoBtn_->onClick = [this] { redo(); };
     mk (zoomOutBtn_, "zoomout", "Zoom out (Ctrl+wheel)", [] (juce::Graphics& g, juce::Rectangle<float> b, juce::Colour c) { drawLabel (g, b, c, "-", true); }, 22);
@@ -802,7 +834,11 @@ bool ReportPanel::canRedo() const
 void ReportPanel::relayout()
 {
     if (auto* r = report())
-        layout_ = layoutReport (*r, {}, &cache_);
+    {
+        LayoutOptions o;
+        o.zonePage = zonePage_;   // the header / footer's slots on the page they are edited on
+        layout_ = layoutReport (*r, o, &cache_);
+    }
     else
         layout_ = {};
     if (fitWidth_ && viewport_.getWidth() > 50)
@@ -819,6 +855,8 @@ void ReportPanel::edited (bool keepPreferredX)
     anchor_ = clampPos (*r, anchor_);
     r->modified = juce::Time::currentTimeMillis();
     relayout();
+    if (isZoneSlot (caret_.slot()) && layout_.slot (caret_.slot()) == nullptr)
+        caret_ = anchor_ = clampPos (*r, bodyCaret_);   // no page shows that header / footer any more
     if (! keepPreferredX) preferredX_ = -1.0f;
     caretOn_ = true;
     app.reportsChanged (doc(), false);
@@ -958,9 +996,15 @@ void ReportPanel::syncToolbar()
     newBtn_->setEnabled (doc() != nullptr);
     emptyNewBtn_.setVisible (doc() != nullptr && r == nullptr);
     if (! on) return;
+    // The header or the footer: no paragraph style or list; the alignment is the zone.
+    const bool zone = isZoneSlot (caret_.slot());
+    for (auto* c : { (juce::Component*) &styleBox_, (juce::Component*) bulletBtn_.get(), (juce::Component*) numberBtn_.get(),
+                     (juce::Component*) alignBtn_[3].get() })
+        c->setEnabled (! zone);
     const auto* para = paraAt (*r, caret_.slot());
     const auto f = currentFormat();
-    const auto spec = styleSpec (para != nullptr ? para->style : Style::Normal);
+    auto spec = styleSpec (para != nullptr ? para->style : Style::Normal);
+    if (zone) spec.sizePt = kHeaderFooterPt;
     boldBtn_->setToggleState (f.bold || spec.bold, juce::dontSendNotification);
     italicBtn_->setToggleState (f.italic || spec.italic, juce::dontSendNotification);
     underlineBtn_->setToggleState (f.underline, juce::dontSendNotification);
@@ -970,7 +1014,9 @@ void ReportPanel::syncToolbar()
     {
         styleBox_.setSelectedId ((int) para->style + 1, juce::dontSendNotification);
         auto align = para->align;
-        if (selectedBlock_ >= 0 && selectedBlock_ < (int) r->blocks.size() && r->blocks[(size_t) selectedBlock_].kind == Kind::Picture)
+        if (zone)
+            align = caret_.cell == 0 ? Align::Left : caret_.cell == 1 ? Align::Centre : Align::Right;
+        else if (selectedBlock_ >= 0 && selectedBlock_ < (int) r->blocks.size() && r->blocks[(size_t) selectedBlock_].kind == Kind::Picture)
             align = r->blocks[(size_t) selectedBlock_].align;
         else if (const auto& cb = r->blocks[(size_t) caret_.block]; cb.kind == Kind::Picture && para->align != Align::Justify)
             align = cb.align;   // a caption follows its picture
@@ -992,7 +1038,11 @@ void ReportPanel::setCaret (Pos p, bool extend)
 {
     auto* r = report();
     if (r == nullptr) return;
-    caret_ = clampPos (*r, p);
+    p = clampPos (*r, p);
+    // A selection stays inside one zone of the header or the footer, or in the body.
+    if (extend && (isZoneSlot (p.slot()) || isZoneSlot (anchor_.slot())) && p.slot() != anchor_.slot()) extend = false;
+    if (isZoneSlot (p.slot()) && ! isZoneSlot (caret_.slot())) bodyCaret_ = caret_;
+    caret_ = p;
     if (! extend) anchor_ = caret_;
     selectedBlock_ = -1;
     pendingFmt_.reset();
@@ -1017,10 +1067,68 @@ void ReportPanel::selectBlock (int block)
     pages_->repaint();
 }
 
+int ReportPanel::editingHeaderFooter() const noexcept
+{
+    return isZoneSlot (caret_.slot()) ? caret_.block : 0;
+}
+
+bool ReportPanel::editHeaderFooter (int block, int zone, int page)
+{
+    auto* r = report();
+    if (r == nullptr || (block != kHeaderBlock && block != kFooterBlock)) return false;
+    if (page < 0)
+    {
+        int cp = 0;
+        juce::Rectangle<float> box;
+        page = caretBox (layout_, caret_, cp, box) ? cp : -1;
+    }
+    auto shows = [&] (int pg)
+    {
+        return pg >= 0 && pg < layout_.numPages && (block == kHeaderBlock ? showsHeader (*r, pg) : showsFooter (*r, pg));
+    };
+    if (! shows (page))
+    {
+        page = -1;
+        for (int k = 0; k < layout_.numPages && page < 0; ++k)
+            if (shows (k)) page = k;
+    }
+    if (page < 0) return false;
+    if (! isZoneSlot (caret_.slot())) bodyCaret_ = caret_;
+    selectedBlock_ = -1;
+    if (zonePage_ != page)
+    {
+        zonePage_ = page;
+        relayout();
+    }
+    const Slot s { block, juce::jlimit (0, 2, zone) };
+    setCaret (endOf (*r, s));
+    pages_->repaint();
+    return true;
+}
+
+void ReportPanel::leaveHeaderFooter()
+{
+    auto* r = report();
+    if (r == nullptr || ! isZoneSlot (caret_.slot())) return;
+    const auto back = clampPos (*r, bodyCaret_);
+    caret_ = anchor_ = back;
+    setCaret (back);
+}
+
 void ReportPanel::selectAll()
 {
     auto* r = report();
     if (r == nullptr) return;
+    if (isZoneSlot (caret_.slot()))
+    {
+        // In the header or the footer: the zone's text.
+        anchor_ = { caret_.block, caret_.cell, 0 };
+        caret_ = endOf (*r, caret_.slot());
+        selectedBlock_ = -1;
+        syncToolbar();
+        pages_->repaint();
+        return;
+    }
     Slot a, b;
     if (! firstSlot (*r, a) || ! lastSlot (*r, b)) return;
     anchor_ = { a.block, a.cell, 0 };
@@ -1094,6 +1202,7 @@ Pos ReportPanel::posVertical (Pos p, int lines)
     LineRef cur { p.slot(), lineOf (layout_.paras[(size_t) sg0->layout], p.offset) };
     // A table: its caption above or below its rows (Report > Properties).
     const bool capAbove = r->tableCaptions == CaptionPlace::Above;
+    const bool capShown = r->showTableCaptions;   // hidden: the arrows go round it
     auto cellUnderX = [this, r] (int block, int row)
     {
         const auto& t = r->blocks[(size_t) block].table;
@@ -1114,12 +1223,13 @@ Pos ReportPanel::posVertical (Pos p, int lines)
             else
             {
                 Slot s = cur.slot;
+                if (isZoneSlot (s)) break;   // a zone of the header or the footer stands alone
                 // Table rows: down goes to the same column of the next row.
                 const auto& b = r->blocks[(size_t) s.block];
                 const int n = (int) b.table.cells.size();
                 if (b.kind == Kind::Table && s.cell < 0 && capAbove) s.cell = cellUnderX (s.block, 0);
                 else if (b.kind == Kind::Table && s.cell >= 0 && s.cell + b.table.cols < n) s.cell += b.table.cols;
-                else if (b.kind == Kind::Table && s.cell >= 0 && ! capAbove) s.cell = -1;   // the caption under the rows
+                else if (b.kind == Kind::Table && s.cell >= 0 && ! capAbove && capShown) s.cell = -1;   // the caption under the rows
                 else if (b.kind == Kind::Table)
                 {
                     s.cell = n - 1;
@@ -1136,10 +1246,11 @@ Pos ReportPanel::posVertical (Pos p, int lines)
             else
             {
                 Slot s = cur.slot;
+                if (isZoneSlot (s)) break;
                 const auto& b = r->blocks[(size_t) s.block];
                 if (b.kind == Kind::Table && s.cell < 0 && ! capAbove) s.cell = cellUnderX (s.block, b.table.rows - 1);
                 else if (b.kind == Kind::Table && s.cell - b.table.cols >= 0) s.cell -= b.table.cols;
-                else if (b.kind == Kind::Table && s.cell >= 0 && capAbove) s.cell = -1;   // the caption over the rows
+                else if (b.kind == Kind::Table && s.cell >= 0 && capAbove && capShown) s.cell = -1;   // the caption over the rows
                 else if (b.kind == Kind::Table)
                 {
                     s.cell = -1;
@@ -1147,7 +1258,7 @@ Pos ReportPanel::posVertical (Pos p, int lines)
                 }
                 else if (! prevSlot (*r, s)) break;
                 if (s.block != cur.slot.block && isTable (s) && s.cell >= 0)
-                    s.cell = capAbove ? cellUnderX (s.block, r->blocks[(size_t) s.block].table.rows - 1) : -1;
+                    s.cell = capAbove || ! capShown ? cellUnderX (s.block, r->blocks[(size_t) s.block].table.rows - 1) : -1;
                 next = { s, std::max (0, linesOfSlot (s) - 1) };
             }
         }
@@ -1165,8 +1276,51 @@ void ReportPanel::clickAt (int page, juce::Point<float> pp, int clicks, juce::Mo
 {
     auto* r = report();
     if (r == nullptr) return;
-    const auto hit = sc::report::hitTest (*r, layout_, page, pp);
     preferredX_ = -1.0f;
+    // The header or the footer: a click on its text or a double-click in its
+    // band edits it on the page (Max's second review of PR #312); while it is
+    // edited, any click in its band.
+    if (const auto zh = sc::report::hitTest (*r, layout_, page, pp, true);
+        zh.inZone && (editingHeaderFooter() == zh.pos.block || zh.onZoneText || clicks >= 2))
+    {
+        const bool already = editingHeaderFooter() == zh.pos.block && zonePage_ == page;
+        if (! already) editHeaderFooter (zh.pos.block, zh.pos.cell, page);
+        const auto* para = paraAt (*r, zh.pos.slot());
+        const Pos at = zh.pos;
+        if (zh.inlinePicture >= 0)
+        {
+            // A picture in it (a logo): selected, for Delete or its height (right-click).
+            setCaret ({ at.block, at.cell, zh.inlinePicture });
+            setCaret ({ at.block, at.cell, zh.inlinePicture + 1 }, true);
+            return;
+        }
+        if (already && clicks == 2 && para != nullptr)
+        {
+            const int len = para->length();
+            const auto fieldHere = [&] (int off) { const auto k = para->fmtAt (off).field; return k.isNotEmpty() && ! isPageField (k); };
+            if ((at.offset < len && fieldHere (at.offset + 1)) || (at.offset > 0 && fieldHere (at.offset)))
+            {
+                editProperties();   // the title, the author...: a property of the report
+                return;
+            }
+            const auto text = para->text();
+            int a = wordStart (text, std::min (text.length(), at.offset + 1));
+            int b = wordEnd (text, at.offset);
+            if (b <= a) { a = at.offset; b = at.offset; }
+            setCaret ({ at.block, at.cell, a });
+            setCaret ({ at.block, at.cell, b }, true);
+            return;
+        }
+        if (already && clicks >= 3 && para != nullptr)
+        {
+            setCaret ({ at.block, at.cell, 0 });
+            setCaret ({ at.block, at.cell, para->length() }, true);
+            return;
+        }
+        setCaret (at, already && mods.isShiftDown());
+        return;
+    }
+    const auto hit = sc::report::hitTest (*r, layout_, page, pp);
     if (hit.onPicture)
     {
         if (clicks >= 2 && hit.block >= 0 && r->blocks[(size_t) hit.block].hasRef)
@@ -1337,6 +1491,7 @@ void ReportPanel::deleteBackward (bool word)
         edited();
         return;
     }
+    if (isZoneSlot (caret_.slot())) return;   // a zone of the header or the footer stands alone
     // At the start of a text: what lies before.
     auto& b = r->blocks[(size_t) caret_.block];
     if (b.kind == Kind::Paragraph && b.para.list != List::None)
@@ -1389,7 +1544,8 @@ void ReportPanel::deleteForward (bool word)
         edited();
         return;
     }
-    if (caret_.cell >= 0 || caret_.block + 1 >= (int) r->blocks.size() || r->blocks[(size_t) caret_.block].kind == Kind::Table) return;
+    if (isZoneSlot (caret_.slot()) || caret_.cell >= 0 || caret_.block + 1 >= (int) r->blocks.size()
+        || r->blocks[(size_t) caret_.block].kind == Kind::Table) return;
     const auto& b = r->blocks[(size_t) caret_.block];
     const auto& next = r->blocks[(size_t) caret_.block + 1];
     if (b.kind == Kind::Paragraph && next.kind == Kind::Paragraph)
@@ -1468,8 +1624,9 @@ bool ReportPanel::handleKey (const juce::KeyPress& key)
        #if JUCE_MAC
         if (cmd)
         {
-            Slot s;
-            if (dir < 0 ? firstSlot (*r, s) : lastSlot (*r, s)) moveCaret (dir < 0 ? Pos { s.block, s.cell, 0 } : endOf (*r, s), shift);
+            Slot s = caret_.slot();
+            if (isZoneSlot (s)) moveCaret (dir < 0 ? Pos { s.block, s.cell, 0 } : endOf (*r, s), shift);
+            else if (dir < 0 ? firstSlot (*r, s) : lastSlot (*r, s)) moveCaret (dir < 0 ? Pos { s.block, s.cell, 0 } : endOf (*r, s), shift);
             return true;
         }
        #endif
@@ -1495,8 +1652,9 @@ bool ReportPanel::handleKey (const juce::KeyPress& key)
         const bool end = code == juce::KeyPress::endKey;
         if (cmd)
         {
-            Slot s;
-            if (! end ? firstSlot (*r, s) : lastSlot (*r, s)) moveCaret (! end ? Pos { s.block, s.cell, 0 } : endOf (*r, s), shift);
+            Slot s = caret_.slot();
+            if (isZoneSlot (s)) moveCaret (! end ? Pos { s.block, s.cell, 0 } : endOf (*r, s), shift);
+            else if (! end ? firstSlot (*r, s) : lastSlot (*r, s)) moveCaret (! end ? Pos { s.block, s.cell, 0 } : endOf (*r, s), shift);
             return true;
         }
         moveCaret (lineEdge (caret_, end), shift);
@@ -1506,6 +1664,11 @@ bool ReportPanel::handleKey (const juce::KeyPress& key)
     if (code == juce::KeyPress::deleteKey) { deleteForward (word); return true; }
     if (code == juce::KeyPress::escapeKey)
     {
+        if (isZoneSlot (caret_.slot()) && ! hasSelection())
+        {
+            leaveHeaderFooter();   // back to the text
+            return true;
+        }
         if (selectedBlock_ < 0 && ! hasSelection()) return false;
         selectedBlock_ = -1;
         anchor_ = caret_;
@@ -1547,6 +1710,13 @@ bool ReportPanel::handleKey (const juce::KeyPress& key)
     }
     if (code == juce::KeyPress::tabKey)
     {
+        if (isZoneSlot (caret_.slot()))
+        {
+            // The header / footer: the next (Shift: the previous) zone.
+            const int z = (caret_.cell + (shift ? 2 : 1)) % 3;
+            setCaret (endOf (*r, { caret_.block, z }));
+            return true;
+        }
         if (caret_.cell >= 0)
         {
             const auto& t = r->blocks[(size_t) caret_.block].table;
@@ -1657,7 +1827,7 @@ void ReportPanel::setFontFamily (const juce::String& fam) { applyFmt ([fam] (Cha
 void ReportPanel::setParagraphStyle (Style s)
 {
     auto* r = report();
-    if (r == nullptr) return;
+    if (r == nullptr || isZoneSlot (caret_.slot())) return;   // the header / footer has its own style
     checkpoint();
     applyParaProps (*r, anchor_, caret_, [s] (Para& p)
     {
@@ -1671,6 +1841,21 @@ void ReportPanel::setAlignment (Align a)
 {
     auto* r = report();
     if (r == nullptr) return;
+    if (isZoneSlot (caret_.slot()))
+    {
+        // The header / footer: its text goes to the zone of that alignment
+        // (they swap when that zone has text).
+        if (a == Align::Justify) return;
+        const int to = a == Align::Left ? 0 : a == Align::Centre ? 1 : 2;
+        if (to == caret_.cell) return;
+        checkpoint();
+        auto& hf = caret_.block == kHeaderBlock ? r->header : r->footer;
+        std::swap (hf.zones[caret_.cell], hf.zones[to]);
+        caret_.cell = to;
+        anchor_.cell = to;
+        edited();
+        return;
+    }
     // A picture and its caption go together (Max's review of PR #312): the
     // picture's place is the caption's alignment and the other way round.
     if (selectedBlock_ >= 0 && r->blocks[(size_t) selectedBlock_].kind == Kind::Picture)
@@ -1694,7 +1879,7 @@ void ReportPanel::setAlignment (Align a)
 void ReportPanel::setList (List l)
 {
     auto* r = report();
-    if (r == nullptr) return;
+    if (r == nullptr || isZoneSlot (caret_.slot())) return;
     const auto* para = paraAt (*r, caret_.slot());
     const bool same = para != nullptr && para->list == l;
     checkpoint();
@@ -1853,6 +2038,7 @@ int ReportPanel::insertBlockAtCaret (Block b)
 {
     auto* r = report();
     if (r == nullptr) return -1;
+    if (isZoneSlot (caret_.slot())) caret_ = anchor_ = clampPos (*r, bodyCaret_);   // blocks go in the body
     checkpoint();
     if (selectedBlock_ >= 0)
     {
@@ -1897,7 +2083,8 @@ bool ReportPanel::insertReference (RefKind kind, juce::String* error)
 
 bool ReportPanel::insertPictureFile (const juce::File& f, juce::String* error)
 {
-    if (report() == nullptr) return false;
+    auto* r = report();
+    if (r == nullptr) return false;
     juce::String err;
     const auto pic = Picture::fromFile (f, &err);
     if (! pic.valid())
@@ -1905,12 +2092,37 @@ bool ReportPanel::insertPictureFile (const juce::File& f, juce::String* error)
         if (error != nullptr) *error = err;
         return false;
     }
+    if (isZoneSlot (caret_.slot()))
+    {
+        // The header or the footer: a picture in its text (a logo), kInlinePicturePt high.
+        const CharFmt fmt = currentFormat();
+        checkpoint();
+        eraseSelection();
+        if (auto* para = paraAt (*r, caret_.slot()))
+        {
+            para->insertPicture (caret_.offset, pic, 0.0f, fmt);
+            ++caret_.offset;
+            anchor_ = caret_;
+        }
+        pendingFmt_.reset();
+        edited();
+        return true;
+    }
     auto b = pictureBlock (pic, f.getFileNameWithoutExtension());
     b.para.align = Align::Centre;
     // A small picture keeps its own size (at 96 dpi), a large one the text's width.
     b.width = juce::jlimit (0.1f, 1.0f, (float) pic.width / layout_.geom.contentW());
     insertBlockAtCaret (b);
     return true;
+}
+
+void ReportPanel::setInlinePictureHeight (float points)
+{
+    auto* r = report();
+    if (r == nullptr || ! hasSelection() || picturesBetween (*r, anchor_, caret_) == 0) return;
+    checkpoint();
+    setPictureHeight (*r, anchor_, caret_, points);
+    edited();
 }
 
 void ReportPanel::insertTable (int rows, int cols)
@@ -1954,7 +2166,7 @@ bool ReportPanel::openReference (int block)
 void ReportPanel::tableInsertRow (bool below)
 {
     auto* r = report();
-    if (r == nullptr || caret_.cell < 0) return;
+    if (r == nullptr || caret_.cell < 0 || caret_.block < 0) return;
     checkpoint();
     auto& t = r->blocks[(size_t) caret_.block].table;
     const int row = caret_.cell / t.cols + (below ? 1 : 0);
@@ -1972,7 +2184,7 @@ void ReportPanel::tableInsertRow (bool below)
 void ReportPanel::tableInsertColumn (bool right)
 {
     auto* r = report();
-    if (r == nullptr || caret_.cell < 0) return;
+    if (r == nullptr || caret_.cell < 0 || caret_.block < 0) return;
     checkpoint();
     auto& t = r->blocks[(size_t) caret_.block].table;
     const int col = caret_.cell % t.cols + (right ? 1 : 0);
@@ -1995,7 +2207,7 @@ void ReportPanel::tableInsertColumn (bool right)
 void ReportPanel::tableDeleteRow()
 {
     auto* r = report();
-    if (r == nullptr || caret_.cell < 0) return;
+    if (r == nullptr || caret_.cell < 0 || caret_.block < 0) return;
     auto& t = r->blocks[(size_t) caret_.block].table;
     if (t.rows <= 1)
     {
@@ -2014,7 +2226,7 @@ void ReportPanel::tableDeleteRow()
 void ReportPanel::tableDeleteColumn()
 {
     auto* r = report();
-    if (r == nullptr || caret_.cell < 0) return;
+    if (r == nullptr || caret_.cell < 0 || caret_.block < 0) return;
     auto& t = r->blocks[(size_t) caret_.block].table;
     if (t.cols <= 1)
     {
@@ -2043,15 +2255,18 @@ void ReportPanel::tableDeleteColumn()
 void ReportPanel::showInsertMenu()
 {
     if (report() == nullptr) return;
+    // In the header or the footer: a picture in the text (a logo), fields with
+    // the page number; the blocks go in the body only.
+    const bool zone = isZoneSlot (caret_.slot());
     juce::PopupMenu m;
-    m.addItem (1, "Picture from File...");
+    m.addItem (1, zone ? "Picture from File... (a logo)" : "Picture from File...");
     m.addSeparator();
     m.addSectionHeader ("A view of the file (double-click it later to show it again)");
-    m.addItem (10, "Spectrogram");
-    m.addItem (11, "Waveform");
-    m.addItem (12, "Frequency Analysis Graph");
-    m.addItem (13, "Video Frame");
-    m.addItem (14, "Table Graph");
+    m.addItem (10, "Spectrogram", ! zone);
+    m.addItem (11, "Waveform", ! zone);
+    m.addItem (12, "Frequency Analysis Graph", ! zone);
+    m.addItem (13, "Video Frame", ! zone);
+    m.addItem (14, "Table Graph", ! zone);
     m.addSeparator();
     juce::PopupMenu tables;
     tables.addItem (20, "2 x 2");
@@ -2059,17 +2274,20 @@ void ReportPanel::showInsertMenu()
     tables.addItem (22, "4 x 3");
     tables.addItem (23, "5 x 4");
     tables.addItem (24, "Custom...");
-    m.addSubMenu ("Table", tables);
-    m.addItem (30, "Page Break");
-    m.addItem (31, "Table of Contents");
-    m.addItem (32, "List of Figures");
-    m.addItem (34, "List of Tables");
-    m.addItem (33, "Title Block");
+    m.addSubMenu ("Table", tables, ! zone);
+    m.addItem (30, "Page Break", ! zone);
+    m.addItem (31, "Table of Contents", ! zone);
+    m.addItem (32, "List of Figures", ! zone);
+    m.addItem (34, "List of Tables", ! zone);
+    m.addItem (33, "Title Block", ! zone);
     juce::PopupMenu fields;
-    for (int i = 0; i < 4; ++i) fields.addItem (50 + i, fieldNames()[i]);   // title, subtitle, author, date
-    m.addSubMenu ("Field (follows Report > Properties)", fields);
+    for (int i = 0; i < (zone ? 6 : 4); ++i) fields.addItem (50 + i, fieldNames()[i]);   // title, subtitle, author, date (+ the page)
+    m.addSubMenu (zone ? "Field" : "Field (follows Report > Properties)", fields);
     m.addSeparator();
     m.addItem (40, "Link to the Time Selection (Ctrl+K)");
+    m.addSeparator();
+    m.addItem (60, "Header (edit it on the page)", true, editingHeaderFooter() == kHeaderBlock);
+    m.addItem (61, "Footer (edit it on the page)", true, editingHeaderFooter() == kFooterBlock);
     juce::Component::SafePointer<ReportPanel> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (insertBtn_.get()), [safe] (int id)
     {
@@ -2090,7 +2308,12 @@ void ReportPanel::showInsertMenu()
             case 33: p.insertBlockAtCaret (simpleBlock (Kind::TitleBlock)); break;
             case 34: p.insertBlockAtCaret (simpleBlock (Kind::TableList)); break;
             case 40: p.insertLinkToSelection(); break;
-            case 50: case 51: case 52: case 53: p.insertField (fieldKeys()[id - 50]); break;
+            case 50: case 51: case 52: case 53: case 54: case 55: p.insertField (fieldKeys()[id - 50]); break;
+            case 60: case 61:
+                if (! p.editHeaderFooter (id == 60 ? kHeaderBlock : kFooterBlock))
+                    p.showError (id == 60 ? "The header shows from the second page: this report has one page."
+                                          : "No page shows the footer.");
+                break;
             default: break;
         }
         if (p.pages_->isShowing()) p.pages_->grabKeyboardFocus();
@@ -2197,7 +2420,32 @@ void ReportPanel::showContextMenu (const Hit& hit, juce::Point<int> screenPos)
     juce::PopupMenu m;
     const bool picture = hit.onPicture && hit.block >= 0;
     const bool ref = picture && r->blocks[(size_t) hit.block].hasRef;
-    const bool cell = ! picture && caret_.cell >= 0;
+    const bool zone = isZoneSlot (caret_.slot());
+    const bool cell = ! picture && ! zone && caret_.cell >= 0;
+    const int inlinePictures = hasSelection() ? picturesBetween (*r, anchor_, caret_) : 0;
+    if (inlinePictures > 0)
+    {
+        // A picture in the text (a logo): its height.
+        juce::PopupMenu heights;
+        float now = -1.0f;
+        if (const auto* para = paraAt (*r, caret_.slot()))
+            for (const auto& run : para->runs)
+                if (run.isPicture()) { now = inlinePictureHeight (run); break; }
+        for (int pt : { 12, 16, 20, 24, 32, 40, 48, 64 })
+            heights.addItem (100 + pt, juce::String (pt) + " pt" + (pt == (int) kInlinePicturePt ? " (default)" : ""), true,
+                             juce::exactlyEqual (now, (float) pt));
+        m.addSubMenu ("Picture Height", heights);
+        m.addItem (92, inlinePictures > 1 ? "Delete Pictures" : "Delete Picture");
+        m.addSeparator();
+    }
+    if (zone)
+    {
+        m.addItem (90, "Insert Picture (Logo)...");
+        juce::PopupMenu fields;
+        for (int i = 0; i < 6; ++i) fields.addItem (200 + i, fieldNames()[i]);
+        m.addSubMenu ("Insert Field", fields);
+        m.addSeparator();
+    }
     if (ref)
     {
         m.addItem (50, "Show This View");
@@ -2246,6 +2494,11 @@ void ReportPanel::showContextMenu (const Hit& hit, juce::Point<int> screenPos)
     {
         m.addSeparator();
         m.addItem (9, "Delete");
+    }
+    if (zone)
+    {
+        m.addSeparator();
+        m.addItem (91, caret_.block == kHeaderBlock ? "Close the Header (Esc)" : "Close the Footer (Esc)");
     }
     juce::Component::SafePointer<ReportPanel> safe (this);
     const int block = hit.block;
@@ -2306,7 +2559,12 @@ void ReportPanel::showContextMenu (const Hit& hit, juce::Point<int> screenPos)
                 p.edited();
                 break;
             case 77: p.selectBlock (p.caret_.block); p.deleteSelectedBlock(); break;
+            case 90: p.choosePictureFile(); break;
+            case 91: p.leaveHeaderFooter(); break;
+            case 92: p.checkpoint(); p.eraseSelection(); p.edited(); break;
             default:
+                if (id > 100 && id < 200) { p.setInlinePictureHeight ((float) (id - 100)); break; }
+                if (id >= 200 && id < 206) { p.insertField (fieldKeys()[id - 200]); break; }
                 if (id > 60 && id <= 160 && block >= 0)
                 {
                     p.checkpoint();
@@ -2359,30 +2617,31 @@ void launchColourPicker (juce::Component& near, juce::Colour start, std::functio
                                             near.getScreenBounds(), nullptr);
 }
 
-/** Report > Properties...: two tabs, Document and Header and Footer. */
+/** Report > Properties...: the document's properties, the parts at the start,
+    the captions (shown or not, where). The header and the footer are edited
+    on the page (Max's second review of PR #312). */
 class PropertiesEditor : public juce::Component
 {
 public:
     PropertiesEditor (const Properties& p, std::function<void (const Properties&)> onOk, std::function<void()> onCancel)
         : props_ (p), onOk_ (std::move (onOk)), onCancel_ (std::move (onCancel))
     {
-        // ---- Document
         auto text = [this] (const char* name, const juce::String& label, const juce::String& value)
         {
             auto& e = editors_.emplace_back (std::make_unique<juce::TextEditor> (name));
             e->setText (value, false);
-            doc_.addAndMakeVisible (*e);
-            docRows_.push_back ({ makeLabel (doc_, label), e.get() });
+            addAndMakeVisible (*e);
+            rows_.push_back ({ makeLabel (label), e.get() });
             return e.get();
         };
-        auto combo = [this] (juce::Component& page, std::vector<std::pair<juce::Label*, juce::Component*>>& rows, const juce::String& name,
-                             const juce::String& label, const juce::StringArray& items, int selected)
+        auto combo = [this] (const juce::String& name, const juce::String& label, const juce::StringArray& items, int selected,
+                             bool row = true)
         {
             auto& c = combos_.emplace_back (std::make_unique<juce::ComboBox> (name));
             c->addItemList (items, 1);
             if (selected >= 0) c->setSelectedItemIndex (selected, juce::dontSendNotification);
-            page.addAndMakeVisible (*c);
-            rows.push_back ({ makeLabel (page, label), c.get() });
+            addAndMakeVisible (*c);
+            if (row) rows_.push_back ({ makeLabel (label), c.get() });
             return c.get();
         };
         auto toggle = [this] (const char* name, const juce::String& label, bool on)
@@ -2390,106 +2649,44 @@ public:
             auto& t = toggles_.emplace_back (std::make_unique<juce::ToggleButton> (label));
             t->setName (name);
             t->setToggleState (on, juce::dontSendNotification);
-            doc_.addAndMakeVisible (*t);
+            addAndMakeVisible (*t);
             return t.get();
         };
         text ("title", "Title:", p.title);
         text ("subtitle", "Subtitle:", p.subtitle);
         text ("author", "Author:", p.author);
         text ("date", "Date:", p.date);
-        combo (doc_, docRows_, "page", "Page size:", { "A4", "Letter" }, p.page == PageSize::Letter ? 1 : 0);
-        combo (doc_, docRows_, "font", "Font:", { "Default font (sans serif)", "Serif", "Monospace" },
+        combo ("page", "Page size:", { "A4", "Letter" }, p.page == PageSize::Letter ? 1 : 0);
+        combo ("font", "Font:", { "Default font (sans serif)", "Serif", "Monospace" },
                p.font == juce::Font::getDefaultSerifFontName() ? 1 : p.font == juce::Font::getDefaultMonospacedFontName() ? 2 : 0);
-        combo (doc_, docRows_, "numbers", "Headings:", { "Numbered (1, 1.1, 1.1.1)", "Not numbered" }, p.numberHeadings ? 0 : 1);
+        combo ("numbers", "Headings:", { "Numbered (1, 1.1, 1.1.1)", "Not numbered" }, p.numberHeadings ? 0 : 1);
         partToggles_ = { toggle ("titlePage", "Title page (no header or footer on it)", p.titlePage),
                          toggle ("contents", "Table of contents", p.contents),
                          toggle ("figureList", "List of figures", p.figureList),
                          toggle ("tableList", "List of tables", p.tableList) };
-        combo (doc_, docRows_, "figureCaptions", "Figure captions:", { "Below the figure", "Above the figure" },
-               p.figureCaptions == CaptionPlace::Above ? 1 : 0);
-        combo (doc_, docRows_, "tableCaptions", "Table captions:", { "Above the table", "Below the table" },
-               p.tableCaptions == CaptionPlace::Below ? 1 : 0);
         partsLabel_.setText ("At the start (each on a new page):", juce::dontSendNotification);
-        doc_.addAndMakeVisible (partsLabel_);
-
-        // ---- Header and Footer
-        const char* zoneNames[] = { "Left:", "Centre:", "Right:" };
-        for (int hf = 0; hf < 2; ++hf)
+        addAndMakeVisible (partsLabel_);
+        // The captions, per kind: shown or hidden (hidden: no number, not listed), and where.
+        captionLabels_[0] = makeLabel ("Figure captions:");
+        captionLabels_[1] = makeLabel ("Table captions:");
+        showCaptions_[0] = toggle ("showFigureCaptions", "Show", p.showFigureCaptions);
+        showCaptions_[1] = toggle ("showTableCaptions", "Show", p.showTableCaptions);
+        captionPlaces_[0] = combo ("figureCaptions", {}, { "Below the figure", "Above the figure" },
+                                   p.figureCaptions == CaptionPlace::Above ? 1 : 0, false);
+        captionPlaces_[1] = combo ("tableCaptions", {}, { "Above the table", "Below the table" },
+                                   p.tableCaptions == CaptionPlace::Below ? 1 : 0, false);
+        for (int k = 0; k < 2; ++k)
         {
-            const auto& src = hf == 0 ? p.header : p.footer;
-            const juce::String key = hf == 0 ? "header" : "footer";
-            auto& title = hfTitles_[hf];
-            title.setText (hf == 0 ? "Header (from the second page)" : "Footer", juce::dontSendNotification);
-            title.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-            hfPage_.addAndMakeVisible (title);
-            for (int z = 0; z < 3; ++z)
-            {
-                auto& e = editors_.emplace_back (std::make_unique<juce::TextEditor> (key + juce::String (z)));
-                e->setText (markupOf (src.zones[z]), false);
-                e->onFocusLost = [this, ed = e.get()] { lastZone_ = ed; };
-                e->addMouseListener (this, false);
-                hfPage_.addAndMakeVisible (*e);
-                zoneEditors_[hf][z] = e.get();
-                hfRows_[hf].push_back ({ makeLabel (hfPage_, zoneNames[z]), e.get() });
-            }
-            float size = kHeaderFooterPt;
-            juce::Colour colour = headerFooterColour();
-            for (int z = 0; z < 3; ++z)
-                for (const auto& run : src.zones[z].runs)
-                {
-                    if (run.text.isEmpty()) continue;
-                    if (run.fmt.size > 0.0f) size = run.fmt.size;
-                    if (! run.fmt.colour.isTransparent()) colour = run.fmt.colour;
-                    z = 3;
-                    break;
-                }
-            colours_[hf] = colour;
-            auto* sz = combo (hfPage_, hfRows_[hf], key + "Size", "Size (pt):",
-                              { "7", "8", "8.5", "9", "10", "11", "12", "14" }, -1);
-            sz->setEditableText (true);
-            sz->setText (sizeText (size), juce::dontSendNotification);
-            auto& cb = colourBtns_[hf];
-            cb.setName (key + "Colour");
-            cb.setButtonText ("Colour...");
-            cb.onClick = [this, hf]
-            {
-                launchColourPicker (colourBtns_[hf], colours_[hf], [safe = juce::Component::SafePointer<PropertiesEditor> (this), hf] (juce::Colour c)
-                {
-                    if (safe == nullptr) return;
-                    safe->colours_[hf] = c;
-                    safe->showColour (hf);
-                });
-            };
-            hfPage_.addAndMakeVisible (cb);
-            showColour (hf);
+            showCaptions_[k]->setTooltip ("Hidden captions are not numbered nor listed; their text is kept");
+            showCaptions_[k]->onClick = [this] { syncCaptionPlaces(); };
         }
-        fieldBtn_.setName ("insertField");
-        fieldBtn_.setButtonText ("Insert Field");
-        fieldBtn_.setTooltip ("Puts a field in the zone last typed in: it shows the report's property, or the page");
-        fieldBtn_.onClick = [this]
-        {
-            juce::PopupMenu m;
-            for (int i = 0; i < fieldKeys().size(); ++i) m.addItem (i + 1, fieldNames()[i] + "   {{" + fieldKeys()[i] + "}}");
-            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fieldBtn_),
-                             [safe = juce::Component::SafePointer<PropertiesEditor> (this)] (int id)
-            {
-                if (safe == nullptr || id <= 0) return;
-                auto* ed = safe->lastZone_ != nullptr ? safe->lastZone_ : safe->zoneEditors_[1][1];
-                ed->insertTextAtCaret ("{{" + fieldKeys()[id - 1] + "}}");
-                ed->grabKeyboardFocus();
-            });
-        };
-        hfPage_.addAndMakeVisible (fieldBtn_);
-        hint_.setText ("Fields: {{title}}, {{subtitle}}, {{author}}, {{date}}, {{page}}, {{pages}}. **bold**, *italic*. "
-                       "The title page has neither a header nor a footer.", juce::dontSendNotification);
+        syncCaptionPlaces();
+        hint_.setText ("The header and the footer are edited on the page: click their text, or double-click above or "
+                       "below the text of a page (Insert > Header / Footer).", juce::dontSendNotification);
         hint_.setFont (juce::FontOptions (12.0f));
         hint_.setColour (juce::Label::textColourId, juce::Colours::grey);
-        hfPage_.addAndMakeVisible (hint_);
+        addAndMakeVisible (hint_);
 
-        tabs_.setName ("tabs");
-        tabs_.addTab ("Document", juce::Colours::transparentBlack, &doc_, false);
-        tabs_.addTab ("Header and Footer", juce::Colours::transparentBlack, &hfPage_, false);
-        addAndMakeVisible (tabs_);
         ok_.setName ("ok");
         cancel_.setName ("cancel");
         ok_.onClick = [this] { finish (true); };
@@ -2497,12 +2694,7 @@ public:
         ok_.addShortcut (juce::KeyPress (juce::KeyPress::returnKey));
         addAndMakeVisible (ok_);
         addAndMakeVisible (cancel_);
-        setSize (560, 520);
-    }
-
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        if (auto* ed = dynamic_cast<juce::TextEditor*> (e.eventComponent)) lastZone_ = ed;
+        setSize (560, 560);
     }
 
     void paint (juce::Graphics& g) override
@@ -2517,52 +2709,30 @@ public:
         cancel_.setBounds (buttons.removeFromRight (90));
         buttons.removeFromRight (8);
         ok_.setBounds (buttons.removeFromRight (90));
-        b.removeFromBottom (8);
-        tabs_.setBounds (b);
-        const int w = tabs_.getWidth() - 8;
-        auto rowsAt = [] (std::vector<std::pair<juce::Label*, juce::Component*>>& rows, int x, int& y, int width)
+        const int w = b.getWidth();
+        int y = b.getY() + 6;
+        for (auto& [label, c] : rows_)
         {
-            for (auto& [label, c] : rows)
-            {
-                c->setBounds (x, y, width, 24);
-                label->setBounds (4, y, x - 8, 24);
-                y += 30;
-            }
-        };
-        // Document: the texts and boxes, then the parts, then the captions.
-        int y = 10;
-        std::vector<std::pair<juce::Label*, juce::Component*>> first (docRows_.begin(), docRows_.begin() + 7),
-                                                                last (docRows_.begin() + 7, docRows_.end());
-        rowsAt (first, 136, y, w - 150);
+            c->setBounds (136, y, w - 140, 24);
+            label->setBounds (4, y, 128, 24);
+            y += 30;
+        }
         partsLabel_.setBounds (16, y, w - 30, 22);
         y += 24;
         for (auto* t : partToggles_)
         {
-            t->setBounds (136, y, w - 150, 22);
+            t->setBounds (136, y, w - 140, 22);
             y += 24;
         }
         y += 6;
-        rowsAt (last, 136, y, w - 150);
-        // Header and Footer.
-        y = 8;
-        for (int hf = 0; hf < 2; ++hf)
+        for (int k = 0; k < 2; ++k)
         {
-            hfTitles_[hf].setBounds (10, y, w - 20, 22);
-            y += 26;
-            auto& rows = hfRows_[hf];
-            for (size_t i = 0; i < rows.size(); ++i)
-            {
-                const bool sizeRow = i == 3;
-                rows[i].second->setBounds (136, y, sizeRow ? 80 : w - 150, 24);
-                rows[i].first->setBounds (4, y, 128, 24);
-                if (sizeRow) colourBtns_[hf].setBounds (230, y, 80, 24);
-                y += 30;
-            }
-            y += 6;
+            captionLabels_[k]->setBounds (4, y, 128, 24);
+            showCaptions_[k]->setBounds (136, y, 70, 24);
+            captionPlaces_[k]->setBounds (210, y, w - 214, 24);
+            y += 30;
         }
-        fieldBtn_.setBounds (136, y, 120, 24);
-        y += 30;
-        hint_.setBounds (10, y, w - 20, 40);
+        hint_.setBounds (10, y + 4, w - 20, 40);
     }
 
     Properties result() const
@@ -2592,41 +2762,24 @@ public:
         p.tableList = partToggles_[3]->getToggleState();
         p.figureCaptions = indexOf ("figureCaptions") == 1 ? CaptionPlace::Above : CaptionPlace::Below;
         p.tableCaptions = indexOf ("tableCaptions") == 1 ? CaptionPlace::Below : CaptionPlace::Above;
-        for (int hf = 0; hf < 2; ++hf)
-        {
-            auto& dst = hf == 0 ? p.header : p.footer;
-            float size = kHeaderFooterPt;
-            for (const auto& c : combos_)
-                if (c->getName() == (hf == 0 ? "headerSize" : "footerSize"))
-                    size = juce::jlimit (4.0f, 72.0f, c->getText().getFloatValue() > 0.0f ? c->getText().getFloatValue() : kHeaderFooterPt);
-            for (int z = 0; z < 3; ++z)
-            {
-                auto para = paraFromMarkup (zoneEditors_[hf][z]->getText().trim());
-                para.align = z == 0 ? Align::Left : z == 1 ? Align::Centre : Align::Right;
-                for (auto& run : para.runs)
-                {
-                    run.fmt.size = juce::exactlyEqual (size, kHeaderFooterPt) ? 0.0f : size;
-                    run.fmt.colour = colours_[hf] == headerFooterColour() ? juce::Colour() : colours_[hf];
-                }
-                dst.zones[z] = para;
-            }
-        }
-        return p;
+        p.showFigureCaptions = showCaptions_[0]->getToggleState();
+        p.showTableCaptions = showCaptions_[1]->getToggleState();
+        return p;   // the header and the footer as they were (edited on the page)
     }
 
 private:
-    juce::Label* makeLabel (juce::Component& page, const juce::String& text)
+    juce::Label* makeLabel (const juce::String& text)
     {
         auto& l = labels_.emplace_back (std::make_unique<juce::Label> (juce::String(), text));
         l->setJustificationType (juce::Justification::centredRight);
-        page.addAndMakeVisible (*l);
+        addAndMakeVisible (*l);
         return l.get();
     }
 
-    void showColour (int hf)
+    void syncCaptionPlaces()
     {
-        colourBtns_[hf].setColour (juce::TextButton::buttonColourId, colours_[hf]);
-        colourBtns_[hf].setColour (juce::TextButton::textColourOffId, colours_[hf].contrasting (0.8f));
+        for (int k = 0; k < 2; ++k)
+            captionPlaces_[k]->setEnabled (showCaptions_[k]->getToggleState());
     }
 
     void finish (bool ok)
@@ -2642,19 +2795,17 @@ private:
     Properties props_;
     std::function<void (const Properties&)> onOk_;
     std::function<void()> onCancel_;
-    juce::TabbedComponent tabs_ { juce::TabbedButtonBar::TabsAtTop };
-    juce::Component doc_, hfPage_;
     std::vector<std::unique_ptr<juce::TextEditor>> editors_;
     std::vector<std::unique_ptr<juce::ComboBox>> combos_;
     std::vector<std::unique_ptr<juce::ToggleButton>> toggles_;
     std::vector<std::unique_ptr<juce::Label>> labels_;
     std::vector<juce::ToggleButton*> partToggles_;
-    std::vector<std::pair<juce::Label*, juce::Component*>> docRows_, hfRows_[2];
-    juce::TextEditor* zoneEditors_[2][3] {};
-    juce::TextEditor* lastZone_ = nullptr;
-    juce::Label hfTitles_[2], partsLabel_, hint_;
-    juce::TextButton colourBtns_[2], fieldBtn_, ok_ { "OK" }, cancel_ { "Cancel" };
-    juce::Colour colours_[2];
+    std::vector<std::pair<juce::Label*, juce::Component*>> rows_;
+    juce::Label* captionLabels_[2] {};
+    juce::ToggleButton* showCaptions_[2] {};
+    juce::ComboBox* captionPlaces_[2] {};
+    juce::Label partsLabel_, hint_;
+    juce::TextButton ok_ { "OK" }, cancel_ { "Cancel" };
 };
 } // namespace
 
@@ -2816,6 +2967,14 @@ juce::String ReportPanel::tooltipAt (int page, juce::Point<float> pp)
 {
     auto* r = report();
     if (r == nullptr) return {};
+    if (const auto zh = sc::report::hitTest (*r, layout_, page, pp, true); zh.inZone)
+    {
+        const juce::String what = zh.pos.block == kHeaderBlock ? "header" : "footer";
+        if (editingHeaderFooter() == zh.pos.block)
+            return zh.inlinePicture >= 0 ? "A picture in the " + what + ": right-click for its height"
+                                         : "The " + what + " (Esc goes back to the text)";
+        return "Click its text or double-click here to edit the " + what;
+    }
     const auto hit = sc::report::hitTest (*r, layout_, page, pp);
     if (hit.onPicture && hit.block >= 0)
     {

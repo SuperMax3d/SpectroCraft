@@ -2900,6 +2900,10 @@ void MainWindow::timerCallback()
 void MainWindow::visibilityChanged()
 {
     DocumentWindow::visibilityChanged();
+    // The floating windows of the layout restored at start show after this
+    // window, so its taskbar button comes first (Max's review of PR #312).
+    if (isVisible() && dock_ != nullptr)
+        dock_->showFloatersHeldForMainWindow();
 #if JUCE_WINDOWS
     if (isVisible() && !iconApplied)
     {

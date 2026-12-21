@@ -348,6 +348,10 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     void userTriedToCloseWindow() override;
     int getDesktopWindowStyleFlags() const override;
+    /** Windows: the title strip is the window's caption for the system (it
+        drags the window, so Aero Snap, a double-click maximises), its buttons
+        and a right-click stay ours (Max's review of PR #312). */
+    WindowControlKind findControlAtPoint (juce::Point<float>) const override;
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
@@ -366,7 +370,10 @@ public:
         edges, like a maximised OS window); off restores the former bounds.
         Moving the title strip of a maximised window restores it first. */
     void setMaximised (bool);
-    bool isMaximised() const noexcept { return maximised_; }
+    /** Windows: the system's maximise (Aero Snap to the top of the screen, a
+        double-click on the strip, Win+Up), so the system's state; elsewhere
+        our own. */
+    bool isMaximised() const;
     /** Minimise: collapse to the title strip (it stays on screen, the same
         button brings the panels back). A floating panel has no taskbar
         button, so an OS minimise could leave it out of reach on Windows. */
@@ -526,6 +533,13 @@ public:
     FloatingWindow* floatingWindow (int i) const;
     void bringFloatingWindowsToFront();
     void setFloatingWindowsVisible (bool);
+    /** A floating window made while the main window (getMainWindow) is not
+        shown yet - the layout restored at start - stays hidden until the main
+        window shows: Windows orders the taskbar buttons by when the windows
+        appear, and the main window comes first (Max's review of PR #312). The
+        main window calls this once it is visible. */
+    void showFloatersHeldForMainWindow();
+    int numFloatersHeldForMainWindow() const noexcept { return (int) heldForMain_.size(); }
     void closeFloatingWindow (FloatingWindow&);
     /** All dock areas: the main one, then one per floating window. */
     std::vector<DockArea*> areas() const;
@@ -614,6 +628,7 @@ private:
     std::unique_ptr<DockArea> mainArea_;
     std::vector<std::unique_ptr<FloatingWindow>> floaters_;
     bool floatersOnTaskbar_ = false;
+    std::vector<juce::Component::SafePointer<FloatingWindow>> heldForMain_;   // hidden until the main window shows
     void nameFloaters();   // each one after its panels (the taskbar's text)
     std::vector<std::unique_ptr<juce::Component>> retired_;
     std::unique_ptr<DragSession> drag_;

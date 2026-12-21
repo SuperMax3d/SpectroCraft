@@ -176,8 +176,11 @@ const std::vector<Topic>& topics()
           "contents, the list of figures and the title block. A **double-click on a view** shows it again: its time "
           "window, selection and settings; Update Picture (right-click) captures it again. **Ctrl+K** links the "
           "selected text to the time selection; a double-click on the link goes there. Views and links follow the "
-          "edits of the audio like the markers. Report > Properties sets the title, author, date, page size and "
-          "heading numbers; **Export** saves as HTML or PDF, or prints. Ctrl+wheel zooms the pages.", {} },
+          "edits of the audio like the markers. Report > Properties sets the title, author, date, page size, "
+          "heading numbers, the title page, the contents and whether the captions show. **The header and the footer** "
+          "are edited on the page: click their text or double-click above or below the text; Insert > Picture puts a "
+          "logo in them, Insert > Field the page number; Esc goes back to the text. **Export** saves as HTML or PDF, "
+          "or prints. Ctrl+wheel zooms the pages.", {} },
         { "p-help", "panels", "Help and tutorials",
           "This panel (F1). **Topics** explain each part; **All Tutorials** play short guided tours that drive the "
           "application while subtitles say what is done. Click the orange play mark of a tutorial or of a topic to "

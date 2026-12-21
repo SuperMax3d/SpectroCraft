@@ -186,7 +186,17 @@ juce::String markdownOf (const Report& r, const DocLayout& L)
 
 juce::var headerFooterSummary (const HeaderFooter& h)
 {
-    return obj ({ { "left", markupOf (h.zones[0]) }, { "center", markupOf (h.zones[1]) }, { "right", markupOf (h.zones[2]) } });
+    auto v = obj ({ { "left", markupOf (h.zones[0]) }, { "center", markupOf (h.zones[1]) }, { "right", markupOf (h.zones[2]) } });
+    // The pictures in it (a logo): their zone, height (pt) and size (pixels).
+    juce::Array<juce::var> pics;
+    const char* zones[] = { "left", "center", "right" };
+    for (int z = 0; z < 3; ++z)
+        for (const auto& run : h.zones[z].runs)
+            if (run.isPicture() && run.picture.valid())
+                pics.add (obj ({ { "zone", zones[z] }, { "height", (double) inlinePictureHeight (run) },
+                                 { "pixels", obj ({ { "w", run.picture.width }, { "h", run.picture.height } }) } }));
+    if (! pics.isEmpty()) set (v, "pictures", pics);
+    return v;
 }
 
 juce::var reportSummary (const Report& r)
@@ -198,6 +208,7 @@ juce::var reportSummary (const Report& r)
                                     { "figureList", hasList (r, Kind::Figures) }, { "tableList", hasList (r, Kind::TableList) } }) },
                   { "figureCaptions", r.figureCaptions == CaptionPlace::Above ? "above" : "below" },
                   { "tableCaptions", r.tableCaptions == CaptionPlace::Above ? "above" : "below" },
+                  { "showFigureCaptions", r.showFigureCaptions }, { "showTableCaptions", r.showTableCaptions },
                   { "header", headerFooterSummary (r.header) }, { "footer", headerFooterSummary (r.footer) },
                   { "pages", L.numPages }, { "blocks", (int) r.blocks.size() }, { "figures", (int) L.figures.size() },
                   { "tables", (int) L.tables.size() }, { "modified", isoTime (r.modified) } });
@@ -223,8 +234,23 @@ Outcome readProperties (Context& ctx, Properties& p)
     if (ctx.has ("contents")) p.contents = ctx.flag ("contents", true);
     if (ctx.has ("figureList")) p.figureList = ctx.flag ("figureList", false);
     if (ctx.has ("tableList")) p.tableList = ctx.flag ("tableList", false);
-    if (ctx.has ("figureCaptions")) p.figureCaptions = ctx.str ("figureCaptions").equalsIgnoreCase ("above") ? CaptionPlace::Above : CaptionPlace::Below;
-    if (ctx.has ("tableCaptions")) p.tableCaptions = ctx.str ("tableCaptions").equalsIgnoreCase ("below") ? CaptionPlace::Below : CaptionPlace::Above;
+    // A place, or "hidden" (shown again by giving a place or showXCaptions: true).
+    auto captions = [&ctx] (const char* key, const char* showKey, CaptionPlace& place, bool& shown, CaptionPlace other)
+    {
+        if (ctx.has (key))
+        {
+            const auto v = ctx.str (key).toLowerCase();
+            if (v == "hidden" || v == "none") shown = false;
+            else
+            {
+                shown = true;
+                place = v == "above" ? CaptionPlace::Above : v == "below" ? CaptionPlace::Below : other;
+            }
+        }
+        if (ctx.has (showKey)) shown = ctx.flag (showKey, true);
+    };
+    captions ("figureCaptions", "showFigureCaptions", p.figureCaptions, p.showFigureCaptions, CaptionPlace::Below);
+    captions ("tableCaptions", "showTableCaptions", p.tableCaptions, p.showTableCaptions, CaptionPlace::Above);
     for (int hf = 0; hf < 2; ++hf)
     {
         const char* key = hf == 0 ? "header" : "footer";
@@ -479,6 +505,23 @@ Outcome insertPictureCmd (Context& ctx)
     juce::String e;
     const auto pic = Picture::fromFile (f, &e);
     if (! pic.valid()) return Outcome::failure (err::failed, e);
+    const auto place = ctx.str ("place", "body").toLowerCase();
+    if (place == "header" || place == "footer")
+    {
+        // A picture in the text of a zone of the header or the footer (a logo), at its start.
+        const auto zk = ctx.str ("zone", "left").toLowerCase();
+        const int zone = zk == "center" || zk == "centre" ? 1 : zk == "right" ? 2 : 0;
+        auto& hf = place == "header" ? r->header : r->footer;
+        const float h = ctx.has ("height") ? (float) ctx.num ("height", kInlinePicturePt) : 0.0f;
+        hf.zones[zone].insertPicture (0, pic, h, hf.zones[zone].fmtAt (0));
+        ensureEditable (*r);
+        r->modified = juce::Time::currentTimeMillis();
+        changed (ctx);
+        return Outcome::success (obj ({ { "place", place }, { "zone", juce::String (zone == 0 ? "left" : zone == 1 ? "center" : "right") },
+                                        { "height", (double) (h > 0.0f ? juce::jlimit (6.0f, 200.0f, h) : kInlinePicturePt) },
+                                        { "pixels", obj ({ { "w", pic.width }, { "h", pic.height } }) },
+                                        { place, headerFooterSummary (place == "header" ? r->header : r->footer) } }));
+    }
     auto b = pictureBlock (pic, ctx.str ("caption", f.getFileNameWithoutExtension()));
     b.para = paraFromMarkup (ctx.str ("caption", f.getFileNameWithoutExtension()));
     b.para.align = Align::Centre;
@@ -569,10 +612,15 @@ void registerReportCommands (CommandRegistry& r)
         P ("contents", PType::Boolean).describe ("The table of contents at the start (a new page after it)"),
         P ("figureList", PType::Boolean).describe ("The list of figures at the start"),
         P ("tableList", PType::Boolean).describe ("The list of tables at the start"),
-        P ("figureCaptions", PType::String).oneOf ({ "below", "above" }),
-        P ("tableCaptions", PType::String).oneOf ({ "above", "below" }),
+        P ("figureCaptions", PType::String).oneOf ({ "below", "above", "hidden" }).describe ("Where figure captions go, or hidden "
+                                                                                             "(not numbered, not listed; their text kept)"),
+        P ("tableCaptions", PType::String).oneOf ({ "above", "below", "hidden" }),
+        P ("showFigureCaptions", PType::Boolean).describe ("Show the figures' captions (false: hidden)"),
+        P ("showTableCaptions", PType::Boolean).describe ("Show the tables' captions (false: hidden)"),
         P ("header", PType::Object).describe ("{left, center, right}: inline markup with fields {{title}}, {{subtitle}}, {{author}}, "
-                                              "{{date}}, {{page}}, {{pages}}; size (pt), color (#rrggbb). Shown from the second page"),
+                                              "{{date}}, {{page}}, {{pages}}, or a paragraph object {runs: [{text, ...}, {data: base64 PNG / "
+                                              "JPEG, height: pt}]} (a picture in the text: a logo; report.insertPicture with place "
+                                              "header adds one from a file); size (pt), color (#rrggbb). Shown from the second page"),
         P ("footer", PType::Object).describe ("As header; default: center \"Page {{page}} of {{pages}}\"") };
     r.add ({ "report.list", "Reports of a document (Report panel): id, title, pages, figures", "report", {}, {}, NeedsDoc | Query, {}, listCmd });
     r.add ({ "report.get", "A report's content: blocks with their index, page, text in inline markup, figures with their reference, "
@@ -606,8 +654,12 @@ void registerReportCommands (CommandRegistry& r)
                P ("selStart", PType::Number).min (0), P ("selEnd", PType::Number).min (0), P ("time", PType::Number).min (0),
                P ("lowHz", PType::Number).min (0), P ("highHz", PType::Number).min (0) },
              {}, NeedsDoc | NeedsUi | ActiveDocOnly, {}, insertViewCmd });
-    r.add ({ "report.insertPicture", "Insert a picture file (PNG, JPEG, GIF) into a report", "report",
+    r.add ({ "report.insertPicture", "Insert a picture file (PNG, JPEG, GIF) into a report: a figure in the body, or a picture "
+                                     "in the header or the footer (a logo, at the start of a zone)", "report",
              { id, P ("path", PType::String).req(), at, P ("caption", PType::String), P ("width", PType::Number).range (0.1, 1.0),
+               P ("place", PType::String).oneOf ({ "body", "header", "footer" }).def ("body"),
+               P ("zone", PType::String).oneOf ({ "left", "center", "right" }).def ("left").describe ("header / footer: the zone"),
+               P ("height", PType::Number).range (6.0, 200.0).describe ("header / footer: the picture's height in points (default 24)"),
                P ("confirm", PType::Boolean) },
              {}, NeedsDoc, {}, insertPictureCmd });
     r.add ({ "report.export", "Write a report as HTML (pictures inside) or PDF", "report",

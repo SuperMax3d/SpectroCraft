@@ -51,7 +51,10 @@ struct Frag
     CharFmt fmt;
     juce::String text;               // what is drawn (no '\n'); a field: its value
     bool field = false;              // one kFieldChar (start + 1 == end): the caret goes before or after it
+    Picture picture;                 // a picture inside the text (field too): drawn kInlinePicturePad px in
+    float pictureH = 0.0f;           // its height (px); its bottom sits on the baseline
 };
+constexpr float kInlinePicturePad = 2.0f;
 
 struct Line
 {
@@ -161,7 +164,27 @@ struct DocLayout
 struct LayoutOptions
 {
     bool screen = true;              // placeholders (an empty contents, a page break's mark)
+    /** The page whose header and footer zones get slots (the caret's place
+        while they are edited); -1: the first page that shows them. */
+    int zonePage = -1;
 };
+
+// ---------------------------------------------------------------- the header and the footer
+
+/** Page `page` shows the header (from the second page) / the footer (not on the title page). */
+bool showsHeader (const Report& r, int page);
+bool showsFooter (const Report& r, int page);
+/** A zone of the header (kHeaderBlock) or the footer (kFooterBlock) laid out
+    for page `page`: its lines start at `origin` (page coordinates), the first
+    baseline on PageGeom::headerY / footerY. */
+struct ZoneLayout
+{
+    ParaLayout pl;
+    juce::Point<float> origin;
+};
+ZoneLayout zoneLayout (const Report& r, const PageGeom& G, int numPages, int block, int zone, int page, bool screen);
+/** Where a click edits the header / the footer: the band above / below the text. */
+juce::Rectangle<float> zoneBand (const PageGeom& G, int block);
 
 /** Paragraph layouts kept from one layout to the next (the panel's typing
     lays out only the paragraph that changed). */
@@ -188,8 +211,14 @@ struct Hit
     int entry = -1;                  // a contents / figures entry
     bool onPicture = false;
     bool onResizeHandle = false;
+    bool inZone = false;             // pos is in a zone of the header or the footer (zones = true)
+    bool onZoneText = false;         // ... on its text or pictures (not the empty band)
+    int inlinePicture = -1;          // the offset of a picture inside the text under the point
 };
-Hit hitTest (const Report& r, const DocLayout& L, int page, juce::Point<float> p);
+/** With `zones`, a point in the band of the header or the footer of a page
+    that shows it gives a zone's position (inZone): the zone under it, else the
+    third of the width it is in. */
+Hit hitTest (const Report& r, const DocLayout& L, int page, juce::Point<float> p, bool zones = false);
 /** The caret's box (page coordinates) and its page; false when the slot has no place. */
 bool caretBox (const DocLayout& L, const Pos& pos, int& page, juce::Rectangle<float>& box);
 /** The highlighted boxes of a selection, per page. */
@@ -207,6 +236,7 @@ struct PaintOptions
     int selectedBlock = -1;              // outlined (a picture: with its handle)
     int hoverBlock = -1;
     const std::vector<juce::Rectangle<float>>* highlights = nullptr;   // the selection on this page
+    int editingZones = 0;                // kHeaderBlock / kFooterBlock: that band is outlined (it is being edited)
     /** Called with each piece of text drawn (the PDF's searchable text). */
     std::function<void (const juce::String& text, float x, float baseline, float width, float sizePx)> onText;
 };
