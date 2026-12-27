@@ -28,33 +28,22 @@ public:
 
     void request (const Request& r)
     {
-        bool sameView = false;
+        bool letFinish = false;
         {
             const juce::ScopedLock sl (reqLock);
             pending = r;
             hasPending = true;
-            sameView = rendering && sameViewAs (r, current);
+            letFinish = rendering && ! spectro::supersedes (r, current);
         }
         // A newer view supersedes the one being drawn. New content in the
         // same view does not (issue #86): while a loop take wraps, every
         // update (~30 a second) used to cancel the render under way, and a
         // whole re-render of the rewritten view never finished before the
-        // next one, so the picture froze until the take stopped.
-        if (! sameView)
+        // next one, so the picture froze until the take stopped. Nor does a
+        // view following a take, or a Stereo Pan adjustment (issue #313).
+        if (! letFinish)
             cancel.store (true);
         wake.signal();
-    }
-
-    /** Same time window, size and settings: only the audio may differ. */
-    static bool sameViewAs (const Request& a, const Request& b)
-    {
-        const auto& s = a.settings;
-        const auto& t = b.settings;
-        return a.w == b.w && a.h == b.h && a.t0 == b.t0 && a.t1 == b.t1 && a.channel == b.channel
-            && s.fftSize == t.fftSize && s.logFrequency == t.logFrequency
-            && s.minFrequency == t.minFrequency && s.maxFrequency == t.maxFrequency
-            && s.dbMinDb == t.dbMinDb && s.dbMaxDb == t.dbMaxDb && s.gain == t.gain && s.bias == t.bias
-            && s.windowType == t.windowType && s.hopSize == t.hopSize && s.fftMultiRes == t.fftMultiRes;
     }
 
     void pause()
@@ -96,8 +85,7 @@ public:
             if (d == nullptr || ! d->engine.isFileLoaded() || r.w <= 0 || r.h <= 0) continue;
 
             std::vector<uint8_t> rgba;
-            if (! document.spectral().renderToPixels (d->engine, r.settings, r.w, r.h, r.t0, r.t1,
-                                                      { r.channel }, rgba, &cancel))
+            if (! spectro::render (document.spectral(), d->engine, r, rgba, &cancel))
                 continue;
             if ((int) rgba.size() < r.w * r.h * 4) continue;
 
@@ -335,6 +323,8 @@ void SpectrogramPane::requestRender()
     r.t0 = view.start();
     r.t1 = view.end();
     r.channel = juce::jlimit (0, std::max (0, document.numChannels() - 1), chan);
+    r.stereoPan = document.shownStereoPan();
+    r.takeRunning = takeRunning;
     r.serial = ++serial;
     Settings s = document.settings();
     const double rate = document.sampleRate();
@@ -455,8 +445,12 @@ juce::String SpectrogramPane::readoutText() const
                       + (f >= 1000.0 ? juce::String (f / 1000.0, 2) + " kHz" : juce::String (f, 1) + " Hz");
     if (auto* d0 = document.doc(); d0 != nullptr && d0->engine.isFileLoaded() && shown.settings.fftSize > 0)
     {
-        const float db = document.spectral().probeMagnitude (d0->engine, juce::jlimit (0, d0->engine.numChannels() - 1, chan),
-                                                             t, f, shown.settings, 0);
+        const auto levelOf = [this, d0, t, f] (int c) { return document.spectral().probeMagnitude (d0->engine, c, t, f, shown.settings, 0); };
+        // Stereo Pan (issue #313): the brightness, both channels' average magnitude
+        const bool pan = shown.stereoPan && d0->engine.numChannels() == 2;
+        const float db = pan ? juce::Decibels::gainToDecibels (0.5f * (juce::Decibels::decibelsToGain (levelOf (0), -300.0f)
+                                                                       + juce::Decibels::decibelsToGain (levelOf (1), -300.0f)), -300.0f)
+                             : levelOf (juce::jlimit (0, d0->engine.numChannels() - 1, chan));
         if (db > -250.0f)
         {
             const auto cal = document.calibration();

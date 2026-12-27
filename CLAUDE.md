@@ -457,6 +457,12 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`SoundMapPane::takeUsesAccelerometer`; reverberation takes keep the microphone, `MainScreen::startRecording`'s
   `soundOnly`); a take calibrated in g is analysed as a vibration by `scm::smap::analyseTake` (3 axes summed, mean out,
   1/3 octaves from 1 Hz, dB/g, no LAeq). Tests `mobile/tests/MotionTests.cpp`, `SoundMapTests.cpp` ("vibration").
+  Stereo Pan (issue #313; stereo files, off by default): what is kept `mobile/src/StereoPan.h` (settings `stereoPanMap`,
+  `panSens`, `panTimeDiff`, `micSpacingCm`), given to `MobileDocument::setStereoPan` (`shownStereoPan` = the map for a file
+  of 2 channels), its controls `StereoPanControls` in the Edit tab (phone: also Menu > Stereo Pan). The render thread draws
+  `spectro::Request`s (`mobile/src/SpectroRequest.{h,cpp}`: `render`, the only place that sets the engine's colour map;
+  `supersedes`: which newer request stops the picture under way). The legend is shared with the desktop
+  (`include/PanLegend.h`). Tests `mobile/tests/StereoPanTests.cpp`.
   Share files through `sharesheet::shareFiles` (`mobile/src/ShareSheet.h`), never `juce::ContentSharer` directly: on iOS
   JUCE leaves an invisible component over the button after the sheet closes (the button stops working, the sheet comes
   back when the tab is shown again) until the ScopedMessageBox is let go.

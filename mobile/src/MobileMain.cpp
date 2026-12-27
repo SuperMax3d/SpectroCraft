@@ -110,6 +110,7 @@ public:
         //   SC_MOBILE_BAND=<step>[,<ms>]  a finger left on the Map tab's band slider after <ms> (1500: fine
         //                                 by the snapshot; 2300: not yet)
         //   SC_MOBILE_MARKER=<n>          after 1 s, the file's marker n (1 = first) selected in the Markers tab
+        //   SC_MOBILE_STEREO_PAN=<name>   after 1 s, the Stereo Pan map (panPalette, panRGB, off) with its controls
         const auto env = [] (const char* n) { return juce::SystemStats::getEnvironmentVariable (n, {}); };
         if (env ("SC_MOBILE_SIZE").containsChar ('x'))
         {
@@ -155,6 +156,14 @@ public:
         {
             const int n = env ("SC_MOBILE_MARKER").getIntValue();
             juce::Timer::callAfterDelay (1000, [screen, n] { screen->selectMarker (n); });
+        }
+        if (env ("SC_MOBILE_STEREO_PAN").isNotEmpty())
+        {
+            const auto map = colourMapFromKey (env ("SC_MOBILE_STEREO_PAN"), ColourMap::Classic);
+            juce::Timer::callAfterDelay (1000, [screen, map]
+            {
+                screen->showStereoPan (isStereoPanMap (map) ? std::optional<ColourMap> (map) : std::optional<ColourMap>());
+            });
         }
         if (env ("SC_MOBILE_KEYS").isNotEmpty())   // "command + shift + return;spacebar": keys, after 1 s
         {

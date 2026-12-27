@@ -9,6 +9,7 @@
 #include "MicCompensation.h"
 #include "Settings.h"
 #include "SpectralEngine.h"
+#include "StereoPan.h"
 #include "StoredPlots.h"
 #include <memory>
 
@@ -36,6 +37,16 @@ public:
     SpectralEngine& spectral() noexcept { return spectralEngine; }
     Settings& settings() noexcept { return spectroSettings; }
     StoredPlots& plots() noexcept { return storedPlots; }
+
+    // ---- the Stereo Pan display (issue #313): kept for every stereo file
+    void setStereoPan (const StereoPan&);
+    const StereoPan& stereoPan() const noexcept { return pan; }
+    /** The map the open file is drawn with: the chosen one for a file of two
+        channels, nothing (one channel at a time) for any other. */
+    std::optional<ColourMap> shownStereoPan() const noexcept
+    {
+        return numChannels() == 2 ? pan.map : std::optional<ColourMap>();
+    }
 
     juce::File file() const;
     juce::String displayName() const;
@@ -135,10 +146,13 @@ private:
     void recordSideState (size_t depthBefore, std::vector<Marker> oldMarkers,
                           std::vector<SavedSpectralSelection> oldSaved);
     juce::Range<int64_t> selectionSamples() const;
+    /** The tile cache's budget: one part per set of tiles a picture needs. */
+    void updateTileBudget();
 
     std::unique_ptr<FileDoc> current;
     SpectralEngine spectralEngine;
     Settings spectroSettings;
+    StereoPan pan;
     StoredPlots storedPlots;
     juce::Range<double> sel;
     double head = 0.0;

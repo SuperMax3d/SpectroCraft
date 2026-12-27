@@ -6,8 +6,7 @@ namespace scm
 {
 MobileDocument::MobileDocument()
 {
-    // A phone has far less memory than a desktop: a smaller tile cache.
-    spectralEngine.setMaxCacheBytes ((size_t) 96 << 20);
+    updateTileBudget();
     spectroSettings.fftAuto = true;
     spectroSettings.logFrequency = true;
     spectroSettings.minFrequency = 20.0f;
@@ -15,6 +14,25 @@ MobileDocument::MobileDocument()
 }
 
 MobileDocument::~MobileDocument() = default;
+
+void MobileDocument::updateTileBudget()
+{
+    // A phone has far less memory than a desktop: a smaller tile cache. Stereo
+    // Pan draws from both channels' tiles, and the time difference's with Time
+    // Diff.: with one channel's budget, a long window's tiles would push each
+    // other out and be computed again for every picture (issue #313).
+    const size_t sets = shownStereoPan() ? (pan.timeDiff ? 3 : 2) : 1;
+    spectralEngine.setMaxCacheBytes (sets * ((size_t) 96 << 20));
+}
+
+void MobileDocument::setStereoPan (const StereoPan& p)
+{
+    pan = p.checked();
+    spectroSettings.panSens = pan.sens;
+    spectroSettings.panTimeDiff = pan.timeDiff;
+    spectroSettings.micSpacingCm = pan.spacingCm;
+    updateTileBudget();
+}
 
 juce::File MobileDocument::recordingsFolder()
 {
@@ -79,6 +97,7 @@ void MobileDocument::adoptDocument (std::unique_ptr<FileDoc> d)
     current = std::move (d);
     planned = juce::File();
     spectralEngine.clearCache();
+    updateTileBudget();
     sel = {};
     head = 0.0;
     headByHand = false;

@@ -7,7 +7,7 @@
 
 namespace scm
 {
-EditPane::EditPane (AppContext& c) : ctx (c)
+EditPane::EditPane (AppContext& c) : ctx (c), stereoPan (c.document, c.props)
 {
     selLabel.setFont (style::font (15.0f));
     content.addAndMakeVisible (selLabel);
@@ -67,6 +67,9 @@ EditPane::EditPane (AppContext& c) : ctx (c)
     };
     channelBox.onChange = [this] { if (onChannelChanged) onChannelChanged (channelBox.getSelectedId() - 1); };
     for (auto* b : { &axisBox, &rangeBox, &channelBox }) content.addAndMakeVisible (b);
+    stereoPan.onChanged = [this] { if (onStereoPanChanged) onStereoPanChanged(); };
+    stereoPan.onHeightChanged = [this] { resized(); };
+    content.addAndMakeVisible (stereoPan);
 
     viewport.setViewedComponent (&content, false);
     setupScrolling (viewport);
@@ -110,7 +113,13 @@ void EditPane::refresh()
         for (int i = 0; i < n; ++i) channelBox.addItem ("Channel " + juce::String (i + 1), i + 1);
         channelBox.setSelectedId (1, juce::dontSendNotification);
     }
-    channelBox.setVisible (n > 1);
+    const bool channels = n > 1, stereo = n == 2;
+    if (channelBox.isVisible() != channels || stereoPan.isVisible() != stereo)
+    {
+        channelBox.setVisible (channels);
+        stereoPan.setVisible (stereo);
+        resized();   // their rows appear or go
+    }
 }
 
 void EditPane::paint (juce::Graphics& g)
@@ -147,8 +156,20 @@ void EditPane::resized()
         y += 42;
     }
     if (channelBox.isVisible()) { channelBox.setBounds (x, y, w / 2 - 2, 38); y += 42; }
+    if (stereoPan.isVisible())
+    {
+        const int h = stereoPan.wantedHeight();
+        stereoPan.setBounds (x, y, w, h);
+        y += h + 4;
+    }
     content.setSize (getWidth() - kScrollBarW, y + 6);
 }
+
+void EditPane::showStereoPan()
+{
+    if (stereoPan.isVisible()) viewport.setViewPosition (0, std::max (0, stereoPan.getY() - style::kGap));
+}
+
 void EditPane::showSpectrogramOptions (bool show)
 {
     if (axisBox.isVisible() == show) return;
