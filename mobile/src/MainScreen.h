@@ -87,6 +87,13 @@ public:
             markersPane.select (d->markers.markers()[(size_t) n - 1].id);
     }
 
+    /** Development hook: the Stereo Pan map (issue #313; {} = Off), its controls shown in Edit. */
+    void showStereoPan (std::optional<ColourMap> map)
+    {
+        editPane->setStereoPanMap (map);
+        showStereoPanControls();
+    }
+
 private:
     enum class Layout { Both, Waveform, Spectrogram };
 
@@ -135,6 +142,8 @@ private:
     /** The phone's top bar menu: views, spectrogram log / linear and range,
         Save, Save As. */
     void showMainMenu();
+    /** Menu > Stereo Pan > Adjust... (issue #313): the Edit tab, at its Stereo Pan controls. */
+    void showStereoPanControls();
     /** Menu > Level Meter > Show Level Meter (issue #86), remembered. */
     bool meterShown() const { return ctx.props.getBoolValue ("meterVisible", true); }
     /** Menu > New (issue #106): asks about unsaved work, then an empty document. */

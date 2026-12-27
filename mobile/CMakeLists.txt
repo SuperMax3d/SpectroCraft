@@ -185,6 +185,8 @@ set (SC_MOBILE_SOURCES
     src/MobileDocument.cpp
     src/TimeViewport.cpp
     src/SpectrogramPane.cpp
+    src/SpectroRequest.cpp
+    src/StereoPanControls.cpp
     src/WaveformPane.cpp
     src/MarkerTake.cpp
     src/MarkersPane.cpp
@@ -352,6 +354,9 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_SYSTEM_NAME STREQUAL "And
         src/LoopBuffer.h
         tests/MarkerTests.cpp
         src/MarkerTake.cpp
+        tests/StereoPanTests.cpp
+        src/SpectroRequest.cpp   # the spectrogram's pictures (issue #313)
+        src/StereoPanControls.cpp
         src/MarkersPane.cpp     # the Markers tab (issue #174), driven by MarkerTests
         src/TimeViewport.cpp    # and the waveform view, where a finger drags a marker's edge
         src/WaveformPane.cpp

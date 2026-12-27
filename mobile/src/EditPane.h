@@ -4,6 +4,7 @@
 #include <JuceHeader.h>
 #include "TouchControls.h"
 #include "AppContext.h"
+#include "StereoPanControls.h"
 
 namespace scm
 {
@@ -17,7 +18,8 @@ public:
 
     std::function<void (int channel)> onChannelChanged;
     std::function<void (bool log)> onLogFrequencyChanged;
-    std::function<void()> onDisplayChanged;   // dB range / colour map
+    std::function<void()> onDisplayChanged;   // dB range
+    std::function<void()> onStereoPanChanged;   // the Stereo Pan map or its adjustments (issue #313)
     std::function<void()> onZoomToSelection;
     /** A crop was written to a new file: open it (the screen saves pending
         edits of the current file first). */
@@ -32,6 +34,10 @@ public:
     /** As if chosen in Edit (the callbacks run). */
     void setLogFrequency (bool log) { axisBox.setSelectedId (log ? 1 : 2, juce::sendNotificationSync); }
     void setDisplayRangeDb (int db) { rangeBox.setSelectedId (db, juce::sendNotificationSync); }
+    /** Stereo Pan (issue #313; stereo files): the map, or Off, as if chosen in Edit. */
+    void setStereoPanMap (std::optional<ColourMap> map) { stereoPan.choose (map); }
+    /** Scrolls to the Stereo Pan controls. */
+    void showStereoPan();
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -46,6 +52,7 @@ private:
     TouchSlider gain;
     juce::Label displayTitle { {}, "Display" };
     juce::ComboBox channelBox, axisBox, rangeBox;
+    StereoPanControls stereoPan;
     juce::Viewport viewport;
     juce::Component content;
 };

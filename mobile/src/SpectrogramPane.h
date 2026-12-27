@@ -5,6 +5,7 @@
 #include <JuceHeader.h>
 #include "MobileDocument.h"
 #include "PreciseTouch.h"
+#include "SpectroRequest.h"
 #include "TimeViewport.h"
 #include "MarkerTake.h"
 #include <atomic>
@@ -31,6 +32,8 @@ public:
     void contentChanged();
     /** Loop recording: the write head, drawn as a marker. */
     void setWriteHead (double t, bool show);
+    /** A take is being recorded: the view follows it (spectro::supersedes). */
+    void setTakeRunning (bool running) noexcept { takeRunning = running; }
     /** Issue #174: the markers to draw (in their colour, yellow, as on the
         desktop), and a tap on one's title band (its id; the tap then does not
         move the playhead). */
@@ -68,14 +71,7 @@ public:
 
 private:
     class Renderer;
-    struct Request
-    {
-        Settings settings;
-        int w = 0, h = 0;
-        double t0 = 0, t1 = 0;
-        int channel = 0;
-        int serial = 0;
-    };
+    using Request = spectro::Request;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
@@ -131,6 +127,7 @@ private:
     double fLo = 20.0, fHi = 20000.0;
     bool logAxis = true;
     double writeHead = -1.0;
+    bool takeRunning = false;
     bool axisPress = false;   // the current touch started on the scale
     markers::EdgeDrag edgeDrag;   // a finger on the draggable marker's edge (issue #174)
     int axisTapSerial = 0;    // a second tap cancels the first one's menu

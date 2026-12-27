@@ -282,6 +282,7 @@ MainScreen::MainScreen (AppContext& c)
         ctx.props.setValue ("spectroMaxHz", hi >= ctx.document.sampleRate() * 0.5 - 0.5 ? 0.0 : hi);
     };
     editPane->onDisplayChanged = [this] { ctx.document.spectral().clearCache(); spectrogram.contentChanged(); };
+    editPane->onStereoPanChanged = [this] { spectrogram.contentChanged(); };
     editPane->onZoomToSelection = [this] { zoomToSelection(); };
     editPane->onOpenFile = [this] (const juce::File& f)
     {
@@ -554,6 +555,7 @@ bool MainScreen::startRecording (const juce::File& saveTo, bool withVideoIfOn, b
         showMessage ("Recording", err);
         return false;
     }
+    spectrogram.setTakeRunning (true);
     markersPane.takeStarted();   // the take's markers start empty (issue #174)
     refreshMarkers();
     // the input's compensation (issue #80) goes with its recordings, as its calibration does
@@ -602,6 +604,7 @@ juce::File MainScreen::stopRecording()
     if (inputPane != nullptr) inputPane->refresh();   // the readings per second the sensor gave
     waveform.setWriteHead (0.0, false);
     spectrogram.setWriteHead (0.0, false);
+    spectrogram.setTakeRunning (false);
     analysisPane->setLive (false);
     ctx.view.setMinimumVisible (0.0);
     ctx.view.setDuration (ctx.document.duration(), false);
@@ -882,6 +885,18 @@ void MainScreen::showMainMenu()
     for (int db : { 60, 90, 120, 150 })
         range.addItem (100 + db, juce::String (db) + " dB", true, editPane->displayRangeDb() == db);
     m.addSubMenu ("Spectrogram Range", range);
+    // Issue #313: a stereo file drawn once, coloured by the pan (the desktop's
+    // two maps); their adjustments are in Edit.
+    {
+        juce::PopupMenu pan;
+        const auto map = ctx.document.stereoPan().map;
+        pan.addItem (60, "Off", true, ! map);
+        for (int i = 0; i < (int) StereoPan::maps().size(); ++i)
+            pan.addItem (61 + i, StereoPan::maps()[(size_t) i].second, true, map == StereoPan::maps()[(size_t) i].first);
+        pan.addSeparator();
+        pan.addItem (69, "Adjust...");
+        m.addSubMenu ("Stereo Pan", pan, ctx.document.numChannels() == 2);
+    }
     m.addSeparator();
     // Issue #86: which camera films (not while it is filming).
     {
@@ -919,6 +934,10 @@ void MainScreen::showMainMenu()
         else if (r == 8) safe->newDocument();
         else if (r == 9) safe->showInputFullScreen();
         else if (r >= 40 && r < 50) safe->chooseCamera (r - 40);
+        else if (r == 60) safe->editPane->setStereoPanMap ({});
+        else if (r > 60 && r <= 60 + (int) StereoPan::maps().size())
+            safe->editPane->setStereoPanMap (StereoPan::maps()[(size_t) (r - 61)].first);
+        else if (r == 69) safe->showStereoPanControls();
         else if (r == 20)
         {
             safe->ctx.props.setValue ("meterVisible", ! safe->meterShown());
@@ -931,6 +950,12 @@ void MainScreen::showMainMenu()
         }
         else if (r > 100) safe->editPane->setDisplayRangeDb (r - 100);
     });
+}
+
+void MainScreen::showStereoPanControls()
+{
+    showTab (screen::Edit);
+    editPane->showStereoPan();
 }
 
 void MainScreen::chooseCamera (int index)

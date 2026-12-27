@@ -149,7 +149,9 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     reading further from the centre, so a level pan (one microphone, a pan
     pot, coincident cardioids) is kept. It computes one more set of tiles
     (about as much again as the Stereo Pan picture), hence off by default
-    (settings keys `pan_time_diff`, `mic_spacing_cm`).
+    (settings keys `pan_time_diff`, `mic_spacing_cm`). The mobile app has the
+    same two maps and adjustments for stereo files (issue #313,
+    `mobile/README.md`).
   - **Coherence (Classic hues)** and **Coherence (Blue Green Red hues)** colour
     maps (issue #220; any file, one row per channel): drawn as the Stereo Pan
     maps with the coherence in place of the pan. The brightness is the level
