@@ -96,7 +96,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
 - **Spectral view**:
   - Tiled FFT: fixed 256 frames/tile, multi-resolution levels (hop doubles per
     level), computed in parallel on a `juce::ThreadPool`, LRU tile cache.
-  - Own frequency axis (independent of the waveform view): log or linear scale,
+  - Own frequency axis (independent of the waveform view): log, linear, or Mel
+    scale (`m(f) = 2595 * log10(1 + f / 700)`, spanning `0 Hz` to Nyquist),
     configurable min/max frequency, "Reset Freq" button, own vertical zoom via
     wheel over the frequency axis strip (left or right), Shift + wheel there
     pans it (issue #211); Ctrl + wheel pans it and Alt + wheel zooms it from
@@ -607,7 +608,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     scattered gaps are interpolated, all-text columns are ignored. Everything
     persists with the file via per-file metadata.
   - Bottom-left tab group: **Spectral Controls** (colour map + preview, dB
-    range, Log/Linear toggle, Reset, FFT size — from **256**, the finest
+    range, Linear / Logarithmic / Mel frequency-scale selector, Reset, FFT size — from **256**, the finest
     frequency resolution, up to 65536; an **Auto** option at the end of that
     combo recomputes the size on every render from the current zoom levels,
     with no parameter (issue #210; the former "Target time slices" and "Bins
@@ -627,8 +628,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     shortest window whose bins are at most 5% of it apart (a window of M
     samples takes over above 20 × rate / M: 469 Hz and 1875 Hz at 48 kHz),
     blended over one octave around each crossover. Like Auto it follows the
-    frequency zoom: zoomed in N times (in the axis' own log or linear scale,
-    compared with 20 Hz–20 kHz), each frequency asks for bins N times finer and
+    frequency zoom: zoomed in N times (in the axis' own log, linear, or Mel scale,
+    compared with 20 Hz–20 kHz, or 0 Hz–20 kHz in Mel), each frequency asks for bins N times finer and
     the three sizes grow with it, up to 1024 / 4096 / 16384 (Auto's longest),
     so a zoomed view keeps the detail per pixel of the default one. It also
     follows the time zoom like Auto (issue #210): the three sizes and the
@@ -658,7 +659,7 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     **Auto (N)** — N being the size Auto mode would resolve to at the current
     zoom levels, selecting it switches auto mode on — and **Multi-resolution**,
     followed by a checkable
-    **Linear / Logarithmic** pair that toggles the axis scale.
+    **Linear / Logarithmic / Mel** group that selects the axis scale.
     **Readability** (issue #69), under the dB range: a toggle and two
     sliders that change only how the spectrogram looks, never the audio. The
     louder bass usually hides the treble, and a level that varies over the
@@ -3002,7 +3003,7 @@ What the commands reach beyond the steps (issue #207; the full list: [docs/comma
   drawings, file name) renders the spectrogram as the open window shows it (File > Export Spectral Image's
   renderer; `start` / `end` set the view's time window first); without the window, overlays answer `needs_ui`.
 - **A frequency window, bounds and batches** (issue #266): `export.spectrogram` takes `minFreqHz` / `maxFreqHz`
-  and `frequencyScale` (`linear` / `log`), with or without overlays (with overlays, `width` / `height` size the plot
+  and `frequencyScale` (`linear` / `log` / `mel`), with or without overlays (with overlays, `width` / `height` size the plot
   and the view itself is left as it is), and its result has `bounds`: the image, the plot's place in it, its time
   and frequency window and the formulas that map a pixel to seconds and Hz; `fileReady` says the PNG is written.
   `selections.storeMany` stores several selections in one call, each its own stored selection with its own name,
