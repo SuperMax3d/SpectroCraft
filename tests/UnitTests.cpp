@@ -7151,19 +7151,37 @@ static void testSpectralAxisContextActions()
            "FFT Size > Increase leaves multi-resolution for the next manual size");
     win->handleContextMenuAction (CtxFftAuto);
 
-    // Logarithmic / Linear toggle: flips settings.logFrequency; re-selecting
-    // the active scale is a no-op.
+    // Logarithmic / Linear / Mel frequency scale selection.
     win->handleContextMenuAction (CtxAxisLog);
-    CHECK (app.settings.logFrequency, "Linear/Log > Logarithmic enables log axis");
+    CHECK (app.settings.logFrequency && app.settings.freqScale() == FreqScale::Log,
+           "Linear/Log/Mel > Logarithmic enables log axis");
     win->handleContextMenuAction (CtxAxisLog);
     CHECK (app.settings.logFrequency, "re-selecting the active scale is a no-op");
+    win->handleContextMenuAction (CtxAxisMel);
+    CHECK (app.settings.melFrequency && !app.settings.logFrequency
+               && app.settings.freqScale() == FreqScale::Mel
+               && win->controlsPanelComp()->freqScaleComboRef().getSelectedId() == (int) FreqScale::Mel + 1,
+           "Linear/Log/Mel > Mel enables Mel axis and updates combo");
+    {
+        auto* sv = win->spectralViewComp();
+        const double nyq = app.audioEngine().sampleRate() * 0.5;
+        const float y1k = sv->freqToY (1000.0, 1000);
+        const double expectedT = std::log1p (1000.0 / 700.0) / std::log1p (nyq / 700.0);
+        CHECK (std::abs (y1k - (float) ((1.0 - expectedT) * 1000.0)) < 1.5f,
+               "Mel maps 1000 Hz with m(f)=log(1+f/700) from 0 Hz to Nyquist");
+        CHECK (std::abs (sv->yToFreq (y1k, 1000) - 1000.0) < 1.0,
+               "Mel yToFreq inverts freqToY accurately");
+    }
     win->handleContextMenuAction (CtxAxisLinear);
-    CHECK (!app.settings.logFrequency, "Linear/Log > Linear disables log axis");
+    CHECK (!app.settings.logFrequency && !app.settings.melFrequency
+               && app.settings.freqScale() == FreqScale::Linear,
+           "Linear/Log/Mel > Linear disables log and mel axes");
 
     // Leave the persisted state as we found it (syncSharedState persists on
     // any change of the persistent fields).
     app.settings.fftAuto = true;
     app.settings.fftSize = 2048;
+    app.settings.melFrequency = false;
     app.settings.logFrequency = origLog;
     if (app.onStateChange) app.onStateChange ();
 }

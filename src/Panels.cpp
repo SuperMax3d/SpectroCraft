@@ -5587,12 +5587,14 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     syncLevelControls();
     syncHarmControls();
 
-    logToggle.setClickingTogglesState (true);
-    logToggle.setButtonText (app.settings.logFrequency ? "Logarithmic" : "Linear");
-    logToggle.setToggleState (app.settings.logFrequency, juce::dontSendNotification);
-    logToggle.onClick = [this] {
-        app.settings.logFrequency = logToggle.getToggleState();
-        logToggle.setButtonText (app.settings.logFrequency ? "Logarithmic" : "Linear");
+    freqScaleCombo.addItem ("Linear", 1);
+    freqScaleCombo.addItem ("Logarithmic", 2);
+    freqScaleCombo.addItem ("Mel", 3);
+    freqScaleCombo.setSelectedId ((int) app.settings.freqScale() + 1, juce::dontSendNotification);
+    freqScaleCombo.onChange = [this] {
+        const int id = freqScaleCombo.getSelectedId();
+        if (id < 1 || id > 3) return;
+        app.settings.setFreqScale ((FreqScale) (id - 1));
         if (app.onStateChange) app.onStateChange();
     };
 
@@ -5602,7 +5604,7 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
         // Reset every Spectral Controls setting to its default.
         app.settings.fftAuto = true;
         app.settings.fftSize = 2048;
-        app.settings.logFrequency = true;
+        app.settings.setFreqScale (FreqScale::Log);
         app.settings.minFrequency = 20.0f;
         app.settings.maxFrequency = 20000.0f;
         app.settings.dbMinDb = -120.0f;
@@ -5618,8 +5620,7 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
 
         // Sync every control back to the defaults.
         colourMapCombo.setSelectedId (1, juce::dontSendNotification);
-        logToggle.setToggleState (true, juce::dontSendNotification);
-        logToggle.setButtonText ("Logarithmic");
+        freqScaleCombo.setSelectedId ((int) FreqScale::Log + 1, juce::dontSendNotification);
         fftSizeCombo.setSelectedId (kFftAutoId, juce::dontSendNotification);
         app.settings.fftMultiRes = false;
         syncLevelControls();
@@ -5705,7 +5706,7 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     harmNEdit.setTooltip ("Which harmonic sits at the frequency under the mouse: fundamental = "
                           "f_mouse / N. Move the mouse over a tone's harmonic and set this so the "
                           "circles land on that tone's whole harmonic series.");
-    logToggle.setTooltip ("Toggle the spectrogram's frequency axis between logarithmic and linear scaling.");
+    freqScaleCombo.setTooltip ("Select the spectrogram's frequency axis scale: Linear, Logarithmic, or Mel.");
     resetFreqBtn.setTooltip ("Reset every Spectral Controls setting to its defaults: color map, "
                              "dB window, harmonic markers, Auto FFT-size parameters, log/linear axis, "
                              "frequency range and FFT size.");
@@ -5849,7 +5850,7 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
     addAndMakeVisible (&cohSensSlider);
     addAndMakeVisible (&cohFftLab);
     addAndMakeVisible (&cohFftCombo);
-    addAndMakeVisible (&logToggle);
+    addAndMakeVisible (&freqScaleCombo);
     addAndMakeVisible (&resetFreqBtn);
     addAndMakeVisible (&fftSizeCombo);
     addAndMakeVisible (&refreshBtn);
@@ -5879,8 +5880,7 @@ void SpectralControlsPanel::refresh()
     syncHarmControls();
     syncReadabilityControls();
     syncPanSensControls();
-    logToggle.setToggleState (app.settings.logFrequency, juce::dontSendNotification);
-    logToggle.setButtonText (app.settings.logFrequency ? "Logarithmic" : "Linear");
+    freqScaleCombo.setSelectedId ((int) app.settings.freqScale() + 1, juce::dontSendNotification);
 }
 
 void SpectralControlsPanel::syncReadabilityControls()
@@ -5967,9 +5967,9 @@ void SpectralControlsPanel::resized()
         dBRangeSlider.setBounds (row);
     }
 
-    {   // Log + Reset Freq + FFT size row
+    {   // Frequency scale + Reset Freq + FFT size row
         auto row = b.removeFromTop (28);
-        logToggle.setBounds (row.removeFromLeft (104));
+        freqScaleCombo.setBounds (row.removeFromLeft (104));
         resetFreqBtn.setBounds (row.removeFromRight (86));
         fftSizeCombo.setBounds (row.reduced (6, 0));
     }
@@ -6181,8 +6181,7 @@ bool SpectralControlsPanel::applyDbMaxText (const juce::String& text)
 
 void SpectralControlsPanel::syncLogToggle()
 {
-    logToggle.setToggleState (app.settings.logFrequency, juce::dontSendNotification);
-    logToggle.setButtonText (app.settings.logFrequency ? "Logarithmic" : "Linear");
+    freqScaleCombo.setSelectedId ((int) app.settings.freqScale() + 1, juce::dontSendNotification);
 }
 
 void SpectralControlsPanel::syncLevelControls()

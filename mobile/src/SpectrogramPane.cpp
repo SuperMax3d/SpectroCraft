@@ -4,6 +4,7 @@
 #include "SafeArea.h"
 #include "TouchControls.h"
 #include "TimeFormat.h"
+#include <algorithm>
 #include <cmath>
 
 namespace scm
@@ -152,7 +153,7 @@ SpectrogramPane::SpectrogramPane (MobileDocument& d, TimeViewport& v) : document
     gestures.onDoubleTap = [this] (juce::Point<float>)
     {
         view.showAll();
-        setFrequencyRange (analysis::wholeRangeLowHz (nyquist()), nyquist());
+        setFrequencyRange (defaultLowHz(), nyquist());
     };
     gestures.onPinchStart = [this]
     {
@@ -175,8 +176,8 @@ SpectrogramPane::SpectrogramPane (MobileDocument& d, TimeViewport& v) : document
         if (p.startDy > 40.0f && p.dy > 1.0f)
         {
             const double ky = (double) p.startDy / p.dy;
-            const auto toU = [this] (double f) { return logAxis ? std::log (std::max (1.0, f)) : f; };
-            const auto fromU = [this] (double u) { return logAxis ? std::exp (u) : u; };
+            const auto toU = [this] (double f) { return freqToAxis (f, freqScale); };
+            const auto fromU = [this] (double u) { return axisToFreq (u, freqScale); };
             const double u0 = toU (pinchFLo), u1 = toU (pinchFHi);
             const double uSpan = (u1 - u0) * ky;
             const double aRel = 1.0 - (p.startMid.y - plot.getY()) / std::max (1.0f, plot.getHeight());
@@ -247,14 +248,21 @@ double SpectrogramPane::nyquist() const
     return document.sampleRate() * 0.5;
 }
 
+double SpectrogramPane::defaultLowHz() const
+{
+    return freqScale == FreqScale::Mel ? 0.0 : analysis::wholeRangeLowHz (nyquist());
+}
+
 void SpectrogramPane::setFrequencyRange (double lo, double hi)
 {
     if (hi < lo) std::swap (lo, hi);
     const double nyq = nyquist();
+    const double floorHz = minAllowedHz();
     const double span = analysis::narrowestSpanHz (nyq, 10.0);   // issue #229: low sample rates too
-    lo = juce::jlimit (1.0, std::max (1.0, nyq - span), lo);
+    lo = juce::jlimit (floorHz, std::max (floorHz, nyq - span), lo);
     hi = juce::jlimit (lo + span, std::max (lo + span, nyq), hi);
-    if (logAxis && hi / lo < 1.2) hi = std::min (nyq, lo * 1.2);
+    if (freqScale == FreqScale::Log && hi / std::max (1.0, lo) < 1.2)
+        hi = std::min (nyq, std::max (1.0, lo) * 1.2);
     fLo = lo;
     fHi = hi;
     requestRender();
@@ -263,16 +271,33 @@ void SpectrogramPane::setFrequencyRange (double lo, double hi)
 
 void SpectrogramPane::setLogFrequency (bool log)
 {
-    logAxis = log;
-    if (! log) fLo = std::max (0.0, fLo);
+    setFreqScale (log ? FreqScale::Log : FreqScale::Linear);
+}
+
+void SpectrogramPane::setFreqScale (FreqScale scale)
+{
+    const FreqScale prev = freqScale;
+    freqScale = scale;
+    const double nyq = nyquist();
+    const double logDefLo = analysis::wholeRangeLowHz (nyq);
+    if (scale == FreqScale::Mel && prev != FreqScale::Mel)
+    {
+        if (fLo <= logDefLo + 1e-6)
+            fLo = 0.0;
+    }
+    else if (prev == FreqScale::Mel && scale != FreqScale::Mel)
+    {
+        if (fLo < 1.0)
+            fLo = (scale == FreqScale::Log) ? logDefLo : 1.0;
+    }
     requestRender();
     repaint();
 }
 
 void SpectrogramPane::zoomFrequency (double anchorHz, double factor)
 {
-    const auto toU = [this] (double f) { return logAxis ? std::log (std::max (1.0, f)) : f; };
-    const auto fromU = [this] (double u) { return logAxis ? std::exp (u) : u; };
+    const auto toU = [this] (double f) { return freqToAxis (f, freqScale); };
+    const auto fromU = [this] (double u) { return axisToFreq (u, freqScale); };
     const double u0 = toU (fLo), u1 = toU (fHi), a = toU (anchorHz);
     const double rel = (a - u0) / std::max (1e-9, u1 - u0);
     const double span = (u1 - u0) / factor;
@@ -291,20 +316,19 @@ double SpectrogramPane::yToFreq (double y) const
 {
     const auto p = plotArea();
     const double t = 1.0 - (y - p.getY()) / std::max (1.0f, p.getHeight());
-    if (logAxis)
-        return std::exp (std::log (std::max (1.0, fLo)) + t * (std::log (fHi) - std::log (std::max (1.0, fLo))));
-    return fLo + t * (fHi - fLo);
+    const double floorHz = minAllowedHz();
+    const double a0 = freqToAxis (std::max (floorHz, fLo), freqScale);
+    const double a1 = freqToAxis (fHi, freqScale);
+    return axisToFreq (a0 + t * (a1 - a0), freqScale);
 }
 
 double SpectrogramPane::freqToY (double f) const
 {
     const auto p = plotArea();
-    double t;
-    if (logAxis)
-        t = (std::log (std::max (1.0, f)) - std::log (std::max (1.0, fLo)))
-            / std::max (1e-9, std::log (fHi) - std::log (std::max (1.0, fLo)));
-    else
-        t = (f - fLo) / std::max (1e-9, fHi - fLo);
+    const double floorHz = minAllowedHz();
+    const double a0 = freqToAxis (std::max (floorHz, fLo), freqScale);
+    const double a1 = freqToAxis (fHi, freqScale);
+    const double t = (freqToAxis (std::max (floorHz, f), freqScale) - a0) / std::max (1e-9, a1 - a0);
     return p.getBottom() - t * p.getHeight();
 }
 
@@ -328,8 +352,8 @@ void SpectrogramPane::requestRender()
     r.serial = ++serial;
     Settings s = document.settings();
     const double rate = document.sampleRate();
-    s.logFrequency = logAxis;
-    s.minFrequency = (float) std::max (1.0, fLo);
+    s.setFreqScale (freqScale);
+    s.minFrequency = (float) std::max (minAllowedHz(), fLo);
     s.maxFrequency = (float) std::min (rate * 0.5, fHi);
     if (s.fftMultiRes)   // issue #210: its windows follow the time zoom too
         s.multiResTimeScale = SpectralEngine::multiResTimeScale (r.t1 - r.t0, r.w, r.h);
@@ -371,7 +395,7 @@ void SpectrogramPane::paint (juce::Graphics& g)
         // zooming and panning move it at once; the exact one follows.
         const double x0 = view.timeToX (shown.t0, plot), x1 = view.timeToX (shown.t1, plot);
         const double y0 = freqToY (shown.settings.maxFrequency), y1 = freqToY (shown.settings.minFrequency);
-        const bool sameAxis = shown.settings.logFrequency == logAxis;
+        const bool sameAxis = shown.settings.freqScale() == freqScale;
         g.saveState();
         g.reduceClipRegion (plot.toNearestInt());
         if (sameAxis)
@@ -498,7 +522,7 @@ void SpectrogramPane::paintLens (juce::Graphics& g, juce::Point<int> lensOrigin)
     g.reduceClipRegion (circle);
     g.setColour (style::plotBackground);
     g.fillEllipse (circleArea);
-    if (image.isValid() && shown.t1 > shown.t0 && shown.settings.logFrequency == logAxis)
+    if (image.isValid() && shown.t1 > shown.t0 && shown.settings.freqScale() == freqScale)
     {
         // image pixels -> the pane (as paint() draws it) -> the lens, 3x around
         // the reticle. One transform, so the picture stays aligned at its edges
@@ -544,11 +568,80 @@ void SpectrogramPane::drawFrequencyAxis (juce::Graphics& g, juce::Rectangle<floa
         return juce::String (f, f < 10.0 && std::abs (f - std::round (f)) > 1e-6 ? 1 : 0);
     };
     std::vector<double> ticks;
-    if (logAxis)
+    if (freqScale == FreqScale::Log)
     {
         for (double dec = 1.0; dec < 1e6; dec *= 10.0)
             for (double m : { 1.0, 2.0, 5.0 })
                 if (m * dec >= fLo && m * dec <= fHi) ticks.push_back (m * dec);
+    }
+    else if (freqScale == FreqScale::Mel)
+    {
+        const double minGapPx = 16.0;
+        auto fits = [&] (double f)
+        {
+            if (f < fLo - 1e-9 || f > fHi + 1e-9 || f <= 0.0) return false;
+            const double y = freqToY (f);
+            if (y > plot.getBottom() - 16.0) return false;
+            for (double t : ticks)
+                if (std::abs (freqToY (t) - y) < minGapPx) return false;
+            return true;
+        };
+        const int pLo = (int) std::floor (std::log10 (std::max (1e-6, fLo > 0.0 ? fLo : fHi * 1e-4))) - 1;
+        const int pHi = (int) std::ceil (std::log10 (std::max (1e-6, fHi)));
+        for (int p = pHi; p >= pLo; --p)
+        {
+            const double base = std::pow (10.0, (double) p);
+            for (double m : { 5.0, 2.0, 1.0 })
+                if (fits (m * base)) ticks.push_back (m * base);
+        }
+        for (int p = pHi; p >= pLo; --p)
+        {
+            const double base = std::pow (10.0, (double) p);
+            for (double m : { 1.5, 3.0, 4.0, 7.0, 6.0, 8.0 })
+                if (fits (m * base)) ticks.push_back (m * base);
+        }
+        for (int p = pHi; p >= pLo; --p)
+        {
+            const double base = std::pow (10.0, (double) p);
+            for (double m : { 1.2, 2.5, 3.5, 4.5, 9.0 })
+                if (fits (m * base)) ticks.push_back (m * base);
+        }
+        std::sort (ticks.begin(), ticks.end());
+
+        // Gap-fill when zoomed in tightly so the axis always stays populated.
+        const double gapThresh = std::max (48.0, (double) plot.getHeight() * 0.18);
+        std::vector<double> anchors;
+        anchors.push_back (fLo);
+        for (double t : ticks) anchors.push_back (t);
+        anchors.push_back (fHi);
+        for (size_t idx = 0; idx + 1 < anchors.size(); ++idx)
+        {
+            const double a = anchors[idx], b = anchors[idx + 1];
+            if (b <= a + 1e-9) continue;
+            const double gapPx = std::abs (freqToY (b) - freqToY (a));
+            if (gapPx < gapThresh) continue;
+            const double span = b - a;
+            for (double e = std::floor (std::log10 (span / 8.0));
+                 e <= std::ceil (std::log10 (span / 2.0)) + 1.0; ++e)
+            {
+                bool found = false;
+                for (double m : { 1.0, 2.0, 5.0 })
+                {
+                    const double step = m * std::pow (10.0, e);
+                    const double count = span / step;
+                    if (count >= 2.0 && count <= 8.0 && gapPx / count >= minGapPx)
+                    {
+                        for (double i = std::ceil (a / step - 1e-9); i * step < b - step * 1e-3; ++i)
+                            if (i * step > a + step * 1e-3 && fits (i * step))
+                                ticks.push_back (i * step);
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) break;
+            }
+        }
+        std::sort (ticks.begin(), ticks.end());
     }
     else
     {
@@ -732,7 +825,7 @@ void SpectrogramPane::mouseUp (const juce::MouseEvent& e)
         const int serial = ++axisTapSerial;
         if (e.getNumberOfClicks() >= 2)
         {
-            chooseFrequencyRange (analysis::wholeRangeLowHz (nyquist()), nyquist());   // double tap: the whole range
+            chooseFrequencyRange (defaultLowHz(), nyquist());   // double tap: the whole range
             return;
         }
         // One tap: the menu, unless a second tap follows (double tap).
@@ -782,7 +875,7 @@ void SpectrogramPane::showAxisMenu()
         if (safe == nullptr) return;
         if (r == 1) safe->askFrequency (true);
         if (r == 2) safe->askFrequency (false);
-        if (r == 3) safe->chooseFrequencyRange (analysis::wholeRangeLowHz (safe->nyquist()), safe->nyquist());
+        if (r == 3) safe->chooseFrequencyRange (safe->defaultLowHz(), safe->nyquist());
     });
 }
 
@@ -793,13 +886,13 @@ void SpectrogramPane::askFrequency (bool minimum)
     r.suffix = " Hz";
     r.value = minimum ? fLo : fHi;
     const double span = analysis::narrowestSpanHz (nyquist(), 10.0);
-    r.minimum = minimum ? 1.0 : fLo + span;
+    r.minimum = minimum ? minAllowedHz() : fLo + span;
     r.maximum = minimum ? fHi - span : nyquist();
     r.decimals = nyquist() < analysis::kLowRateNyquistHz ? 1 : 0;
     juce::Component::SafePointer<SpectrogramPane> safe (this);
     r.onEnter = [safe, minimum] (double v)
     {
-        if (safe == nullptr || v <= 0.0) return;
+        if (safe == nullptr || v < safe->minAllowedHz()) return;
         if (minimum) safe->chooseFrequencyRange (v, safe->fHi);
         else safe->chooseFrequencyRange (safe->fLo, v);
     };

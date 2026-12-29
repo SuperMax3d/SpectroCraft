@@ -1144,10 +1144,11 @@ public:
     bool applyDbMaxText (const juce::String& text);
     void syncLevelControls();                  // slider + editors + preview from settings
 
-    // Refreshes the Linear/Logarithmic toggle button from settings.logFrequency
+    // Refreshes the frequency-scale selector from settings.freqScale()
     // (used when the axis is switched via the spectrogram's frequency-axis
-    // context menu instead of clicking the panel button).
+    // context menu instead of the panel control).
     void syncLogToggle();
+    juce::ComboBox& freqScaleComboRef() { return freqScaleCombo; }
 
     // Harmonic marker controls (Spectral Controls panel, persisted between
     // sessions): two toggles plus typed fields whose values are clamped to
@@ -1240,7 +1241,7 @@ private:
     juce::Slider dBRangeSlider;
     LevelEdit dbRangeEdit, dbMinEdit, dbMaxEdit;
     LevelEdit harmMaxEdit, harmNEdit;                  // harmonic marker rows
-    juce::TextButton logToggle;
+    juce::ComboBox freqScaleCombo;                     // Linear / Logarithmic / Mel
     juce::TextButton showHarmonicsBtn, showNumbersBtn; // harmonic marker toggles
     juce::Label colourMapLab, dbRangeLab,
                 harmMaxLab, harmNLab;

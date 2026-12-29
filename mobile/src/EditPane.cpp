@@ -52,8 +52,13 @@ EditPane::EditPane (AppContext& c) : ctx (c), stereoPan (c.document, c.props)
     content.addAndMakeVisible (displayTitle);
     axisBox.addItem ("Frequency: log", 1);
     axisBox.addItem ("Frequency: linear", 2);
+    axisBox.addItem ("Frequency: mel", 3);
     axisBox.setSelectedId (1, juce::dontSendNotification);
-    axisBox.onChange = [this] { if (onLogFrequencyChanged) onLogFrequencyChanged (axisBox.getSelectedId() == 1); };
+    axisBox.onChange = [this]
+    {
+        if (onFreqScaleChanged) onFreqScaleChanged (freqScale());
+        if (onLogFrequencyChanged) onLogFrequencyChanged (axisBox.getSelectedId() == 1);
+    };
     rangeBox.addItem ("Range 60 dB", 60);
     rangeBox.addItem ("Range 90 dB", 90);
     rangeBox.addItem ("Range 120 dB", 120);

@@ -232,7 +232,12 @@ std::vector<SettingKey> settingKeys()
           [] (Settings& s, const juce::var& v) { s.fftSize = pow2Clamp ((int) v, 512, 65536); return juce::var (s.fftSize); } },
         b ("fft_auto", &Settings::fftAuto),
         b ("fft_multires", &Settings::fftMultiRes),
-        b ("log_freq", &Settings::logFrequency),
+        { "log_freq", PType::Boolean,
+          [] (const Settings& s) { return juce::var (s.logFrequency); },
+          [] (Settings& s, const juce::var& v) { s.setFreqScale ((bool) v ? FreqScale::Log : FreqScale::Linear); return juce::var (s.logFrequency); } },
+        { "freq_scale", PType::String,
+          [] (const Settings& s) { return juce::var (freqScaleKey (s.freqScale())); },
+          [] (Settings& s, const juce::var& v) { s.setFreqScale (freqScaleFromKey (v.toString(), s.freqScale())); return juce::var (freqScaleKey (s.freqScale())); } },
         // Spectral Controls > Readability (issue #69): display only.
         b ("readability", &Settings::readability),
         { "readability_freq", PType::Number, [] (const Settings& s) { return juce::var ((double) s.freqBalance); },

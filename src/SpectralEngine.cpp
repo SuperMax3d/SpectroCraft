@@ -789,11 +789,18 @@ namespace
 double rowFrequency (int y, int height, const Settings& s, double rate)
 {
     const double rowT = 1.0 - ((double) y + 0.5) / height;
-    if (s.logFrequency)
+    const FreqScale sc = s.freqScale();
+    if (sc == FreqScale::Log)
     {
         const double logMin = std::log ((double) std::max (1.0, (double) s.minFrequency));
         const double logMax = std::log ((double) std::min (rate * 0.5, (double) s.maxFrequency));
         return std::exp (logMin + rowT * (logMax - logMin));
+    }
+    if (sc == FreqScale::Mel)
+    {
+        const double aMin = freqToAxis (std::max (0.0, (double) s.minFrequency), FreqScale::Mel);
+        const double aMax = freqToAxis (std::min (rate * 0.5, (double) s.maxFrequency), FreqScale::Mel);
+        return axisToFreq (aMin + rowT * (aMax - aMin), FreqScale::Mel);
     }
     return (double) s.minFrequency + rowT * ((double) s.maxFrequency - (double) s.minFrequency);
 }
@@ -836,13 +843,15 @@ double SpectralEngine::multiResTimeScale (double visibleSeconds, int widthPixels
 double SpectralEngine::multiResZoom (const Settings& s, double sampleRate)
 {
     const double nyq = std::max (1.0, sampleRate * 0.5);
-    const double refLo = 20.0, refHi = std::min (20000.0, nyq);
-    const double lo = std::max (1.0, (double) s.minFrequency);
+    const FreqScale sc = s.freqScale();
+    const double refLo = (sc == FreqScale::Mel) ? 0.0 : 20.0;
+    const double refHi = std::min (20000.0, nyq);
+    const double lo = std::max (freqScaleFloor (sc), (double) s.minFrequency);
     const double hi = std::min (nyq, (double) s.maxFrequency);
     if (!(hi > lo) || !(refHi > refLo))
         return 1.0;
-    const double zoom = s.logFrequency ? std::log (refHi / refLo) / std::log (hi / lo)
-                                       : (refHi - refLo) / (hi - lo);
+    const double zoom = (freqToAxis (refHi, sc) - freqToAxis (refLo, sc))
+                      / (freqToAxis (hi, sc) - freqToAxis (lo, sc));
     return std::isfinite (zoom) ? std::max (1.0, zoom) : 1.0;
 }
 
