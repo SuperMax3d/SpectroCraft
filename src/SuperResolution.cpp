@@ -11,15 +11,18 @@ namespace {
 
 constexpr int kWinW   = 620;
 constexpr int kMargin = 12;
+constexpr const char* kNoModelText = "No model of your own yet: Add Model... copies one here, or put a .gguf file "
+                                     "in its folder (Open Folder).";
 
-// Fixed layout (no dynamic rows): range, mode, model, backend, status, buttons.
+// Fixed layout (no dynamic rows): range, mode, model, backend, arguments, status, buttons.
 struct LayoutYs
 {
     int sourceRow   = kMargin;
     int modeRow     = sourceRow + 24 + 8;
     int modelRow    = modeRow + 28 + 8;
     int backendRow  = modelRow + 28 + 8;
-    int statusTop   = backendRow + 28 + 8;
+    int argumentsRow = backendRow + 28 + 8;
+    int statusTop   = argumentsRow + sc::custom::ArgumentsEditor::kHeight + 8;
     int bottomRow   = statusTop + 40 + 8;
     int totalH      = bottomRow + 28 + kMargin;
 };
@@ -38,7 +41,8 @@ struct SuperResolutionWindow::RunJob
     double extStopSecs = 0.0;
     double rate = 48000.0;            // source document rate
     juce::String resultName;          // suggested name for the new document
-    int mode = 1;                     // 1=FlashSR 2=AudioSR
+    int mode = 1;                     // 1=FlashSR 2=AudioSR 3=a model the user added
+    juce::String arguments;           // the user's own ("" = the default ones)
     int outputMode = 1;               // 1=new file 2=overwrite current 3=append to current
     FileDoc* docAtStart = nullptr;    // the active document when Run was clicked
 };
@@ -47,6 +51,7 @@ SuperResolutionWindow::SuperResolutionWindow(Application& app)
     : juce::DocumentWindow ("Super Resolution", juce::Colour (0xff3a3f4b),
                             juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton),
       app_ (app),
+      arguments_ (app),
       alive_ (std::make_shared<std::atomic<bool>> (true))
 {
     // Use the OS title bar (like MainWindow and the other dialogs): it shows
@@ -93,14 +98,16 @@ SuperResolutionWindow::SuperResolutionWindow(Application& app)
     selectAllBtn_.onClick = [this] { doSelectAll (); };
     selectAllBtn_.setTooltip ("Set Start and End to the whole file.");
 
-    // Mode row: which super-resolution family to run. Both emit a single
-    // enhanced mono 48 kHz track regardless of the input.
+    // Mode row: which super-resolution family to run. FlashSR and AudioSR
+    // give a single enhanced mono 48 kHz track regardless of the input.
     modeCombo_.addItem ("FlashSR", 1);
     modeCombo_.addItem ("AudioSR", 2);
-    modeCombo_.setSelectedItemIndex (std::clamp (app_.settings.superResMode, 1, 2) - 1,
+    modeCombo_.addItem ("Custom model", 3);
+    modeCombo_.setSelectedItemIndex (std::clamp (app_.settings.superResMode, 1, 3) - 1,
                                      juce::dontSendNotification);
     modeCombo_.setTooltip ("FlashSR is small and fast; AudioSR uses a large model. Both give "
-                           "one enhanced mono 48 kHz track.");
+                           "one enhanced mono 48 kHz track. Custom model runs an enhancement "
+                           "model you added (Apollo, Sidon...).");
     modeCombo_.onChange = [this]
     {
         app_.settings.superResMode = modeCombo_.getSelectedItemIndex () + 1;
@@ -153,6 +160,16 @@ SuperResolutionWindow::SuperResolutionWindow(Application& app)
         refreshStatusIdle ();
     };
 
+    modelButtons_.folder = [this] { return sc::acpp::modelFolder (familyForMode (), modelsRoot ()); };
+    modelButtons_.onAdd = [this] { addModel (); };
+    modelButtons_.onFilesChanged = [this] { if (!modelCombo_.isPopupActive ()) refreshModelList (); };
+    modelButtons_.setAddTooltip ("Add an enhancement model of your own (.gguf, or .safetensors for FlashSR, as audio.cpp "
+                                 "takes them): it is copied into the models folder. One of another family than "
+                                 "this mode's goes to the Custom model mode.");
+    argumentsLbl_.setFont (juce::FontOptions (13.0f));
+    argumentsLbl_.setText ("Arguments:", juce::dontSendNotification);
+    arguments_.onChange = [this] { refreshStatusIdle (); };
+
     statusLabel_.setJustificationType (juce::Justification (juce::Justification::left));
     statusLabel_.setFont (juce::FontOptions (12.0f));
 
@@ -180,6 +197,9 @@ SuperResolutionWindow::SuperResolutionWindow(Application& app)
     juce::Component::addAndMakeVisible (&modelCombo_);
     juce::Component::addAndMakeVisible (&backendLbl_);
     juce::Component::addAndMakeVisible (&backendCombo_);
+    juce::Component::addAndMakeVisible (&modelButtons_);
+    juce::Component::addAndMakeVisible (&argumentsLbl_);
+    juce::Component::addAndMakeVisible (&arguments_);
     juce::Component::addAndMakeVisible (&statusLabel_);
     juce::Component::addAndMakeVisible (&outputCombo_);
     juce::Component::addAndMakeVisible (&cancelBtn_);
@@ -200,6 +220,8 @@ SuperResolutionWindow::~SuperResolutionWindow()
 
 void SuperResolutionWindow::userTriedToCloseWindow()
 {
+    arguments_.save ();
+
     // The owner's callback releases the unique_ptr that owns this window, so
     // `this` is destroyed while we are still inside this call. JUCE's WndProc
     // does not touch the component after handleUserClosingWindow() returns,
@@ -246,6 +268,9 @@ void SuperResolutionWindow::resized()
 
     backendLbl_.setBounds (x, y.backendRow + 5, 92, 18);
     backendCombo_.setBounds (x + 96, y.backendRow, 110, 28);
+    modelButtons_.setBounds (x + w - sc::custom::ModelButtons::kWidth, y.backendRow + 2, sc::custom::ModelButtons::kWidth, 24);
+    argumentsLbl_.setBounds (x, y.argumentsRow + 3, 92, 18);
+    arguments_.setBounds (x + 96, y.argumentsRow, w - 96, sc::custom::ArgumentsEditor::kHeight);
 
     statusLabel_.setBounds (x, y.statusTop, w, 40);
     outputCombo_.setBounds (x, y.bottomRow, 210, 28);   // bottom-left, clear of Cancel/Download/Run
@@ -271,7 +296,7 @@ void SuperResolutionWindow::refreshModelList()
     // they are, the others marked "(Download Required)" - Run downloads them.
     // This JUCE build uses 0-based combo positions.
     modelCombo_.clear ();
-    modelOptions_ = sc::acpp::modelOptions (selectedModeId () == 2 ? "audiosr" : "flashsr", modelsRoot ());
+    modelOptions_ = sc::acpp::modelOptions (familyForMode (), modelsRoot ());
     if (modelOptions_.empty ())
         modelCombo_.addItem ("(no models installed)", 1);
     else
@@ -287,7 +312,38 @@ void SuperResolutionWindow::refreshModelList()
             if (modelOptions_[i].installed ()) pos = (int) i;
         modelCombo_.setSelectedItemIndex (std::max (0, pos), juce::dontSendNotification);
     }
+    modelButtons_.listed ();
     refreshStatusIdle ();
+}
+
+juce::String SuperResolutionWindow::familyForMode() const
+{
+    return sc::SuperResService::familyOf ((sc::SuperResService::Mode) selectedModeId ());
+}
+
+void SuperResolutionWindow::addModel()
+{
+    const juce::File file = sc::custom::askForModelFile (this, "Add an enhancement model", "*.gguf;*.safetensors");
+    if (file == juce::File ()) return;
+    if (const juce::String why = sc::custom::whyNotAudioCppModel (file); why.isNotEmpty ())
+    {
+        sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Add Model", why, "", this);
+        return;
+    }
+    const juce::String family = sc::custom::superResFamilyForFile (familyForMode (), file);
+    const int mode = family == "flashsr" ? 1 : family == "audiosr" ? 2 : 3;
+    sc::custom::putInPlace (this, { { file, sc::acpp::modelFolder (family, modelsRoot ()).getChildFile (file.getFileName ()) } },
+        [this, mode, name = file.getFileName ()] (bool ok)
+        {
+            if (ok)
+            {
+                modeCombo_.setSelectedItemIndex (mode - 1, juce::dontSendNotification);
+                app_.settings.superResMode = mode;
+                app_.settings.superResModel = name;
+                app_.saveSettings ();
+            }
+            refreshModelList ();
+        });
 }
 
 void SuperResolutionWindow::refreshStatusIdle()
@@ -296,10 +352,12 @@ void SuperResolutionWindow::refreshStatusIdle()
 
     const bool hasBin = sc::acpp::hasBinary (modelsRoot ());
     const auto* opt = selectedOption ();
+    arguments_.setModel (opt != nullptr ? sc::acpp::argumentsKey (familyForMode (), opt) : juce::String (),
+                         opt != nullptr ? sc::acpp::defaultArguments (familyForMode (), opt->file) : juce::String ());
 
     juce::String s;
     if (opt == nullptr)
-        s = "No model is known for this mode.";
+        s = kNoModelText;
     else if (!hasBin || !opt->installed ())
     {
         juce::StringArray missing;
@@ -317,6 +375,8 @@ void SuperResolutionWindow::refreshStatusIdle()
           + (variant.isEmpty () ? juce::String ("") : juce::String ("  [") + variant + "]");
         if (mismatch)
             s += "  - the installed binary may not support this backend";
+        if (const juce::String problem = arguments_.problem (); problem.isNotEmpty ())
+            s = problem;
     }
 
     statusLabel_.setText (s, juce::dontSendNotification);
@@ -350,12 +410,15 @@ void SuperResolutionWindow::startRun()
     if (!eng.isFileLoaded())
     { statusLabel_.setText ("Load a file first.", juce::dontSendNotification); return; }
 
-    const int modeId = selectedModeId ();   // 1=FlashSR, 2=AudioSR
+    const int modeId = selectedModeId ();   // 1=FlashSR, 2=AudioSR, 3=the user's own
 
     // Resolve the model for the selected mode.
     const auto* opt = selectedOption ();
     if (opt == nullptr)
-    { statusLabel_.setText ("Pick a model first.", juce::dontSendNotification); return; }
+    { statusLabel_.setText (kNoModelText, juce::dontSendNotification); return; }
+    arguments_.save ();
+    if (const juce::String problem = arguments_.problem (); problem.isNotEmpty () && opt->installed ())
+    { statusLabel_.setText (problem, juce::dontSendNotification); return; }
 
     // The audio.cpp tool or the chosen model missing (issue #38): ask once,
     // download, then run.
@@ -414,6 +477,7 @@ void SuperResolutionWindow::startRun()
     job.rate         = eng.sampleRate ();
     job.resultName   = (app_.doc () != nullptr ? app_.doc()->name : juce::String ("superres")) + "_superres";
     job.mode         = modeId;
+    job.arguments    = arguments_.arguments ();
     job.outputMode   = outputCombo_.getSelectedItemIndex () + 1;   // 0-based position -> 1-based id
     job.docAtStart   = app_.doc ();
 
@@ -456,7 +520,8 @@ void SuperResolutionWindow::runWorker(std::unique_ptr<RunJob> job)
         if (!eng.readRange (startFrame, nFrames, req.input) || req.input.empty () || req.input[0].empty ())
         { fail ("Could not read the selected range."); return; }
 
-        req.mode = (j.mode == 2 ? sc::SuperResService::Mode::AudioSR : sc::SuperResService::Mode::FlashSR);
+        req.mode = (sc::SuperResService::Mode) j.mode;
+        req.arguments = j.arguments;
         req.binary = sc::acpp::binaryPath (modelsRoot ());
         req.model = j.model;
         req.backend = j.backendCli;

@@ -33,8 +33,12 @@ bool runDenseUnetPipeline(const std::string& modelId, const std::string& device,
                           const std::vector<int>* chans = nullptr);
 
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-/** BLOCKING — call from a worker thread. Runs DeepFilterNet2/3 (modelId must be
-    "deepfilternet2" or "deepfilternet3") on planar float32 data, same contract as
+/** True when runDeepFilterPipeline runs the model, false for
+    runDenseUnetPipeline (the user's own models included, issue #321). */
+bool isDeepFilterModel(const std::string& modelId);
+
+/** BLOCKING — call from a worker thread. Runs DeepFilterNet2/3 (isDeepFilterModel
+    (modelId)) on planar float32 data, same contract as
     runDenseUnetPipeline: `data` holds nChans vectors of exactly len samples at
     `rate`; on success each vector is replaced in place with exactly len
     noise-suppressed samples.

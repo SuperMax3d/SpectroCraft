@@ -415,7 +415,48 @@ const CatalogEntry* ModelCatalog::find(const std::string& id) const
 {
     for (const auto& e : _entries)
         if (e.id == id) return &e;
+    if (!ModelManager::isCustomId (id)) return nullptr;
+    for (auto& e : customEntries ())
+    {
+        if (e.id != id) continue;
+        std::lock_guard<std::mutex> lock (_customMutex);
+        for (const auto& kept : _custom)
+        {
+            bool same = kept->id == id && kept->files.size () == e.files.size ();
+            for (size_t i = 0; same && i < e.files.size (); ++i)
+                same = kept->files[i].name == e.files[i].name && kept->files[i].sizeBytes == e.files[i].sizeBytes;
+            if (same) return kept.get ();
+        }
+        _custom.push_back (std::make_unique<CatalogEntry> (std::move (e)));
+        return _custom.back ().get ();
+    }
     return nullptr;
+}
+
+std::vector<CatalogEntry> ModelCatalog::customEntries() const
+{
+    std::vector<CatalogEntry> out;
+    for (const char* kind : { "denseunet", "deepfilternet2", "deepfilternet3", "whisper" })
+        for (const auto& spec : _mm.customModels (kind))
+        {
+            const bool whisper = std::string (kind) == "whisper";
+            CatalogEntry e;
+            e.id = spec.id;
+            e.engine = whisper ? engine::whisper : engine::openvino;
+            e.family = whisper ? family::transcribe : family::noiseSuppress;
+            e.displayName = spec.displayName;
+            e.folder = _mm.dirFor (spec.id).getRelativePathFrom (_mm.modelRoot ()).replaceCharacter ('\\', '/').toStdString ();
+            for (const auto& f : spec.files)
+                e.files.push_back ({ f.name, {}, f.sizeBytes, {} });
+            e.backends = { "CPU" };
+            e.platforms = { "windows", "macos", "linux" };
+            e.source = "added by the user";
+            e.manual = true;
+            e.reason = "the user added it";
+            finaliseInstallable (e, {});
+            out.push_back (std::move (e));
+        }
+    return out;
 }
 
 juce::File ModelCatalog::modelsRoot() const { return _mm.modelRoot (); }
@@ -431,7 +472,7 @@ CatalogStatus ModelCatalog::status(const CatalogEntry& e) const
     CatalogStatus st;
     const juce::File dir = locationOf (e);
 
-    if (e.manual)
+    if (e.manual && e.files.empty ())   // a folder the user fills
     {
         st.path = dir;
         for (const auto& f : ggufFilesIn (dir))
@@ -786,7 +827,7 @@ CatalogOutcome ModelCatalog::verify(const std::string& id, const CatalogProgress
     set (r, "modelId", str (id));
     set (r, "checksum", str (e.checksumKind ()));
 
-    if (e.manual)
+    if (e.manual && e.files.empty ())
     {
         // No published hashes: report what is there.
         for (const auto& f : ggufFilesIn (dir))
@@ -922,7 +963,7 @@ CatalogOutcome ModelCatalog::remove(const std::string& id)
     {
         juce::var d = newObject ();
         set (d, "path", locationOf (e).getFullPathName ());
-        return fail (kErrFailed, id + " is user-managed: delete its folder by hand", d);
+        return fail (kErrFailed, id + " is user-managed: delete its file or folder by hand", d);
     }
     BusyGuard guard (*this, id);
     if (!guard) return busyOutcome (id);
@@ -1075,6 +1116,8 @@ juce::var ModelCatalog::listJson() const
     set (o, "audiocppRoot", _acppRoot.getFullPathName ());
     juce::Array<juce::var> models;
     for (const auto& e : _entries)
+        models.add (entryJson (e));
+    for (const auto& e : customEntries ())   // issue #321
         models.add (entryJson (e));
     set (o, "models", juce::var (models));
     return o;

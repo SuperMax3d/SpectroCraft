@@ -95,7 +95,7 @@ static bool runDenseUnetPipelineImpl(const std::string& modelId, const std::stri
     auto& mm = ai::ModelManager::instance();
     const ai::ModelSpec* spec = mm.find (modelId);
     if (!spec)
-        return fail ("unknown model: " + modelId);
+        return fail (mm.unknownModelText (modelId));
 
     // Fail fast when the OpenVINO runtime is unavailable (e.g. its DLLs are
     // not installed) so we do not waste time downloading model weights.
@@ -115,15 +115,12 @@ static bool runDenseUnetPipelineImpl(const std::string& modelId, const std::stri
         return fail ("model not available: " + installErr);
 
     // ---- Phase 2: load/compile the model (~progress 0.2).
-    // The first registry file is the model's .xml (the .bin sits beside it);
-    // destination filename == URL basename.
-    const std::string& xmlUrl = spec->files[0].url;
-    const juce::File xmlPath = mm.dirFor (spec->id).getChildFile (
-        xmlUrl.substr (xmlUrl.find_last_of ('/') + 1));
+    // The first file is the model's .xml (the .bin sits beside it).
+    const juce::File xmlPath = mm.mainFile (*spec);
     if (!report (onProgress, 0.18f)) return false;
 
     const auto model = getCachedModel (   // kept alive for the whole run
-        modelId, device, xmlPath, &installErr);
+        mm.cacheKey (*spec), device, xmlPath, &installErr);
     if (!model)
         return fail ("failed to load model: " + installErr);
     const double mRate = (double) model->sampleRate();
@@ -242,7 +239,7 @@ static bool runDeepFilterPipelineImpl(const std::string& modelId, const std::str
     auto& mm = ai::ModelManager::instance();
     const ai::ModelSpec* spec = mm.find (modelId);
     if (!spec)
-        return fail ("unknown model: " + modelId);
+        return fail (mm.unknownModelText (modelId));
 
     // Fail fast when the OpenVINO runtime is unavailable (e.g. its DLLs are
     // not installed) so we do not waste time downloading model weights.
@@ -253,7 +250,7 @@ static bool runDeepFilterPipelineImpl(const std::string& modelId, const std::str
             return fail ("OpenVINO runtime unavailable: " + rtErr);
     }
 
-    const bool isDF3 = (modelId == "deepfilternet3");
+    const bool isDF3 = ai::ModelManager::kindOf (modelId) == "deepfilternet3";   // the user's own too (issue #321)
     const auto sel = isDF3 ? ai::DeepFilterNetModel::Selection::DF3
                            : ai::DeepFilterNetModel::Selection::DF2;
 
@@ -270,7 +267,7 @@ static bool runDeepFilterPipelineImpl(const std::string& modelId, const std::str
     if (!report (onProgress, 0.18f)) return false;
 
     const auto model = getCachedDfModel (   // kept alive for the whole run
-        modelId, device, folder, sel, &installErr);
+        mm.cacheKey (*spec), device, folder, sel, &installErr);
     if (!model)
         return fail ("failed to load model: " + installErr);
     const double mRate = (double) ai::DeepFilter::kModelRate;   // 48 kHz
@@ -337,6 +334,11 @@ static bool runDeepFilterPipelineImpl(const std::string& modelId, const std::str
     }
 
     return true;
+}
+
+bool isDeepFilterModel(const std::string& modelId)
+{
+    return ai::ModelManager::kindOf (modelId).rfind ("deepfilternet", 0) == 0;
 }
 
 bool runDenseUnetPipeline(const std::string& modelId, const std::string& device,
@@ -425,6 +427,11 @@ std::string sc::buildNsFailureDetails (const std::string& err, const std::string
                        "- If you built SpectroCraft from source: bin/Release in the repository.\n"
                        "- Otherwise download OpenVINO 2024.6 from https://github.com/openvinotoolkit/openvino/releases\n"
                        "  and take the DLLs from its runtime\\Windows\\bin folder.";
+        }
+        else if (looksModelRelated && sc::ai::ModelManager::isCustomId (modelId))
+        {
+            // Nothing to download: the user added it (issue #321).
+            details += "\n\nThis is a model you added:\n" + mm.dirFor (spec->id).getFullPathName () + "\n";
         }
         else if (looksModelRelated)
         {

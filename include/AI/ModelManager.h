@@ -11,6 +11,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -39,11 +41,37 @@ public:
     explicit ModelManager(std::string rootOverride = "");
 
     const std::vector<ModelSpec>& registry() const;
+
+    /** A registry model, or one the user added (issue #321) while its files
+        are there. The pointer stays valid as long as this manager. */
     const ModelSpec* find(const std::string& id) const;
+
+    // --- Models the user adds (issue #321) --------------------------------
+    // The folder is the only record: what is put there, by the app or by
+    // hand, is listed. `kind`: "whisper" (one ggml .bin per model),
+    // "denseunet", "deepfilternet2" or "deepfilternet3" (OpenVINO: a folder
+    // per model; files put straight in the kind's folder count as one more).
+    // Ids: "<kind>-custom/<file or folder>", so an id starting with
+    // "whisper-" is a transcription model whoever added it.
+    /** modelRoot()/<kind>-custom. */
+    juce::File customFolder(const std::string& kind) const;
+    std::vector<ModelSpec> customModels(const std::string& kind) const;
+    static bool isCustomId(const std::string& id);
+    /** What runs the model: "deepfilternet3" for "deepfilternet3" and for
+        "deepfilternet3-custom/mine", "whisper" for every whisper model. */
+    static std::string kindOf(const std::string& id);
+    /** Why find() gave nothing, for the user. */
+    std::string unknownModelText(const std::string& id) const;
+    /** The file the engine opens: the whisper .bin, the OpenVINO .xml. */
+    juce::File mainFile(const ModelSpec& spec) const;
+    /** `id`, and for an added model its file's size and date: a model
+        replaced under the same name is not taken for the loaded one. */
+    std::string cacheKey(const ModelSpec& spec) const;
 
     // %APPDATA%/SpectroCraft/models, or $SC_MODELS_DIR when it holds an
     // absolute folder (every platform), or the override given to the ctor.
     juce::File modelRoot() const;
+    /** The folder of the model's files. */
     juce::File dirFor(const std::string& modelId) const;
 
     // True when every file of `spec` exists in dirFor(spec.id) with the
@@ -82,6 +110,8 @@ private:
     static int64_t freeDiskSpaceBytes(const juce::File& dir);
 
     std::string _rootOverride;
+    mutable std::mutex _customMutex;
+    mutable std::vector<std::unique_ptr<ModelSpec>> _custom;   // what find() gave for added models
 };
 
 }} // namespace sc::ai

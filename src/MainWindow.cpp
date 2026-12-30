@@ -33,6 +33,7 @@
 #include "WorkProgress.h"
 #include "AiDownloadPrompt.h"   // "(Download Required)" + the download confirmation (issue #38)
 #include "StemSeparation.h"
+#include "CustomModelsUi.h"   // Add Model... / Open Folder in the AI dialogs (issue #321)
 #include "SuperResolution.h"
 #include "GenerateAudio.h"   // Effects > Generate AI (issue #131)
 #include "SoundMapPanel.h"    // the Sound Map panel (File > Open Sound Map..., Window > Sound Map)
@@ -12426,6 +12427,145 @@ static const std::vector<std::pair<std::string, juce::String>>& nsModels()
     return m;
 }
 
+// A model's name in a sentence: the user's own (issue #321) without the id's prefix.
+static juce::String aiModelName (const std::string& id)
+{
+    const juce::String s (id);
+    return sc::ai::ModelManager::isCustomId (id) ? s.fromLastOccurrenceOf ("/", false, false) : s;
+}
+
+namespace {
+
+// The Model list of the transcription and noise suppression dialogs (issue
+// #321): the app's models, then the ones the user added, with "Add Model..."
+// and "Open Folder" under it.
+class AiModelRow : public juce::Component
+{
+public:
+    /** Adds the "model" combo and this row (owned by `w`) to the dialog. */
+    static void addTo (OwningAlertWindow& w, bool whisper, const std::string& selected)
+    {
+        w.addComboBox ("model", {}, "Model");
+        auto* row = new AiModelRow (w, whisper);
+        w.addCustomComponent (row);
+        row->fill (selected);
+    }
+
+    /** The id of the model chosen in the dialog ("" = none). */
+    static std::string selectedIn (juce::AlertWindow& w)
+    {
+        for (int i = 0; i < w.getNumCustomComponents (); ++i)
+            if (auto* row = dynamic_cast<AiModelRow*> (w.getCustomComponent (i)))
+                return row->selected ();
+        return {};
+    }
+
+    void resized() override { buttons_.setBounds (getLocalBounds ()); }
+
+private:
+    AiModelRow (juce::AlertWindow& w, bool whisper) : window_ (w), whisper_ (whisper)
+    {
+        setSize (sc::custom::ModelButtons::kWidth, 24);
+        addAndMakeVisible (buttons_);
+        buttons_.setAddTooltip (whisper_
+            ? "Add a Whisper model of your own: a ggml .bin file, as whisper.cpp uses them. It is copied into the models folder."
+            : "Add a model of your own, made for OpenVINO: pick the .xml file of a DenseUNet, or of a DeepFilterNet (enc, "
+              "erb_dec and df_dec together in one folder) after choosing DeepFilterNet2 or 3 in the list.");
+        buttons_.folder = [this] { return manager ().customFolder (kind ()); };
+        buttons_.onAdd = [this] { add (); };
+        buttons_.onFilesChanged = [this] { if (auto* c = combo (); c != nullptr && ! c->isPopupActive ()) fill (selected ()); };
+        if (auto* c = combo ())
+            c->onChange = [this] { buttons_.listed (); };   // another kind, another folder
+    }
+
+    static sc::ai::ModelManager& manager() { return sc::ai::ModelManager::instance (); }
+    juce::ComboBox* combo() const { return window_.getComboBoxComponent ("model"); }
+
+    std::string selected() const
+    {
+        const int i = combo () != nullptr ? combo ()->getSelectedItemIndex () : -1;
+        return i >= 0 && i < (int) ids_.size () ? ids_[(size_t) i] : std::string ();
+    }
+
+    /** What runs the chosen model: it says where a model of the user's goes. */
+    std::string kind() const
+    {
+        const auto id = selected ();
+        return whisper_ ? "whisper" : id.empty () ? "denseunet" : sc::ai::ModelManager::kindOf (id);
+    }
+
+    void fill (const std::string& want)
+    {
+        auto* c = combo ();
+        if (c == nullptr) return;
+        ids_.clear ();
+        juce::StringArray names;
+        auto add = [&] (const std::string& id, const juce::String& name) { ids_.push_back (id); names.add (name); };
+        if (whisper_)
+        {
+            for (const auto& s : manager ().registry ())
+                if (sc::ai::ModelManager::kindOf (s.id) == "whisper")
+                    add (s.id, sc::aidl::label (juce::String (s.displayName), manager ().isInstalled (s)));
+            for (const auto& s : manager ().customModels ("whisper"))
+                add (s.id, juce::String (s.displayName));
+        }
+        else
+        {
+            for (const auto& m : nsModels ())
+                add (m.first, sc::aidl::label (m.second, aiModelInstalled (m.first)));
+            for (const auto& m : nsModels ())
+                for (const auto& s : manager ().customModels (m.first))
+                    add (s.id, m.second.upToFirstOccurrenceOf (" (", false, false) + ": " + juce::String (s.displayName));
+        }
+        c->clear (juce::dontSendNotification);
+        for (int i = 0; i < names.size (); ++i) c->addItem (names[i], i + 1);
+        const auto at = std::find (ids_.begin (), ids_.end (), want);
+        c->setSelectedItemIndex (at != ids_.end () ? (int) (at - ids_.begin ()) : 0, juce::dontSendNotification);
+        buttons_.listed ();
+    }
+
+    void add()
+    {
+        const juce::File file = sc::custom::askForModelFile (&window_, whisper_ ? "Add a Whisper model" : "Add a noise suppression model",
+                                                             whisper_ ? "*.bin" : "*.xml");
+        if (file == juce::File ()) return;
+        std::vector<sc::custom::CopyJob> jobs;
+        juce::String problem;
+        std::string id;
+        if (whisper_)
+        {
+            problem = sc::custom::whyNotWhisperModel (file);
+            jobs.push_back ({ file, manager ().customFolder ("whisper").getChildFile (file.getFileName ()) });
+            id = "whisper-custom/" + file.getFileName ().toStdString ();
+        }
+        else
+        {
+            const auto m = sc::custom::noiseModelFor (file, juce::String (kind ()));
+            problem = m.problem;
+            const juce::File dir = manager ().customFolder (m.kind.toStdString ()).getChildFile (m.name);
+            for (const auto& f : m.files) jobs.push_back ({ f, dir.getChildFile (f.getFileName ()) });
+            id = (m.kind + "-custom/" + m.name).toStdString ();
+        }
+        if (problem.isNotEmpty ())
+        {
+            sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Add Model", problem, "", &window_);
+            return;
+        }
+        juce::Component::SafePointer<AiModelRow> safe (this);
+        sc::custom::putInPlace (&window_, jobs, [safe, id] (bool ok)
+        {
+            if (safe != nullptr) safe->fill (ok ? id : safe->selected ());
+        });
+    }
+
+    juce::AlertWindow& window_;
+    const bool whisper_;
+    std::vector<std::string> ids_;   // one per row of the list
+    sc::custom::ModelButtons buttons_;
+};
+
+} // namespace
+
 // Shared failure dialog for the AI features: a copyable read-only text editor
 // with the error details (paths/URLs), built by sc::buildNsFailureDetails().
 static void showAiFailureDialog (const juce::String& feature, const std::string& err,
@@ -12464,31 +12604,20 @@ juce::AlertWindow* MainWindow::createNoiseSuppressDialog()
                                      "\n"
                                      "Device: Auto picks GPU over NPU over CPU when available;\n"
                                      "pick one explicitly to override (unavailable devices fall back to CPU).\n"
-                                     "OpenVINO only uses Intel CPU/GPU/NPU hardware - NVIDIA GPUs are not\n"
-                                     "supported by the runtime and will never be listed.\n"
+                                     "OpenVINO only uses Intel CPU/GPU/NPU hardware:\n"
+                                     "NVIDIA GPUs are never listed.\n"
                                      "\n"
                                      "Attenuation limit (dB) applies to the DeepFilterNet models only:\n"
                                      "100 means no attenuation limit (full noise suppression).\n"
                                      "For little noise reduction, set to 6 - 12. For medium, 18 - 24.\n"
                                      "\n"
-                                     "Copy noise on new track adds one extra track per processed channel\n"
-                                     "containing only the estimated noise (original minus enhanced).",
+                                     "Copy noise on new track adds a track per processed channel\n"
+                                     "with only the estimated noise (original minus enhanced).",
                                      juce::AlertWindow::QuestionIcon, this);
 
-    juce::StringArray modelNames;
-    for (const auto& m : nsModels ())
-        modelNames.add (sc::aidl::label (m.second, aiModelInstalled (m.first)));
-    w->addComboBox ("model", modelNames, "Model");
-
-    // Remember the last choice between sessions.
+    AiModelRow::addTo (*w, false, app.lastNsModelId);   // the last choice, between sessions too
     if (auto* c = w->getComboBoxComponent ("model"))
-    {
-        int idx = 0;
-        for (size_t i = 0; i < nsModels ().size (); ++i)
-            if (nsModels ()[i].first == app.lastNsModelId) idx = (int) i;
-        c->setSelectedItemIndex (idx);
         c->setTooltip ("AI model. One marked (Download Required) is downloaded when you press OK.");
-    }
 
     w->addComboBox ("device", sc::aiDeviceNames (), "Device");
     if (auto* c = w->getComboBoxComponent ("device"))
@@ -12530,8 +12659,7 @@ void MainWindow::showNoiseSuppressDialog(std::function<void(bool)> onApplied)
         combo->grabKeyboardFocus();
 
     const int result = w->runModalLoop();
-    const int modelIdx = w->getComboBoxComponent ("model") != nullptr
-                             ? w->getComboBoxComponent ("model")->getSelectedItemIndex () : 0;
+    const std::string modelId = AiModelRow::selectedIn (*w);
     const float attenLimDb = (float) w->getTextEditorContents ("attenLim").trim().getDoubleValue();
     const bool copyNoise = w->getComboBoxComponent ("copyNoise") == nullptr
                              || w->getComboBoxComponent ("copyNoise")->getText () == "Yes";
@@ -12539,9 +12667,8 @@ void MainWindow::showNoiseSuppressDialog(std::function<void(bool)> onApplied)
                                                                ? w->getComboBoxComponent ("device")->getText ()
                                                                : juce::String ());
     delete w;
-    if (result != 1) { if (onApplied) onApplied (false); return; }
+    if (result != 1 || modelId.empty ()) { if (onApplied) onApplied (false); return; }
 
-    const std::string modelId = nsModels ()[(size_t) juce::jlimit (0, (int) nsModels ().size () - 1, modelIdx)].first;
     // Remember the choices for next time.
     app.lastNsModelId  = modelId;
     app.aiDevicePref   = devicePref;
@@ -12570,7 +12697,7 @@ void MainWindow::runNoiseSuppressAsync (const std::string& modelId, const std::s
                                         bool copyNoise, std::function<void(bool)> onDone)
 {
     auto* dlg = new WorkProgressDialog ("Noise Suppression",
-                                        "Applying " + juce::String (modelId) + " ...",
+                                        "Applying " + aiModelName (modelId) + " ...",
                                         true, this);
     dlg->setProgress (0.0);
     dlg->beginModal ();
@@ -12590,7 +12717,7 @@ void MainWindow::runNoiseSuppressAsync (const std::string& modelId, const std::s
                                                         sc::ai::OvRuntime::instance ().devices (),
                                                         &devNote);
         juce::MessageManager::callAsync ([dlg, modelId, device, devNote] {
-            dlg->setStatusText ("Applying " + juce::String (modelId) + " on " + juce::String (device)
+            dlg->setStatusText ("Applying " + aiModelName (modelId) + " on " + juce::String (device)
                                 + (devNote.empty () ? " ..." : "  (" + juce::String (devNote) + ")"));
         });
 
@@ -12697,26 +12824,6 @@ void MainWindow::runPythonScriptAsync (const juce::File& script, const juce::Str
 // Effects > Transcribe... — Whisper transcription of the whole file
 // (Phase 3 of the AI plan). First use downloads the model weights.
 
-static juce::StringArray whisperModelIds()
-{
-    juce::StringArray ids;
-    for (const auto& s : sc::ai::ModelManager::instance ().registry ())
-        if (s.id.rfind ("whisper-", 0) == 0)
-            ids.add (juce::String (s.id));
-    return ids;
-}
-
-// Display names, a model not installed yet marked "(Download Required)".
-static juce::StringArray whisperModelNames()
-{
-    juce::StringArray names;
-    auto& mm = sc::ai::ModelManager::instance ();
-    for (const auto& s : mm.registry ())
-        if (s.id.rfind ("whisper-", 0) == 0)
-            names.add (sc::aidl::label (juce::String (s.displayName), mm.isInstalled (s)));
-    return names;
-}
-
 // Display name -> BCP-47 language code ("auto" stays "auto").
 static const juce::StringArray& transcribeLanguageNames()
 {
@@ -12749,7 +12856,7 @@ juce::AlertWindow* MainWindow::createTranscribeDialog()
                                      "Transcription runs on CPU (whisper.cpp b5454 prebuilt runtime).",
                                      juce::AlertWindow::QuestionIcon, this);
 
-    w->addComboBox ("model", whisperModelNames (), "Model");
+    AiModelRow::addTo (*w, true, app.lastTranscribeModelId);
     w->addComboBox ("language", transcribeLanguageNames (), "Language");
     w->addComboBox ("mode",
                     juce::StringArray { "Transcribe", "Translate to English" },
@@ -12759,11 +12866,6 @@ juce::AlertWindow* MainWindow::createTranscribeDialog()
                     "Speed / accuracy");
 
     // Preselect the persisted choices (defaults when never set).
-    if (auto* c = w->getComboBoxComponent ("model"))
-    {
-        const int mi = whisperModelIds ().indexOf (juce::String (app.lastTranscribeModelId));
-        c->setSelectedItemIndex (mi >= 0 ? mi : 0);
-    }
     if (auto* c = w->getComboBoxComponent ("language"))
     {
         const int li = transcribeLanguageCodes ().indexOf (juce::String (app.lastTranscribeLanguage));
@@ -12792,8 +12894,7 @@ void MainWindow::showTranscribeDialog(std::function<void(bool)> onApplied)
         combo->grabKeyboardFocus ();
 
     const int result = w->runModalLoop ();
-    const int mi                   = w->getComboBoxComponent ("model") != nullptr
-                                        ? w->getComboBoxComponent ("model")->getSelectedItemIndex () : -1;
+    const std::string modelId      = AiModelRow::selectedIn (*w);
     const juce::String langText    = w->getComboBoxComponent ("language") != nullptr
                                         ? w->getComboBoxComponent ("language")->getText () : "auto";
     const bool translate           = w->getComboBoxComponent ("mode") != nullptr
@@ -12803,10 +12904,8 @@ void MainWindow::showTranscribeDialog(std::function<void(bool)> onApplied)
     delete w;
     if (result != 1) { if (onApplied) onApplied (false); return; }
 
-    // Map the choices back to registry ids / language codes.
-    const auto ids = whisperModelIds ();
-    if (mi < 0 || mi >= ids.size ()) { if (onApplied) onApplied (false); return; }
-    const std::string modelId = ids[mi].toStdString ();
+    // Map the language back to its code.
+    if (modelId.empty ()) { if (onApplied) onApplied (false); return; }
 
     const auto langNames = transcribeLanguageNames ();
     const int li = langNames.indexOf (langText);
@@ -12841,7 +12940,7 @@ void MainWindow::runTranscriptionAsync (const std::string& modelId, const std::s
                                         std::function<void(bool)> onDone)
 {
     auto* dlg = new WorkProgressDialog ("Transcription",
-                                        "Transcribing with " + juce::String (modelId) + " ...\n"
+                                        "Transcribing with " + aiModelName (modelId) + " ...\n"
                                         "(whole file - this can take a while)\n"
                                         "(Cancel stops after the current phase)",
                                         true, this);
@@ -12857,7 +12956,7 @@ void MainWindow::runTranscriptionAsync (const std::string& modelId, const std::s
         };
 
         juce::MessageManager::callAsync ([dlg, modelId] {
-            dlg->setStatusText ("Transcribing with " + juce::String (modelId) + " on CPU ..."
+            dlg->setStatusText ("Transcribing with " + aiModelName (modelId) + " on CPU ..."
                                 + "\n(whole file - this can take a while)"
                                   "\n(Cancel stops after the current phase)");
         });
@@ -12920,7 +13019,7 @@ juce::AlertWindow* MainWindow::createTranscribeFolderDialog (const juce::File& f
                                      + folder.getFullPathName (),
                                      juce::AlertWindow::QuestionIcon, this);
 
-    w->addComboBox ("model", whisperModelNames (), "Model");
+    AiModelRow::addTo (*w, true, app.lastTranscribeModelId);
     w->addComboBox ("language", transcribeLanguageNames (), "Language");
     w->addComboBox ("mode",
                     juce::StringArray { "Transcribe", "Translate to English" },
@@ -12936,11 +13035,6 @@ juce::AlertWindow* MainWindow::createTranscribeFolderDialog (const juce::File& f
                       "Channel to analyse");
 
     // Preselect the persisted choices (defaults when never set).
-    if (auto* c = w->getComboBoxComponent ("model"))
-    {
-        const int mi = whisperModelIds ().indexOf (juce::String (app.lastTranscribeModelId));
-        c->setSelectedItemIndex (mi >= 0 ? mi : 0);
-    }
     if (auto* c = w->getComboBoxComponent ("language"))
     {
         const int li = transcribeLanguageCodes ().indexOf (juce::String (app.lastTranscribeLanguage));
@@ -12973,8 +13067,7 @@ void MainWindow::showTranscribeFolderDialog()
         combo->grabKeyboardFocus ();
 
     const int result = w->runModalLoop ();
-    const int mi                   = w->getComboBoxComponent ("model") != nullptr
-                                        ? w->getComboBoxComponent ("model")->getSelectedItemIndex () : -1;
+    const std::string modelId      = AiModelRow::selectedIn (*w);
     const juce::String langText    = w->getComboBoxComponent ("language") != nullptr
                                         ? w->getComboBoxComponent ("language")->getText () : "auto";
     const bool translate           = w->getComboBoxComponent ("mode") != nullptr
@@ -13001,10 +13094,8 @@ void MainWindow::showTranscribeFolderDialog()
         return;
     }
 
-    // Map the choices back to registry ids / language codes.
-    const auto ids = whisperModelIds ();
-    if (mi < 0 || mi >= ids.size ()) return;
-    const std::string modelId = ids[mi].toStdString ();
+    // Map the language back to its code.
+    if (modelId.empty ()) return;
 
     const auto langNames = transcribeLanguageNames ();
     const int li = langNames.indexOf (langText);

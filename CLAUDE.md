@@ -660,6 +660,19 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `include/GenerateAudio.h`, the result goes through `Application::applyGeneratedAudio`. Generation needs audio.cpp
   v0.9.5 or later: `installBinaryFromArchive` writes `release.txt` (`sc::acpp::binaryCanGenerate`). Tests
   `tests/regression/generate_131.inc` (`SC_GEN131_DIR=<folder>` runs a real Magenta RealTime 2 Small generation).
+- The user's own AI models (issue #321; "Add Model..." and "Open Folder" in every AI effect's window, the audio.cpp
+  **Arguments** with Reset): the folder is the only record of an added model, a file put there by hand is listed the same
+  way. Headless: `include/CustomModels.h` (`sc::custom`: `ggufFamily` reads the family in a GGUF, `stemFamilyForFile` /
+  `superResFamilyForFile` pick the mode, `noiseModelFor`, `copyInto`) and `include/AcppArguments.h` (the command line as a
+  template with `{model}`...; a value is always one argument, an option without a value goes with its name).
+  audio.cpp: `sc::acpp::modelFolder` / `defaultArguments` / `argumentsKey` / `customGenerationModels` (ids
+  `custom/<file>`), modes `StemService::Mode::Custom` and `SuperResService::Mode::Custom`, `Request::arguments`; every run
+  function builds its arguments from the template: change a default there, never in a separate list. whisper / OpenVINO:
+  ids `<kind>-custom/<file or folder>` (`ModelManager::customModels` / `kindOf` / `mainFile` / `cacheKey`; test a model's
+  kind with `kindOf` or `sc::isDeepFilterModel`, never by its id's prefix), listed by `ModelCatalog::customEntries`. UI:
+  `include/CustomModelsUi.h` (`ModelButtons`, `ArgumentsEditor`, `putInPlace`; tests answer through `answersForTests`) and
+  `AiModelRow` in MainWindow.cpp for the dialogs. Settings `acpp_arguments`, `acpp_model_custom`. Tests
+  `tests/regression/custom_models_321.inc` (`SC_CUSTOM321_SNAPSHOT=<folder>` writes pictures of the windows).
 - Menu and label text must stay **7-bit ASCII**: `juce::String` treats a plain `const char*`
   literal as `CharPointer_ASCII` and asserts on bytes > 127, so a literal `…` or `×` shows up as
   a garbage glyph. Use `...` in menus, or `juce::String::fromUTF8 (u8"…")` when a real

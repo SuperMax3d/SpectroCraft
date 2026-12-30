@@ -25,7 +25,18 @@ juce::String logTail (const juce::String& s, int maxChars = 2000)
     return "..." + s.substring (s.length () - maxChars, s.length ());
 }
 
+juce::String argumentsOf (const SuperResService::Request& req)
+{
+    return req.arguments.trim ().isNotEmpty () ? req.arguments
+                                               : sc::acpp::defaultArguments (SuperResService::familyOf (req.mode), req.model);
+}
+
 } // namespace
+
+juce::String SuperResService::familyOf (Mode mode)
+{
+    return mode == Mode::Custom ? "srcustom" : mode == Mode::AudioSR ? "audiosr" : "flashsr";
+}
 
 bool SuperResService::supported()
 {
@@ -42,7 +53,7 @@ juce::String SuperResService::validate (const Request& req, juce::String* codeOu
     if (codeOut != nullptr) codeOut->clear ();
 
     const int m = (int) req.mode;
-    if (m != 1 && m != 2)
+    if (m < (int) Mode::FlashSR || m > (int) Mode::Custom)
         return bad ("invalid_mode", "Unknown super resolution mode " + juce::String (m) + ".");
     if (!sc::acpp::isKnownBackend (req.backend))
         return bad ("invalid_backend", "Unknown backend '" + req.backend + "' (expected cpu, cuda, vulkan or metal).");
@@ -59,7 +70,10 @@ juce::String SuperResService::validate (const Request& req, juce::String* codeOu
         return bad ("binary_missing", "The " + sc::acpp::binaryFileName () + " binary is missing.");
     if (!req.model.existsAsFile ())
         return bad ("model_missing", req.mode == Mode::AudioSR ? "The AudioSR model file is missing."
-                                                                : "The FlashSR model file is missing.");
+                                   : req.mode == Mode::Custom  ? "The model file is missing."
+                                                               : "The FlashSR model file is missing.");
+    if (const juce::String problem = sc::acpp::checkArguments (argumentsOf (req)); problem.isNotEmpty ())
+        return bad ("invalid_arguments", problem);
     return {};
 }
 
@@ -95,7 +109,6 @@ SuperResService::Result SuperResService::run (const Request& req, const Progress
                      + juce::String (sc::acpp::platformTag ()) + ").");
 
     const juce::File binary = req.binary == juce::File () ? sc::acpp::binaryPath () : req.binary;
-    const bool audioSR = req.mode == Mode::AudioSR;
 
     // 1. Write the input range as a float WAV at the source rate/channel
     //    count - both SR families downmix and resample to their native mono
@@ -121,7 +134,9 @@ SuperResService::Result SuperResService::run (const Request& req, const Progress
     const juce::File outWav = work.dir.getChildFile ("enhanced.wav");
     if (outWav.existsAsFile ()) outWav.deleteFile ();   // leftover from an earlier run
 
-    const juce::String label (audioSR ? "Running AudioSR" : "Running FlashSR");
+    const juce::String label (req.mode == Mode::AudioSR ? juce::String ("Running AudioSR")
+                              : req.mode == Mode::Custom ? "Running " + req.model.getFileNameWithoutExtension ()
+                                                         : juce::String ("Running FlashSR"));
     report (0.0, label + "...");
 
     sc::acpp::RunResult rr;
@@ -136,7 +151,7 @@ SuperResService::Result SuperResService::run (const Request& req, const Progress
             lastUi = now;
             report (-1.0, label + "  |  " + line);
         },
-        &rr, &err);
+        &rr, &err, argumentsOf (req));
 
     if (!ok)
     {
@@ -164,16 +179,18 @@ SuperResService::Result SuperResService::run (const Request& req, const Progress
     if (req.resampleToSourceRate && std::abs (trackRate - req.sourceRate) > 1e-6 * req.sourceRate)
     {
         report (-1.0, "Resampling the result to " + juce::String (req.sourceRate, 0) + " Hz...");
-        // Like the window always did: only the first (mono) track is resampled.
-        auto& t = tracks[0];
-        juce::AudioBuffer<float> in (1, (int) t.size ());
-        std::copy (t.begin (), t.end (), in.getWritePointer (0));
-        juce::AudioBuffer<float> out (1, (int) sc::Resampler::estimateOutputFrames (
-            (int64_t) t.size (), trackRate, req.sourceRate));
-        if (!sc::Resampler::resample (in, trackRate, req.sourceRate, out))
-            return fail ("io_error", "Could not resample the result to "
-                                         + juce::String (req.sourceRate, 0) + " Hz.");
-        t.assign (out.getReadPointer (0), out.getReadPointer (0) + out.getNumSamples ());
+        // Every track: a model the user added may give more than one.
+        for (auto& t : tracks)
+        {
+            juce::AudioBuffer<float> in (1, (int) t.size ());
+            std::copy (t.begin (), t.end (), in.getWritePointer (0));
+            juce::AudioBuffer<float> out (1, (int) sc::Resampler::estimateOutputFrames (
+                (int64_t) t.size (), trackRate, req.sourceRate));
+            if (!sc::Resampler::resample (in, trackRate, req.sourceRate, out))
+                return fail ("io_error", "Could not resample the result to "
+                                             + juce::String (req.sourceRate, 0) + " Hz.");
+            t.assign (out.getReadPointer (0), out.getReadPointer (0) + out.getNumSamples ());
+        }
         trackRate = req.sourceRate;
     }
 

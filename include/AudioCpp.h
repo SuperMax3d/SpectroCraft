@@ -15,6 +15,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "AcppArguments.h"
+
 #include <functional>
 #include <optional>
 #include <string>
@@ -51,7 +53,8 @@ bool platformSupported();
     wherever the CLI does). */
 std::vector<std::string> supportedPlatformTags();
 
-/** All sam-audio-*.gguf model files in d, sorted by name. */
+/** All sam-audio-*.gguf model files in d, and the .gguf files of any name whose
+    metadata says sam_audio (issue #321), sorted by name. */
 std::vector<juce::File> listModels(const juce::File& d = {});
 
 /** All *.gguf model files in d/HTDemucs-6stems-GGUF (the htdemucs_6stems family), sorted by name. */
@@ -82,6 +85,24 @@ juce::File flashSrModelFile(const juce::File& d = {});
 
 /** All *.gguf files in d/AudioSR-GGUF, sorted by name. */
 std::vector<juce::File> listAudioSRModels(const juce::File& d = {});
+
+// ---------------------------------------------------------------------------
+// Models the user adds, and the arguments (issue #321).
+// ---------------------------------------------------------------------------
+
+/** The folder that holds a model family's files (modelOptions names, plus
+    "gencustom" / "speechcustom": Generate AI's / Generate Speech's added
+    models). A model file put there is listed. "sam" is d itself. */
+juce::File modelFolder(const juce::String& family, const juce::File& d = {});
+
+/** The CLI's --family for a modelOptions family ("whinehiss" -> "htdemucs");
+    "" for the custom families, whose models say it themselves. */
+juce::String cliFamilyFor(const juce::String& family);
+
+/** The arguments a family's runs use until the user changes them (see
+    AcppArguments.h). `model`: a GGUF that says it is of another family than
+    the mode's gets that one (the tool refuses a wrong --family). */
+juce::String defaultArguments(const juce::String& family, const juce::File& model = {});
 
 /** One downloadable super-resolution model file (path relative to dir()). */
 struct SuperResModelSpec
@@ -251,6 +272,16 @@ std::vector<GenModelSpec> speechChoices();
 /** The model with that id, if any (generation or speech). */
 std::optional<GenModelSpec> generationSpec(const juce::String& id);
 
+/** Generate AI's (speech: Generate Speech's) models the user added, sorted by
+    name: the .gguf files of modelFolder ("gencustom" / "speechcustom"). id
+    "custom/<file name>", label the file's name, family from the file ("" when
+    it does not say); no URL, no licence. A speech model takes the first voice
+    of an embeddings folder beside it, if there is one. */
+std::vector<GenModelSpec> customGenerationModels(bool speech, const juce::File& d = {});
+
+/** True for the id of a model the user added. */
+inline bool isCustomModelId(const std::string& id) { return id.rfind ("custom/", 0) == 0; }
+
 /** Full argument vector for one text-to-speech run (issue #238):
     --task tts --family <f> --model <m> --backend <b> --voice-id <v>
     --text <text> --out <o> --log */
@@ -286,12 +317,21 @@ struct ModelOption
     struct Extra { juce::String url; juce::File dest; int64_t sizeBytes = 0; };
     std::vector<Extra> extras;
     bool installed() const { return file != juce::File(); }
+    /** Not one of the app's downloads: put there by the user. */
+    bool custom() const { return url.isEmpty(); }
 };
+
+/** The settings key of a model's own arguments (Settings::acppArguments): the
+    family for the app's models (one set for all its versions), the family and
+    the file's name for a model the user added. */
+juce::String argumentsKey(const juce::String& family, const ModelOption* model);
 
 /** Families: a GenModelSpec id (its one file), "sam" (Sam Audio), "demucs6" (htdemucs_6stems), "demucsft"
     (htdemucs_ft), "whinehiss" (htdemucs-whine-hiss_v1), "whinehissclickbump"
     (htdemucs-whine-hiss-click-bump_v1), "whinehissv2" (htdemucs-whine-hiss_v2),
-    "clicksspeech" (htdemucs-whine-hiss_clicks_speech_v1), "flashsr", "audiosr".
+    "clicksspeech" (htdemucs-whine-hiss_clicks_speech_v1), "flashsr", "audiosr";
+    "stemcustom" / "srcustom" (issue #321): any other separation / enhancement
+    model of audio.cpp, added by the user.
     The download
     catalogue's versions first, in its order (installed or not), then the
     installed files the catalogue does not know. The manual families
@@ -405,7 +445,8 @@ bool removeInstalledBinary(const juce::File& d = {});
 juce::StringArray installedRuntimeLibraries(const juce::File& d = {});
 
 // ---------------------------------------------------------------------------
-// CLI invocation.
+// CLI invocation. The run functions take the user's own arguments (issue #321,
+// a template of AcppArguments.h) last; empty = the ones documented here.
 // ---------------------------------------------------------------------------
 
 /** One include/exclude time range for a description. Times are in seconds
@@ -465,20 +506,24 @@ bool runStemSeparation(const juce::File& binary, const juce::File& model,
                        const juce::File& outDir,
                        const std::function<bool()>& shouldContinue,
                        const std::function<void(const juce::String&)>& onLogLine,
-                       RunResult* resOut, std::string* errOut);
+                       RunResult* resOut, std::string* errOut,
+                       const juce::String& arguments = {});
 
 /** Blocking run of the plain separation task (call from a worker thread). Same polling/cancellation contract as runStemSeparation; on success outDir holds one named .wav file per stem. */
 bool runSepTask(const juce::File& binary, const juce::String& family, const juce::File& model,
                 const juce::String& backend, const juce::File& audioIn, const juce::File& outDir,
                 const std::function<bool()>& shouldContinue,
                 const std::function<void(const juce::String&)>& onLogLine,
-                RunResult* resOut, std::string* errOut);
+                RunResult* resOut, std::string* errOut,
+                const juce::String& arguments = {});
 
 /** Full argument vector (exe path excluded) for one super-resolution run:
     FlashSR (mode 1): --task s2s --family builtin_audio_utils --model <m>
         --load-option utility=flashsr --backend <b> --audio <a> --out <o> --log
     AudioSR (mode 2): --task s2s --family audiosr --model <m>
-        --backend <b> --audio <a> --out <o> --log */
+        --backend <b> --audio <a> --out <o> --log
+    A model the user added (mode 3, issue #321): as AudioSR, with the family
+    its file names; empty when it names none. */
 juce::StringArray buildSuperResCliArgs(int mode, const juce::File& model,
                                        const juce::String& backend,
                                        const juce::File& audioIn, const juce::File& outWav);
@@ -492,7 +537,8 @@ bool runSuperResTask(const juce::File& binary, int mode, const juce::File& model
                      const juce::File& outWav,
                      const std::function<bool()>& shouldContinue,
                      const std::function<void(const juce::String&)>& onLogLine,
-                     RunResult* resOut, std::string* errOut);
+                     RunResult* resOut, std::string* errOut,
+                     const juce::String& arguments = {});
 
 /** Blocking generation run (call from a worker thread). Same polling/
     cancellation contract as runStemSeparation; on success outWav holds the
@@ -502,13 +548,15 @@ bool runGenerateTask(const juce::File& binary, const GenModelSpec& spec, const j
                      int64_t seed, const juce::File& outWav,
                      const std::function<bool()>& shouldContinue,
                      const std::function<void(const juce::String&)>& onLogLine,
-                     RunResult* resOut, std::string* errOut);
+                     RunResult* resOut, std::string* errOut,
+                     const juce::String& arguments = {});
 
 /** Blocking text-to-speech run (issue #238; same contract as runGenerateTask). */
 bool runSpeechTask(const juce::File& binary, const GenModelSpec& spec, const juce::File& model,
                    const juce::String& backend, const juce::String& text, const juce::File& outWav,
                    const std::function<bool()>& shouldContinue,
                    const std::function<void(const juce::String&)>& onLogLine,
-                   RunResult* resOut, std::string* errOut);
+                   RunResult* resOut, std::string* errOut,
+                   const juce::String& arguments = {});
 
 }} // namespace sc::acpp

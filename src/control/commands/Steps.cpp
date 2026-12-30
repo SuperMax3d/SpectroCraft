@@ -364,6 +364,7 @@ bool checkAiSteps (Context& ctx, std::vector<sc::ActionStep>& steps, Outcome& er
         {
             juce::StringArray ids;
             for (const auto& c : cat.entries()) if (c.family == fam) ids.add (c.id);
+            for (const auto& c : cat.customEntries()) if (c.family == fam) ids.add (c.id);
             error = invalid ("step.params.modelId", "one of [" + ids.joinIntoString (", ") + "]",
                              "unknown " + s.type + " model \"" + juce::String (id) + "\"");
             return false;

@@ -279,12 +279,17 @@ void Application::loadSettings ()
     settings.acppBackend        = std::clamp ((int) recentStore->getIntValue ("acpp_backend", 1), 1,
                                               (int) sc::acpp::backendChoices ().size ());
     settings.acppExtractOriginal = recentStore->getIntValue ("acpp_extract_orig", 1) != 0;
-    settings.stemSepMode        = std::clamp ((int) recentStore->getIntValue ("stem_sep_mode", 1), 1, 7);
+    settings.stemSepMode        = std::clamp ((int) recentStore->getIntValue ("stem_sep_mode", 1), 1, 8);
     settings.acppModel6         = recentStore->getValue ("acpp_model_6", juce::String ());
     settings.acppModelWH        = recentStore->getValue ("acpp_model_wh", juce::String ());
     settings.acppModelWHCB      = recentStore->getValue ("acpp_model_whcb", juce::String ());
     settings.acppModelWHV2      = recentStore->getValue ("acpp_model_whv2", juce::String ());
     settings.acppModelCSS       = recentStore->getValue ("acpp_model_css", juce::String ());
+    settings.acppModelCustom    = recentStore->getValue ("acpp_model_custom", juce::String ());
+    settings.acppArguments.clear ();   // issue #321: {"<key>": "<template>"}
+    if (const auto args = juce::JSON::parse (recentStore->getValue ("acpp_arguments", juce::String ())); auto* o = args.getDynamicObject ())
+        for (const auto& p : o->getProperties ())
+            settings.acppArguments.set (p.name.toString (), p.value.toString ());
     settings.stemSepOutputMode  = std::clamp ((int) recentStore->getIntValue ("stem_sep_output", 1), 1, 3);
     settings.markersFolder      = recentStore->getValue ("markers_folder", juce::String ());
     // The Media panel's options (issue #142); a new user gets the defaults.
@@ -313,7 +318,7 @@ void Application::loadSettings ()
         settings.resampleChanPresets[i] = c >= 1 && c <= 512 ? c : (int) i + 1;
     }
     // Super Resolution (Effects menu).
-    settings.superResMode       = std::clamp ((int) recentStore->getIntValue ("super_res_mode", 1), 1, 2);
+    settings.superResMode       = std::clamp ((int) recentStore->getIntValue ("super_res_mode", 1), 1, 3);
     settings.superResModel      = recentStore->getValue ("super_res_model", juce::String ());
     settings.superResOutputMode = std::clamp ((int) recentStore->getIntValue ("super_res_output", 1), 1, 3);
     // Generate AI (Effects menu, issue #131).
@@ -459,6 +464,16 @@ void Application::saveSettings ()
     recentStore->setValue ("acpp_model_whcb", settings.acppModelWHCB);
     recentStore->setValue ("acpp_model_whv2", settings.acppModelWHV2);
     recentStore->setValue ("acpp_model_css", settings.acppModelCSS);
+    recentStore->setValue ("acpp_model_custom", settings.acppModelCustom);
+    if (settings.acppArguments.size () > 0)   // issue #321
+    {
+        const juce::var args (new juce::DynamicObject ());
+        for (const auto& key : settings.acppArguments.getAllKeys ())
+            args.getDynamicObject ()->setProperty (juce::Identifier (key), settings.acppArguments[key]);
+        recentStore->setValue ("acpp_arguments", juce::JSON::toString (args, true));
+    }
+    else
+        recentStore->removeValue ("acpp_arguments");
     recentStore->setValue ("stem_sep_output", settings.stemSepOutputMode);
     recentStore->setValue ("markers_folder", settings.markersFolder);
     recentStore->setValue ("media_subfolders", settings.mediaSubfolders);
@@ -5458,7 +5473,7 @@ bool Application::noiseSuppress (const std::string& modelId, const std::string& 
                 origCopy[(size_t) ch] = data[(size_t) ch];
 
     // The pipeline works on this copy; it is only committed on success.
-    const bool ok = (modelId == "deepfilternet2" || modelId == "deepfilternet3")
+    const bool ok = sc::isDeepFilterModel (modelId)
         ? sc::runDeepFilterPipeline (modelId, device, audioEngine().sampleRate (), nch,
                                      data, attenLimDb, df3PostFilter,
                                      onProgress, &err, &visibleChans (*this))
@@ -5861,7 +5876,8 @@ bool Application::transcribe (const std::string& modelId, const std::string& lan
     auto& mm = sc::ai::ModelManager::instance ();
     const sc::ai::ModelSpec* spec = mm.find (modelId);
     if (spec == nullptr)
-        return fail ("Unknown transcription model: " + juce::String (modelId));
+        return fail (sc::ai::ModelManager::isCustomId (modelId) ? juce::String (mm.unknownModelText (modelId))
+                                                                 : "Unknown transcription model: " + juce::String (modelId));
 
     // Install phase → progress [0, 0.15) (skipped when auto-download is off
     // and the model is already present).
@@ -5874,10 +5890,7 @@ bool Application::transcribe (const std::string& modelId, const std::string& lan
             { return onProgress == nullptr || onProgress (0.15f * f); }, &err))
         return fail (err);
 
-    // Model file: ggml-<name>.bin.
-    const juce::File dir = mm.dirFor (modelId);
-    const std::string baseName = modelId.substr (std::string ("whisper-").size ());
-    const juce::File ggmlModel = dir.getChildFile ("ggml-" + baseName + ".bin");
+    const juce::File ggmlModel = mm.mainFile (*spec);   // ggml-<name>.bin, or the user's own
 
     sc::ai::WhisperTranscriber::Options opts;
     opts.language  = language;
@@ -5996,7 +6009,8 @@ bool Application::batchTranscribeFolder (const juce::File& folder,
     auto& mm = sc::ai::ModelManager::instance ();
     const sc::ai::ModelSpec* spec = mm.find (modelId);
     if (spec == nullptr)
-        return fail ("Unknown transcription model: " + juce::String (modelId));
+        return fail (sc::ai::ModelManager::isCustomId (modelId) ? juce::String (mm.unknownModelText (modelId))
+                                                                 : "Unknown transcription model: " + juce::String (modelId));
 
     // Install the model once, up front (progress [0, 0.05]).
     std::string err;
@@ -6008,10 +6022,7 @@ bool Application::batchTranscribeFolder (const juce::File& folder,
             { return onProgress == nullptr || onProgress (0.05f * f); }, &err))
         return fail (err);
 
-    // Model file: ggml-<name>.bin.
-    const juce::File dir = mm.dirFor (modelId);
-    const std::string baseName = modelId.substr (std::string ("whisper-").size ());
-    const juce::File ggmlModel = dir.getChildFile ("ggml-" + baseName + ".bin");
+    const juce::File ggmlModel = mm.mainFile (*spec);   // ggml-<name>.bin, or the user's own
 
     sc::ai::WhisperTranscriber::Options opts;
     opts.language  = language;

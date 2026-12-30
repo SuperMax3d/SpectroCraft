@@ -36,9 +36,11 @@ struct StemService
                                    // whine/hiss/click/bump stems (single .gguf file)
         HtWhineHissV2        = 6,  // htdemucs-whine-hiss_v2: whine + hiss stems,
                                    // high-capacity variant (single .gguf file)
-        HtClicksSpeech       = 7   // htdemucs-whine-hiss_clicks_speech_v1:
+        HtClicksSpeech       = 7,  // htdemucs-whine-hiss_clicks_speech_v1:
                                    // speech/whines/hiss/click_bump stems
                                    // (single .gguf file)
+        Custom               = 8   // a model the user added, of any separation
+                                   // family of audio.cpp (issue #321)
         // A new mode goes last: move validate()'s upper bound to it and add
         // it to testHardeningStemServiceValidation (issue #136).
     };
@@ -56,7 +58,9 @@ struct StemService
         Mode mode = Mode::SamAudio;
         std::vector<Description> descriptions;   // SamAudio only (blank texts are invalid)
         juce::File binary;                       // empty = sc::acpp::binaryPath()
-        juce::File model;                        // .gguf file (modes 1, 2, 4, 5) or folder (mode 3)
+        juce::File model;                        // .gguf file, or folder (mode 3)
+        juce::String arguments;                  // the user's own command line (AcppArguments.h, issue #321);
+                                                 // empty = sc::acpp::defaultArguments
         juce::String backend = "cpu";            // "cpu" | "cuda" | "vulkan" | "metal"
         bool extractFromOriginal = true;         // SamAudio: false = chain on the previous residual
         double extStartSecs = 0.0;               // document time of input frame 0
@@ -101,12 +105,16 @@ struct StemService
     /** Empty when the request can run; otherwise a user-facing reason, and
         *codeOut receives a stable code: invalid_mode, no_description,
         invalid_backend, binary_missing, model_missing, empty_input,
-        ragged_input, invalid_rate, invalid_range. Checks files on disk. */
+        ragged_input, invalid_rate, invalid_range, invalid_arguments. Checks
+        files on disk. */
     static juce::String validate (const Request& req, juce::String* codeOut = nullptr);
+
+    /** The mode's sc::acpp::modelOptions family ("sam", "demucs6", ...). */
+    static juce::String familyOf (Mode mode);
 
     /** BLOCKING - call from a worker thread. Never touches the UI.
 
-        The htdemucs families need stereo input: a mono range is duplicated to
+        The htdemucs families (and the user's own models) need stereo input: a mono range is duplicated to
         L=R for the run and every stem comes back downmixed to mono; a file
         with more than two channels is processed channel by channel (each
         source channel duplicated to its own stereo run) and every stem comes
