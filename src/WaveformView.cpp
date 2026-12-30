@@ -194,6 +194,7 @@ static void showViewContextMenu (Application& app, int sessionClip, int sessionL
     const bool hasPath = app.doc() != nullptr
                          && ! app.doc()->file.getFullPathName().isEmpty();
     m.addItem (CtxOpenFolder, "Open Containing Folder", hasPath, false);
+    m.addItem (CtxCopyFullFilename, "Copy Full Filename", hasPath, false);   // issue #315
 
     if (const int sel = m.showMenu (juce::PopupMenu::Options().withMousePosition());
         sel != 0)

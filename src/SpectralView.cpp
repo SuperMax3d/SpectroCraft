@@ -334,6 +334,7 @@ juce::PopupMenu SpectralView::contextMenuFor (Application& app, double clickT, d
     const bool hasPath = app.doc() != nullptr
                          && ! app.doc()->file.getFullPathName().isEmpty();
     m.addItem (CtxOpenFolder, "Open Containing Folder", hasPath, false);
+    m.addItem (CtxCopyFullFilename, "Copy Full Filename", hasPath, false);   // issue #315
 
     // Frequency-axis extras: an "FFT Size" submenu with the size ladder
     // (same steps and shortcuts as Alt+Shift+= / Alt+Shift+-), an "Auto (N)"

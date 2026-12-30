@@ -32111,6 +32111,7 @@ static void testWriteDataToNewChannels()
 #include "regression/selection_199.inc"     // spectral selections: Line points, crossing lines, polygon, ellipse, cursors (#199)
 #include "regression/round_201.inc"         // round Paintbrush and Line points, G for Line (#201)
 #include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
+#include "regression/copy_filename_315.inc" // Copy Full Filename in the file menus (#315)
 #include "regression/playhead_186.inc"      // a Rectangle / Lasso click moves the playhead like the Time Range tool (#186)
 #include "regression/move_no_select_253.inc" // Move (V) makes no selection, whatever tool was chosen before (#253)
 #include "regression/cursors_205.inc"       // the spectrogram tools' mouse pointers (#205)
@@ -32461,6 +32462,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("file menus: right-click on an Open Recent item (#188)", testRecentFileMenu188);
     SC_RUN_TEST ("file menus: right-click on a Loaded Files item (#188)", testLoadedFileMenu188);
     SC_RUN_TEST ("file menus: the right-click tracker (#188)", testMenuPressTracker188);
+    SC_RUN_TEST ("file menus: Copy Full Filename (#315)", testCopyFullFilename315);
     SC_RUN_TEST ("rectangle / lasso click moves the playhead (#186)", testToolClickMovesPlayhead186);
     SC_RUN_TEST ("move tool: no selection, whatever tool was chosen before (#253)", testMoveToolMakesNoSelection253);
     SC_RUN_TEST ("tool cursors: the pictures (#205)", testToolCursorPictures205);
