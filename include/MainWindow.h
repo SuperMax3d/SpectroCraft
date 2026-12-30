@@ -102,6 +102,7 @@ private:
 
     Mode mode_ = Mode::TimeStretch;
     double refDur_ = 1.0;
+    bool durationTyped_ = false;   // the duration field was edited last, not the factor
     sc::cat::Analysis analysis_;
     bool analysisOk_ = false;
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>> (true);

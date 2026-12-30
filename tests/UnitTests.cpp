@@ -20620,6 +20620,23 @@ static void testCatDialog()
     };
     shot ("cat_stretch.png");
 
+    // Typing once the analysis is there: the preview and the box follow, the
+    // number typed stays as it is and is the one used.
+    durEd->setText ("4", false);
+    if (durEd->onTextChange) durEd->onTextChange ();
+    CHECK (!asSections->isEnabled () && !panel->markSections () && panel->getResultText ().startsWith ("Target duration: 4 s"),
+          "typing a longer duration greys the box: " + panel->getResultText ());
+    durEd->setText ("1.37", false);
+    if (durEd->onTextChange) durEd->onTextChange ();
+    CHECK (asSections->isEnabled () && panel->markSections () && panel->getResultText ().startsWith ("Target duration: 1.37 s"),
+          "typing a shorter one offers it: " + panel->getResultText ());
+    scPumpUntil ([] { return false; }, 100);   // a posted message would write the field again
+    CHECK (durEd->getText () == "1.37" && std::abs (panel->getSpeedFactor () * 1.37 - 2.0) < 1e-12,
+          "the duration typed is the one used: " + durEd->getText ());
+    facEd->setText ("1.6", false);
+    if (facEd->onTextChange) facEd->onTextChange ();
+    CHECK (panel->getSpeedFactor () == 1.6 && durEd->getText () == "1.25", "then the factor typed: " + durEd->getText ());
+
     // Switch to Reduce Gaps: percentile row appears and the preview switches.
     // Synchronous notification instead of the async one + a 50 ms pump.
     combo->setSelectedId (2, juce::sendNotificationSync);

@@ -10515,18 +10515,24 @@ void CatTimeScalePanel::setMode (Mode m)
     refreshResult ();
 }
 
+// The other field follows without a change message of its own: it would write
+// the field being typed in again, from a rounded number.
 void CatTimeScalePanel::syncFromDuration ()
 {
+    durationTyped_ = true;
     double d;
     if (parseGainDbText (durRow_->editor()->getText (), d) && d > 0.0)
-        facRow_->editor()->setText (formatWeightText (refDur_ / d));
+        facRow_->editor()->setText (formatWeightText (refDur_ / d), false);
+    refreshResult ();
 }
 
 void CatTimeScalePanel::syncFromFactor ()
 {
+    durationTyped_ = false;
     double f;
     if (parseGainDbText (facRow_->editor()->getText (), f) && f > 0.0)
-        durRow_->editor()->setText (formatWeightText (refDur_ / f));
+        durRow_->editor()->setText (formatWeightText (refDur_ / f), false);
+    refreshResult ();
 }
 
 void CatTimeScalePanel::refreshResult ()
@@ -10591,13 +10597,13 @@ void CatTimeScalePanel::timerCallback ()
 
 double CatTimeScalePanel::getSpeedFactor () const
 {
-    double f = -1.0;
-    if (parseGainDbText (facRow_->editor()->getText (), f) && f > 0.0)
-        return f;
-    double d = -1.0;
-    if (parseGainDbText (durRow_->editor()->getText (), d) && d > 0.0)
+    double f = -1.0, d = -1.0;
+    const bool haveF = parseGainDbText (facRow_->editor()->getText (), f) && f > 0.0;
+    const bool haveD = parseGainDbText (durRow_->editor()->getText (), d) && d > 0.0;
+    // The field typed in, not the rounded number it gave the other one.
+    if (haveD && (durationTyped_ || ! haveF))
         return refDur_ / d;
-    return 1.0;   // invalid input: no change
+    return haveF ? f : 1.0;   // invalid input: no change
 }
 
 double CatTimeScalePanel::getPercentile () const
