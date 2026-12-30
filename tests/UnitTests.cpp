@@ -17474,6 +17474,23 @@ static void testWhisperPipeline()
     CHECK (ok, juce::String ("whisper pipeline ran: ") + err);
     if (ok)
         std::cerr << "    whisper segments on tone: " << segs.size() << "\n";
+
+    // Language "Auto" transcribes too (issue #321): whisper.cpp stopped once it
+    // had found the language, so the first region had no text, and English was
+    // never remembered for the next ones. Its own progress starts with the text.
+    sc::ai::WhisperTranscriber wt;
+    CHECK (wt.load (ggmlModel, &err), "whisper auto language: model loaded " + juce::String (err));
+    std::vector<float> pcm (32000);
+    for (size_t i = 0; i < pcm.size (); ++i)
+        pcm[i] = 0.2f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * (double) i / 16000.0);
+    int progressCalls = 0;
+    std::vector<sc::ai::WhisperSegment> found;
+    opts.language = "auto";
+    CHECK (wt.transcribeRegion (pcm.data (), (int) pcm.size (), opts, {}, 0.0, found,
+                                [&progressCalls] (float, const std::string&) { ++progressCalls; return true; }, &err),
+           "whisper auto language: ran " + juce::String (err));
+    CHECK (progressCalls > 0, "whisper auto language: it goes on to the text after finding the language");
+    CHECK (! wt.lastDetectedLanguage ().empty (), "whisper auto language: the language is remembered, English too");
 }
 
 // Phase 4: batch folder transcription — headless WAV scan, SCTT written back

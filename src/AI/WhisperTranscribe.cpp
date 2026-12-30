@@ -118,7 +118,7 @@ bool WhisperTranscriber::transcribe(const float* samples, int nSamples, const Op
     const std::string lang = opts.language.empty () || opts.language == "auto"
                               ? std::string ("") : opts.language;
     params.language       = lang.empty () ? nullptr : lang.c_str ();
-    params.detect_language= lang.empty ();
+    params.detect_language= false;   // true = detect only, no text; no language given is enough to detect it
     params.translate      = opts.translate;
 
     params.n_threads = opts.threads > 0 ? opts.threads
@@ -180,7 +180,7 @@ bool WhisperTranscriber::transcribeRegion(const float* samples, int nSamples, co
     const std::string lang = languageIn.empty () || languageIn == "auto"
                               ? std::string ("") : languageIn;
     params.language       = lang.empty () ? nullptr : lang.c_str ();
-    params.detect_language= lang.empty ();
+    params.detect_language= false;   // true = detect only, no text; no language given is enough to detect it
     params.translate      = opts.translate;
 
     params.n_threads = opts.threads > 0 ? opts.threads
@@ -206,7 +206,7 @@ bool WhisperTranscriber::transcribeRegion(const float* samples, int nSamples, co
     if (lang.empty ())
     {
         const int id = rt.langId (_ctx);
-        if (id > 0 && id < rt.langMaxId ())
+        if (id >= 0 && id <= rt.langMaxId ())   // 0 is English
         {
             const char* s = rt.langStr (id);
             if (s != nullptr) _lastLang = s;
