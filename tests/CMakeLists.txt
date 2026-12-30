@@ -18,6 +18,7 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/SignalGenerator.cpp
         ${CMAKE_SOURCE_DIR}/src/TimeStretch.cpp   # SoundTouch tempo-change wrapper
         ${CMAKE_SOURCE_DIR}/src/ContentAwareTimeScale.cpp   # content-aware time scaling (STFT gap analysis)
+        ${CMAKE_SOURCE_DIR}/src/MusicRemix.cpp   # Smart Music Remix: beats, likeness, passages (issue #317)
         ${CMAKE_SOURCE_DIR}/src/FilterEQ.cpp      # FFT zero-phase curve equaliser
         ${CMAKE_SOURCE_DIR}/src/Envelope.cpp      # amplitude-over-time envelope effect
         ${CMAKE_SOURCE_DIR}/src/AxisScale.cpp     # per-file axis entries (the Scale form's model)
@@ -70,6 +71,7 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/MusicSheetPanel.cpp
         ${CMAKE_SOURCE_DIR}/src/MusicTrack.cpp
         ${CMAKE_SOURCE_DIR}/src/ApplicationMusic.cpp
+        ${CMAKE_SOURCE_DIR}/src/ApplicationTimeScale.cpp
         ${CMAKE_SOURCE_DIR}/src/ApplicationSections.cpp
         ${CMAKE_SOURCE_DIR}/src/PitchCorrect.cpp
         ${CMAKE_SOURCE_DIR}/src/NoteSynth.cpp

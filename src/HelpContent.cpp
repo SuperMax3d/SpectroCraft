@@ -200,7 +200,9 @@ const std::vector<Topic>& topics()
         { "e-eq", "effects", "Filter / EQ and envelope",
           "The EQ draws a curve of gain against frequency; the envelope draws gain against time.", {} },
         { "e-time", "effects", "Time stretch and resample",
-          "**Time Stretch** changes the length without changing the pitch. **Resample** (F11) changes the sample rate.", {} },
+          "**Time Stretch** changes the length without changing the pitch. Its **Smart Music Remix** mode keeps the tempo "
+          "too: it finds the passages of the music that sound alike and leaves out, or plays again, what is between "
+          "them. **Resample** (F11) changes the sample rate.", {} },
         { "e-ai", "effects", "AI tools",
           "Noise suppression, stem separation (voices, drums, bass...), super resolution (restores high "
           "frequencies). They download their models the first time.", {} },

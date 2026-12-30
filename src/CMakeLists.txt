@@ -26,6 +26,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/SignalGenerator.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/TimeStretch.cpp   # SoundTouch tempo-change wrapper
         ${CMAKE_CURRENT_SOURCE_DIR}/ContentAwareTimeScale.cpp   # content-aware time scaling (STFT gap analysis)
+        ${CMAKE_CURRENT_SOURCE_DIR}/MusicRemix.cpp   # Smart Music Remix: beats, likeness, passages (issue #317)
         ${CMAKE_CURRENT_SOURCE_DIR}/FilterEQ.cpp      # FFT zero-phase curve equaliser
         ${CMAKE_CURRENT_SOURCE_DIR}/Envelope.cpp      # amplitude-over-time envelope effect
         ${CMAKE_CURRENT_SOURCE_DIR}/AxisScale.cpp     # per-file axis entries (the Scale form's model)
@@ -79,6 +80,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/MusicSheetPanel.cpp   # ... the panel
         ${CMAKE_CURRENT_SOURCE_DIR}/MusicTrack.cpp        # ... the dedicated track
         ${CMAKE_CURRENT_SOURCE_DIR}/ApplicationMusic.cpp  # ... the actions on the active file
+        ${CMAKE_CURRENT_SOURCE_DIR}/ApplicationTimeScale.cpp   # content-aware time scaling of the active file (issue #316)
         ${CMAKE_CURRENT_SOURCE_DIR}/ApplicationSections.cpp  # collapsible sections on the time axis (issue #283)
         ${CMAKE_CURRENT_SOURCE_DIR}/PitchCorrect.cpp      # ... the Autotune: pitch curves, SoundTouch / PSOLA shift (the #227 review)
         ${CMAKE_CURRENT_SOURCE_DIR}/NoteSynth.cpp         # ... the notes played (a small synthesizer, Max's comment on PR #227)

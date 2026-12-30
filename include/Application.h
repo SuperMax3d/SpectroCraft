@@ -2,6 +2,7 @@
 // SpectroCraft - Application state (owns documents, views, markers, undo)
 #include <JuceHeader.h>
 #include "ContentAwareTimeScale.h"
+#include "MusicRemix.h"
 #include "Settings.h"
 #include "AudioEngine.h"
 #include "SpectralEngine.h"
@@ -1031,6 +1032,9 @@ public:
         the sections it overlaps. Returns its index, -1: no document or a range
         too short. */
     int addCollapsibleSection (juce::Range<double> range);
+    /** The same for many ranges at once, all collapsed when asked (issue #316).
+        Returns how many were long enough to make a section. */
+    int addCollapsibleSections (const std::vector<juce::Range<double>>& ranges, bool collapsed);
     /** Collapses or expands section `index` / every section, or removes one.
         The time window keeps its start and its shown length (seconds per
         pixel): a collapsed section's time is skipped, the next part slides in.
@@ -1038,6 +1042,7 @@ public:
     bool setSectionCollapsed (int index, bool collapsed);
     bool setAllSectionsCollapsed (bool collapsed);
     bool removeCollapsibleSection (int index);
+    bool removeAllCollapsibleSections();
     /** Gives the active document's engine its collapsed sections: playback
         skips them (AudioEngine::setPlaybackSkips; PR #287). Called by play()
         and after a change of the sections, and while playing by MainWindow's
@@ -1406,42 +1411,90 @@ public:
         of the time selection, or of the whole file when nothing is selected.
         percentChange uses Audacity semantics (+ faster / - slower). The file
         length changes; markers, saved spectral selections and FFT snapshots
-        are warped through onTimeRangeStretched. One undoable step restores
+        are warped through onTimeWarped. One undoable step restores
         both content and length. A spectral selection is ignored (this is a
         time-domain edit). */
     bool timeStretch (float percentChange, std::string* errOut = nullptr);
 
-    /** Content Aware Time Scale - analysis pass only: runs the STFT gap
-        analysis over the active range (time selection or whole file).
-        Used by the dialog's live "resulting duration" preview. Returns false
-        when the range is too short or too large to analyse in memory. */
+    // ---- Content Aware Time Scale (src/ApplicationTimeScale.cpp, issue #316) ----
+    // All of it works on the time selection, or on the whole file without one;
+    // a spectral selection is ignored (these are time-domain edits). `known`
+    // may give the range's analysis when it was already made (the dialog's).
+
+    /** The analysis alone, for the dialog's live preview. Returns false when
+        the range is too short or too large to analyse in memory. */
     bool catAnalyzeActiveRange (sc::cat::Analysis& out);
 
-    /** Content Aware Time Scale - the effect itself: changes the duration of
-        the time selection (or whole file) by removing/duplicating stable
-        segments found from STFT frame-to-frame magnitude differences.
-        reduceGaps: delete every gap whose change is below `percentile` (0-100)
-        of all gaps. Otherwise stretch by `speedFactor` (> 1 = shorter/faster,
-        < 1 = longer/slower). One undoable step; timeline state is warped.
-        A spectral selection is ignored (this is a time-domain edit). */
+    /** The effect: changes the duration by removing or repeating the segments
+        whose joins are heard the least.
+        reduceGaps: delete every run of gaps whose change is below `percentile`
+        (0-100) of all gaps. Otherwise go to 1 / `speedFactor` of the duration
+        (> 1 = shorter, < 1 = longer), to the sample wherever the sound allows.
+        One undoable step; markers and everything else tied to the timeline
+        stay on the audio they belong to. */
     bool contentAwareTimeScale (bool reduceGaps, double percentile, double speedFactor,
-                                std::string* errOut = nullptr);
+                                std::string* errOut = nullptr, const sc::cat::Analysis* known = nullptr);
 
-    /** Content Aware Time Scale - "mark only" mode: runs the same Reduce Gaps
-        analysis over the active range and adds one region marker per removable
-        gap run instead of deleting any audio. Returns the number of markers
-        added, or -1 on error (errOut set). The audio is left untouched; like
-        manual marker insertion this does not create an undo step. */
+    /** The same cuts marked as collapsed collapsible sections instead: the
+        views and playback skip them, the audio stays. Returns how many were
+        made, -1 on error (errOut set), also when speedFactor would lengthen.
+        Like any section, not an undo step. */
+    int contentAwareMarkSections (bool reduceGaps, double percentile, double speedFactor,
+                                  std::string* errOut = nullptr, const sc::cat::Analysis* known = nullptr);
+
+    /** "Mark only": one region marker per run of gaps Reduce Gaps would
+        remove, the audio left untouched. Returns the number of markers added,
+        or -1 on error (errOut set). Like manual markers, not an undo step. */
     int contentAwareMarkRemovals (double percentile, std::string* errOut = nullptr);
 
-    /** Content Aware Time Scale - "export variation" mode: runs the same STFT
-        gap analysis over the active range and writes the per-gap amount of
-        spectral change (normalised to [0,1]) as a single parameter in a new
-        table ("CAT Variation", numbered when one already exists). One row per
-        gap, placed at the gap centre in document time. The audio is left
-        untouched; like mark-only this does not create an undo step.
-        Returns false on error (errOut set). */
-    bool contentAwareExportVariation (std::string* errOut = nullptr);
+    /** "Export Variation": how much the sound changes at each moment, as a new
+        table ("CAT Variation", numbered when one already exists) with one row
+        per gap at its centre: "Variation" (frame-to-frame change, normalised
+        to [0, 1] over the range) and "Change Index" (0-100, sc::cat::
+        changeIndex over windowSecs: comparable between ranges and files). Not
+        an undo step. Returns false on error (errOut set). */
+    bool contentAwareExportVariation (std::string* errOut = nullptr, double windowSecs = 0.25);
+
+    // ---- Smart Music Remix (Time Stretch's other mode, issue #317) ----
+    // Same range and same rules as above. The engine is include/MusicRemix.h.
+
+    struct RemixOptions
+    {
+        double seconds = 0.0;          // the duration asked for
+        sc::remix::Settings settings;
+        bool exact = false;            // the rest by a slight tempo change (kMaxRemixTempo at most)
+    };
+    static constexpr double kMaxRemixTempo = 8.0;   // per cent
+    /** From the params of a musicRemix step (src/Actions.cpp). */
+    static RemixOptions remixOptionsFrom (const juce::var& params);
+
+    /** What the remix would do, for a live preview: plan() and the tempo change
+        that `exact` adds. */
+    struct RemixPreview
+    {
+        sc::remix::Plan plan;
+        double seconds = 0.0;          // the result's duration
+        double tempoPercent = 0.0;     // + faster
+        bool possible = false;         // false: nothing would change, or `exact` is out of reach
+    };
+    static RemixPreview previewRemix (const sc::remix::Analysis& a, const RemixOptions& options);
+
+    /** Seconds of the time selection, or of the file without one. */
+    double editedRangeSeconds ();
+
+    /** The analysis alone, for the dialog. False (errOut set) when the range is
+        too short, or too long. */
+    bool remixAnalyzeActiveRange (sc::remix::Analysis& out, std::string* errOut = nullptr);
+
+    /** Another duration for a piece of music by leaving out or playing again
+        whole passages between places that sound alike. One undoable step;
+        everything tied to the timeline stays on the audio it belongs to. */
+    bool musicRemix (const RemixOptions& options, std::string* errOut = nullptr, const sc::remix::Analysis* known = nullptr);
+
+    /** The passages left out marked as collapsed collapsible sections instead.
+        Returns how many, -1 on error (a longer duration leaves nothing out). */
+    int musicRemixMarkSections (const RemixOptions& options, std::string* errOut = nullptr,
+                                const sc::remix::Analysis* known = nullptr);
 
     // Snapshot of the time-anchored state taken before an edit that inserts /
     // deletes / shortens / stretches timeline data: playhead and selection
@@ -1468,6 +1521,19 @@ public:
 
     TimeAnchoredState captureTimeAnchored () const;
     void commitTimeAnchoredToPatch (const TimeAnchoredState& before, Patch& p);
+    /** The end of an edit that changed the duration of a range: everything tied
+        to the timeline follows `warp`, `editedNow` (the range's new place) is
+        selected, and the edit's undo step (recorded since undoDepthBefore)
+        takes both states. */
+    void followTimeWarp (FileDoc& d, const sc::TimeWarp& warp, juce::Range<double> editedNow,
+                         const TimeAnchoredState& before, std::vector<Marker> markersBefore,
+                         std::vector<SavedSpectralSelection> savedSelBefore, size_t undoDepthBefore);
+    /** Replaces the range by audio of another length, with everything tied to the
+        timeline following (seconds from the range's start, old -> new and back).
+        One undo step called `label`. */
+    bool replaceRangeAndFollow (juce::Range<int64_t> range, const std::vector<std::vector<float>>& newData,
+                                const juce::String& label, std::function<double (double)> forward,
+                                std::function<double (double)> inverse, std::string* errOut);
     /** Sessions: after a layout change that moved the main file (moved, or
         pushed by a file inserted in front of it), what touches it follows it
         and the last undo step records that too. */
@@ -1730,9 +1796,10 @@ public:
     // first call instead of overwriting it.
     std::function<void(FileDoc*, double, double, Patch&, bool)> onTimeRangeDeleted;
 
-    // Set by MainWindow: called after timeStretch() stretched [a, bOld] of d
-    // to [a, bNew], so FFT snapshot slots can be warped and re-recorded.
-    std::function<void(FileDoc*, double, double, double, Patch&)> onTimeRangeStretched;
+    // Set by MainWindow: called after an edit changed the duration of a part of
+    // d (Time Stretch, Content Aware Time Scale), so FFT snapshot slots can
+    // follow and be re-recorded.
+    std::function<void(FileDoc*, const sc::TimeWarp&, Patch&)> onTimeWarped;
 
     // Set by MainWindow: called after len seconds were inserted at time a in d
     // (paste, generate-insert, length-changing Python scripts), so FFT

@@ -83,6 +83,7 @@ constexpr char kReverse[]        = "reverse";
 constexpr char kInvert[]         = "invert";
 constexpr char kTimeStretch[]    = "timeStretch";
 constexpr char kCatTimeScale[]   = "catTimeScale";
+constexpr char kMusicRemix[]     = "musicRemix";
 constexpr char kFilterEq[]       = "filterEq";
 constexpr char kEnvelope[]       = "envelope";
 constexpr char kGenSilence[]     = "genSilence";

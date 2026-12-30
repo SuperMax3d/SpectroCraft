@@ -4,6 +4,7 @@
 #include <JuceHeader.h>
 #include <vector>
 #include <functional>
+#include "TimeWarp.h"
 
 namespace sc::tables
 {
@@ -181,6 +182,7 @@ void downsampleTable (TableData& t, double newRateHz);
 void warpTableForDeletion (TableData& t, double a, double b);
 void warpTableForInsertion (TableData& t, double a, double lenSecs);
 void warpTableForStretch   (TableData& t, double a, double bOld, double bNew);
+void warpTable (TableData& t, const sc::TimeWarp& warp);   // any change of the timeline (issue #316)
 
 // ------------------------------------------------------------- Value maps --
 

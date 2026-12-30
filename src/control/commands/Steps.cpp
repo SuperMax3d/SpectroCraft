@@ -1,6 +1,6 @@
 // SpectroCraft - AI control: generic action steps (step.run / steps.run / step.validate).
 //
-// One entry point for the 20 recorded step types (include/Actions.h):
+// One entry point for the 21 recorded step types (include/Actions.h):
 // ActionStep::fromJson -> validateStepParams -> applyActionStep ->
 // recordActionStep, with an explicit range ("select") and channel list.
 // Lot 6 splits these into typed edit.* / effect.* / gen.* commands.
@@ -31,6 +31,7 @@ const char* requiredParamOf (const juce::String& type)
     using namespace sc::actionTypes;
     if (type == kChangeGain)    return "db";
     if (type == kTimeStretch)   return "pct";
+    if (type == kMusicRemix)    return "duration";
     if (type == kResample)      return "rate";
     if (type == kGenSilence || type == kGenNoise || type == kGenTone) return "dur";
     if (type == kFilterEq || type == kEnvelope) return "points";
@@ -484,12 +485,32 @@ std::vector<ParamSpec> stepScopeParams()
     return scopeParams();
 }
 
+std::vector<ParamSpec> remixParams (bool withMark)
+{
+    const sc::remix::Settings d;
+    std::vector<ParamSpec> v {
+        P ("duration", PType::Number).min (0.1).describe ("The duration asked for (s); this or speedFactor"),
+        P ("speedFactor", PType::Number).range (0.05, 20).describe ("The same as a factor: 2 = half the duration (the tempo does not change)"),
+        P ("matchBeats", PType::Integer).range (2, 64).def (d.matchBeats)
+            .describe ("Beats compared around each join, half before and half after"),
+        P ("minSectionBars", PType::Integer).range (1, 256).def (d.minSectionBars)
+            .describe ("The least music between two joins, and the shortest passage repeated"),
+        P ("maxRepeats", PType::Integer).range (1, 32).def (d.maxRepeats).describe ("A passage is played again at most this often"),
+        P ("keepBars", PType::Boolean).def (d.keepBars).describe ("Whole bars only"),
+        P ("keepEnds", PType::Boolean).def (d.keepEnds).describe ("The first and last two bars stay"),
+        P ("exact", PType::Boolean).def (false).describe ("The rest of the way to the duration by a slight tempo change (8 % at most)") };
+    if (withMark)
+        v.push_back (P ("mark", PType::String).oneOf ({ "none", "sections" }).def ("none")
+                         .describe ("sections: mark what would be left out as collapsed collapsible sections, the audio stays"));
+    return v;
+}
+
 void registerStepCommands (CommandRegistry& r)
 {
     {
         auto params = scopeParams();
         params.insert (params.begin(), stepParam());
-        r.add ({ "step.run", "Apply one action step (any of the 20 recorded types) on an explicit range", "step",
+        r.add ({ "step.run", "Apply one action step (any of the 21 recorded types) on an explicit range", "step",
                  params, {}, Mutates | NeedsDoc, {}, runCmd });
     }
     {

@@ -1318,9 +1318,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       file**: anchors at or after the insertion point shift right by the
       inserted length; shapes straddling the point split into two pieces
       (rectangles and polygons; strokes crop their column grid).
-    - **Time Stretch / Content Aware Time Scale**: anchors inside the
-      edited range scale with it, everything after shifts by the length
-      delta.
+    - **Time Stretch**: anchors inside the edited range scale with it,
+      everything after shifts by the length delta.
+    - **Content Aware Time Scale**: anchors stay on the audio they belong to;
+      those in a removed segment go to the cut.
     - **Stem Separation / Super Resolution in Overwrite mode** (the result
       replaces an extracted window): equivalent to deleting everything before
       and after the new content — anchors keep their position relative to the
@@ -1432,38 +1433,88 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     nothing is dropped, everything stays in sync. One undoable step that
     restores both the old content and the old length; a spectral selection,
     if present, is ignored (a stretch is a time-domain operation).
+    **Mode** picks between this *Tempo Change* and *Smart Music Remix*.
+  - *Time Stretch… > Smart Music Remix* (issue #317) — another duration for a
+    piece of music with its tempo and pitch as they are: whole passages are left
+    out or played again, between places where the music sounds the same. The
+    dialog listens to the range in the background and tells, as you type, the
+    tempo and the beats a bar it found, the duration the music allows, how many
+    passages that takes and how alike the two sides of the worst join are
+    (**match**, 100 % = the same music; below 50 % it may be heard).
+    - How: the beats are found from the attacks, every beat is described by its
+      levels in 40 bands and its 12 pitch classes, and the piece is correlated
+      with itself at every distance. A passage whose start and end sound alike,
+      a few beats before and after, can go or come back. Among all of them one
+      pass of dynamic programming takes the set, never overlapping, that is
+      heard the least and gives the duration. Each join is lined up on the
+      attacks and crossfaded just before the beat.
+    - **Match Length** (beats): how much music is compared around a join.
+      **Shortest Passage** (bars): the least music between two joins, and the
+      shortest passage repeated. **Max Repeats**: how many more times a passage
+      may be played. **Keep whole bars**: the count of the beats goes on.
+      **Keep the start and the end**: the first and last two bars stay.
+    - **Exact duration**: whole passages rarely give the duration to the second
+      (the nearest is used, within a few per cent); with this on, the rest is
+      made by a tempo change of 8 % at most, to the sample.
+    - **Mark as collapsible sections instead of deleting** (when it shortens):
+      as in Content Aware Time Scale, to hear the result before cutting.
+    - It works on the time selection or the whole file, 8 beats to 20 minutes, as
+      one undoable step; markers and everything tied to the timeline stay on
+      the music they belong to. AI control: `effect.musicRemix`, and
+      `analysis.remixPlan` for what it would do (and the time of every beat).
+      Music that never comes back has no good join: its match is low.
   - *Content Aware Time Scale…* — a content-aware alternative to Time
-    Stretch with two modes in a drop-down:
+    Stretch: nothing is resampled, whole segments are removed or repeated
+    where it is heard the least. Three modes in a drop-down:
     - **Time Stretch** — the same linked duration/speed-factor fields as
-      Time Stretch, but instead of SoundTouch it removes (to shorten) or
-      duplicates (to lengthen) short time-domain segments chosen by spectral
-      stability. The analysis computes STFT magnitude differences between
-      consecutive frames (Hann window, size ≈ rate/48 clamped to 1024–4096,
-      hop N/4), normalises them over the range and derives a per-gap
-      stability `exp(-3·normDiff)`. Onsets and offsets — local maxima of the
-      frame-to-frame change reaching 30% of the maximum — protect themselves
-      plus their neighbouring gaps, so transients are almost never cut or
-      duplicated. Stable runs (≥3 consecutive qualifying gaps) become regions
-      at a P40 stability threshold, falling back to P25/P10 when the selection
-      has less stable material than requested; segments are then picked with
-      an exponential preference for the most stable region plus a light length
-      bonus until the requested amount is reached. Every edit joins its sides
-      with a 10 ms equal-power (cosine/sine) crossfade; each removal's end
-      point is additionally moved to where the audio resembles its start
-      (normalised cross-correlation over one hop, searched within two hops of
-      the planned end), so the fade blends similar material and no clicks
-      appear at the seams.
-    - **Reduce Gaps** — a percentile field (0–100): every region whose
+      Time Stretch. The analysis compares the spectra of consecutive frames
+      (Hann window, size ≈ rate/48 clamped to 1024–4096, hop N/4). Onsets and
+      offsets protect themselves plus their neighbouring gaps: local maxima
+      of the frame-to-frame change well above the usual change, and rises of
+      the whole spectrum (a soft note next to loud ones). In the steady rest,
+      the places to cut or repeat are chosen together (issue #316): for every
+      candidate the sound around both ends is compared band by band, and the
+      set of joins heard the least that gives the duration is taken — few and
+      long rather than many and short, the quiet ones first, no short loops.
+      The preview tells how many cuts or repeats that takes, or how close to
+      the duration the steady sound allows.
+    - **Reduce Gaps** — a percentile field (0–100): every run of gaps whose
       frame-to-frame change sits at or below that percentile of all gaps is
       deleted. The resulting duration is shown live in the dialog before you
-      apply, so you can dial the amount in. A **Mark only** checkbox adds a
+      apply, so you can dial the amount in. A **Mark only** button adds a
       region marker at every removable gap instead of deleting audio (no undo
       step, like manual markers).
-    Both modes work on the time selection (or the whole file when nothing is
-    selected), change the file length like Time Stretch — markers, saved
-    selections and FFT snapshots are warped through the same time-warp — and
-    record one undoable step. A factor of ~1 or a 0% percentile is a bit-exact
-    no-op that records nothing.
+    - **Export Variation** — how much the sound changes at each moment, as a
+      new table ("CAT Variation") with two parameters: **Variation**, the
+      frame-to-frame change relative to the range's largest, and **Change
+      Index**, from 0 (steady) to 100 (another sound), which compares the
+      quarter of a second after each moment with the one before it. The index
+      is an absolute scale, so values of different files compare. AI control
+      reads it with `tables.get`, or directly with `analysis.variation`, which
+      also evaluates given regions and picks the steadiest (or most changing)
+      time segments of a minimum length.
+
+    The two ends of every removal and repeat are lined up on the waveform of
+    all channels, and the crossfade (6–50 ms, as long as both sides stay
+    alike) keeps the level constant whatever their correlation, so a join
+    makes neither a bump nor a dip. The duration is the one asked for, to the
+    sample when some join falls in silence or noise, else to a part of the
+    sound's period. The same range and settings always give the same cuts.
+
+    **Mark as collapsible sections instead of deleting** (issue #316; Reduce
+    Gaps, and Time Stretch when it shortens): the audio stays, and each segment
+    that would be removed becomes a collapsed
+    [collapsible section](#collapsible-sections-on-the-time-axis-issue-283).
+    The tracks and playback skip them, so the result can be heard first; a
+    section opened from its icon is kept. Running the effect again without the
+    box deletes the same segments. Making sections is not an undo step.
+
+    The effect works on the time selection (or the whole file when nothing is
+    selected), changes the file length like Time Stretch and records one
+    undoable step. Markers, saved selections, tables, stored curves and the
+    rest stay on the audio they belong to; what was in a removed segment goes
+    to the cut (a region marker cut away becomes a point marker). A factor of
+    1 or a 0% percentile is a bit-exact no-op that records nothing.
   - *Filter EQ…* — Audacity-style graphical curve equalizer: an interactive
     log-frequency/dB editor (click empty space to add a point, drag to move
     it, **double-click** a point to type its exact frequency/gain coordinates,
@@ -2938,7 +2989,7 @@ The test executable accepts the same flags (useful for CI without a display).
 ## AI control (Claude Code / MCP)
 
 SpectroCraft can be driven by Claude Code (VS Code extension or terminal) **while it is
-open**: state, history, undo/redo, any of the 20 action steps on a time range
+open**: state, history, undo/redo, any of the 21 action steps on a time range
 and explicit channels, views, playback, markers, long jobs (AI, Python) with progress. The app
 starts a control server on the **loopback interface only** (`127.0.0.1`, ephemeral port,
 token specific to each instance) when *Window > Allow AI control (localhost)* is checked (disabled by
@@ -3158,7 +3209,8 @@ selected (time, frequency) content goes onto the app-level clipboard, which is
 shared across all open files — you can copy from one file and paste into
 another. **Copy to New File** and **Paste Mix** are described above. Effects offers Silence,
 Fade In/Out, Normalize, Reverse, **Invert**, **Time Stretch…** (SoundTouch
-tempo change that preserves pitch; changes the file length and warps markers,
+tempo change that preserves pitch, or a **Smart Music Remix** that leaves out or
+repeats passages of music; changes the file length and warps markers,
 saved selections and FFT snapshots through the same time-warp),
 **Content Aware Time Scale…** (content-aware stretch with a Time Stretch /
 Reduce Gaps mode drop-down: stable segments are removed or duplicated based
@@ -3258,8 +3310,10 @@ A time range can be folded away from the tracks while its audio stays in the fil
   its left edge and its seconds per pixel: the time after the section slides in.
   A section collapsed right at the left edge starts the window after it, and
   expanding it from there shows it again.
-- **Right-click the icon** for Expand / Collapse, **Collapse All**, **Expand All**
-  and **Remove**.
+- **Right-click the icon** for Expand / Collapse, **Collapse All**, **Expand All**,
+  **Remove** and **Remove All**.
+- *Effects → Content Aware Time Scale…* can add one collapsed section per segment
+  it would remove (issue #316).
 - The audio is still there: a selection made across a collapsed section takes its
   data (a spectral shape drawn across it runs straight through the hidden time),
   and the edits and the analyses work on the whole file. Zooming and panning go
@@ -4542,17 +4596,26 @@ delays the window from appearing.
     time-scale planning only removes when shortening / only duplicates when
     lengthening with the total within one hop of the requested delta, the
     output length matches the plan exactly, no NaN/Inf appears and the prefix
-    before the first edit's crossfade is bit-exact; end-to-end through
+    before the first edit's crossfade is bit-exact; a held chord and a steady
+    noise keep their level through every join at four speeds; end-to-end through
     `Application::contentAwareTimeScale` — reduce-gaps on a selection shortens
     the file with the edited range staying selected in place, undo restores the
     original length *and* content exactly, and a factor-2 stretch halves the
-    whole file (hop-quantised); the dialog's row visibility switches with the
-    mode drop-down; end-point refinement snaps a steady tone's cut end back
-    onto its phase grid while leaving silence and noise untouched; mark-only
+    whole file; the dialog's row visibility switches with the
+    mode drop-down; alignment brings both sides of a steady tone's cut or
+    repeat in phase while leaving silence and noise untouched; mark-only
     mode adds hop-aligned "CAT remove N" region markers without touching the
     audio or the undo stack (selection-scoped marking stays inside the
     selection); head/tail coverage shows leading silence tagged from t=0 and
-    trailing content removable up to one FFT window before EOF.
+    trailing silence removable up to the end. Issue #316's own tests
+    (`tests/regression/time_scale_316.inc`) cover the change index, the marks
+    as collapsible sections and the AI control commands.
+  - **Smart Music Remix** (`tests/regression/music_remix_317.inc`): on a
+    synthetic piece of known form, the tempo, the bars and the beats are found,
+    the passages left out or repeated start and end at the same place of the
+    same part, every setting is respected, the beat stays even across the
+    joins, a piece that never comes back gets a low match, the exact duration
+    is exact to the sample; the dialog's mode, the marks, undo and AI control.
   - **Single-instance mode**: the persisted setting round-trips through a real
     properties file (checked by default; stored 0/1 read back); a full wire-
     protocol round trip over a named pipe delivers both paths intact (including

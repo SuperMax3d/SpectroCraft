@@ -60,6 +60,7 @@ static bool ctlStepParams (const juce::String& type, juce::var& params, juce::St
     if (type == kChangeGain)    params = scctl::obj ({ { "db", -6.0 } });
     else if (type == kTimeStretch) params = scctl::obj ({ { "pct", 10.0 } });
     else if (type == kCatTimeScale) params = scctl::obj ({ { "reduceGaps", false }, { "speedFactor", 1.1 } });
+    else if (type == kMusicRemix) params = scctl::obj ({ { "speedFactor", 1.25 } });
     else if (type == kFilterEq) params = scctl::obj ({ { "points", pts ({ { 100.0, -6.0 }, { 2000.0, -6.0 } }, "f") } });
     else if (type == kEnvelope) params = scctl::obj ({ { "points", pts ({ { 0.0, -3.0 }, { 0.2, -6.0 } }, "t") } });
     else if (type == kGenSilence) params = scctl::obj ({ { "dur", 0.1 } });
@@ -111,8 +112,8 @@ static void testControlRegistry()
         sc::actionTypes::kFilterEq, sc::actionTypes::kEnvelope, sc::actionTypes::kGenSilence,
         sc::actionTypes::kGenNoise, sc::actionTypes::kGenTone, sc::actionTypes::kResample,
         sc::actionTypes::kTranscribe, sc::actionTypes::kTrim, sc::actionTypes::kDelete,
-        sc::actionTypes::kPython, sc::actionTypes::kNoiseSuppress };
-    CHECK ((int) std::size (all) == 20, "control: 20 step types enumerated");
+        sc::actionTypes::kPython, sc::actionTypes::kNoiseSuppress, sc::actionTypes::kMusicRemix };
+    CHECK ((int) std::size (all) == 21, "control: 21 step types enumerated");
 
     const juce::File scriptDir = makeTempFile ("ctl_scripts");
     scriptDir.createDirectory();
@@ -143,7 +144,9 @@ static void testControlRegistry()
             continue;
         }
 
-        const juce::File wav = ctlMakeWav ("ctl_step_" + type + ".wav", 2, 8000.0, 16000);
+        // A remix needs a few bars (issue #317), every other step a second.
+        const bool bars = type == sc::actionTypes::kMusicRemix;
+        const juce::File wav = ctlMakeWav ("ctl_step_" + type + ".wav", 2, 8000.0, bars ? 320000 : 16000);
         const auto opened = ctlCall (app, "doc.open", scctl::obj ({ { "path", wav.getFullPathName() } }));
         CHECK (ctlOk (opened), "control: doc.open for " + type);
         if (!ctlOk (opened)) continue;
@@ -152,7 +155,7 @@ static void testControlRegistry()
         juce::Array<juce::var> chans;
         chans.add (0);
         auto runParams = scctl::obj ({ { "step", step },
-                                       { "select", scctl::obj ({ { "start", 0.25 }, { "end", 1.25 } }) },
+                                       { "select", scctl::obj ({ { "start", 0.25 }, { "end", bars ? 39.0 : 1.25 } }) },
                                        { "channels", chans } });
         if (type == sc::actionTypes::kPython)
         {

@@ -35,6 +35,7 @@
 #include "MusicTrack.h"
 #include "FileInfoPanel.h"   // WAV text metadata (issue #67)
 #include "MarkersFolder.h"   // folder-wide marker search panel (#93)
+#include "MusicRemixPanel.h"   // Time Stretch's Smart Music Remix (#317)
 #include "MenuPress.h"       // right-click on a File > Open Recent / Loaded Files item (#188)
 #include "KeyBindings.h"         // the user's own keyboard shortcuts (#189)
 #include "KeyBindingsEditor.h"   // Window > Keyboard Shortcuts... (#189)
@@ -49,10 +50,12 @@ class SoundMapViewer;         // the Sound Map panel, defined in SoundMapPanel.h
 namespace sc { namespace update { struct ReleaseInfo; struct AssetInfo; } }   // docs/updates.md
 
 /** Content of the "Content Aware Time Scale" dialog: a mode drop-down
-    (Time Stretch / Reduce Gaps) plus the fields for the selected mode. The
+    (Time Stretch / Reduce Gaps / Export Variation) plus the fields for the
+    selected mode. The
     whole block is one custom component so rows can be shown/hidden per mode.
     A background analysis thread feeds setAnalysis() for the live preview. */
-class CatTimeScalePanel : public juce::Component
+class CatTimeScalePanel : public juce::Component,
+                          private juce::Timer
 {
 public:
     enum class Mode { TimeStretch, ReduceGaps, ExportVariation };
@@ -75,6 +78,11 @@ public:
     double getSpeedFactor () const;   // parsed from the visible fields (> 0)
     double getPercentile () const;    // clamped to [0, 100]
     bool markOnly() const { return markOnly_ != nullptr && markOnly_->getToggleState(); }
+    /** "Mark as collapsible sections instead of deleting" (issue #316): on and
+        possible (Reduce Gaps, or a Time Stretch that shortens). */
+    bool markSections() const { return sections_ != nullptr && sections_->isVisible() && sections_->isEnabled() && sections_->getToggleState(); }
+    /** The range's analysis for the edit to use again (none yet: numFrames 0). */
+    sc::cat::Analysis takeAnalysis() { return analysisOk_ ? std::move (analysis_) : sc::cat::Analysis(); }
     bool exportVariation() const { return mode_ == Mode::ExportVariation; }
 
     juce::ComboBox* modeCombo() const { return modeCombo_; }   // unit tests
@@ -83,6 +91,7 @@ public:
     bool factorRowVisible()     const;
     bool percentileRowVisible() const;
     bool markOnlyVisible()      const;
+    juce::ToggleButton* sectionsButton() const { return sections_; }   // unit tests
     juce::String getResultText() const { return resultLabel_->getText(); }   // unit tests
 
 private:
@@ -90,9 +99,11 @@ private:
     void syncFromDuration ();
     void syncFromFactor ();
     void refreshResult ();
+    void timerCallback() override;   // the cuts of the duration typed, once typing pauses
 
     Mode mode_ = Mode::TimeStretch;
     double refDur_ = 1.0;
+    bool durationTyped_ = false;   // the duration field was edited last, not the factor
     sc::cat::Analysis analysis_;
     bool analysisOk_ = false;
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>> (true);
@@ -104,6 +115,7 @@ private:
     class LabeledField* facRow_ = nullptr;
     class LabeledField* pctRow_ = nullptr;
     juce::TextButton* markOnly_ = nullptr;
+    juce::ToggleButton* sections_ = nullptr;
     juce::Label* resultLabel_ = nullptr;
 };
 
@@ -805,6 +817,8 @@ public:
     // ---- Effects > Invert / Time Stretch... / Content Aware Time Scale... /
     //          Filter EQ... / Envelope... ---
     void showTimeStretchDialog(std::function<void(bool)> onApplied = nullptr);
+    void applyMusicRemix (const Application::RemixOptions& options, bool markSections,   // that dialog's other mode (#317)
+                          std::shared_ptr<const sc::remix::Analysis> analysis, std::function<void(bool)> onApplied);
     void showContentAwareTimeScaleDialog(std::function<void(bool)> onApplied = nullptr);
     void showFilterEqDialog(std::function<void(bool)> onApplied = nullptr);
     void showEnvelopeDialog(std::function<void(bool)> onApplied = nullptr);
@@ -1280,6 +1294,8 @@ private:
     ColourMap lastSyncedColourMap;            // to detect colour-map changes
     Settings lastSyncedSettings;              // baseline for the settings-save trigger
     double shiftAnchorTime = -1.0;           // Shift+arrow / Shift+Home / Shift+End selection anchor (-1 = inactive)
+    bool timeStretchRemixes_ = false;        // the Time Stretch dialog's last mode, for the next time
+    MusicRemixPanel::Choices musicRemixChoices_;
     int lastEffectId = 0;                    // last run classic effect (Ctrl+Shift+F repeat); 0 = none yet
     juce::String autoFftLabel_;              // cached "Auto (N)" combo label text
     bool iconApplied = false;                 // window icon set once HWND is available

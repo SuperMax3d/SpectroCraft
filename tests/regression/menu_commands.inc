@@ -79,7 +79,7 @@ static void testLot6Commands()
     auto& reg = scctl::CommandRegistry::instance();
     // Every step type has a typed command whose alias is the old type name.
     for (const char* t : { "silence", "fadeIn", "fadeOut", "normalize", "reverse", "invert", "changeGain",
-                           "timeStretch", "catTimeScale", "filterEq", "envelope", "resample", "genSilence",
+                           "timeStretch", "catTimeScale", "musicRemix", "filterEq", "envelope", "resample", "genSilence",
                            "genNoise", "genTone", "delete", "trim", "noiseSuppress", "transcribe" })
     {
         const auto* s = reg.find (t);

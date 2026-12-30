@@ -40,6 +40,9 @@ struct Fold
 {
     /** The collapsed ranges, sorted, merged where they touch or overlap. */
     std::vector<std::pair<double, double>> gaps;
+    /** The time hidden before each gap (as many as gaps; of() fills it): a
+        file can have hundreds of sections (issue #316). */
+    std::vector<double> hidden;
 
     bool empty() const { return gaps.empty(); }
 
@@ -58,19 +61,20 @@ struct Fold
             else
                 f.gaps.push_back (r);
         }
+        double h = 0.0;
+        for (const auto& r : f.gaps)
+        {
+            f.hidden.push_back (h);
+            h += r.second - r.first;
+        }
         return f;
     }
 
     /** The real time hidden before t (inside a collapsed range: up to t). */
     double hiddenBefore (double t) const
     {
-        double h = 0.0;
-        for (const auto& [a, b] : gaps)
-        {
-            if (t <= a) break;
-            h += std::min (t, b) - a;
-        }
-        return h;
+        const size_t n = gapsBefore (t);   // the gaps that start before t
+        return n == 0 ? 0.0 : hidden[n - 1] + (std::min (t, gaps[n - 1].second) - gaps[n - 1].first);
     }
     /** Real time -> shown time. A time inside a collapsed range shows where
         the range was (its start's shown time). */
@@ -80,23 +84,23 @@ struct Fold
         or its end with `afterGap` (a window that starts there). */
     double toReal (double s, bool afterGap = false) const
     {
-        double h = 0.0;
-        for (const auto& [a, b] : gaps)
+        // The first gap that shows at s or later (a gap shows at a - hidden).
+        size_t lo = 0, hi = gaps.size();
+        while (lo < hi)
         {
-            const double sa = a - h;   // where the range shows
-            if (s < sa) break;
-            if (s == sa) return afterGap ? b : a;
-            h += b - a;
+            const size_t mid = (lo + hi) / 2;
+            if (gaps[mid].first - hidden[mid] < s) lo = mid + 1; else hi = mid;
         }
-        return s + h;
+        if (lo < gaps.size() && gaps[lo].first - hidden[lo] == s)
+            return afterGap ? gaps[lo].second : gaps[lo].first;
+        return lo == 0 ? s : s + hidden[lo - 1] + (gaps[lo - 1].second - gaps[lo - 1].first);
     }
 
     /** True strictly inside a collapsed range. */
     bool hides (double t) const
     {
-        for (const auto& [a, b] : gaps)
-            if (t > a && t < b) return true;
-        return false;
+        const size_t n = gapsBefore (t);
+        return n > 0 && t < gaps[n - 1].second;
     }
 
     /** The shown length of [t0, t1]. */
@@ -117,6 +121,14 @@ struct Fold
         }
         if (cur < t1) out.push_back ({ cur, t1 });
         return out;
+    }
+
+private:
+    size_t gapsBefore (double t) const
+    {
+        return (size_t) (std::lower_bound (gaps.begin(), gaps.end(), t,
+                                           [] (const std::pair<double, double>& g, double v) { return g.first < v; })
+                         - gaps.begin());
     }
 };
 

@@ -1427,9 +1427,9 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         if (fftPanel) fftPanel->recordAndAdjustSnapshotsForDeletion (d, a, b, p, preserveBefore);
     };
 
-    app.onTimeRangeStretched = [this] (FileDoc* d, double a, double bOld, double bNew, Patch& p)
+    app.onTimeWarped = [this] (FileDoc* d, const sc::TimeWarp& warp, Patch& p)
     {
-        if (fftPanel) fftPanel->recordAndAdjustSnapshotsForStretch (d, a, bOld, bNew, p);
+        if (fftPanel) fftPanel->recordAndAdjustSnapshotsForWarp (d, warp, p);
     };
 
     app.onTimeRangeInserted = [this] (FileDoc* d, double a, double lenSecs, Patch& p)
@@ -1589,7 +1589,7 @@ MainWindow::~MainWindow()
     app.onAskReferencedSaveMode = nullptr;
     app.onFileClosed = nullptr;
     app.onTimeRangeDeleted = nullptr;
-    app.onTimeRangeStretched = nullptr;
+    app.onTimeWarped = nullptr;
     app.onTimeRangeInserted = nullptr;
     app.onPatchSideStateRestored = nullptr;
     app.storedCurveRanges = nullptr;
@@ -10290,20 +10290,56 @@ static double stretchReferenceDuration (Application& app)
     return (double) eng.numSamples () / rate;
 }
 
+/** The Time Stretch dialog's Mode row. It keeps the remix's settings while the
+    dialog shows the other mode: only a component given to the AlertWindow
+    takes room in it. */
+class TimeStretchModeRow : public juce::Component
+{
+public:
+    TimeStretchModeRow()
+    {
+        label_.setText ("Mode:", juce::dontSendNotification);
+        combo.setName ("stretchMode");
+        combo.addItem ("Tempo Change", 1);
+        combo.addItem ("Smart Music Remix", 2);
+        combo.setTooltip ("Tempo Change: play everything faster or slower. Smart Music Remix: keep the tempo, find the "
+                          "passages of the music that sound alike, and leave out or play again what is between them.");
+        addAndMakeVisible (label_);
+        addAndMakeVisible (combo);
+        setSize (400, kInputRowH);
+        label_.setBounds (0, 0, 132, kInputRowH);
+        combo.setBounds (138, 0, kInputRowW - 138, kInputRowH);
+    }
+    bool remixes() const { return combo.getSelectedId() == 2; }
+
+    juce::ComboBox combo;
+    std::unique_ptr<MusicRemixPanel> parked;
+private:
+    juce::Label label_;
+};
+
+static MusicRemixPanel* remixPanelOf (juce::AlertWindow& w)
+{
+    for (int i = w.getNumCustomComponents(); --i >= 0;)
+        if (auto* p = dynamic_cast<MusicRemixPanel*> (w.getCustomComponent (i))) return p;
+    return nullptr;
+}
+
 juce::AlertWindow* MainWindow::createTimeStretchDialog()
 {
     auto& eng = app.audioEngine();
     const double rate = std::max (1.0, eng.sampleRate());
 
-    juce::String msg = "Change the tempo of ";
-    if (!app.selection.isEmpty())
-        msg += juce::String (app.selection.getLength (), 3) + "s selection";
-    else
-        msg += "the whole file (" + juce::String (eng.numSamples () / rate, 3) + "s).";
-    msg += "\nThe pitch is preserved. The two fields are linked: a speed factor of 2 makes the audio twice as fast (half the duration), 0.5 twice as slow.";
+    const juce::String what = !app.selection.isEmpty() ? "the " + juce::String (app.selection.getLength (), 3) + "s selection."
+                                                       : "the whole file (" + juce::String (eng.numSamples () / rate, 3) + "s).";
+    const juce::String tempoText = "Change the tempo of " + what
+        + "\nThe pitch is preserved. The two fields are linked: a speed factor of 2 makes the audio twice as fast (half the duration), 0.5 twice as slow.";
+    const juce::String remixText = "Remix the music of " + what
+        + "\nWhole passages are left out or played again, between places that sound alike. The tempo and the pitch stay as they are.";
 
-    auto* w = new OwningAlertWindow ("Time Stretch", msg,
+    auto* w = new OwningAlertWindow ("Time Stretch", tempoText,
                                      juce::AlertWindow::QuestionIcon, this);
+    auto* modeRow = new TimeStretchModeRow();
 
     const double refDur = std::max (1e-9, stretchReferenceDuration (app));
     auto* durRow = new LabeledField ("Time Duration:", formatWeightText (refDur),
@@ -10317,26 +10353,55 @@ juce::AlertWindow* MainWindow::createTimeStretchDialog()
     // one rewrites the other; invalid input leaves it untouched.
     durRow->editor()->setEscapeAndReturnKeysConsumed (false);
     facRow->editor()->setEscapeAndReturnKeysConsumed (false);
-    durRow->editor()->onTextChange = [durRow, facRow, refDur]
+    durRow->editor()->onTextChange = [w, durRow, facRow, refDur]
     {
         double d;
         if (parseGainDbText (durRow->editor()->getText (), d) && d > 0.0)
-            facRow->editor()->setText (formatWeightText (refDur / d));
+            facRow->editor()->setText (formatWeightText (refDur / d), false);   // no message: it would write this field again
+        if (auto* p = remixPanelOf (*w)) p->refresh();
     };
-    facRow->editor()->onTextChange = [durRow, facRow, refDur]
+    facRow->editor()->onTextChange = [w, durRow, facRow, refDur]
     {
         double f;
         if (parseGainDbText (facRow->editor()->getText (), f) && f > 0.0)
-            durRow->editor()->setText (formatWeightText (refDur / f));
+            durRow->editor()->setText (formatWeightText (refDur / f), false);
+        if (auto* p = remixPanelOf (*w)) p->refresh();
+    };
+
+    modeRow->parked = std::make_unique<MusicRemixPanel> (refDur, musicRemixChoices_, [durRow]
+    {
+        double d = 0.0;
+        return parseGainDbText (durRow->editor()->getText (), d) ? d : 0.0;
+    });
+    modeRow->combo.onChange = [this, w, modeRow, tempoText, remixText]
+    {
+        auto* shown = remixPanelOf (*w);
+        if (modeRow->remixes() == (shown != nullptr)) return;
+        w->setMessage (shown != nullptr ? tempoText : remixText);
+        if (shown != nullptr)
+        {
+            for (int i = w->getNumCustomComponents(); --i >= 0;)
+                if (w->getCustomComponent (i) == shown) w->removeCustomComponent (i);
+            modeRow->parked.reset (shown);
+            return;
+        }
+        auto* panel = modeRow->parked.release();
+        w->addCustomComponent (panel);
+        panel->start ([this] (sc::remix::Analysis& a, std::string& e) { return app.remixAnalyzeActiveRange (a, &e); });
+        panel->refresh();
     };
 
     durRow->setSize (kInputRowW, kInputRowH);
     facRow->setSize (kInputRowW, kInputRowH);
+    w->addCustomComponent (modeRow);
     w->addCustomComponent (durRow);
     w->addCustomComponent (facRow);
 
     w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton ("Cancel", 2, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    if (timeStretchRemixes_) modeRow->combo.setSelectedId (2, juce::sendNotificationSync);
+    else                     modeRow->combo.setSelectedId (1, juce::dontSendNotification);
 
     durRow->editor()->setWantsKeyboardFocus (true);
     durRow->editor()->selectAll();
@@ -10356,6 +10421,23 @@ void MainWindow::showTimeStretchDialog(std::function<void(bool)> onApplied)
         editor->grabKeyboardFocus();
 
     const int result = w->runModalLoop ();
+
+    if (auto* remix = remixPanelOf (*w))
+    {
+        if (result == 1)
+        {
+            timeStretchRemixes_ = true;
+            musicRemixChoices_ = remix->choices();
+        }
+        const auto options = remix->options();
+        const bool sections = remix->markSections();
+        const auto analysis = remix->analysis();   // the edit uses the dialog's
+        delete w;
+        if (result != 1 || ! (options.seconds > 0.0)) { if (onApplied) onApplied (false); return; }
+        applyMusicRemix (options, sections, analysis, std::move (onApplied));
+        return;
+    }
+    if (result == 1) timeStretchRemixes_ = false;
 
     // The factor field is authoritative; fall back to the duration when it was
     // left invalid (the two are kept in sync while typing).
@@ -10383,6 +10465,37 @@ void MainWindow::showTimeStretchDialog(std::function<void(bool)> onApplied)
                        [onApplied] (bool ok) { if (onApplied) onApplied (ok); });
 }
 
+void MainWindow::applyMusicRemix (const Application::RemixOptions& o, bool markSections,
+                                  std::shared_ptr<const sc::remix::Analysis> analysis, std::function<void(bool)> onApplied)
+{
+    app.recordActionStep (sc::actionTypes::kMusicRemix, sc::makeVarObject ({
+        { "duration", o.seconds }, { "matchBeats", o.settings.matchBeats }, { "minSectionBars", o.settings.minSectionBars },
+        { "maxRepeats", o.settings.maxRepeats }, { "keepBars", o.settings.keepBars }, { "keepEnds", o.settings.keepEnds },
+        { "exact", o.exact }, { "mark", markSections ? "sections" : "none" } }));
+
+    if (markSections)
+    {
+        // No audio is modified and, as for a section made by hand, there is no undo step.
+        std::string err;
+        const int added = app.musicRemixMarkSections (o, &err, analysis.get());
+        if (added >= 0)
+        {
+            syncSharedState ();
+            showNotice ("Smart Music Remix: " + juce::String (added)
+                        + (added == 1 ? " collapsed section added." : " collapsed sections added."));
+        }
+        else
+            showEditError (err);
+        if (onApplied) onApplied (added >= 0);
+        return;
+    }
+    runDestructiveEdit ([this, o, analysis] (std::string* e)
+        { const bool ok = app.musicRemix (o, e, analysis.get());
+          if (ok) lastEffectId = ToolsTimeStretch;
+          return ok; },
+                       [onApplied] (bool ok) { if (onApplied) onApplied (ok); });
+}
+
 // ---------------------------------------------------------------------------
 // Content Aware Time Scale (Effects menu, next to Time Stretch)
 // ---------------------------------------------------------------------------
@@ -10393,7 +10506,7 @@ CatTimeScalePanel::CatTimeScalePanel (double refDurationSecs)
     // An explicit size is required: AlertWindow sizes the dialog from
     // getHeight() and JUCE clips children to their parent's bounds, so a
     // 0x0 panel would be invisible even though its rows exist.
-    setSize (360, 115);
+    setSize (400, 144);
 
     modeLabel_ = new juce::Label ("", "Mode:");
     modeCombo_ = new juce::ComboBox ("catMode");
@@ -10402,7 +10515,8 @@ CatTimeScalePanel::CatTimeScalePanel (double refDurationSecs)
     modeCombo_->addItem ("Export Variation", 3);
     modeCombo_->setTooltip ("Time Stretch: change the length by cutting or repeating stable "
                             "segments. Reduce Gaps: remove the most stable gaps. Export "
-                            "Variation: write the spectral change of each gap to a new table.");
+                            "Variation: write how much the sound changes at each moment to a new "
+                            "table (Variation, and a Change Index from 0 to 100).");
 
     durRow_ = new LabeledField ("Time Duration:", formatWeightText (refDur_),
         "New length of the audio in seconds.");
@@ -10416,6 +10530,14 @@ CatTimeScalePanel::CatTimeScalePanel (double refDurationSecs)
     markOnly_ = new juce::TextButton ("Mark only");
     markOnly_->setClickingTogglesState (true);
     markOnly_->setTooltip ("Add a region marker at every removable gap instead of deleting the audio.");
+    sections_ = new juce::ToggleButton ("Mark as collapsible sections instead of deleting");
+    sections_->setName ("catSections");
+    sections_->setTooltip ("Keep the audio: each segment that would be removed becomes a collapsed section on "
+                           "the time ruler. The tracks and playback skip it; its icon opens it again, and "
+                           "right-clicking the icon offers Remove All. Lengthening removes nothing to mark.");
+    // One way to mark at a time.
+    sections_->onClick = [this] { if (sections_->getToggleState()) markOnly_->setToggleState (false, juce::dontSendNotification); };
+    markOnly_->onClick = [this] { if (markOnly_->getToggleState()) sections_->setToggleState (false, juce::dontSendNotification); };
     resultLabel_ = new juce::Label ("", "Analysing ...");
 
     addAndMakeVisible (modeLabel_);
@@ -10424,6 +10546,7 @@ CatTimeScalePanel::CatTimeScalePanel (double refDurationSecs)
     addAndMakeVisible (facRow_);
     addAndMakeVisible (pctRow_);
     addAndMakeVisible (markOnly_);
+    addAndMakeVisible (sections_);
     addAndMakeVisible (resultLabel_);
 
     modeLabel_->setBounds (0, 5, 132, 18);
@@ -10432,7 +10555,8 @@ CatTimeScalePanel::CatTimeScalePanel (double refDurationSecs)
     facRow_->setBounds (0, 62, kInputRowW, kInputRowH);
     pctRow_->setBounds (0, 34, kInputRowW, kInputRowH);   // same slot as the duration row
     markOnly_->setBounds (0, 62, 190, kInputRowH);        // same slot as the factor row
-    resultLabel_->setBounds (0, 92, kInputRowW, 18);
+    sections_->setBounds (0, 91, getWidth(), kInputRowH);
+    resultLabel_->setBounds (0, 120, getWidth(), 18);
 
     modeCombo_->setSelectedItemIndex (0, juce::dontSendNotification);
     modeCombo_->onChange = [this]
@@ -10500,32 +10624,42 @@ void CatTimeScalePanel::setMode (Mode m)
     facRow_->setVisible (!reduce && !exportVar);
     pctRow_->setVisible (reduce);
     markOnly_->setVisible (reduce);   // "mark instead of delete" only applies to gap removals
+    sections_->setVisible (!exportVar);
     refreshResult ();
 }
 
+// The other field follows without a change message of its own: it would write
+// the field being typed in again, from a rounded number.
 void CatTimeScalePanel::syncFromDuration ()
 {
+    durationTyped_ = true;
     double d;
     if (parseGainDbText (durRow_->editor()->getText (), d) && d > 0.0)
-        facRow_->editor()->setText (formatWeightText (refDur_ / d));
+        facRow_->editor()->setText (formatWeightText (refDur_ / d), false);
+    refreshResult ();
 }
 
 void CatTimeScalePanel::syncFromFactor ()
 {
+    durationTyped_ = false;
     double f;
     if (parseGainDbText (facRow_->editor()->getText (), f) && f > 0.0)
-        durRow_->editor()->setText (formatWeightText (refDur_ / f));
+        durRow_->editor()->setText (formatWeightText (refDur_ / f), false);
+    refreshResult ();
 }
 
 void CatTimeScalePanel::refreshResult ()
 {
+    stopTimer ();
+    // Only what is removed can be marked: a longer duration removes nothing.
+    sections_->setEnabled (mode_ == Mode::ReduceGaps || getSpeedFactor () > 1.0);
     if (!analysisOk_)
         return;   // keep the "Analysing ..." / error text as-is
 
     if (mode_ == Mode::ExportVariation)
     {
         resultLabel_->setText ("Will write " + juce::String (analysis_.numGaps ())
-                               + " variation samples to a new table.",
+                               + " moments to a new table (Variation, Change Index).",
                                juce::dontSendNotification);
         return;
     }
@@ -10536,6 +10670,7 @@ void CatTimeScalePanel::refreshResult ()
         parseGainDbText (durRow_->editor()->getText (), d);
         resultLabel_->setText ("Target duration: " + formatWeightText (std::max (1e-9, d)) + " s",
                                juce::dontSendNotification);
+        startTimer (200);
         return;
     }
 
@@ -10548,15 +10683,40 @@ void CatTimeScalePanel::refreshResult ()
                            juce::dontSendNotification);
 }
 
+void CatTimeScalePanel::timerCallback ()
+{
+    // How the target is reached, or how close to it the range's steady sound
+    // allows (a duration out of reach used to be cut short without a word).
+    stopTimer ();
+    if (!analysisOk_ || mode_ != Mode::TimeStretch)
+        return;
+    const double target = refDur_ / getSpeedFactor ();
+    const auto delta = (int64_t) std::llround ((target - refDur_) * analysis_.rate);
+    const auto edits = sc::cat::planTimeScaleEdits (analysis_, delta);
+    const auto got = sc::cat::totalDelta (edits);
+    if (delta == 0)
+        return;
+    const juce::String base = "Target duration: " + formatWeightText (target) + " s";
+    if (sc::cat::reaches (analysis_, edits, delta))
+        resultLabel_->setText (base + "  (" + juce::String ((int) edits.size ())
+                               + (delta < 0 ? (edits.size () == 1 ? " cut)" : " cuts)")
+                                            : (edits.size () == 1 ? " repeat)" : " repeats)")),
+                               juce::dontSendNotification);
+    else
+        resultLabel_->setText (base + ", the steady sound allows "
+                               + juce::String (refDur_ + (double) got / analysis_.rate, 2) + " s",
+                               juce::dontSendNotification);
+}
+
 double CatTimeScalePanel::getSpeedFactor () const
 {
-    double f = -1.0;
-    if (parseGainDbText (facRow_->editor()->getText (), f) && f > 0.0)
-        return f;
-    double d = -1.0;
-    if (parseGainDbText (durRow_->editor()->getText (), d) && d > 0.0)
+    double f = -1.0, d = -1.0;
+    const bool haveF = parseGainDbText (facRow_->editor()->getText (), f) && f > 0.0;
+    const bool haveD = parseGainDbText (durRow_->editor()->getText (), d) && d > 0.0;
+    // The field typed in, not the rounded number it gave the other one.
+    if (haveD && (durationTyped_ || ! haveF))
         return refDur_ / d;
-    return 1.0;   // invalid input: no change
+    return haveF ? f : 1.0;   // invalid input: no change
 }
 
 double CatTimeScalePanel::getPercentile () const
@@ -10582,7 +10742,7 @@ juce::AlertWindow* MainWindow::createContentAwareTimeScaleDialog()
         msg += juce::String (app.selection.getLength (), 3) + "s selection";
     else
         msg += "the whole file (" + juce::String (eng.numSamples () / rate, 3) + "s).";
-    msg += "\nThe audio is analysed with an STFT: the most stable gaps (least change between consecutive frames) are removed or duplicated in the time domain. Each cut is joined with a 10 ms equal-power crossfade placed where the audio resembles its surroundings, and onsets and transients are protected.";
+    msg += "\nSegments are removed or repeated where the sound is steady and where both sides of the join sound alike. The ends are lined up on the waveform and crossfaded at a constant level; onsets and transients are protected.";
 
     auto* w = new OwningAlertWindow ("Content Aware Time Scale", msg,
                                      juce::AlertWindow::QuestionIcon, this);
@@ -10619,57 +10779,64 @@ void MainWindow::showContentAwareTimeScaleDialog(std::function<void(bool)> onApp
 
     const int result = w->runModalLoop ();
 
-    bool reduce = false, markOnly = false, exportVar = false;
+    bool reduce = false, markOnly = false, markSections = false, exportVar = false;
     double factor = 1.0, pct = 40.0;
+    auto analysis = std::make_shared<sc::cat::Analysis> ();   // the edit uses the dialog's
     if (auto* p = dynamic_cast<CatTimeScalePanel*> (w->getCustomComponent (0)))
     {
         reduce = (p->getMode() == CatTimeScalePanel::Mode::ReduceGaps);
         factor = p->getSpeedFactor ();
         pct = p->getPercentile ();
-        markOnly = p->markOnly ();
+        markOnly = reduce && p->markOnly ();
+        markSections = p->markSections ();
         exportVar = p->exportVariation ();
+        *analysis = p->takeAnalysis ();
     }
     delete w;
     if (result != 1) { if (onApplied) onApplied (false); return; }   // cancelled
 
     if (exportVar)
     {
-        // Write the per-gap amount of spectral variation to a new table
-        // parameter. No audio is modified and, like mark-only, no action step
-        // is recorded.
+        // How much the sound changes at each moment, as a new table. No audio
+        // is modified and no action step is recorded.
         std::string err;
-        if (app.contentAwareExportVariation (&err))
-            if (onApplied) onApplied (true);
-        else
-            showEditError (err);
+        const bool ok = app.contentAwareExportVariation (&err);
+        if (! ok) showEditError (err);
+        if (onApplied) onApplied (ok);
         return;
     }
 
-    if (reduce && markOnly)
-    {
-        // Mark the removable gaps with region markers instead of deleting audio.
-        // No action step is recorded: replaying a CAT step would delete, and
-        // like manual marker insertion this leaves no undo entry either.
-        std::string err;
-        const int added = app.contentAwareMarkRemovals (pct, &err);
-        if (added >= 0)
-        {
-            if (markersPanel != nullptr) markersPanel->refresh ();
-            syncSharedState ();
-            if (onApplied) onApplied (true);
-        }
-        else
-            showEditError (err);
-        return;
-    }
-
+    const char* mark = markSections ? "sections" : markOnly ? "markers" : "none";
     app.recordActionStep (sc::actionTypes::kCatTimeScale,
         sc::makeVarObject ({
             { "reduceGaps", reduce },
             { "percentile", pct },
-            { "speedFactor", factor } }));
-    runDestructiveEdit ([this, reduce, pct, factor] (std::string* e)
-        { const bool ok = app.contentAwareTimeScale (reduce, pct, factor, e);
+            { "speedFactor", factor },
+            { "mark", mark } }));
+
+    if (markSections || markOnly)
+    {
+        // Mark what would be removed: no audio is modified and, as for a
+        // marker or a section made by hand, there is no undo step.
+        std::string err;
+        const int added = markSections ? app.contentAwareMarkSections (reduce, pct, factor, &err, analysis.get ())
+                                       : app.contentAwareMarkRemovals (pct, &err);
+        if (added >= 0)
+        {
+            if (markersPanel != nullptr) markersPanel->refresh ();
+            syncSharedState ();
+            showNotice ("Content Aware Time Scale: " + juce::String (added)
+                        + (markSections ? (added == 1 ? " collapsed section added." : " collapsed sections added.")
+                                        : (added == 1 ? " region marker added." : " region markers added.")));
+        }
+        else
+            showEditError (err);
+        if (onApplied) onApplied (added >= 0);
+        return;
+    }
+
+    runDestructiveEdit ([this, reduce, pct, factor, analysis] (std::string* e)
+        { const bool ok = app.contentAwareTimeScale (reduce, pct, factor, e, analysis.get ());
           if (ok) lastEffectId = ToolsCatTimeScale;
           return ok; },
                        [onApplied] (bool ok) { if (onApplied) onApplied (ok); });

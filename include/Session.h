@@ -159,13 +159,13 @@ Session placeWithInsert (const Session& s, int index, int lane, int64_t offset);
 int64_t firstFreeOffset (const Session& s, int index, int lane, int64_t proposed);
 
 /** Time warps after a length-changing edit of the composite (all lanes at
-    once): [a, b) samples removed, `len` samples inserted at `a`, or
-    [a, bOld) stretched to [a, bNew). A file fully inside a removed range is
+    once): [a, b) samples removed, or `len` samples inserted at `a`. A file fully inside a removed range is
     dropped from the session (its own file is left untouched). The main file
     always stays (it shifts like the others). */
 void warpForDeletion (Session& s, int64_t a, int64_t b);
 void warpForInsertion (Session& s, int64_t a, int64_t len);
-void warpForStretch (Session& s, int64_t a, int64_t bOld, int64_t bNew);
+/** Any other change of the timeline (a stretch): `w` gives a sample's new place. */
+void warpTime (Session& s, const std::function<int64_t (int64_t)>& w);
 
 /** Places every file's data in a zeroed composite: one row per composite
     channel, extent() samples long. data[i] is clip i's audio (one row per

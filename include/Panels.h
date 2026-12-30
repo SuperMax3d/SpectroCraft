@@ -394,12 +394,12 @@ public:
     void recordAndAdjustSnapshotsForDeletion (FileDoc* d, double a, double b,
                                               Patch& p, bool preserveExistingBefore = false);
 
-    // Called after [a, bOld] seconds of file d were stretched to [a, bNew]:
-    // warps every stored snapshot's time segment through the same W(t) used
-    // for markers and records before/after state into p.snapshotSlots /
-    // p.curveSlots. Curves are recomputed from the post-stretch source data.
-    void recordAndAdjustSnapshotsForStretch (FileDoc* d, double a, double bOld,
-                                             double bNew, Patch& p);
+    // Called after an edit changed the duration of a part of file d: every
+    // stored snapshot's time segment follows the same warp as the markers (one
+    // that was all cut away is cleared), with the before/after state recorded
+    // into p.snapshotSlots / p.curveSlots. Curves are recomputed from the
+    // source data as it is then.
+    void recordAndAdjustSnapshotsForWarp (FileDoc* d, const sc::TimeWarp& warp, Patch& p);
 
     // Called after len seconds were inserted at time a in file d: shifts every
     // stored snapshot's time segment right by len when it starts at/after a;
