@@ -459,7 +459,7 @@ public:
 
                 int lastPct = -1;
                 std::string err;
-                const bool isDf = modelId == "deepfilternet2" || modelId == "deepfilternet3";
+                const bool isDf = sc::isDeepFilterModel (modelId);
                 const auto progress = [&lastPct] (float f) {
                     const int pct = (int) (f * 100.0);
                     if (pct >= lastPct + 10 || pct == 100)
@@ -473,7 +473,7 @@ public:
                 const bool ok = isDf
                     ? sc::runDeepFilterPipeline (modelId, "CPU", rate, nch, data,
                                                  0.f, false, progress, &err)
-                    : sc::runDenseUnetPipeline ("denseunet", "CPU", rate, nch, data,
+                    : sc::runDenseUnetPipeline (modelId, "CPU", rate, nch, data,
                                                 progress, &err);
 
                 if (!ok)
@@ -549,9 +549,7 @@ public:
                     return;
                 }
 
-                const juce::File dir = mm.dirFor (modelId);
-                const std::string baseName = modelId.substr (std::string ("whisper-").size ());
-                const juce::File ggmlModel = dir.getChildFile ("ggml-" + baseName + ".bin");
+                const juce::File ggmlModel = mm.mainFile (*spec);
 
                 sc::ai::WhisperTranscriber::Options opts;
                 opts.language = language;
@@ -747,12 +745,12 @@ public:
                             return;
                         }
                     }
-                    const bool isDf = modelId == "deepfilternet2" || modelId == "deepfilternet3";
+                    const bool isDf = sc::isDeepFilterModel (modelId);
                     const auto progress = [] (float) { return true; };
                     const bool ok = isDf
                         ? sc::runDeepFilterPipeline (modelId, "CPU", rate, nch, data,
                                                      0.f, false, progress, &err)
-                        : sc::runDenseUnetPipeline ("denseunet", "CPU", rate, nch, data,
+                        : sc::runDenseUnetPipeline (modelId, "CPU", rate, nch, data,
                                                     progress, &err);
                     if (ok)
                     {

@@ -4,6 +4,7 @@
 #include <JuceHeader.h>
 #include "Application.h"
 #include "AudioCpp.h"   // sc::acpp::GenModelSpec, ModelOption
+#include "CustomModelsUi.h"   // Add Model..., Open Folder, Arguments (issue #321)
 
 /** Non-modal window: pick a model (Small SFX, Small Music, Medium Music),
     describe the sound, choose its length, seed and backend, then Run. A
@@ -31,6 +32,8 @@ public:
     juce::TextEditor* promptEditorForTest() { return &promptEdit_; }
     juce::TextEditor* secondsEditorForTest() { return &secondsEdit_; }
     juce::TextEditor* seedEditorForTest() { return &seedEdit_; }
+    sc::custom::ModelButtons& modelButtonsForTest() { return modelButtons_; }
+    sc::custom::ArgumentsEditor& argumentsForTest() { return arguments_; }
     juce::String statusTextForTest() const { return statusLabel_.getText (); }
     juce::String licenceTextForTest() const { return licenceLabel_.getText (); }
     /** Test-only: redirect model discovery away from the user's folder. */
@@ -48,6 +51,11 @@ private:
     void refreshStatusIdle();
     juce::String checkRequest() const;
     void saveFields();
+    void addModel();                 // Add Model... (issue #321)
+    /** Remembers the model chosen in the list. */
+    void rememberModel (const juce::String& id);
+    /** modelOptions' family of a row's model ("gencustom" / "speechcustom": the user's own). */
+    juce::String familyOf (const sc::acpp::GenModelSpec& s) const;
     void startRun();
 
     struct RunJob;   // defined in the .cpp
@@ -57,7 +65,7 @@ private:
     const bool speech_ = false;
     juce::File modelsRoot_;   // test-only override ("" = sc::acpp::dir())
 
-    std::vector<sc::acpp::GenModelSpec> specs_;            // the Model list's rows
+    std::vector<sc::acpp::GenModelSpec> specs_;            // the Model list's rows: the app's, then the user's own
     std::vector<sc::acpp::ModelOption> options_;           // one per row: installed or not
 
     juce::Label modelLbl_, promptLbl_, secondsLbl_, seedLbl_, backendLbl_;
@@ -67,6 +75,9 @@ private:
     juce::TextEditor secondsEdit_, seedEdit_;
     juce::Label limitLabel_;
     juce::ComboBox backendCombo_;
+    sc::custom::ModelButtons modelButtons_;
+    juce::Label argumentsLbl_;
+    sc::custom::ArgumentsEditor arguments_;
     juce::Label statusLabel_;
     juce::ComboBox outputCombo_;   // 1=new file 2=insert at the cursor 3=mix at the cursor
     juce::TextButton cancelBtn_, runBtn_;

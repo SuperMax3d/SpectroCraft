@@ -4,6 +4,7 @@
 #include "AI/ModelManager.h"
 #include "AI/Sha256.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <map>
 #include <memory>
@@ -336,7 +337,147 @@ const ModelSpec* ModelManager::find(const std::string& id) const
 {
     for (const auto& m : registry())
         if (m.id == id) return &m;
+    if (!isCustomId (id)) return nullptr;
+
+    for (auto& m : customModels (kindOf (id)))
+    {
+        if (m.id != id) continue;
+        std::lock_guard<std::mutex> lock (_customMutex);
+        for (const auto& kept : _custom)
+        {
+            bool same = kept->id == id && kept->files.size () == m.files.size ();
+            for (size_t i = 0; same && i < m.files.size (); ++i)
+                same = kept->files[i].name == m.files[i].name && kept->files[i].sizeBytes == m.files[i].sizeBytes;
+            if (same) return kept.get ();
+        }
+        // An entry whose files changed is kept: a run may still hold it.
+        _custom.push_back (std::make_unique<ModelSpec> (std::move (m)));
+        return _custom.back ().get ();
+    }
     return nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// Models the user adds (issue #321).
+// ---------------------------------------------------------------------------
+
+namespace {
+
+const char* const kCustomSuffix = "-custom/";
+
+ModelSpec customSpec(const std::string& kind, const juce::String& name, const juce::String& label,
+                     const std::vector<juce::File>& files)
+{
+    ModelSpec s;
+    s.id = kind + kCustomSuffix + name.toStdString ();
+    s.displayName = (label + "  (added by you)").toStdString ();
+    s.minFreeDiskBytes = 0;   // nothing is downloaded
+    for (const auto& f : files)
+    {
+        ModelFileSpec m;
+        m.name = f.getFileName ().toStdString ();
+        m.sizeBytes = f.getSize ();
+        s.files.push_back (std::move (m));
+    }
+    return s;
+}
+
+// The OpenVINO files of one model in `dir` ({} = none that is complete).
+std::vector<juce::File> openVinoFilesIn(const juce::File& dir, bool deepFilter)
+{
+    std::vector<juce::File> files;
+    if (deepFilter)
+    {
+        for (const char* n : { "enc.xml", "enc.bin", "erb_dec.xml", "erb_dec.bin", "df_dec.xml", "df_dec.bin" })
+        {
+            files.push_back (dir.getChildFile (n));
+            if (files.back ().getSize () <= 0) return {};   // 0 when missing
+        }
+        return files;
+    }
+    auto xmls = dir.findChildFiles (juce::File::findFiles, false, "*.xml");
+    xmls.sort ();
+    for (const auto& xml : xmls)
+        if (const auto bin = xml.withFileExtension ("bin"); xml.getSize () > 0 && bin.getSize () > 0)
+            return { xml, bin };
+    return {};
+}
+
+} // namespace
+
+bool ModelManager::isCustomId(const std::string& id)
+{
+    const auto at = id.find (kCustomSuffix);
+    if (at == std::string::npos || at == 0) return false;
+    // The name is one path component: never a way out of the folder.
+    const std::string name = id.substr (at + std::string (kCustomSuffix).size ());
+    return !name.empty () && name.find_first_of ("/\\") == std::string::npos && name != "." && name != "..";
+}
+
+std::string ModelManager::kindOf(const std::string& id)
+{
+    if (id.rfind ("whisper-", 0) == 0) return "whisper";
+    return isCustomId (id) ? id.substr (0, id.find (kCustomSuffix)) : id;
+}
+
+juce::File ModelManager::customFolder(const std::string& kind) const
+{
+    return modelRoot ().getChildFile (juce::String (kind) + "-custom");
+}
+
+std::vector<ModelSpec> ModelManager::customModels(const std::string& kind) const
+{
+    std::vector<ModelSpec> out;
+    const juce::File root = customFolder (kind);
+    if (!root.isDirectory ()) return out;
+
+    if (kind == "whisper")
+    {
+        for (const auto& f : root.findChildFiles (juce::File::findFiles, false, "*.bin"))
+            if (f.getSize () > 0 && !f.getFileName ().startsWithChar ('.'))
+                out.push_back (customSpec (kind, f.getFileName (), f.getFileName (), { f }));
+    }
+    else
+    {
+        const bool deepFilter = kind != "denseunet";
+        for (const auto& dir : root.findChildFiles (juce::File::findDirectories, false))
+            // ".xml" ends the id of a model put straight in the folder (dirFor).
+            if (!dir.hasFileExtension ("xml"))
+                if (const auto files = openVinoFilesIn (dir, deepFilter); !files.empty ())
+                    out.push_back (customSpec (kind, dir.getFileName (), dir.getFileName (), files));
+        if (const auto files = openVinoFilesIn (root, deepFilter); !files.empty ())
+            out.push_back (customSpec (kind, files.front ().getFileName (),
+                                       deepFilter ? root.getFileName () : files.front ().getFileNameWithoutExtension (), files));
+    }
+    std::sort (out.begin (), out.end (), [] (const ModelSpec& a, const ModelSpec& b)
+               { return juce::String (a.id).compareIgnoreCase (juce::String (b.id)) < 0; });
+    return out;
+}
+
+std::string ModelManager::unknownModelText(const std::string& id) const
+{
+    if (!isCustomId (id)) return "unknown model: " + id;
+    const juce::String name = juce::String (id).fromLastOccurrenceOf ("/", false, false);
+    return ("The model " + name + " is not in " + customFolder (kindOf (id)).getFullPathName ()
+            + " any more, or not all of its files are.").toStdString ();
+}
+
+juce::File ModelManager::mainFile(const ModelSpec& spec) const
+{
+    return spec.files.empty () ? juce::File () : dirFor (spec.id).getChildFile (fileNameFor (spec.files.front ()));
+}
+
+std::string ModelManager::cacheKey(const ModelSpec& spec) const
+{
+    if (!isCustomId (spec.id)) return spec.id;
+    std::string key = spec.id;
+    for (const auto& f : spec.files)
+    {
+        const juce::File file = dirFor (spec.id).getChildFile (fileNameFor (f));
+        key += "|" + std::to_string ((long long) file.getSize ())
+             + "@" + std::to_string ((long long) file.getLastModificationTime ().toMilliseconds ());
+    }
+    return key;
 }
 
 juce::File ModelManager::modelRoot() const
@@ -347,6 +488,11 @@ juce::File ModelManager::modelRoot() const
 
 juce::File ModelManager::dirFor(const std::string& modelId) const
 {
+    // An added model that is a file, not a folder of its own (see customModels).
+    if (isCustomId (modelId))
+        if (const juce::String id (modelId); id.endsWithIgnoreCase (".bin") || id.endsWithIgnoreCase (".xml"))
+            if (const std::string kind = kindOf (modelId); (kind == "whisper") == id.endsWithIgnoreCase (".bin"))
+                return customFolder (kind);
     return modelRoot().getChildFile (modelId);
 }
 

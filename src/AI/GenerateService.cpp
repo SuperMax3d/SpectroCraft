@@ -29,6 +29,19 @@ juce::File modelFileFor (const GenerateService::Request& req, const sc::acpp::Ge
                                       : sc::acpp::dir ().getChildFile (juce::String (spec.file));
 }
 
+std::optional<sc::acpp::GenModelSpec> specOf (const GenerateService::Request& req)
+{
+    return req.spec ? req.spec : sc::acpp::generationSpec (req.modelId);
+}
+
+juce::String argumentsOf (const GenerateService::Request& req, const sc::acpp::GenModelSpec& spec)
+{
+    if (req.arguments.trim ().isNotEmpty ()) return req.arguments;
+    const juce::String family = req.spec ? juce::String (spec.speech () ? "speechcustom" : "gencustom")
+                                         : juce::String (spec.id);
+    return sc::acpp::defaultArguments (family, modelFileFor (req, spec));
+}
+
 } // namespace
 
 bool GenerateService::supported()
@@ -45,7 +58,7 @@ juce::String GenerateService::validate (const Request& req, juce::String* codeOu
     };
     if (codeOut != nullptr) codeOut->clear ();
 
-    const auto spec = sc::acpp::generationSpec (req.modelId);
+    const auto spec = specOf (req);
     if (! spec)
         return bad ("invalid_model", "Unknown generation model '" + req.modelId + "'.");
     if (! sc::acpp::isKnownBackend (req.backend))
@@ -67,9 +80,11 @@ juce::String GenerateService::validate (const Request& req, juce::String* codeOu
                                            + " and cannot generate audio: download it again.");
     if (! modelFileFor (req, *spec).existsAsFile ())
         return bad ("model_missing", "The " + spec->label + " model file is missing.");
-    if (spec->speech () && ! modelFileFor (req, *spec).getParentDirectory ().getChildFile ("embeddings")
+    if (spec->speech () && ! spec->voiceId.empty () && ! modelFileFor (req, *spec).getParentDirectory ().getChildFile ("embeddings")
                                  .getChildFile (juce::String (spec->voiceId) + ".safetensors").existsAsFile ())
         return bad ("model_missing", "The voice of " + spec->label + " is missing.");
+    if (const juce::String problem = sc::acpp::checkArguments (argumentsOf (req, *spec)); problem.isNotEmpty ())
+        return bad ("invalid_arguments", problem);
     return {};
 }
 
@@ -100,7 +115,8 @@ GenerateService::Result GenerateService::run (const Request& req, const Progress
                      "audio.cpp publishes no CLI build for this platform ("
                      + juce::String (sc::acpp::platformTag ()) + ").");
 
-    const auto spec = *sc::acpp::generationSpec (req.modelId);
+    const auto spec = *specOf (req);
+    const juce::String arguments = argumentsOf (req, spec);
     const juce::File binary = req.binary == juce::File () ? sc::acpp::binaryPath () : req.binary;
 
     WorkDir work;
@@ -134,9 +150,9 @@ GenerateService::Result GenerateService::run (const Request& req, const Progress
     };
     const bool ok = spec.speech ()
         ? sc::acpp::runSpeechTask (binary, spec, modelFileFor (req, spec), req.backend, req.prompt.trim (), outWav,
-                                   keepGoing, onLine, &rr, &err)
+                                   keepGoing, onLine, &rr, &err, arguments)
         : sc::acpp::runGenerateTask (binary, spec, modelFileFor (req, spec), req.backend, req.prompt.trim (),
-                                     req.seconds, req.seed, outWav, keepGoing, onLine, &rr, &err);
+                                     req.seconds, req.seed, outWav, keepGoing, onLine, &rr, &err, arguments);
 
     if (! ok)
     {

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "AudioCpp.h"
+#include "CustomModelsUi.h"   // Add Model..., Open Folder, Arguments (issue #321)
 
 struct Application;   // defined in Application.h (kept out of this header)
 
@@ -58,7 +59,9 @@ public:
     const std::vector<sc::acpp::ModelOption>& modelOptionsForTest() const { return modelOptions_; }
     juce::String statusTextForTest() const { return statusLabel_.getText (); }
     void refreshModelListForTest() { refreshModelList (); }
-    int selectedModeId() const { return modeCombo_.getSelectedItemIndex () + 1; }   // 1=Sam Audio 2-7=htdemucs
+    sc::custom::ModelButtons& modelButtonsForTest() { return modelButtons_; }
+    sc::custom::ArgumentsEditor& argumentsForTest() { return arguments_; }
+    int selectedModeId() const { return modeCombo_.getSelectedItemIndex () + 1; }   // 1=Sam Audio 2-7=htdemucs 8=the user's own
     bool demucsMode() const { return modeCombo_.getSelectedItemIndex () >= 1; }
     /** The Sam Audio descriptions Run uses: the simple view's text, or the
         advanced view's non-empty rows (issue #98: the simple view's text was
@@ -78,6 +81,7 @@ private:
     int computeHeight() const;
     void refreshModelList();
     void refreshStatusIdle();
+    juce::String noModelText() const;   // the mode's list is empty: what to do
     void rebuildRows();
     void setAdvanced(bool on);
     void refreshDurationLabel();
@@ -85,6 +89,7 @@ private:
 
     // --- actions ------------------------------------------------------------
     void doSelectAll();
+    void addModel();                 // Add Model... (issue #321)
     void startRun();
     /** The model family of the selected mode ("sam", "demucs6", ...). */
     juce::String familyForMode() const;
@@ -106,10 +111,13 @@ private:
     juce::TextEditor startEdit_, endEdit_;
     juce::TextButton selectAllBtn_;
     juce::Label modeLbl_;
-    juce::ComboBox modeCombo_;           // 1=Sam Audio 2-7=htdemucs families
+    juce::ComboBox modeCombo_;           // 1=Sam Audio 2-7=htdemucs families 8=a model the user added
     juce::Label modelLbl_, backendLbl_, descLbl_;
     juce::ComboBox modelCombo_;
     juce::ComboBox backendCombo_;
+    sc::custom::ModelButtons modelButtons_;
+    juce::Label argumentsLbl_;
+    sc::custom::ArgumentsEditor arguments_;
     juce::ToggleButton extractOrigToggle_;
     juce::TextEditor descEdit_;          // simple mode
     juce::TextButton advancedBtn_;       // expands the multi-description area

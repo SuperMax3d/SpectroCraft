@@ -26,7 +26,8 @@ struct SuperResService
     enum class Mode
     {
         FlashSR = 1,   // builtin_audio_utils utility=flashsr (.safetensors)
-        AudioSR = 2    // audiosr family (.gguf)
+        AudioSR = 2,   // audiosr family (.gguf)
+        Custom  = 3    // a model the user added, of any enhancement family (issue #321)
     };
 
     struct Request
@@ -34,10 +35,12 @@ struct SuperResService
         Mode mode = Mode::FlashSR;
         juce::File binary;                       // empty = sc::acpp::binaryPath()
         juce::File model;
+        juce::String arguments;                  // the user's own command line (AcppArguments.h, issue #321);
+                                                 // empty = sc::acpp::defaultArguments
         juce::String backend = "cpu";            // "cpu" | "cuda" | "vulkan" | "metal"
         double sourceRate = 0.0;                 // rate of `input`
         std::vector<std::vector<float>> input;   // one vector per channel, equal lengths
-        // The tool always returns mono at its native rate (48 kHz). true:
+        // FlashSR and AudioSR return mono at their native rate (48 kHz). true:
         // resample it to sourceRate (the window does this for "append").
         bool resampleToSourceRate = false;
         // Working folder. Empty: a fresh temp folder deleted when run() returns
@@ -66,8 +69,12 @@ struct SuperResService
 
     /** Empty when the request can run; otherwise a user-facing reason and a
         stable *codeOut: invalid_mode, invalid_backend, binary_missing,
-        model_missing, empty_input, ragged_input, invalid_rate. */
+        model_missing, empty_input, ragged_input, invalid_rate,
+        invalid_arguments. */
     static juce::String validate (const Request& req, juce::String* codeOut = nullptr);
+
+    /** The mode's sc::acpp::modelOptions family ("flashsr", "audiosr", "srcustom"). */
+    static juce::String familyOf (Mode mode);
 
     /** BLOCKING - call from a worker thread. Never touches the UI. */
     static Result run (const Request& req, const Progress& progress = nullptr,

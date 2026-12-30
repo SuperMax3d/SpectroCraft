@@ -203,7 +203,9 @@ const std::vector<Topic>& topics()
           "**Time Stretch** changes the length without changing the pitch. **Resample** (F11) changes the sample rate.", {} },
         { "e-ai", "effects", "AI tools",
           "Noise suppression, stem separation (voices, drums, bass...), super resolution (restores high "
-          "frequencies). They download their models the first time.", {} },
+          "frequencies). They download their models the first time.\n"
+          "- **Add Model...** adds a model of your own to an AI tool; **Open Folder** opens the folder of its models.\n"
+          "- **Arguments**: what the audio.cpp tool is run with. **Reset** puts the default back.", {} },
         { "e-extract", "effects", "Directionality, Coherence, Stereo Pan Control, Blind Source Separation",
           "- **Directionality Extractor**: the sound from chosen directions of a stereo file.\n"
           "- **Coherence Extractor**: the steady tones (coherent) apart from the noise (incoherent).\n"

@@ -155,7 +155,8 @@ struct StemSeparationWindow::RunJob
     double extStopSecs = 0.0;
     double rate = 48000.0;
     juce::String resultName;          // suggested name for the new document
-    int mode = 1;                     // 1=Sam Audio 2-7=htdemucs families
+    int mode = 1;                     // 1=Sam Audio 2-7=htdemucs families 8=a model the user added
+    juce::String arguments;           // the user's own ("" = the default ones)
     int outputMode = 1;               // 1=new file 2=overwrite current 3=append to current
     FileDoc* docAtStart = nullptr;    // the active document when Run was clicked
 };
@@ -164,6 +165,7 @@ StemSeparationWindow::StemSeparationWindow(Application& app)
     : juce::DocumentWindow ("Stem Separation", juce::Colour (0xff3a3f4b),
                             juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton),
       app_ (app),
+      arguments_ (app),
       alive_ (std::make_shared<std::atomic<bool>> (true))
 {
     // Use the OS title bar (like MainWindow and the other dialogs): it shows
@@ -257,10 +259,12 @@ StemSeparationWindow::StemSeparationWindow(Application& app)
     modeCombo_.addItem ("htdemucs-whine-hiss-click-bump_v1", 5);
     modeCombo_.addItem ("htdemucs-whine-hiss_v2", 6);
     modeCombo_.addItem ("htdemucs-whine-hiss_clicks_speech_v1", 7);
-    modeCombo_.setSelectedItemIndex (std::clamp (app_.settings.stemSepMode, 1, 7) - 1,
+    modeCombo_.addItem ("Custom model", 8);
+    modeCombo_.setSelectedItemIndex (std::clamp (app_.settings.stemSepMode, 1, 8) - 1,
                                      juce::dontSendNotification);
     modeCombo_.setTooltip ("Sam Audio extracts what you describe in words; the htdemucs "
-                           "modes split the sound into fixed stems.");
+                           "modes split the sound into fixed stems. Custom model runs a "
+                           "separation model you added (BS-RoFormer, Mel-Band RoFormer...).");
     modeCombo_.onChange = [this]
     {
         app_.settings.stemSepMode = modeCombo_.getSelectedItemIndex () + 1;
@@ -310,6 +314,16 @@ StemSeparationWindow::StemSeparationWindow(Application& app)
         app_.saveSettings ();
         refreshStatusIdle ();
     };
+
+    modelButtons_.folder = [this] { return sc::acpp::modelFolder (familyForMode ()); };
+    modelButtons_.onAdd = [this] { addModel (); };
+    modelButtons_.onFilesChanged = [this] { if (!modelCombo_.isPopupActive ()) refreshModelList (); };
+    modelButtons_.setAddTooltip ("Add a separation model of your own (.gguf, as audio.cpp takes them): it is "
+                                 "copied into the models folder. One of another family than this mode's goes to "
+                                 "the Custom model mode.");
+    argumentsLbl_.setFont (juce::FontOptions (13.0f));
+    argumentsLbl_.setText ("Arguments:", juce::dontSendNotification);
+    arguments_.onChange = [this] { refreshStatusIdle (); };
 
     extractOrigToggle_.setButtonText ("Extract subsequent stem from original");
     extractOrigToggle_.setToggleState (app_.settings.acppExtractOriginal, juce::dontSendNotification);
@@ -374,6 +388,9 @@ StemSeparationWindow::StemSeparationWindow(Application& app)
     juce::Component::addAndMakeVisible (&modelCombo_);
     juce::Component::addAndMakeVisible (&backendLbl_);
     juce::Component::addAndMakeVisible (&backendCombo_);
+    juce::Component::addAndMakeVisible (&modelButtons_);
+    juce::Component::addAndMakeVisible (&argumentsLbl_);
+    juce::Component::addAndMakeVisible (&arguments_);
     juce::Component::addAndMakeVisible (&extractOrigToggle_);
     juce::Component::addAndMakeVisible (&descLbl_);
     juce::Component::addAndMakeVisible (&descEdit_);
@@ -411,6 +428,7 @@ StemSeparationWindow::~StemSeparationWindow()
 void StemSeparationWindow::userTriedToCloseWindow()
 {
     rememberDescs ();   // keep the typed descriptions for the next open
+    arguments_.save ();
 
     // The owner's callback releases the unique_ptr that owns this window, so
     // `this` is destroyed while we are still inside this call. JUCE's WndProc
@@ -426,16 +444,7 @@ void StemSeparationWindow::closeButtonPressed()
 
 juce::String StemSeparationWindow::familyForMode() const
 {
-    switch (selectedModeId ())
-    {
-        case 2:  return "demucs6";
-        case 3:  return "demucsft";
-        case 4:  return "whinehiss";
-        case 5:  return "whinehissclickbump";
-        case 6:  return "whinehissv2";
-        case 7:  return "clicksspeech";
-        default: return "sam";
-    }
+    return sc::StemService::familyOf ((sc::StemService::Mode) selectedModeId ());
 }
 
 juce::String& StemSeparationWindow::savedModelName()
@@ -447,6 +456,7 @@ juce::String& StemSeparationWindow::savedModelName()
         case 5:  return app_.settings.acppModelWHCB;
         case 6:  return app_.settings.acppModelWHV2;
         case 7:  return app_.settings.acppModelCSS;
+        case 8:  return app_.settings.acppModelCustom;
         case 3:  { static juce::String none; none.clear (); return none; }   // one folder, nothing to remember
         default: return app_.settings.acppModel;
     }
@@ -481,7 +491,46 @@ void StemSeparationWindow::refreshModelList()
             if (modelOptions_[i].installed ()) pos = (int) i;
         modelCombo_.setSelectedItemIndex (std::max (0, pos), juce::dontSendNotification);
     }
+    modelButtons_.listed ();
     refreshStatusIdle ();
+}
+
+void StemSeparationWindow::addModel()
+{
+    const juce::File file = sc::custom::askForModelFile (this, "Add a separation model", "*.gguf;*.safetensors");
+    if (file == juce::File ()) return;
+    if (const juce::String why = sc::custom::whyNotAudioCppModel (file); why.isNotEmpty ())
+    {
+        sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Add Model", why, "", this);
+        return;
+    }
+    // The mode the file is for: this one, or another.
+    const juce::String family = sc::custom::stemFamilyForFile (familyForMode (), file);
+    int mode = selectedModeId ();
+    for (int m = 1; m <= (int) sc::StemService::Mode::Custom; ++m)
+        if (sc::StemService::familyOf ((sc::StemService::Mode) m) == family) mode = m;
+    sc::custom::putInPlace (this, { { file, sc::acpp::modelFolder (family).getChildFile (file.getFileName ()) } },
+        [this, mode, name = file.getFileName ()] (bool ok)
+        {
+            if (ok)
+            {
+                modeCombo_.setSelectedItemIndex (mode - 1, juce::dontSendNotification);
+                app_.settings.stemSepMode = mode;
+                savedModelName () = name;
+                app_.saveSettings ();
+                setSize (kWinW, computeHeight ());
+            }
+            refreshModelList ();
+        });
+}
+
+juce::String StemSeparationWindow::noModelText() const
+{
+    return selectedModeId () == 8
+               ? juce::String ("No model of your own yet: Add Model... copies one here, or put a .gguf file in its folder (Open Folder).")
+         : selectedModeId () == 2
+               ? juce::String ("No htdemucs_6stems model found: Add Model..., or put a .gguf file in its folder (Open Folder).")
+               : juce::String ("No htdemucs_ft model found: Add Model..., or put its .gguf files in its folder (Open Folder).");
 }
 
 void StemSeparationWindow::refreshStatusIdle()
@@ -490,12 +539,12 @@ void StemSeparationWindow::refreshStatusIdle()
 
     const bool hasBin = sc::acpp::hasBinary ();
     const auto* opt = selectedOption ();
+    arguments_.setModel (opt != nullptr ? sc::acpp::argumentsKey (familyForMode (), opt) : juce::String (),
+                         opt != nullptr ? sc::acpp::defaultArguments (familyForMode (), opt->file) : juce::String ());
 
     juce::String s;
     if (opt == nullptr)   // a hand-placed family with nothing installed
-        s = (selectedModeId () == 2
-             ? "No htdemucs_6stems model found - place a .gguf file in the HTDemucs-6stems-GGUF folder."
-             : "The htdemucs_ft model folder is not installed - create it with at least one .gguf file.");
+        s = noModelText ();
     else if (!hasBin || !opt->installed ())
     {
         juce::StringArray missing;
@@ -513,6 +562,8 @@ void StemSeparationWindow::refreshStatusIdle()
           + (variant.isEmpty () ? juce::String ("") : juce::String ("  [") + variant + "]");
         if (mismatch)
             s += "  - the installed binary may not support this backend";
+        if (const juce::String problem = arguments_.problem (); problem.isNotEmpty ())
+            s = problem;
     }
     statusLabel_.setText (s, juce::dontSendNotification);
 }
@@ -569,7 +620,7 @@ namespace {
 // Vertical layout shared by metrics() and resized().
 struct LayoutYs
 {
-    int sourceRow = 0, modeRow = 0, modelRow = 0, backendRow = 0;
+    int sourceRow = 0, modeRow = 0, modelRow = 0, backendRow = 0, argumentsRow = 0;
     int descAreaTop = 0;      // description editor (simple) or header row (advanced)
     int rowsTop = 0;          // top of the DescRow stack (advanced only)
     int addDescRow = 0;       // "Add Stem" button, below the last row (advanced)
@@ -584,13 +635,15 @@ struct LayoutYs
         y.modeRow     = y.sourceRow + 24 + 8;             // mode dropdown row
         y.modelRow    = y.modeRow + 28 + 8;
         y.backendRow  = y.modelRow + 28 + 8;
+        y.argumentsRow = y.backendRow + 28 + 8;
+        const int below = y.argumentsRow + sc::custom::ArgumentsEditor::kHeight + 8;
 
         if (demucs)
             // No description area at all in the htdemucs modes.
-            y.statusTop = y.backendRow + 28 + 8;
+            y.statusTop = below;
         else
         {
-            y.descAreaTop = y.backendRow + 28 + 8;
+            y.descAreaTop = below;
 
             if (!advanced)
                 y.rowsTop = y.descAreaTop + 28 + 8 + 24 + 8;   // editor row + advanced button
@@ -655,6 +708,9 @@ void StemSeparationWindow::resized()
 
     backendLbl_.setBounds (x, y.backendRow + 5, 92, 18);
     backendCombo_.setBounds (x + 96, y.backendRow, 110, 28);
+    modelButtons_.setBounds (x + w - sc::custom::ModelButtons::kWidth, y.backendRow + 2, sc::custom::ModelButtons::kWidth, 24);
+    argumentsLbl_.setBounds (x, y.argumentsRow + 3, 92, 18);
+    arguments_.setBounds (x + 96, y.argumentsRow, w - 96, sc::custom::ArgumentsEditor::kHeight);
 
     if (demucs)
     {
@@ -831,7 +887,7 @@ void StemSeparationWindow::startRun()
     if (!eng.isFileLoaded())
     { statusLabel_.setText ("Load a file first.", juce::dontSendNotification); return; }
 
-    const int modeId = selectedModeId ();   // 1=Sam Audio, 2-7=htdemucs families
+    const int modeId = selectedModeId ();   // 1=Sam Audio, 2-7=htdemucs families, 8=the user's own
     const bool demucs = modeId >= 2;
 
     // Collect the descriptions to run (Sam Audio only - the htdemucs modes
@@ -848,10 +904,13 @@ void StemSeparationWindow::startRun()
     const auto* opt = selectedOption ();
     if (opt == nullptr)
     {
-        statusLabel_.setText (modeId == 2
-            ? "The htdemucs_6stems model is not installed - place a .gguf file in the HTDemucs-6stems-GGUF folder."
-            : "The htdemucs_ft model folder is not installed - create it with at least one .gguf file.",
-            juce::dontSendNotification);
+        statusLabel_.setText (noModelText (), juce::dontSendNotification);
+        return;
+    }
+    arguments_.save ();
+    if (const juce::String problem = arguments_.problem (); problem.isNotEmpty () && opt->installed ())
+    {
+        statusLabel_.setText (problem, juce::dontSendNotification);
         return;
     }
 
@@ -914,6 +973,7 @@ void StemSeparationWindow::startRun()
     job.rate         = eng.sampleRate ();
     job.resultName   = (app_.doc () != nullptr ? app_.doc()->name : juce::String ("stem")) + "_stems";
     job.mode         = modeId;
+    job.arguments    = arguments_.arguments ();
     job.outputMode   = outputCombo_.getSelectedItemIndex () + 1;   // 0-based position -> 1-based id
     job.docAtStart   = app_.doc ();
 
@@ -955,13 +1015,8 @@ void StemSeparationWindow::runWorker(std::unique_ptr<RunJob> job)
         if (!eng.readRange (startFrame, nFrames, req.input) || req.input.empty () || req.input[0].empty ())
         { fail ("Could not read the selected range."); return; }
 
-        req.mode = (j.mode == 2 ? sc::StemService::Mode::HtDemucs6
-                    : j.mode == 3 ? sc::StemService::Mode::HtDemucsFt
-                    : j.mode == 4 ? sc::StemService::Mode::HtWhineHiss
-                                  : j.mode == 5 ? sc::StemService::Mode::HtWhineHissClickBump
-                                  : j.mode == 6 ? sc::StemService::Mode::HtWhineHissV2
-                                  : j.mode == 7 ? sc::StemService::Mode::HtClicksSpeech
-                                                : sc::StemService::Mode::SamAudio);
+        req.mode = (sc::StemService::Mode) j.mode;
+        req.arguments = j.arguments;
         for (const auto& d : j.descs)
             req.descriptions.push_back ({ d.text, d.anchors });
         req.model = j.model;

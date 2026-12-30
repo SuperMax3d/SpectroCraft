@@ -38,6 +38,12 @@ juce::String failureDetail (const sc::acpp::RunResult& rr, const std::string& er
                                        : juce::String (err);
 }
 
+juce::String argumentsOf (const StemService::Request& req)
+{
+    return req.arguments.trim ().isNotEmpty () ? req.arguments
+                                               : sc::acpp::defaultArguments (StemService::familyOf (req.mode), req.model);
+}
+
 bool resampleTrack (std::vector<float>& t, double fromRate, double toRate)
 {
     juce::AudioBuffer<float> in (1, (int) t.size ());
@@ -70,6 +76,22 @@ std::vector<sc::acpp::Anchor> StemService::anchorsRelativeToInput (
     return out;
 }
 
+juce::String StemService::familyOf (Mode mode)
+{
+    switch (mode)
+    {
+        case Mode::HtDemucs6:            return "demucs6";
+        case Mode::HtDemucsFt:           return "demucsft";
+        case Mode::HtWhineHiss:          return "whinehiss";
+        case Mode::HtWhineHissClickBump: return "whinehissclickbump";
+        case Mode::HtWhineHissV2:        return "whinehissv2";
+        case Mode::HtClicksSpeech:       return "clicksspeech";
+        case Mode::Custom:               return "stemcustom";
+        case Mode::SamAudio:             break;
+    }
+    return "sam";
+}
+
 juce::String StemService::validate (const Request& req, juce::String* codeOut)
 {
     auto bad = [codeOut] (const char* code, const juce::String& msg)
@@ -79,10 +101,10 @@ juce::String StemService::validate (const Request& req, juce::String* codeOut)
     };
     if (codeOut != nullptr) codeOut->clear ();
 
-    // Every Mode from SamAudio to the last one (HtClicksSpeech); a new mode
+    // Every Mode from SamAudio to the last one (Custom); a new mode
     // must move this bound (issue #136: modes 6 and 7 were refused).
     const int m = (int) req.mode;
-    if (m < (int) Mode::SamAudio || m > (int) Mode::HtClicksSpeech)
+    if (m < (int) Mode::SamAudio || m > (int) Mode::Custom)
         return bad ("invalid_mode", "Unknown stem separation mode " + juce::String (m) + ".");
 
     if (req.mode == Mode::SamAudio)
@@ -137,11 +159,16 @@ juce::String StemService::validate (const Request& req, juce::String* codeOut)
             case Mode::HtClicksSpeech:
                 msg = "The htdemucs-whine-hiss_clicks_speech_v1 model is not installed - place a .gguf file in the HTDemucs-ClicksSpeech-v1-GGUF folder (or use Download...).";
                 break;
+            case Mode::Custom:
+                msg = "The model file is missing.";
+                break;
             default:
                 msg = "The SAM-Audio model file is missing.";
         }
         return bad ("model_missing", msg);
     }
+    if (const juce::String problem = sc::acpp::checkArguments (argumentsOf (req)); problem.isNotEmpty ())
+        return bad ("invalid_arguments", problem);
     return {};
 }
 
@@ -175,6 +202,7 @@ StemService::Result StemService::run (const Request& req, const Progress& progre
 
     const juce::File binary = req.binary == juce::File () ? sc::acpp::binaryPath () : req.binary;
     const int mode = (int) req.mode;
+    const juce::String arguments = argumentsOf (req);
 
     // 1. Write the input range into the working folder as a float WAV.
     WorkDir work;
@@ -271,6 +299,7 @@ StemService::Result StemService::run (const Request& req, const Progress& progre
         // Plain separation task: one CLI call per run with no description or
         // anchors. The tool writes one named .wav file per stem into outDir.
         const juce::String family = (mode == 2 ? "htdemucs_6stems" : "htdemucs");
+        const juce::String shownName = req.mode == Mode::Custom ? req.model.getFileNameWithoutExtension () : family;
 
         // The htdemucs families need stereo input: a mono range is duplicated
         // to L=R and every stem comes back downmixed to mono; more than two
@@ -292,7 +321,7 @@ StemService::Result StemService::run (const Request& req, const Progress& progre
         for (size_t ri = 0; ri < runs.size (); ++ri)
         {
             const auto& one = runs[ri];
-            const juce::String what = "Running " + family
+            const juce::String what = "Running " + shownName
                 + (runs.size () > 1 ? " (channel " + juce::String ((int) ri + 1) + "/" + juce::String (runs.size ()) + ")"
                                      : "...");
             report ((double) ri / (double) runs.size (), what);
@@ -312,7 +341,7 @@ StemService::Result StemService::run (const Request& req, const Progress& progre
             sc::acpp::RunResult rr;
             std::string err;
             const bool ok = sc::acpp::runSepTask (binary, family, req.model, req.backend, one.inWav, one.outDir,
-                                                  keepGoing, logForwarder (what), &rr, &err);
+                                                  keepGoing, logForwarder (what), &rr, &err, arguments);
             if (!ok)
             {
                 if (rr.cancelled)
@@ -384,7 +413,7 @@ StemService::Result StemService::run (const Request& req, const Progress& progre
             std::string err;
             const bool ok = sc::acpp::runStemSeparation (binary, req.model, req.backend, inWav, d.text,
                                                          relAnchors, outDir, keepGoing,
-                                                         logForwarder (what), &rr, &err);
+                                                         logForwarder (what), &rr, &err, arguments);
             if (!ok)
             {
                 if (rr.cancelled)

@@ -1,5 +1,6 @@
 // SpectroCraft - audio.cpp stem-separation support (external CLI tool).
 #include "AudioCpp.h"
+#include "CustomModels.h"   // sc::custom::ggufFamily
 #include "AI/Sha256.h"
 #include "Resampler.h"
 
@@ -96,7 +97,8 @@ std::vector<juce::File> listModels(const juce::File& d)
     for (auto entry : juce::RangedDirectoryIterator (root, false))
     {
         const juce::String name = entry.getFile().getFileName();
-        if (name.startsWithIgnoreCase ("sam-audio-") && name.endsWithIgnoreCase (".gguf"))
+        if (name.endsWithIgnoreCase (".gguf")
+            && (name.startsWithIgnoreCase ("sam-audio-") || sc::custom::ggufFamily (entry.getFile()) == "sam_audio"))
             out.push_back (entry.getFile());
     }
     std::sort (out.begin (), out.end (),
@@ -134,7 +136,7 @@ juce::File demucsFtModelDir(const juce::File& d)
 }
 
 namespace {
-std::vector<juce::File> listGgufIn(const juce::File& d, const juce::String& folder)
+std::vector<juce::File> listGgufIn(const juce::File& d, const juce::String& folder, const juce::String& extensions = "gguf")
 {
     std::vector<juce::File> out;
     // `d` is the models root (#98: it was taken as the family folder, so a
@@ -143,7 +145,7 @@ std::vector<juce::File> listGgufIn(const juce::File& d, const juce::String& fold
     const juce::File root = (d.getFullPathName().isEmpty() ? dir() : d).getChildFile (folder);
     if (!root.isDirectory()) return out;
     for (auto entry : juce::RangedDirectoryIterator (root, false))
-        if (entry.getFile().hasFileExtension ("gguf"))
+        if (entry.getFile().hasFileExtension (extensions))
             out.push_back (entry.getFile());
     std::sort (out.begin (), out.end (),
                [] (const juce::File& a, const juce::File& b) {
@@ -194,6 +196,59 @@ std::vector<juce::File> listAudioSRModels(const juce::File& d)
                [] (const juce::File& a, const juce::File& b) {
                    return a.getFileName().toLowerCase() < b.getFileName().toLowerCase(); });
     return out;
+}
+
+juce::File modelFolder(const juce::String& family, const juce::File& d)
+{
+    const juce::File root = (d.getFullPathName().isEmpty() ? dir() : d);
+    static const std::map<juce::String, juce::String> folders {
+        { "demucs6", "HTDemucs-6stems-GGUF" },
+        { "demucsft", "htdemucs_ft" },
+        { "whinehiss", "HTDemucs-WhineHiss-v1-GGUF" },
+        { "whinehissclickbump", "HTDemucs-WhineHiss-ClickBump-v1-GGUF" },
+        { "whinehissv2", "HTDemucs-WhineHiss-v2-GGUF" },
+        { "clicksspeech", "HTDemucs-ClicksSpeech-v1-GGUF" },
+        { "stemcustom", "Custom-Stems" },
+        { "flashsr", "flashsr" },
+        { "audiosr", "AudioSR-GGUF" },
+        { "srcustom", "Custom-SuperResolution" },
+        { "gencustom", "Custom-Generate" },
+        { "speechcustom", "Custom-Speech" } };
+    if (const auto it = folders.find (family); it != folders.end())
+        return root.getChildFile (it->second);
+    if (const auto gen = generationSpec (family))
+        return root.getChildFile (juce::String (gen->file)).getParentDirectory();
+    return root;   // "sam"
+}
+
+juce::String cliFamilyFor(const juce::String& family)
+{
+    if (family == "sam") return "sam_audio";
+    if (family == "demucs6") return "htdemucs_6stems";
+    if (family == "demucsft" || family == "whinehiss" || family == "whinehissclickbump"
+        || family == "whinehissv2" || family == "clicksspeech") return "htdemucs";
+    if (family == "flashsr") return "builtin_audio_utils";
+    if (family == "audiosr") return "audiosr";
+    if (const auto gen = generationSpec (family)) return juce::String (gen->family);
+    return {};
+}
+
+juce::String defaultArguments(const juce::String& family, const juce::File& model)
+{
+    const juce::String said = sc::custom::ggufFamily (model);
+    const juce::String cli = said.isNotEmpty() ? said : cliFamilyFor (family);
+    if (family == "sam") return samArguments (cli);
+    if (family == "flashsr") return enhanceArguments (cli, "flashsr");
+    if (family == "audiosr" || family == "srcustom") return enhanceArguments (cli);
+    if (family == "gencustom") return generateArguments (cli);
+    if (family == "speechcustom") return speechArguments (cli);
+    if (const auto gen = generationSpec (family)) return gen->speech() ? speechArguments (cli) : generateArguments (cli);
+    return separationArguments (cli);
+}
+
+juce::String argumentsKey(const juce::String& family, const ModelOption* model)
+{
+    return model != nullptr && model->custom() ? family + "/" + model->name : family;
 }
 
 std::vector<SuperResModelSpec> flashSrChoices()
@@ -333,6 +388,40 @@ std::optional<GenModelSpec> generationSpec(const juce::String& id)
     return std::nullopt;
 }
 
+std::vector<GenModelSpec> customGenerationModels(bool speech, const juce::File& d)
+{
+    std::vector<GenModelSpec> v;
+    const juce::File root = (d.getFullPathName().isEmpty() ? dir() : d);
+    const juce::File folder = modelFolder (speech ? "speechcustom" : "gencustom", root);
+    // A voice beside the model, as PocketTTS lays them out.
+    juce::File voice;
+    if (speech)
+        for (const auto& f : folder.getChildFile ("embeddings").findChildFiles (juce::File::findFiles, false, "*.safetensors"))
+            if (voice == juce::File() || f.getFileName().compareIgnoreCase (voice.getFileName()) < 0) voice = f;
+    for (const auto& f : listGgufIn (root, folder.getFileName()))
+    {
+        GenModelSpec m;
+        m.id = ("custom/" + f.getFileName()).toStdString();
+        m.label = f.getFileName();
+        m.family = sc::custom::ggufFamily (f).toStdString();
+        m.file = f.getRelativePathFrom (root).replaceCharacter ('\\', '/').toStdString();
+        m.sizeBytes = f.getSize();
+        m.maxSeconds = 600.0;   // the tool knows the model's own limit
+        m.channels = 0;         // unknown until it ran
+        if (speech)
+        {
+            m.task = "tts";
+            if (voice != juce::File())
+            {
+                m.voiceId = voice.getFileNameWithoutExtension().toStdString();
+                m.voiceFile = voice.getRelativePathFrom (root).replaceCharacter ('\\', '/').toStdString();
+            }
+        }
+        v.push_back (m);
+    }
+    return v;
+}
+
 std::vector<ModelOption> modelOptions(const juce::String& family, const juce::File& d)
 {
     const juce::File root = (d.getFullPathName().isEmpty() ? dir() : d);
@@ -393,8 +482,7 @@ std::vector<ModelOption> modelOptions(const juce::String& family, const juce::Fi
     }
     else if (family == "flashsr")
     {
-        if (const juce::File f = flashSrModelFile (root); f != juce::File())
-            installed.push_back (f);
+        installed = listGgufIn (root, "flashsr", "safetensors");   // the user's own too (issue #321)
         for (const auto& m : flashSrChoices())
             addCatalogue (m.file, flashSrUrl (m.file), m.sizeBytes);
     }
@@ -424,6 +512,8 @@ std::vector<ModelOption> modelOptions(const juce::String& family, const juce::Fi
     }
     else if (family == "demucs6")
         installed = listDemucs6Models (root);
+    else if (family == "stemcustom" || family == "srcustom")   // issue #321
+        installed = listGgufIn (root, modelFolder (family, root).getFileName(), "gguf;safetensors");
     else if (family == "demucsft")
     {
         if (const juce::File ft = demucsFtModelDir (root); ft != juce::File())
@@ -1669,41 +1759,79 @@ std::vector<float> downmixToMono(const std::vector<std::vector<float>>& in)
     return out;
 }
 
+namespace {
+
+// What every run fills in; the callers add their own.
+ArgumentValues commonValues(const juce::File& model, const juce::String& backend, const juce::File& out)
+{
+    return { { "model", model.getFullPathName() }, { "backend", backend }, { "out", out.getFullPathName() } };
+}
+
+ArgumentValues samValues(const juce::File& model, const juce::String& backend, const juce::File& audioIn,
+                         const juce::String& text, const std::vector<Anchor>& anchors, const juce::File& outDir)
+{
+    auto v = commonValues (model, backend, outDir);
+    v["audio"] = audioIn.getFullPathName();
+    v["text"] = text;
+    if (! anchors.empty())
+        v["anchors"] = buildAnchorsOption (anchors).fromFirstOccurrenceOf ("=", false, false);
+    return v;
+}
+
+ArgumentValues audioValues(const juce::File& model, const juce::String& backend, const juce::File& audioIn,
+                           const juce::File& out)
+{
+    auto v = commonValues (model, backend, out);
+    v["audio"] = audioIn.getFullPathName();
+    return v;
+}
+
+ArgumentValues generateValues(const juce::File& model, const juce::String& backend, const juce::String& prompt,
+                              double seconds, int64_t seed, const juce::File& outWav)
+{
+    auto v = commonValues (model, backend, outWav);
+    v["text"] = prompt;
+    v["seconds"] = formatGenSeconds (seconds);
+    if (seed >= 0) v["seed"] = juce::String (seed);
+    return v;
+}
+
+ArgumentValues speechValues(const GenModelSpec& spec, const juce::File& model, const juce::String& backend,
+                            const juce::String& text, const juce::File& outWav)
+{
+    auto v = commonValues (model, backend, outWav);
+    v["text"] = text;
+    v["voice"] = juce::String (spec.voiceId);
+    return v;
+}
+
+juce::String superResTemplate(int mode, const juce::File& model)
+{
+    return mode == 1 ? enhanceArguments ("builtin_audio_utils", "flashsr")
+         : mode == 2 ? enhanceArguments ("audiosr")
+                     : defaultArguments ("srcustom", model);
+}
+
+juce::String orDefault(const juce::String& arguments, const juce::String& fallback)
+{
+    return arguments.isNotEmpty() ? arguments : fallback;
+}
+
+} // namespace
+
 juce::StringArray buildCliArgs(const juce::File& model, const juce::String& backend,
                                const juce::File& audioIn, const juce::String& text,
                                const std::vector<Anchor>& anchors,
                                const juce::File& outDir)
 {
-    juce::StringArray args;
-    args.add ("--task");            args.add ("s2s");
-    args.add ("--family");          args.add ("sam_audio");
-    args.add ("--model");           args.add (model.getFullPathName());
-    args.add ("--backend");         args.add (backend);
-    args.add ("--audio");           args.add (audioIn.getFullPathName());
-    args.add ("--text");            args.add (text);
-    if (!anchors.empty ())
-    {
-        args.add ("--request-option");
-        args.add (buildAnchorsOption (anchors));
-    }
-    args.add ("--out-dir");         args.add (outDir.getFullPathName());
-    args.add ("--log");
-    return args;
+    return expandArguments (samArguments (), samValues (model, backend, audioIn, text, anchors, outDir));
 }
 
 juce::StringArray buildSepCliArgs(const juce::String& family, const juce::File& model,
                                   const juce::String& backend, const juce::File& audioIn,
                                   const juce::File& outDir)
 {
-    juce::StringArray args;
-    args.add ("--task");            args.add ("sep");
-    args.add ("--family");          args.add (family);
-    args.add ("--model");           args.add (model.getFullPathName());
-    args.add ("--backend");         args.add (backend);
-    args.add ("--audio");           args.add (audioIn.getFullPathName());
-    args.add ("--out-dir");         args.add (outDir.getFullPathName());
-    args.add ("--log");
-    return args;
+    return expandArguments (separationArguments (family), audioValues (model, backend, audioIn, outDir));
 }
 
 #if JUCE_WINDOWS
@@ -1930,10 +2058,11 @@ bool runStemSeparation(const juce::File& binary, const juce::File& model,
                        const juce::File& outDir,
                        const std::function<bool()>& shouldContinue,
                        const std::function<void(const juce::String&)>& onLogLine,
-                       RunResult* resOut, std::string* errOut)
+                       RunResult* resOut, std::string* errOut, const juce::String& arguments)
 {
     return runProcessWithPipes (binary,
-                                buildCliArgs (model, backend, audioIn, text, anchors, outDir),
+                                expandArguments (orDefault (arguments, samArguments ()),
+                                                 samValues (model, backend, audioIn, text, anchors, outDir)),
                                 outDir, shouldContinue, onLogLine, resOut, errOut);
 }
 
@@ -1941,10 +2070,11 @@ bool runSepTask(const juce::File& binary, const juce::String& family, const juce
                 const juce::String& backend, const juce::File& audioIn, const juce::File& outDir,
                 const std::function<bool()>& shouldContinue,
                 const std::function<void(const juce::String&)>& onLogLine,
-                RunResult* resOut, std::string* errOut)
+                RunResult* resOut, std::string* errOut, const juce::String& arguments)
 {
     return runProcessWithPipes (binary,
-                                buildSepCliArgs (family, model, backend, audioIn, outDir),
+                                expandArguments (orDefault (arguments, separationArguments (family)),
+                                                 audioValues (model, backend, audioIn, outDir)),
                                 outDir, shouldContinue, onLogLine, resOut, errOut);
 }
 
@@ -1952,24 +2082,7 @@ juce::StringArray buildSuperResCliArgs(int mode, const juce::File& model,
                                        const juce::String& backend,
                                        const juce::File& audioIn, const juce::File& outWav)
 {
-    juce::StringArray args;
-    args.add ("--task");            args.add ("s2s");
-    if (mode == 1)   // FlashSR: a builtin_audio_utils utility
-    {
-        args.add ("--family");          args.add ("builtin_audio_utils");
-        args.add ("--model");           args.add (model.getFullPathName());
-        args.add ("--load-option");     args.add ("utility=flashsr");
-    }
-    else   // AudioSR
-    {
-        args.add ("--family");          args.add ("audiosr");
-        args.add ("--model");           args.add (model.getFullPathName());
-    }
-    args.add ("--backend");         args.add (backend);
-    args.add ("--audio");           args.add (audioIn.getFullPathName());
-    args.add ("--out");             args.add (outWav.getFullPathName());
-    args.add ("--log");
-    return args;
+    return expandArguments (superResTemplate (mode, model), audioValues (model, backend, audioIn, outWav));
 }
 
 bool runSuperResTask(const juce::File& binary, int mode, const juce::File& model,
@@ -1977,12 +2090,13 @@ bool runSuperResTask(const juce::File& binary, int mode, const juce::File& model
                      const juce::File& outWav,
                      const std::function<bool()>& shouldContinue,
                      const std::function<void(const juce::String&)>& onLogLine,
-                     RunResult* resOut, std::string* errOut)
+                     RunResult* resOut, std::string* errOut, const juce::String& arguments)
 {
     // The tool writes the result straight to --out (no output directory), so
     // hand it the existing parent folder as the "directory to ensure".
     return runProcessWithPipes (binary,
-                                buildSuperResCliArgs (mode, model, backend, audioIn, outWav),
+                                expandArguments (orDefault (arguments, superResTemplate (mode, model)),
+                                                 audioValues (model, backend, audioIn, outWav)),
                                 outWav.getParentDirectory (), shouldContinue, onLogLine,
                                 resOut, errOut);
 }
@@ -1997,47 +2111,26 @@ juce::StringArray buildGenerateCliArgs(const GenModelSpec& spec, const juce::Fil
                                        const juce::String& backend, const juce::String& prompt,
                                        double seconds, int64_t seed, const juce::File& outWav)
 {
-    juce::StringArray args;
-    args.add ("--task");            args.add ("gen");
-    args.add ("--family");          args.add (juce::String (spec.family));
-    args.add ("--model");           args.add (model.getFullPathName());
-    args.add ("--backend");         args.add (backend);
-    args.add ("--text");            args.add (prompt);
-    args.add ("--request-option");  args.add ("duration_sec=" + formatGenSeconds (seconds));
-    if (seed >= 0)
-    {
-        args.add ("--request-option");  args.add ("seed=" + juce::String (seed));
-    }
-    args.add ("--out");             args.add (outWav.getFullPathName());
-    args.add ("--log");
-    return args;
+    return expandArguments (generateArguments (juce::String (spec.family)),
+                            generateValues (model, backend, prompt, seconds, seed, outWav));
 }
 
 juce::StringArray buildSpeechCliArgs(const GenModelSpec& spec, const juce::File& model,
                                      const juce::String& backend, const juce::String& text, const juce::File& outWav)
 {
-    juce::StringArray args;
-    args.add ("--task");      args.add ("tts");
-    args.add ("--family");    args.add (juce::String (spec.family));
-    args.add ("--model");     args.add (model.getFullPathName());
-    args.add ("--backend");   args.add (backend);
-    if (! spec.voiceId.empty())
-    {
-        args.add ("--voice-id");  args.add (juce::String (spec.voiceId));
-    }
-    args.add ("--text");      args.add (text);
-    args.add ("--out");       args.add (outWav.getFullPathName());
-    args.add ("--log");
-    return args;
+    return expandArguments (speechArguments (juce::String (spec.family)),
+                            speechValues (spec, model, backend, text, outWav));
 }
 
 bool runSpeechTask(const juce::File& binary, const GenModelSpec& spec, const juce::File& model,
                    const juce::String& backend, const juce::String& text, const juce::File& outWav,
                    const std::function<bool()>& shouldContinue,
                    const std::function<void(const juce::String&)>& onLogLine,
-                   RunResult* resOut, std::string* errOut)
+                   RunResult* resOut, std::string* errOut, const juce::String& arguments)
 {
-    return runProcessWithPipes (binary, buildSpeechCliArgs (spec, model, backend, text, outWav),
+    return runProcessWithPipes (binary,
+                                expandArguments (orDefault (arguments, speechArguments (juce::String (spec.family))),
+                                                 speechValues (spec, model, backend, text, outWav)),
                                 outWav.getParentDirectory (), shouldContinue, onLogLine, resOut, errOut);
 }
 
@@ -2046,10 +2139,11 @@ bool runGenerateTask(const juce::File& binary, const GenModelSpec& spec, const j
                      int64_t seed, const juce::File& outWav,
                      const std::function<bool()>& shouldContinue,
                      const std::function<void(const juce::String&)>& onLogLine,
-                     RunResult* resOut, std::string* errOut)
+                     RunResult* resOut, std::string* errOut, const juce::String& arguments)
 {
     return runProcessWithPipes (binary,
-                                buildGenerateCliArgs (spec, model, backend, prompt, seconds, seed, outWav),
+                                expandArguments (orDefault (arguments, generateArguments (juce::String (spec.family))),
+                                                 generateValues (model, backend, prompt, seconds, seed, outWav)),
                                 outWav.getParentDirectory (), shouldContinue, onLogLine,
                                 resOut, errOut);
 }

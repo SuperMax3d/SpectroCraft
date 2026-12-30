@@ -258,11 +258,16 @@ struct Settings
     int stemSepMode = 1;                 // separation mode: 1=Sam Audio 2=htdemucs_6stems 3=htdemucs_ft
                                           // 4=htdemucs-whine-hiss_v1 5=htdemucs-whine-hiss-click-bump_v1
                                           // 6=htdemucs-whine-hiss_v2 7=htdemucs-whine-hiss_clicks_speech_v1
+                                          // 8=a model the user added (issue #321)
     juce::String acppModel6;             // selected GGUF file name in htdemucs_6stems mode ("" = none)
     juce::String acppModelWH;            // selected GGUF file name in htdemucs-whine-hiss_v1 mode ("" = none)
     juce::String acppModelWHCB;          // selected GGUF file name in htdemucs-whine-hiss-click-bump_v1 mode ("" = none)
     juce::String acppModelWHV2;          // selected GGUF file name in htdemucs-whine-hiss_v2 mode ("" = none)
     juce::String acppModelCSS;           // selected GGUF file name in htdemucs-whine-hiss_clicks_speech_v1 mode ("" = none)
+    juce::String acppModelCustom;        // selected file name in Custom model mode ("" = none, issue #321)
+    // The audio.cpp arguments the user changed (issue #321): sc::acpp::argumentsKey
+    // -> template (include/AcppArguments.h). Only what differs from the default.
+    juce::StringPairArray acppArguments { false };
     int stemSepOutputMode = 1;           // result handling: 1=new file 2=overwrite current 3=append to current
     juce::String markersFolder;          // last folder used by the Markers panel's Folder... search ("" = none)
     // The Media panel's options (issue #142; ticked in its chevrons' menus).
@@ -286,11 +291,11 @@ struct Settings
     // Resample dialog preset buttons (issue #103); right-click one to change it.
     std::array<double, 2> resampleRatePresets { 44100.0, 48000.0 };   // Hz
     std::array<int, 2> resampleChanPresets { 1, 2 };                  // channels
-    int superResMode = 1;                // super-resolution family: 1=FlashSR 2=AudioSR
+    int superResMode = 1;                // super-resolution family: 1=FlashSR 2=AudioSR 3=a model the user added
     juce::String superResModel;          // selected model file name ("" = none)
     int superResOutputMode = 1;          // result handling: 1=new file 2=overwrite current 3=append to current
     // Effects > Generate AI (issue #131).
-    juce::String genModel;               // sc::acpp::GenModelSpec id ("" = the first one)
+    juce::String genModel;               // sc::acpp::GenModelSpec id ("" = the first one; "custom/<file>" = an added model)
     juce::String genPrompt;              // the last description
     double genSeconds = 10.0;            // requested length
     juce::String genSeed;                // "" = a new random seed each run, else the integer
@@ -374,6 +379,7 @@ struct Settings
             && stemSepMode == o.stemSepMode && acppModel6 == o.acppModel6
             && acppModelWH == o.acppModelWH && acppModelWHCB == o.acppModelWHCB
             && acppModelWHV2 == o.acppModelWHV2 && acppModelCSS == o.acppModelCSS
+            && acppModelCustom == o.acppModelCustom && acppArguments == o.acppArguments
             && stemSepOutputMode == o.stemSepOutputMode
             && markersFolder == o.markersFolder
             && mediaSubfolders == o.mediaSubfolders && mediaTitles == o.mediaTitles

@@ -311,7 +311,7 @@ static void testHardeningStemServiceValidation()
     CHECK (SS::validate (good (), &code).isEmpty () && code.isEmpty (), "hardening stem: valid request accepted");
 
     { auto r = good (); r.mode = (SS::Mode) 0;               CHECK (codeOf (r) == "invalid_mode",    "hardening stem: mode 0 refused"); }
-    { auto r = good (); r.mode = (SS::Mode) 8;               CHECK (codeOf (r) == "invalid_mode",    "hardening stem: bad mode"); }
+    { auto r = good (); r.mode = (SS::Mode) 9;               CHECK (codeOf (r) == "invalid_mode",    "hardening stem: bad mode"); }
     // Issue #136: modes 6 and 7 were refused as "Unknown stem separation mode".
     { auto r = good (); r.mode = SS::Mode::HtWhineHissV2;    CHECK (codeOf (r).isEmpty (),           "hardening stem: whine-hiss v2 mode accepted (#136)"); }
     { auto r = good (); r.mode = SS::Mode::HtClicksSpeech;   CHECK (codeOf (r).isEmpty (),           "hardening stem: clicks-speech mode accepted (#136)"); }
@@ -519,7 +519,7 @@ static void testHardeningSuperResServiceValidation()
     auto codeOf = [] (const SR::Request& r) { juce::String c; SR::validate (r, &c); return c; };
 
     CHECK (codeOf (good ()).isEmpty (), "hardening superres: valid request accepted");
-    { auto r = good (); r.mode = (SR::Mode) 3;               CHECK (codeOf (r) == "invalid_mode",    "hardening superres: bad mode"); }
+    { auto r = good (); r.mode = (SR::Mode) 4;               CHECK (codeOf (r) == "invalid_mode",    "hardening superres: bad mode"); }
     { auto r = good (); r.backend = "bogus";                 CHECK (codeOf (r) == "invalid_backend", "hardening superres: bad backend"); }
     { auto r = good (); r.backend = "metal";                 CHECK (codeOf (r).isEmpty (),           "hardening superres: metal backend accepted"); }
     { auto r = good (); r.sourceRate = -1.0;                 CHECK (codeOf (r) == "invalid_rate",    "hardening superres: bad rate"); }

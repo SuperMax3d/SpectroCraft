@@ -99,6 +99,9 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/SessionOverlay.cpp  # sessions: file borders and the Move Files drag in the views
         ${CMAKE_SOURCE_DIR}/src/VideoAudio.cpp  # FFmpeg video-container audio extraction
         ${CMAKE_SOURCE_DIR}/src/AudioCpp.cpp    # audio.cpp stem-separation CLI support
+        ${CMAKE_SOURCE_DIR}/src/AcppArguments.cpp   # the audio.cpp command line as editable text (issue #321)
+        ${CMAKE_SOURCE_DIR}/src/CustomModels.cpp    # AI models the user adds: families, places, copying (issue #321)
+        ${CMAKE_SOURCE_DIR}/src/CustomModelsUi.cpp  # Add Model..., Open Folder, Arguments in the AI windows (issue #321)
         ${CMAKE_SOURCE_DIR}/src/StemSeparation.cpp
         ${CMAKE_SOURCE_DIR}/src/BlindSeparation.cpp   # blind source separation: AuxIVA, ILRMA, cACGMM, FastMNMF2 (issue #68)
         ${CMAKE_SOURCE_DIR}/src/BlindSeparationWindow.cpp   # Effects > Blind Source Separation window (issue #68)

@@ -92,7 +92,11 @@ ModelCache<WhisperTranscriber>& whisperCache()
 
 std::shared_ptr<WhisperTranscriber> getCachedWhisper(const juce::File& ggmlModel, std::string* errOut)
 {
-    return whisperCache ().acquire (ggmlModel.getFullPathName ().toStdString (),
+    // Size and date too: a model of the user's (issue #321) may be replaced
+    // under the same name.
+    const auto key = ggmlModel.getFullPathName () + "|" + juce::String (ggmlModel.getSize ())
+                     + "@" + juce::String (ggmlModel.getLastModificationTime ().toMilliseconds ());
+    return whisperCache ().acquire (key.toStdString (),
         [&ggmlModel] (std::string* err) -> std::unique_ptr<WhisperTranscriber>
         {
             auto t = std::make_unique<WhisperTranscriber> ();

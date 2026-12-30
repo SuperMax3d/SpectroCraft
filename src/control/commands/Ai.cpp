@@ -291,7 +291,7 @@ void registerAiCommands (CommandRegistry& r)
 
     auto nsParams = stepScopeParams();
     nsParams.insert (nsParams.begin(), {
-        P ("modelId", PType::String).req().describe ("denseunet, deepfilternet2 or deepfilternet3"),
+        P ("modelId", PType::String).req().describe ("denseunet, deepfilternet2 or deepfilternet3, or a model the user added (ai.models.list)"),
         P ("device", PType::String).describe ("auto (default: the app setting), CPU, GPU, NPU"),
         P ("attenLimDb", PType::Number).range (0, 100).describe ("DeepFilterNet attenuation limit (dB, 0 = none)"),
         P ("df3PostFilter", PType::Boolean).def (false),
@@ -303,7 +303,7 @@ void registerAiCommands (CommandRegistry& r)
     auto trParams = stepScopeParams();
     trParams.erase (trParams.begin());   // the whole file is transcribed: no "select"
     trParams.insert (trParams.begin(), {
-        P ("modelId", PType::String).req().describe ("whisper-tiny ... whisper-large-v3"),
+        P ("modelId", PType::String).req().describe ("whisper-tiny ... whisper-large-v3, or a model the user added (ai.models.list)"),
         P ("language", PType::String).def ("auto").describe ("auto or a language code (fr, en...)"),
         P ("translate", PType::Boolean).def (false).describe ("Translate to English"),
         P ("fast", PType::Boolean).def (false).describe ("Greedy decoding (faster)"),

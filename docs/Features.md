@@ -1393,6 +1393,9 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
 - **Generate AI** (`Effects → Generate AI…`, issue #131, see [below](#generate-ai)): sound
   effects or instrumental music from a text description, with the same external
   audio.cpp tool. The result opens as a new file, or is inserted or mixed at the cursor.
+- **Your own AI models** (issue #321, see [below](#your-own-ai-models)): every AI effect
+  has **Add Model...** and **Open Folder**, and the ones that run audio.cpp show its
+  arguments, which can be changed and reset.
 - **Split spectral selection** (`Effects → Split Spectral Selection Configuration`, Shift+F12,
   and `Effects → Split Spectral Selection Execute`, F12): moves the selected band content out of
   chosen source channels into destination channels you pick per channel. The configuration window has one checkbox row per channel plus a destination-channel field for each; an existing destination mixes in place, while a number above the current count creates that channel on first use. Presets: **All Tracks** (every channel extracts into its own new track), **Last channel into new**, and **Second last into last**. Closing the window saves the configuration without performing any split — Execute then applies it as one undoable step; the first time per file open it opens the configuration, and closing that window then executes the split on the current selection. The blend is trapezoidal (25% linear ramp at each band edge, full weight across the middle), and where energy is removed the original channels are refilled with synthetic noise at the per-frame estimated floor level — so *original + destination* reconstructs the pre-edit signal with no hard spectral edge; at both time ends of the selection the extracted content fades in/out smoothly and the originals crossfade back, so there is no spike or hard cut either. One undoable step (content change plus channel-count change); undo/redo keeps track visibility in sync with the file's channel count, so reverting a mono→stereo split returns to a single visible track instead of leaving a phantom silent one.
@@ -2579,7 +2582,8 @@ from the whole file when nothing is selected. It runs the prebuilt
 of it is compiled into SpectroCraft. It works on Windows x64, macOS (Apple
 silicon and Intel, with the Metal GPU backend) and Linux x64.
 
-The **Mode** dropdown selects the separation family:
+The **Mode** dropdown selects the separation family (the last one, **Custom
+model**, runs a model of your own: see [Your own AI models](#your-own-ai-models)):
 
 - **Sam Audio** (default) — text-prompted extraction with anchors, as described below.
 - **htdemucs_6stems** / **htdemucs_ft** — plain source separation with no
@@ -2756,7 +2760,8 @@ their native pipeline internally, regardless of the source's rate or channel
 count. Like Stem Separation it drives the prebuilt `audiocpp_cli` as a
 child process; nothing is compiled into SpectroCraft.
 
-The **Mode** dropdown selects the family:
+The **Mode** dropdown selects the family (the last one, **Custom model**, runs a
+model of your own: see [Your own AI models](#your-own-ai-models)):
 
 - **FlashSR** (default) — the small, fast super-resolution utility that ships
   inside audio.cpp itself (`--family builtin_audio_utils` with
@@ -2859,6 +2864,65 @@ installed NVIDIA CUDA Toolkit, which the zips do not include.
 The model, description, length, seed and output choices persist between
 sessions in `SpectroCraft.recent`. The window stays open after a run, so the
 next variation is one click away.
+
+## Your own AI models
+
+Every AI effect also runs models the app does not offer (issue #321). Two
+buttons beside its model list:
+
+- **Add Model...** picks a model file and copies it into the models folder; the
+  list then shows it, chosen. A file of the same name with another content is
+  only replaced after a question. A file the effect cannot use is refused with
+  the reason.
+- **Open Folder** opens the folder the list is read from. A model file put there
+  by hand is listed within a second, one taken away disappears: the folder is
+  the only record, and a model is removed by deleting its file.
+
+| Effect | What it takes | Folder (under `<models>`) |
+|---|---|---|
+| Transcription, Transcribe Folder | a whisper.cpp ggml `.bin` file | `whisper-custom/` |
+| Noise Suppression | OpenVINO: the `.xml` + `.bin` of a DenseUNet, or the six files of a DeepFilterNet (`enc`, `erb_dec`, `df_dec`), one folder per model; choose DeepFilterNet2 or 3 in the list first, they have the same files | `denseunet-custom/<name>/`, `deepfilternet2-custom/<name>/`, `deepfilternet3-custom/<name>/` |
+| Stem Separation | an audio.cpp `.gguf` | the mode's folder, or `audiocpp/Custom-Stems/` |
+| Super Resolution | an audio.cpp `.gguf` (FlashSR: `.safetensors`) | the mode's folder, or `audiocpp/Custom-SuperResolution/` |
+| Generate AI | an audio.cpp `.gguf` | `audiocpp/Custom-Generate/` |
+| Generate Speech | an audio.cpp `.gguf`; a voice (`.safetensors`) goes in its `embeddings` folder | `audiocpp/Custom-Speech/` |
+
+`<models>` is the folder given under [Stem Separation](#stem-separation).
+
+Stem Separation and Super Resolution have a mode more, **Custom model**, for the
+families the other modes do not run (BS-RoFormer, Mel-Band RoFormer,
+MossFormer2, Apollo, Sidon...). audio.cpp's GGUF files say which family they are:
+Add Model... reads it and puts the file where it belongs, changing the mode when
+needed. The model must be one the installed audio.cpp (v0.9.7) knows; the app
+does not convert models. Its licence is its author's: none is shown for it.
+
+### Arguments
+
+The effects that run audio.cpp (Stem Separation, Super Resolution, Generate AI,
+Generate Speech) show the tool's command line in **Arguments**, where it can be
+changed:
+
+```
+--task sep --family htdemucs --model {model} --backend {backend} --audio {audio} --out-dir {out} --log
+```
+
+- The names in braces are filled in at each run: `{model}`, `{backend}`,
+  `{audio}` (the range as a WAV file), `{text}` (the description), `{anchors}`,
+  `{seconds}`, `{seed}`, `{voice}` and `{out}`. An option whose value is empty in
+  a run (no anchors, no seed) is left out with its name.
+- `{out}` is needed: the app reads the result from there. The status line says
+  what is wrong with arguments that cannot run.
+- Spaces separate the arguments; double quotes keep spaces inside one. No shell
+  is involved, so nothing else is special.
+- **Reset** puts the default back. The changes are kept between sessions, one set
+  for each mode or model of the app and one for each added model.
+- A model file that does not name its family shows `--family {family}`: replace
+  `{family}` by the name audio.cpp uses.
+
+Transcription and Noise Suppression run inside the app (whisper.cpp, OpenVINO),
+not through audio.cpp: they have no arguments. AI control lists the added
+transcription and noise suppression models in `ai.models.list` and takes their
+ids (`whisper-custom/<file>`, `deepfilternet3-custom/<name>`...).
 
 ---
 

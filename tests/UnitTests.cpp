@@ -7336,15 +7336,16 @@ static void testStemSepWindowLayoutAndClose()
     // Every control must be laid out with a visible size. In simple mode the
     // advanced-only addDescBtn_, rowsHost_ and advancedHint_ stay at zero
     // bounds, as does extractOrigToggle_ (it only appears in advanced mode
-    // with more than one description), so of the 23 content children exactly
-    // 19 are visible (a non-native test peer adds two more internal
+    // with more than one description), so of the 26 content children exactly
+    // 22 are visible (a non-native test peer adds two more internal
     // minimise/close buttons, which we ignore). No Download... button since
-    // issue #38: Run downloads what is missing.
+    // issue #38: Run downloads what is missing. The last three (Add Model... /
+    // Open Folder, the Arguments label and field) are issue #321's.
     int visible = 0;
     for (int i = 0; i < dlg->getNumChildComponents(); ++i)
         if (!dlg->getChildComponent (i)->getBounds().isEmpty())
             ++visible;
-    CHECK (dlg->getNumChildComponents() >= 23 && visible == 19,
+    CHECK (dlg->getNumChildComponents() >= 26 && visible == 22,
           "stem separation window lays out all its controls");
 
     // The non-modal dialog must stay above the main window so making
@@ -7385,9 +7386,10 @@ static void testStemSepModeOutputCombos()
     CHECK (dlg != nullptr, "stem separation window opened for mode test");
     if (dlg == nullptr) return;
 
-    // Mode combo: seven families with Sam Audio as the default.
+    // Mode combo: seven families with Sam Audio as the default, then the
+    // user's own models (issue #321).
     juce::ComboBox* mode = dlg->modeComboForTest ();
-    CHECK (mode != nullptr && mode->getNumItems () == 7, "mode combo has seven items");
+    CHECK (mode != nullptr && mode->getNumItems () == 8, "mode combo has eight items");
     if (mode == nullptr) return;
     CHECK (mode->getItemText (0) == "Sam Audio", "mode item 1 is Sam Audio");
     CHECK (mode->getItemText (1) == "htdemucs_6stems", "mode item 2 is htdemucs_6stems");
@@ -7396,6 +7398,7 @@ static void testStemSepModeOutputCombos()
     CHECK (mode->getItemText (4) == "htdemucs-whine-hiss-click-bump_v1", "mode item 5 is htdemucs-whine-hiss-click-bump_v1");
     CHECK (mode->getItemText (5) == "htdemucs-whine-hiss_v2", "mode item 6 is htdemucs-whine-hiss_v2");
     CHECK (mode->getItemText (6) == "htdemucs-whine-hiss_clicks_speech_v1", "mode item 7 is htdemucs-whine-hiss_clicks_speech_v1");
+    CHECK (mode->getItemText (7) == "Custom model", "mode item 8 is Custom model (#321)");
     CHECK (dlg->selectedModeId () == 1, "Sam Audio mode by default");
 
     // Output combo: three destinations with copy-to-new-file as the default.
@@ -7429,7 +7432,7 @@ static void testStemSepModeOutputCombos()
     // + settings write) has run before the checks: an async notification
     // followed by a 5 ms pump was not reliably delivered.
     const int heightSam = dlg->getHeight();
-    for (int m = 2; m <= 7; ++m)
+    for (int m = 2; m <= 8; ++m)
     {
         mode->setSelectedItemIndex (m - 1, juce::sendNotificationSync);
         CHECK (dlg->selectedModeId () == m, "mode switch to " + juce::String (m));
@@ -7440,7 +7443,7 @@ static void testStemSepModeOutputCombos()
     }
     {
         Application reread (store);
-        CHECK (reread.settings.stemSepMode == 7, "mode 7 persisted to the settings file");
+        CHECK (reread.settings.stemSepMode == 8, "mode 8 persisted to the settings file");
     }
 
     // Back to Sam Audio: the description area is back and nothing overlaps.
@@ -8071,14 +8074,14 @@ static void testSuperResWindowLayoutAndClose()
     CHECK (dlg->startTextForTest () == "0.000", "start field seeded at zero");
     CHECK (dlg->endTextForTest ().startsWith ("0.25"), "end field seeded at the file end");
 
-    // 16 content children (no Download... button since issue #38); a
-    // non-native test peer adds two internal minimise/close buttons, which we
-    // ignore.
+    // 19 content children (no Download... button since issue #38; three more
+    // with issue #321's model buttons and arguments); a non-native test peer
+    // adds two internal minimise/close buttons, which we ignore.
     int visible = 0;
     for (int i = 0; i < dlg->getNumChildComponents (); ++i)
         if (!dlg->getChildComponent (i)->getBounds ().isEmpty ())
             ++visible;
-    CHECK (dlg->getNumChildComponents () >= 16 && visible == 16,
+    CHECK (dlg->getNumChildComponents () >= 19 && visible == 19,
           "super resolution window lays out all its controls");
 
     // No two visible controls may overlap.
@@ -8256,10 +8259,11 @@ static void testSuperResModeOutputCombos()
 
     // Mode combo: FlashSR is the default.
     juce::ComboBox* mode = dlg->modeComboForTest ();
-    CHECK (mode != nullptr && mode->getNumItems () == 2, "mode combo has two items");
+    CHECK (mode != nullptr && mode->getNumItems () == 3, "mode combo has three items");
     if (mode == nullptr) return;
     CHECK (mode->getItemText (0) == "FlashSR", "mode item 1 is FlashSR");
     CHECK (mode->getItemText (1) == "AudioSR", "mode item 2 is AudioSR");
+    CHECK (mode->getItemText (2) == "Custom model", "mode item 3 is Custom model (#321)");
     CHECK (dlg->selectedModeId () == 1, "FlashSR mode by default");
 
     // Output combo: three destinations with copy-to-new-file as the default.
@@ -17470,6 +17474,23 @@ static void testWhisperPipeline()
     CHECK (ok, juce::String ("whisper pipeline ran: ") + err);
     if (ok)
         std::cerr << "    whisper segments on tone: " << segs.size() << "\n";
+
+    // Language "Auto" transcribes too (issue #321): whisper.cpp stopped once it
+    // had found the language, so the first region had no text, and English was
+    // never remembered for the next ones. Its own progress starts with the text.
+    sc::ai::WhisperTranscriber wt;
+    CHECK (wt.load (ggmlModel, &err), "whisper auto language: model loaded " + juce::String (err));
+    std::vector<float> pcm (32000);
+    for (size_t i = 0; i < pcm.size (); ++i)
+        pcm[i] = 0.2f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * (double) i / 16000.0);
+    int progressCalls = 0;
+    std::vector<sc::ai::WhisperSegment> found;
+    opts.language = "auto";
+    CHECK (wt.transcribeRegion (pcm.data (), (int) pcm.size (), opts, {}, 0.0, found,
+                                [&progressCalls] (float, const std::string&) { ++progressCalls; return true; }, &err),
+           "whisper auto language: ran " + juce::String (err));
+    CHECK (progressCalls > 0, "whisper auto language: it goes on to the text after finding the language");
+    CHECK (! wt.lastDetectedLanguage ().empty (), "whisper auto language: the language is remembered, English too");
 }
 
 // Phase 4: batch folder transcription — headless WAV scan, SCTT written back
@@ -32112,6 +32133,7 @@ static void testWriteDataToNewChannels()
 #include "regression/round_201.inc"         // round Paintbrush and Line points, G for Line (#201)
 #include "regression/open_folder_188.inc"   // Open Recent / Loaded Files items' right-click menu, Clear Recent Files (#188)
 #include "regression/copy_filename_315.inc" // Copy Full Filename in the file menus (#315)
+#include "regression/custom_models_321.inc" // the user's own AI models, Open Folder, audio.cpp arguments and Reset (#321)
 #include "regression/playhead_186.inc"      // a Rectangle / Lasso click moves the playhead like the Time Range tool (#186)
 #include "regression/move_no_select_253.inc" // Move (V) makes no selection, whatever tool was chosen before (#253)
 #include "regression/cursors_205.inc"       // the spectrogram tools' mouse pointers (#205)
@@ -32463,6 +32485,17 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("file menus: right-click on a Loaded Files item (#188)", testLoadedFileMenu188);
     SC_RUN_TEST ("file menus: the right-click tracker (#188)", testMenuPressTracker188);
     SC_RUN_TEST ("file menus: Copy Full Filename (#315)", testCopyFullFilename315);
+    SC_RUN_TEST ("custom models: arguments as text (#321)", testCustom321Arguments);
+    SC_RUN_TEST ("custom models: model files (#321)", testCustom321Files);
+    SC_RUN_TEST ("custom models: stem and super resolution windows (#321)", testCustom321Windows);
+    SC_RUN_TEST ("custom models: generation windows (#321)", testCustom321Generate);
+#if !JUCE_WINDOWS
+    SC_RUN_TEST ("custom models: runs with the arguments (#321)", testCustom321Run);
+#endif
+    SC_RUN_TEST ("custom models: a real added model, opt-in (#321)", testCustom321Real);
+#if defined(SC_ENABLE_AI) && SC_ENABLE_AI
+    SC_RUN_TEST ("custom models: transcription and noise suppression (#321)", testCustom321Manager);
+#endif
     SC_RUN_TEST ("rectangle / lasso click moves the playhead (#186)", testToolClickMovesPlayhead186);
     SC_RUN_TEST ("move tool: no selection, whatever tool was chosen before (#253)", testMoveToolMakesNoSelection253);
     SC_RUN_TEST ("tool cursors: the pictures (#205)", testToolCursorPictures205);

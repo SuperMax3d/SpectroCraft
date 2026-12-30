@@ -11,6 +11,7 @@
 #include <JuceHeader.h>
 
 #include <functional>
+#include <optional>
 
 #include "AudioCpp.h"
 #include "MergeFiles.h"   // sc::MergeResult
@@ -22,6 +23,11 @@ struct GenerateService
     struct Request
     {
         juce::String modelId;                    // sc::acpp::GenModelSpec id
+        // A model the user added (sc::acpp::customGenerationModels, issue
+        // #321): `modelId` is not looked up, `model` is needed.
+        std::optional<sc::acpp::GenModelSpec> spec;
+        juce::String arguments;                  // the user's own command line (AcppArguments.h, issue #321);
+                                                 // empty = sc::acpp::defaultArguments
         juce::File binary;                       // empty = sc::acpp::binaryPath()
         juce::File model;                        // empty = the spec's file in sc::acpp::dir()
         juce::String backend = "cpu";            // "cpu" | "cuda" | "vulkan" | "metal"
@@ -57,7 +63,8 @@ struct GenerateService
 
     /** Empty when the request can run; otherwise a user-facing reason and a
         stable *codeOut: invalid_model, invalid_backend, empty_prompt,
-        invalid_duration, binary_missing, binary_outdated, model_missing. */
+        invalid_duration, binary_missing, binary_outdated, model_missing,
+        invalid_arguments. */
     static juce::String validate (const Request& req, juce::String* codeOut = nullptr);
 
     /** BLOCKING - call from a worker thread. Never touches the UI. */

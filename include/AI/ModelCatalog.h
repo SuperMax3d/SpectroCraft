@@ -35,6 +35,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -143,6 +144,10 @@ public:
     static std::vector<CatalogEntry> builtInEntries();
 
     const std::vector<CatalogEntry>& entries() const { return _entries; }
+    /** The transcription and noise-suppression models the user added (issue
+        #321), as they are on disk now: `manual`, with their files. */
+    std::vector<CatalogEntry> customEntries() const;
+    /** One of entries() or customEntries(). Valid as long as this catalogue. */
     const CatalogEntry* find(const std::string& id) const;
 
     juce::File modelsRoot() const;      // ModelManager root
@@ -205,6 +210,8 @@ private:
     juce::File _acppRoot;
     AudioCppDownloader _acppDownloader;
     std::vector<CatalogEntry> _entries;
+    mutable std::mutex _customMutex;
+    mutable std::vector<std::unique_ptr<CatalogEntry>> _custom;   // what find() gave for added models
     mutable std::mutex _busyMutex;
     std::set<std::string> _busy;
 };

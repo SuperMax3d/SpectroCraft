@@ -12,7 +12,7 @@ constexpr int kWinW   = 640;
 constexpr int kMargin = 12;
 constexpr int kLabelW = 92;
 
-// Fixed layout: model (+ licence), prompt, length / seed, backend, status, buttons.
+// Fixed layout: model (+ licence), prompt, length / seed, backend, arguments, status, buttons.
 struct LayoutYs
 {
     int modelRow    = kMargin;
@@ -20,13 +20,16 @@ struct LayoutYs
     int promptRow   = licenceRow + 18 + 8;
     int lengthRow   = promptRow + 72 + 8;
     int backendRow  = lengthRow + 24 + 8;
-    int statusTop   = backendRow + 28 + 8;
+    int argumentsRow = backendRow + 28 + 8;
+    int statusTop   = argumentsRow + sc::custom::ArgumentsEditor::kHeight + 8;
     int bottomRow   = statusTop + 40 + 8;
     int totalH      = bottomRow + 28 + kMargin;
 };
 
 juce::String licenceText (const sc::acpp::GenModelSpec& s)
 {
+    if (sc::acpp::isCustomModelId (s.id))
+        return "Your own model: its author's licence applies.";
     if (s.speech ())
         return "Weights: CC-BY-4.0 (Kyutai PocketTTS), personal and commercial use; credit Kyutai when you publish.";
     if (s.license == "CC-BY-4.0")
@@ -58,6 +61,7 @@ struct GenerateAudioWindow::RunJob
     sc::acpp::GenModelSpec spec;
     juce::File model;
     juce::String backendCli;
+    juce::String arguments;           // the user's own ("" = the default ones)
     juce::String prompt;
     double seconds = 10.0;
     int64_t seed = 0;
@@ -71,11 +75,10 @@ GenerateAudioWindow::GenerateAudioWindow (Application& app, bool speech)
                             juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton),
       app_ (app),
       speech_ (speech),
+      arguments_ (app),
       alive_ (std::make_shared<std::atomic<bool>> (true))
 {
     setUsingNativeTitleBar (true);
-    specs_ = speech ? sc::acpp::speechChoices () : sc::acpp::generationChoices ();
-
     auto setupLabel = [] (juce::Label& l, const char* text)
     {
         l.setFont (juce::FontOptions (13.0f));
@@ -97,17 +100,7 @@ GenerateAudioWindow::GenerateAudioWindow (Application& app, bool speech)
     modelCombo_.onChange = [this]
     {
         if (const auto* s = selectedSpec ())
-        {
-            if (speech_)
-            {
-                if (app_.recentStore != nullptr) app_.recentStore->setValue (kSpeechModelKey, juce::String (s->id));
-            }
-            else
-            {
-                app_.settings.genModel = juce::String (s->id);
-                app_.saveSettings ();
-            }
-        }
+            rememberModel (juce::String (s->id));
         refreshStatusIdle ();
     };
 
@@ -162,6 +155,17 @@ GenerateAudioWindow::GenerateAudioWindow (Application& app, bool speech)
         refreshStatusIdle ();
     };
 
+    modelButtons_.folder = [this] { return sc::acpp::modelFolder (speech_ ? "speechcustom" : "gencustom", modelsRoot ()); };
+    modelButtons_.onAdd = [this] { addModel (); };
+    modelButtons_.onFilesChanged = [this] { if (! modelCombo_.isPopupActive ()) refreshModelList (); };
+    modelButtons_.setAddTooltip (speech_
+        ? "Add a text-to-speech model of your own (.gguf, as audio.cpp takes them), or a voice for it "
+          "(.safetensors): it is copied into the models folder."
+        : "Add a sound effect or music model of your own (.gguf, as audio.cpp takes them): it is copied into the "
+          "models folder.");
+    setupLabel (argumentsLbl_, "Arguments:");
+    arguments_.onChange = [this] { refreshStatusIdle (); };
+
     outputCombo_.addItem ("Copy result to new file", 1);
     outputCombo_.addItem ("Insert at the cursor", 2);
     outputCombo_.addItem ("Mix at the cursor", 3);
@@ -190,8 +194,8 @@ GenerateAudioWindow::GenerateAudioWindow (Application& app, bool speech)
 
     for (juce::Component* c : std::initializer_list<juce::Component*> {
              &modelLbl_, &modelCombo_, &licenceLabel_, &promptLbl_, &promptEdit_, &secondsLbl_, &secondsEdit_,
-             &seedLbl_, &seedEdit_, &limitLabel_, &backendLbl_, &backendCombo_, &statusLabel_, &outputCombo_,
-             &cancelBtn_, &runBtn_ })
+             &seedLbl_, &seedEdit_, &limitLabel_, &backendLbl_, &backendCombo_, &modelButtons_,
+             &argumentsLbl_, &arguments_, &statusLabel_, &outputCombo_, &cancelBtn_, &runBtn_ })
         juce::Component::addAndMakeVisible (c);   // ResizableWindow's own addAndMakeVisible asserts
     if (speech_)
         for (juce::Component* c : std::initializer_list<juce::Component*> { &secondsLbl_, &secondsEdit_, &seedLbl_, &seedEdit_ })
@@ -211,6 +215,7 @@ GenerateAudioWindow::~GenerateAudioWindow()
 void GenerateAudioWindow::userTriedToCloseWindow()
 {
     saveFields ();
+    arguments_.save ();
     if (onCloseRequested) onCloseRequested ();   // destroys this window
 }
 
@@ -242,6 +247,9 @@ void GenerateAudioWindow::resized()
     limitLabel_.setBounds (fx + 246, y.lengthRow + 3, fw - 246, 18);
     backendLbl_.setBounds (x, y.backendRow + 5, kLabelW, 18);
     backendCombo_.setBounds (fx, y.backendRow, 110, 28);
+    modelButtons_.setBounds (x + w - sc::custom::ModelButtons::kWidth, y.backendRow + 2, sc::custom::ModelButtons::kWidth, 24);
+    argumentsLbl_.setBounds (x, y.argumentsRow + 3, kLabelW, 18);
+    arguments_.setBounds (fx, y.argumentsRow, fw, sc::custom::ArgumentsEditor::kHeight);
     statusLabel_.setBounds (x, y.statusTop, w, 40);
     outputCombo_.setBounds (x, y.bottomRow, 210, 28);
     runBtn_.setBounds (getWidth () - kMargin - 90, y.bottomRow, 90, 28);
@@ -256,24 +264,87 @@ const sc::acpp::GenModelSpec* GenerateAudioWindow::selectedSpec() const
 
 void GenerateAudioWindow::refreshModelList()
 {
-    const int keep = modelCombo_.getSelectedItemIndex ();
+    const auto* chosen = selectedSpec ();
+    const juce::String keep = chosen != nullptr ? juce::String (chosen->id) : juce::String ();
     modelCombo_.clear (juce::dontSendNotification);
     options_.clear ();
+    specs_ = speech_ ? sc::acpp::speechChoices () : sc::acpp::generationChoices ();
+    for (auto& own : sc::acpp::customGenerationModels (speech_, modelsRoot ()))
+        specs_.push_back (std::move (own));
     for (size_t i = 0; i < specs_.size (); ++i)
     {
-        const auto opts = sc::acpp::modelOptions (juce::String (specs_[i].id), modelsRoot ());
-        options_.push_back (opts.empty () ? sc::acpp::ModelOption {} : opts.front ());
+        if (sc::acpp::isCustomModelId (specs_[i].id))
+        {
+            sc::acpp::ModelOption own;
+            own.name = specs_[i].label;
+            own.file = own.dest = modelsRoot ().getChildFile (juce::String (specs_[i].file));
+            own.sizeBytes = specs_[i].sizeBytes;
+            options_.push_back (own);
+        }
+        else
+        {
+            const auto opts = sc::acpp::modelOptions (juce::String (specs_[i].id), modelsRoot ());
+            options_.push_back (opts.empty () ? sc::acpp::ModelOption {} : opts.front ());
+        }
         const juce::String text = specs_[i].label + "  (" + sc::aidl::sizeText (specs_[i].sizeBytes) + ")";
         modelCombo_.addItem (sc::aidl::label (text, options_.back ().installed ()), (int) i + 1);
     }
-    int pos = keep;
-    const juce::String remembered = speech_ ? (app_.recentStore != nullptr ? app_.recentStore->getValue (kSpeechModelKey) : juce::String())
+    int pos = -1;
+    const juce::String remembered = keep.isNotEmpty () ? keep : speech_ ? (app_.recentStore != nullptr ? app_.recentStore->getValue (kSpeechModelKey) : juce::String())
                                             : app_.settings.genModel;
-    if (pos < 0)
-        for (size_t i = 0; i < specs_.size () && pos < 0; ++i)
-            if (remembered == juce::String (specs_[i].id)) pos = (int) i;
+    for (size_t i = 0; i < specs_.size () && pos < 0; ++i)
+        if (remembered == juce::String (specs_[i].id)) pos = (int) i;
     modelCombo_.setSelectedItemIndex (std::clamp (pos, 0, (int) specs_.size () - 1), juce::dontSendNotification);
+    modelButtons_.listed ();
     refreshStatusIdle ();
+}
+
+juce::String GenerateAudioWindow::familyOf (const sc::acpp::GenModelSpec& s) const
+{
+    if (sc::acpp::isCustomModelId (s.id)) return speech_ ? "speechcustom" : "gencustom";
+    return juce::String (s.id);
+}
+
+void GenerateAudioWindow::rememberModel (const juce::String& id)
+{
+    if (speech_)
+    {
+        if (app_.recentStore != nullptr) app_.recentStore->setValue (kSpeechModelKey, id);
+        return;
+    }
+    app_.settings.genModel = id;
+    app_.saveSettings ();
+}
+
+void GenerateAudioWindow::addModel()
+{
+    const juce::File file = sc::custom::askForModelFile (this, speech_ ? "Add a speech model or a voice" : "Add a generation model",
+                                                         speech_ ? "*.gguf;*.safetensors" : "*.gguf");
+    if (file == juce::File ()) return;
+    const bool voice = speech_ && file.hasFileExtension ("safetensors");
+    juce::String why = sc::custom::whyNotAudioCppModel (file);
+    if (why.isEmpty () && ! voice && ! file.hasFileExtension ("gguf"))
+        why = file.getFileName () + " is not a .gguf file.";
+    if (why.isNotEmpty ())
+    {
+        sc::alert::showMessageBox (juce::AlertWindow::WarningIcon, "Add Model", why, "", this);
+        return;
+    }
+    juce::File folder = modelButtons_.folder ();
+    if (voice) folder = folder.getChildFile ("embeddings");
+    sc::custom::putInPlace (this, { { file, folder.getChildFile (file.getFileName ()) } },
+        [this, voice, name = file.getFileName ()] (bool ok)
+        {
+            refreshModelList ();
+            if (! ok || voice) return;
+            for (size_t i = 0; i < specs_.size (); ++i)
+                if (specs_[i].id == "custom/" + name.toStdString ())
+                {
+                    modelCombo_.setSelectedItemIndex ((int) i, juce::dontSendNotification);
+                    rememberModel (juce::String (specs_[i].id));
+                }
+            refreshStatusIdle ();
+        });
 }
 
 juce::String GenerateAudioWindow::checkRequest() const
@@ -303,7 +374,13 @@ void GenerateAudioWindow::refreshStatusIdle()
     if (running_.load ()) return;
     const auto* s = selectedSpec ();
     licenceLabel_.setText (s != nullptr ? licenceText (*s) : juce::String (), juce::dontSendNotification);
+    const int row = modelCombo_.getSelectedItemIndex ();
+    const juce::File modelFile = row >= 0 && row < (int) options_.size () ? options_[(size_t) row].file : juce::File ();
+    const bool own = s != nullptr && sc::acpp::isCustomModelId (s->id);
+    arguments_.setModel (s == nullptr ? juce::String () : own ? familyOf (*s) + "/" + s->label : familyOf (*s),
+                         s == nullptr ? juce::String () : sc::acpp::defaultArguments (familyOf (*s), modelFile));
     limitLabel_.setText (s == nullptr ? juce::String ()
+                         : own ? juce::String (s->speech () ? "" : "the model sets its own limit")
                          : s->speech () ? juce::String ("speech, mono, as long as the text")
                                         : (s->music ? "music, stereo 48 kHz, up to " : "sound effect, mono 48 kHz, up to ")
                                               + juce::String (s->maxSeconds, 0) + " s",
@@ -331,7 +408,8 @@ void GenerateAudioWindow::refreshStatusIdle()
     }
     else
     {
-        const juce::String problem = checkRequest ();
+        juce::String problem = arguments_.problem ();
+        if (problem.isEmpty ()) problem = checkRequest ();
         text = problem.isNotEmpty () ? problem : juce::String ("Ready: ") + s->label;
     }
     statusLabel_.setText (text, juce::dontSendNotification);
@@ -364,6 +442,12 @@ void GenerateAudioWindow::startRun()
     }
     const size_t row = (size_t) modelCombo_.getSelectedItemIndex ();
     const sc::acpp::ModelOption option = options_[row];
+    arguments_.save ();
+    if (const juce::String wrong = arguments_.problem (); wrong.isNotEmpty () && option.installed ())
+    {
+        statusLabel_.setText (wrong, juce::dontSendNotification);
+        return;
+    }
     const int backendId = backendCombo_.getSelectedItemIndex () + 1;   // 0-based position -> 1-based id
 
     // The tool (or one able to generate) or the model missing: ask once,
@@ -404,6 +488,7 @@ void GenerateAudioWindow::startRun()
     job.spec = *spec;
     job.model = option.file;
     job.backendCli = sc::acpp::backendForChoiceId (backendId);
+    job.arguments = arguments_.arguments ();
     job.prompt = promptEdit_.getText ().trim ();
     job.seconds = secondsEdit_.getText ().getDoubleValue ();
     const juce::String seedText = seedEdit_.getText ().trim ();
@@ -432,6 +517,8 @@ void GenerateAudioWindow::runWorker (std::unique_ptr<RunJob> job)
 
         sc::GenerateService::Request req;
         req.modelId = juce::String (j.spec.id);
+        if (sc::acpp::isCustomModelId (j.spec.id)) req.spec = j.spec;
+        req.arguments = j.arguments;
         req.binary = sc::acpp::binaryPath (modelsRoot ());
         req.model = j.model;
         req.backend = j.backendCli;
