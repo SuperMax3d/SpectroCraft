@@ -49,7 +49,7 @@ struct GgufReader
         if (! need (n)) return {};
         if (n > maxBytes) { skip (n); return {}; }
         juce::MemoryBlock b;
-        in.readIntoMemoryBlock (b, (ssize_t) n);
+        in.readIntoMemoryBlock (b, (juce::pointer_sized_int) n);
         const auto* text = static_cast<const char*> (b.getData());
         if (n == 0 || ! juce::CharPointer_UTF8::isValidString (text, (int) b.getSize())) return {};
         return juce::String::fromUTF8 (text, (int) b.getSize());
