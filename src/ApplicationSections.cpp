@@ -75,6 +75,23 @@ int Application::addCollapsibleSection (juce::Range<double> range)
     return index;
 }
 
+int Application::addCollapsibleSections (const std::vector<juce::Range<double>>& ranges, bool collapsed)
+{
+    const double dur = std::max (0.0, audioEngine().duration());
+    int added = 0;
+    changeSections (*this, [&] (sc::csec::SectionList& list)
+    {
+        for (const auto& r : ranges)
+            if (const int i = list.add (std::clamp (r.getStart(), 0.0, dur), std::clamp (r.getEnd(), 0.0, dur)); i >= 0)
+            {
+                list.setCollapsed (i, collapsed);
+                ++added;
+            }
+        return added > 0;
+    });
+    return added;
+}
+
 bool Application::setSectionCollapsed (int index, bool collapsed)
 {
     return changeSections (*this, [&] (sc::csec::SectionList& list) { return list.setCollapsed (index, collapsed); });
@@ -88,4 +105,14 @@ bool Application::setAllSectionsCollapsed (bool collapsed)
 bool Application::removeCollapsibleSection (int index)
 {
     return changeSections (*this, [&] (sc::csec::SectionList& list) { return list.remove (index); });
+}
+
+bool Application::removeAllCollapsibleSections()
+{
+    return changeSections (*this, [] (sc::csec::SectionList& list)
+    {
+        const bool any = ! list.items.empty();
+        list.items.clear();
+        return any;
+    });
 }

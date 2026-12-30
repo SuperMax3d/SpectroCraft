@@ -16,6 +16,7 @@
 #include "Report.h"         // Window > Report (issue #311)
 #include "CollapsibleSections.h"   // collapsible sections on the time axis (issue #283)
 #include "FileWatch.h"
+#include "TimeWarp.h"
 #include "RiffInfo.h"
 
 /** FileDoc::metaDirty: a bool that also counts how often it was set. Every
@@ -305,6 +306,10 @@ public:
         a+(t-a)*(bNew-a)/(bOld-a) inside the range, t+(bNew-bOld) after it.
         Called after the audio edit has been applied. */
     void remapForStretch (double a, double bOld, double bNew);
+
+    /** Same for any change of the timeline (issue #316: the cuts and repeats
+        of Content Aware Time Scale). Called after the audio edit. */
+    void remapForWarp (const sc::TimeWarp& warp);
 
     // ---- Unified metadata storage -----------------------------------------
     // Where this file's metadata bundle lives. Detected on load: an existing

@@ -219,16 +219,8 @@ void warpForInsertion (Session& s, int64_t a, int64_t len)
     }
 }
 
-void warpForStretch (Session& s, int64_t a, int64_t bOld, int64_t bNew)
+void warpTime (Session& s, const std::function<int64_t (int64_t)>& w)
 {
-    if (bOld <= a || bNew < a) return;
-    const double k = (double) (bNew - a) / (double) (bOld - a);
-    auto w = [=] (int64_t t) -> int64_t
-    {
-        if (t < a) return t;
-        if (t < bOld) return a + (int64_t) std::llround ((double) (t - a) * k);
-        return t + (bNew - bOld);
-    };
     for (auto& c : s.clips)
     {
         const int64_t start = w (c.offset), end = w (c.end());

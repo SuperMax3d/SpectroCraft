@@ -252,7 +252,8 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `toShown` / `toReal` / `pieces`; `panWindow` / `zoomWindow`), kept in `FileDoc::sections` (metadata key
   `collapsibleSections`, warped by `FileDoc::remapFor*`, restored by undo through `Patch::oldSections` / `newSections`;
   `FileDoc::timeFold()` caches the fold). Actions `src/ApplicationSections.cpp` (`Application::timeFold`,
-  `addCollapsibleSection`, `setSectionCollapsed`, `setAllSectionsCollapsed`, `removeCollapsibleSection`: the window keeps
+  `addCollapsibleSection` / `addCollapsibleSections` (many at once), `setSectionCollapsed`, `setAllSectionsCollapsed`,
+  `removeCollapsibleSection`, `removeAllCollapsibleSections`: the window keeps
   its left edge and shown length; `onSectionsChanged` makes MainWindow apply it). The views' `timeToX` / `xToTime`,
   zoom and pan go through the fold (`sc::csec::view::foldFor`; `shownSpan()` is the window's shown length); the waveform
   draws per visible piece (`WaveformView::samplePieces`), the spectrogram renders one piece per part
@@ -265,6 +266,15 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   and plays the rest from its end (`renderPlaybackBlock` is the former body).
   Behaviour: `docs/Features.md`; tests `tests/regression/sections_283.inc` (`SC_SEC283_SNAPSHOT=<folder>` writes pictures)
   and `sections_287.inc` (playback, the video tracks).
+- Effects > Content Aware Time Scale (issue #316): the headless engine is `include/ContentAwareTimeScale.h` +
+  `src/ContentAwareTimeScale.cpp` (`sc::cat`: `analyze`, `planTimeScaleEdits` / `reduceGapsEdits` choose the cuts,
+  `refineEdits` lines up both ends and gives the exact total, `timeScaleEdits` does both, `applyEdits` joins them with a crossfade that keeps the
+  level; `TimeMap`; `changeIndex`, `pickSegments`), the active file's side `src/ApplicationTimeScale.cpp` (the effect,
+  `contentAwareMarkSections` / `contentAwareMarkRemovals`, `contentAwareExportVariation`), the dialog `CatTimeScalePanel`.
+  It is deterministic: keep it so (marking then deleting must take the same segments). An edit that changes the duration
+  of a range ends with `Application::followTimeWarp` and a `sc::TimeWarp` (`include/TimeWarp.h`): `FileDoc::remapForWarp`
+  moves everything tied to the timeline (a uniform stretch is `TimeWarp::stretch`). AI control: `analysis.variation`,
+  `analysis.exportVariation`, `effect.catTimeScale`'s `mark`. Tests `tests/regression/time_scale_316.inc`.
 - File > Open Favorite (issue #196; just under Open Recent): files, folders (their files listed again at start, in the
   background, and when a picked one has gone) and groups ("a/b" nests submenus). The model is `include/Favorites.h` +
   `src/Favorites.cpp` (`sc::fav`, no UI; `Application::favorites`, saved by `saveFavorites` under the store key

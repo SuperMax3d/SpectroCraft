@@ -3597,19 +3597,11 @@ void FFTAnalysisView::recordAndAdjustSnapshotsForDeletion (FileDoc* d, double a,
     }
 }
 
-void FFTAnalysisView::recordAndAdjustSnapshotsForStretch (FileDoc* d, double a,
-                                                          double bOld, double bNew,
-                                                          Patch& p)
+void FFTAnalysisView::recordAndAdjustSnapshotsForWarp (FileDoc* d, const sc::TimeWarp& warp, Patch& p)
 {
-    if (d == nullptr || !(bOld > a))
+    if (d == nullptr)
         return;
-    const double k = (bNew - a) / (bOld - a);
-    auto W = [a, bOld, bNew, k] (double t) -> double
-    {
-        if (t < a) return t;
-        if (t <= bOld) return a + (t - a) * k;
-        return t + (bNew - bOld);
-    };
+    const auto& W = warp.forward;
 
     for (int i = 0; i < 8; ++i)
     {
@@ -3619,7 +3611,7 @@ void FFTAnalysisView::recordAndAdjustSnapshotsForStretch (FileDoc* d, double a,
 
         const double nt0 = W (s.t0), nt1 = W (s.t1);
         if (nt0 == s.t0 && nt1 == s.t1)
-            continue;   // entirely outside the stretched range: unchanged
+            continue;   // the edit is after it: unchanged
 
         SnapshotSlotChange ch;
         ch.before.t0 = s.t0;  ch.before.t1 = s.t1;
@@ -3627,14 +3619,17 @@ void FFTAnalysisView::recordAndAdjustSnapshotsForStretch (FileDoc* d, double a,
         ch.before.chans = s.chans;
         ch.changed = true;
 
+        const bool gone = s.t1 > s.t0 && nt1 <= nt0;   // all of its time was cut away
         s.t0 = nt0;
         s.t1 = nt1;
-        ch.after.n = s.n;  ch.after.t0 = s.t0;  ch.after.t1 = s.t1;
-        ch.after.shown = s.shown;  ch.after.chans = s.chans;
+        if (gone) clearSnapshotSlot (i);
+        auto& s2 = snapshots[i];
+        ch.after.n = s2.n;  ch.after.t0 = s2.t0;  ch.after.t1 = s2.t1;
+        ch.after.shown = s2.shown;  ch.after.chans = s2.chans;
         p.snapshotSlots[(size_t) i] = ch;
 
-        if (app.isDocLoaded (d))
-            recomputeSnapshotSlot (i);   // rebuild from the post-stretch source data
+        if (! gone && app.isDocLoaded (d))
+            recomputeSnapshotSlot (i);   // rebuild from the source data as it is now
     }
 
     for (int i = 0; i < 8; ++i)
@@ -3645,7 +3640,7 @@ void FFTAnalysisView::recordAndAdjustSnapshotsForStretch (FileDoc* d, double a,
 
         const double nt0 = W (cs.t0), nt1 = W (cs.t1);
         if (nt0 == cs.t0 && nt1 == cs.t1)
-            continue;   // entirely outside the stretched range: unchanged
+            continue;   // the edit is after it: unchanged
 
         CurveSlotChange ch;
         ch.before.t0 = cs.t0;  ch.before.t1 = cs.t1;
@@ -3653,15 +3648,18 @@ void FFTAnalysisView::recordAndAdjustSnapshotsForStretch (FileDoc* d, double a,
         ch.before.shown = cs.shown;  ch.before.chans = cs.chans;
         ch.changed = true;
 
+        const bool gone = cs.t1 > cs.t0 && nt1 <= nt0;
         cs.t0 = nt0;
         cs.t1 = nt1;
-        ch.after.mode = cs.mode;  ch.after.t0 = cs.t0;  ch.after.t1 = cs.t1;
+        if (gone) clearCurveSlot (i);
+        auto& cs2 = curveSnaps[i];
+        ch.after.mode = cs2.mode;  ch.after.t0 = cs2.t0;  ch.after.t1 = cs2.t1;
         ch.after.track = track_;  ch.after.smooth = smooth_;
-        ch.after.shown = cs.shown;  ch.after.chans = cs.chans;
+        ch.after.shown = cs2.shown;  ch.after.chans = cs2.chans;
         p.curveSlots[(size_t) i] = ch;
 
-        if (app.isDocLoaded (d))
-            recomputeCurveSlot (i);   // rebuild from the post-stretch source data
+        if (! gone && app.isDocLoaded (d))
+            recomputeCurveSlot (i);   // rebuild from the source data as it is now
     }
 }
 

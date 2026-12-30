@@ -4,6 +4,7 @@
 #include <vector>
 #include <memory>
 #include <functional>
+#include "TimeWarp.h"
 
 struct Marker
 {
@@ -55,6 +56,11 @@ public:
     // t + (bNew-bOld) after it. No markers are dropped.
     // Returns true when any marker changed.
     bool adjustForStretch (double a, double bOld, double bNew);
+
+    // The same for any change of the timeline (issue #316: Content Aware Time
+    // Scale's cuts and repeats). A region left without any length (all of it
+    // cut away) becomes a point marker at the cut. No markers are dropped.
+    bool adjustForWarp (const sc::TimeWarp& warp);
 
     // Adjust the markers after lenSecs seconds has been inserted at position t:
     // point markers at/after t shift right by lenSecs; region markers entirely

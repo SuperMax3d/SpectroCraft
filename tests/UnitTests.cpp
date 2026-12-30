@@ -19968,47 +19968,6 @@ std::vector<std::vector<float>> makeCatBuffer (double rate)
     return chans;
 }
 
-/** Mirrors sc::cat::applyEdits' length accounting exactly (no audio): each
-    removal also consumes its right crossfade zone, each duplication adds L - xf1. */
-int64_t catExpectedOutputLen (const std::vector<std::vector<float>>& buf, double rate,
-                              const std::vector<sc::cat::Edit>& editsIn)
-{
-    const int64_t span = (int64_t) buf[0].size();
-    const int xfMax = (int) std::min<int64_t> (
-        std::max<int64_t> (16, (int64_t) std::llround (rate * 0.01)), span / 8);
-    auto sorted = editsIn;
-    std::sort (sorted.begin (), sorted.end (),
-               [] (const sc::cat::Edit& x, const sc::cat::Edit& y) { return x.start < y.start; });
-
-    int64_t pos = 0, outLen = 0;
-    for (size_t ei = 0; ei < sorted.size (); ++ei)
-    {
-        const auto e = sorted[ei];
-        if (e.len <= 0 || span <= 0) continue;
-        const int64_t s = std::max<int64_t> (std::min<int64_t> (e.start, span), pos);
-        const int64_t L = std::min<int64_t> (e.len, span - s);
-        if (L <= 0) continue;
-        const int64_t nextStart = (ei + 1 < sorted.size ()) ? std::max<int64_t> (sorted[ei + 1].start, pos) : span;
-        const int64_t roomAfter = std::max<int64_t> (0, nextStart - (s + L));
-        if (!e.duplicate)
-        {
-            const int xf = (int) std::min<int64_t> ({ (int64_t) xfMax, s - pos, roomAfter });
-            outLen += (s - xf - pos) + xf;
-            pos = s + L + xf;
-        }
-        else
-        {
-            const int xf1 = (int) std::min<int64_t> ({ (int64_t) xfMax, L / 2 });
-            const int xf2 = (int) std::min<int64_t> ({ (int64_t) xfMax, span - (s + L), roomAfter,
-                                                      (int64_t) std::max<int64_t> (0, L - xf1) });
-            outLen += (s - pos) + std::max<int64_t> (0, L - xf1) + xf1
-                     + std::max<int64_t> (0, L - xf1 - xf2) + xf2;
-            pos = s + L + xf2;
-        }
-    }
-    outLen += span - pos;
-    return outLen;
-}
 } // namespace
 
 static void testCatAnalyze()
@@ -20022,15 +19981,14 @@ static void testCatAnalyze()
     CHECK (a.fftSize == 1024 && a.hop == 256, "fft size / hop as designed");
     CHECK (nGaps > 10, "enough gaps for statistics");
 
-    // Gap i sits between frames i and i+1; frame windows start at i*H samples
-    // but extend N ahead, so the transition around sample S shows up a few
-    // gaps BEFORE round(S/H). Scan a window instead of one exact gap.
+    // Gap i stands for the samples [i*H, (i+1)*H): the frames are centred on
+    // them, so the transition at sample S shows in the gaps next to S/H.
     const int onsetGap = (int) std::lround ((rate / 2) / a.hop);   // ~16
     const int offGap   = (int) std::lround ((3 * rate / 2) / a.hop); // ~47
 
     auto windowMax = [&] (int center) -> double
         { double m = 0.0;
-          for (int g = center - 4; g <= center + 1; ++g)
+          for (int g = center - 1; g <= center; ++g)
               if (g >= 0 && g < nGaps) m = std::max (m, a.diff[(size_t) g]);
           return m; };
 
@@ -20079,8 +20037,7 @@ static void testCatPlanAndApply()
     CHECK (sc::cat::analyze (buf, 1, rate, a), "analysis succeeded");
 
     // Shorten by ~0.5 s: the planner must remove stable material only.
-    juce::Random rng (42);   // deterministic for this test
-    auto edits = sc::cat::planTimeScaleEdits (a, -(int64_t) (rate / 2), rng);
+    auto edits = sc::cat::planTimeScaleEdits (a, -(int64_t) (rate / 2));
     CHECK (!edits.empty (), "removals were planned");
 
     int64_t totalRemoved = 0;
@@ -20102,10 +20059,8 @@ static void testCatPlanAndApply()
     CHECK (out.size () == 1 && !out[0].empty (), "output produced");
     if (!out.empty ())
     {
-        // Length accounting is exact: each removal also consumes its right
-        // crossfade zone (see catExpectedOutputLen).
-        CHECK ((int64_t) out[0].size () == catExpectedOutputLen (buf, rate, edits),
-              "output length matches the edit plan exactly");
+        CHECK ((int64_t) out[0].size () == (int64_t) buf[0].size () - totalRemoved,
+              "the output is shorter by exactly what the plan removes");
         bool finite = true;
         for (float v : out[0]) if (!std::isfinite (v)) { finite = false; break; }
         CHECK (finite, "no NaN/Inf in the output");
@@ -20122,15 +20077,15 @@ static void testCatPlanAndApply()
     }
 
     // Lengthening duplicates instead.
-    juce::Random rng2 (7);
-    auto dupEdits = sc::cat::planTimeScaleEdits (a, +(int64_t) (rate / 2), rng2);
+    auto dupEdits = sc::cat::planTimeScaleEdits (a, +(int64_t) (rate / 2));
     CHECK (!dupEdits.empty (), "duplications were planned");
     bool allDup = true;
     for (const sc::cat::Edit& e : dupEdits) if (!e.duplicate) { allDup = false; break; }
     CHECK (allDup, "lengthening only duplicates");
     auto out2 = sc::cat::applyEdits (buf, 1, rate, dupEdits);
-    CHECK (!out2.empty () && (int64_t) out2[0].size () == catExpectedOutputLen (buf, rate, dupEdits),
-          "output length matches the duplication plan exactly");
+    CHECK (!out2.empty () && (int64_t) out2[0].size () == (int64_t) buf[0].size () + sc::cat::totalDelta (dupEdits)
+              && std::abs ((double) sc::cat::totalDelta (dupEdits) - rate / 2.0) <= a.hop,
+          "the output is longer by exactly what the plan repeats");
 }
 
 static void testCatReduceGaps()
@@ -20163,7 +20118,7 @@ static void testCatReduceGaps()
     CHECK (sumLen == r50, "edit lengths match the previewed amount");
 
     auto out = sc::cat::applyEdits (buf, 1, rate, edits);
-    CHECK (!out.empty () && (int64_t) out[0].size () == catExpectedOutputLen (buf, rate, edits),
+    CHECK (!out.empty () && (int64_t) out[0].size () == (int64_t) buf[0].size () - r50,
           "reducing gaps shortens the buffer by exactly the planned amount");
 
     // Zero percentile removes nothing.
@@ -20171,9 +20126,9 @@ static void testCatReduceGaps()
           "percentile 0 removes nothing");
 }
 
-// Correlation-based end-point refinement: for a steady tone the cut end must
-// snap to a position whose phase matches the start of the removed section;
-// silence and uncorrelated material are left untouched.
+// Correlation-based alignment: for a steady tone the two sides of a jump must
+// end up in phase (removals and repeats alike); silence and uncorrelated
+// material are left untouched.
 static void testCatRefineEndpoints()
 {
     const double rate = kToneRate;   // 8 kHz -> H = 256, tone period P = rate/300
@@ -20199,8 +20154,8 @@ static void testCatRefineEndpoints()
     CHECK (phaseDist (L, P) > P / 3.0, "planned end starts misaligned");
 
     std::vector<sc::cat::Edit> edits = { sc::cat::Edit { s, L, false } };
-    auto refined = sc::cat::refineRemovalEndpoints (buf, 1, rate, edits, &a);
-    CHECK ((int) refined.size () == 1 && refined[0].start == s, "edit kept in place");
+    auto refined = sc::cat::refineEdits (buf, 1, rate, edits, &a);
+    CHECK ((int) refined.size () == 1 && std::abs ((double) (refined[0].start - s)) <= a.hop, "edit kept in place");
     const int64_t Lr = refined[0].len;
     CHECK (Lr > 0 && std::abs ((double) (Lr - L)) <= 2.0 * a.hop + 1,
           "end moved within the search window");
@@ -20216,7 +20171,7 @@ static void testCatRefineEndpoints()
     sc::cat::Analysis a2;
     CHECK (sc::cat::analyze (buf2, 1, rate, a2), "analysis succeeded (silence case)");
     std::vector<sc::cat::Edit> edits2 = { sc::cat::Edit { (int64_t) (rate / 4), L, false } };   // inside the silence
-    auto refined2 = sc::cat::refineRemovalEndpoints (buf2, 1, rate, edits2, &a2);
+    auto refined2 = sc::cat::refineEdits (buf2, 1, rate, edits2, &a2);
     CHECK ((int) refined2.size () == 1 && refined2[0].len == L,
           "silent edit is left untouched");
 
@@ -20227,15 +20182,15 @@ static void testCatRefineEndpoints()
     sc::cat::Analysis a3;
     CHECK (sc::cat::analyze (buf3, 1, rate, a3), "analysis succeeded (noise case)");
     std::vector<sc::cat::Edit> edits3 = { sc::cat::Edit { s, L, false } };
-    auto refined3 = sc::cat::refineRemovalEndpoints (buf3, 1, rate, edits3, &a3);
+    auto refined3 = sc::cat::refineEdits (buf3, 1, rate, edits3, &a3);
     CHECK ((int) refined3.size () == 1 && refined3[0].len == L,
           "noise edit is left untouched");
 
-    // Duplication edits pass through unchanged.
+    // A repeat's join is lined up the same way.
     std::vector<sc::cat::Edit> edits4 = { sc::cat::Edit { s, L, true } };
-    auto refined4 = sc::cat::refineRemovalEndpoints (buf, 1, rate, edits4, &a);
-    CHECK ((int) refined4.size () == 1 && refined4[0].len == L && refined4[0].duplicate,
-          "duplication edit passes through");
+    auto refined4 = sc::cat::refineEdits (buf, 1, rate, edits4, &a);
+    CHECK ((int) refined4.size () == 1 && refined4[0].duplicate && phaseDist (refined4[0].len, P) < P / 8.0,
+          "a repeated segment lasts whole periods");
 }
 
 // The Reduce Gaps "mark only" mode adds region markers at the removable gaps
@@ -20306,7 +20261,7 @@ static void testCatMarkRemovals()
 }
 
 // Head/tail coverage: leading silence must be taggable from t=0 and trailing
-// content removable up to about one FFT window before EOF.
+// silence up to the end.
 static void testCatEarlyFileCoverage()
 {
     const double rate = kToneRate;   // 8 kHz -> N = 1024, H = 256
@@ -20341,7 +20296,7 @@ static void testCatEarlyFileCoverage()
         CHECK (firstStart == 0, "leading silence is tagged for removal starting at t=0");
     }
 
-    // Trailing silence: the last removable sample must reach within one FFT window of EOF.
+    // Trailing silence: removable up to the last hop.
     {
         auto buf = makeBuf (false);   // tone [0,2), silence [2,3)
         sc::cat::Analysis a;
@@ -20352,11 +20307,8 @@ static void testCatEarlyFileCoverage()
             if (!e.duplicate) maxEnd = std::max<int64_t> (maxEnd, e.start + e.len);
         fprintf (stderr, "[cat-early] trailing silence: %zu removals, last end=%lld of %lld\n",
                  edits.size(), (long long) maxEnd, (long long) n);
-        // The last gap ends at the start of the final frame, so content within
-        // one FFT window (+ one hop) of EOF can never be tagged: inherent to
-        // frame-based analysis.
-        CHECK (maxEnd >= n - a.fftSize - a.hop,
-              "trailing silence is removable up to ~one FFT window before EOF");
+        // The last frame is centred less than a hop before the end.
+        CHECK (maxEnd > n - 2 * a.hop, "trailing silence is removable up to the end");
     }
 }
 
@@ -20405,8 +20357,8 @@ static void testCatEffectApp()
     app.selection = {};
     CHECK (app.contentAwareTimeScale (false, 0.0, 2.0, &err), "stretch ran: " + err);
     const int64_t afterStretch = eng.numSamples ();
-    CHECK (std::abs ((double) afterStretch - origTotal / 2.0) <= 512.0,
-          "factor 2 roughly halves the file (hop-quantised)");
+    CHECK (std::abs ((double) afterStretch - origTotal / 2.0) <= 8.0,
+          "factor 2 halves the file");
 
     // No NaN/Inf anywhere.
     std::vector<float> all ((size_t) afterStretch);
@@ -20424,8 +20376,8 @@ static void testCatEffectApp()
 }
 
 // CAT must warp every time-anchored state: markers, drawings, SCTT
-// segments and saved selections follow the new timeline exactly like the
-// plain Time Stretch effect does.
+// segments, saved selections and tables stay on the audio they belong to
+// (issue #316: they used to be spread evenly, as after a plain Time Stretch).
 static void testCatStateRemap()
 {
     const juce::File wav = makeTempFile ("cat_remap.wav");
@@ -20469,6 +20421,14 @@ static void testCatStateRemap()
     }
 
     app.selection = { 0.25, 1.75 };
+    // Where the cuts go: the same input always gives the same ones.
+    std::vector<std::vector<float>> audio;
+    sc::cat::Analysis ca;
+    const int64_t catFirst = (int64_t) (0.25 * kToneRate), catSpan = (int64_t) (1.5 * kToneRate);
+    CHECK (app.audioEngine ().readRange (catFirst, catSpan, audio) && sc::cat::analyze (audio, 1, kToneRate, ca), "analysed the range");
+    const auto cuts = sc::cat::refineEdits (audio, 1, kToneRate, sc::cat::reduceGapsEdits (ca, 50.0, 3), &ca);
+    const sc::cat::TimeMap map (cuts, catSpan, kToneRate);
+
     std::string err;
     CHECK (app.contentAwareTimeScale (true, 50.0, 0.0, &err), "reduce gaps ran: " + err);
 
@@ -20477,12 +20437,8 @@ static void testCatStateRemap()
     CHECK (durNew < 1.99, "file got shorter");
     // The untouched tail is the last 0.25 s of the original file.
     const double bNew = durNew - 0.25;
-    const double k = (bNew - aSec) / (bOld - aSec);
-    auto W = [aSec, k, bOld, bNew] (double t) {
-        if (t <= aSec) return t;
-        if (t >= bOld) return t + (bNew - bOld);
-        return aSec + (t - aSec) * k;
-    };
+    auto W = [&map, aSec] (double t) { return t <= aSec ? t : aSec + map.forward (t - aSec); };
+    CHECK (! cuts.empty () && std::abs (W (bOld) - bNew) < 1e-9, "the map ends where the range now ends");
 
     const auto& ms = d->markers.markers ();
     const Marker* mInP = nullptr, *mOutP = nullptr;
@@ -20492,7 +20448,7 @@ static void testCatStateRemap()
         if (m.name == "after")  mOutP = &m;
     }
     CHECK (mInP != nullptr && std::abs (mInP->start - W (0.5)) < 1e-9,
-          "marker inside the range is warped by the stretch factor");
+          "marker inside the range stays on its audio");
     CHECK (mOutP != nullptr && std::abs (mOutP->start - (durNew - 0.1)) < 1e-9,
           "marker after the range keeps its offset from the end");
     bool regionWarped = false;
@@ -20524,7 +20480,7 @@ static void testCatStateRemap()
               "saved selection times follow the new timeline");
     }
 
-    // The table's rows follow the same warp: value(u) = 50 * invW(u).
+    // The table's rows follow the same warp: value(u) = 50 * inverse(u).
     CHECK (!d->tables.empty (), "anchored table survived the edit");
     if (!d->tables.empty ())
     {
@@ -20535,9 +20491,7 @@ static void testCatStateRemap()
         for (int i = 0; i < (int) p.values.size (); ++i)
         {
             const double u = tb.docTimeOfSample (p, i);
-            double oldT = u;
-            if (u > aSec && u < bNew)      oldT = aSec + (u - aSec) / k;   // stretched middle
-            else if (u >= bNew)            oldT = u + (bOld - bNew);       // shifted tail
+            const double oldT = u <= aSec ? u : aSec + map.inverse (u - aSec);
             if (std::abs (p.values[(size_t) i] - 50.0 * oldT) > 0.4)
             {
                 allMatch = false;
@@ -20613,6 +20567,10 @@ static void testCatDialog()
     CHECK (panel->durationRowVisible () && panel->factorRowVisible ()
               && !panel->percentileRowVisible () && !panel->markOnlyVisible (),
           "time-stretch rows visible, mark-only hidden in the default mode");
+    auto* asSections = panel->sectionsButton ();
+    CHECK (asSections != nullptr && asSections->isVisible () && !asSections->isEnabled () && !panel->markSections (),
+          "the collapsible sections box waits for a shorter duration (issue #316)");
+    if (asSections == nullptr) { delete w; win.reset (); wav.deleteFile (); return; }
 
     // Duration initialised to the reference length (whole file: 2 s).
     CHECK (std::abs (durEd->getText ().getDoubleValue () - 2.0) < 1e-6,
@@ -20639,6 +20597,29 @@ static void testCatDialog()
         CHECK (panel->getResultText ().startsWith ("Target duration"),
               "time-stretch mode shows the target duration");
 
+    // Half the duration removes: the box is offered (issue #316).
+    CHECK (asSections->isEnabled (), "the collapsible sections box is enabled for a shorter duration");
+    asSections->setToggleState (true, juce::dontSendNotification);
+    CHECK (panel->markSections (), "marking as sections in time-stretch mode");
+    // The preview then tells how the target is reached, or how close.
+    CHECK (scPumpUntil ([&] {
+        const juce::String t = panel->getResultText ();
+        return t.contains (" cut") || t.contains ("steady sound allows");
+    }, 10000), "the preview counts the cuts: " + panel->getResultText ());
+
+    // SC_CAT316_SNAPSHOT=<folder>: pictures of the dialog in both modes.
+    const auto shot = [w] (const char* name)
+    {
+        const auto dir = juce::SystemStats::getEnvironmentVariable ("SC_CAT316_SNAPSHOT", {});
+        if (dir.isEmpty ()) return;
+        juce::File f (juce::File (dir).getChildFile (name));
+        f.getParentDirectory ().createDirectory ();
+        f.deleteFile ();
+        juce::FileOutputStream os (f);
+        juce::PNGImageFormat ().writeImageToStream (w->createComponentSnapshot (w->getLocalBounds ()), os);
+    };
+    shot ("cat_stretch.png");
+
     // Switch to Reduce Gaps: percentile row appears and the preview switches.
     // Synchronous notification instead of the async one + a 50 ms pump.
     combo->setSelectedId (2, juce::sendNotificationSync);
@@ -20647,12 +20628,17 @@ static void testCatDialog()
               && panel->percentileRowVisible () && panel->markOnlyVisible (),
           "percentile row and mark-only checkbox visible in reduce-gaps mode");
     CHECK (!panel->markOnly (), "mark-only is off by default");
+    CHECK (panel->markSections (), "the collapsible sections box is offered in reduce-gaps mode too");
+    // One way of marking at a time.
+    if (asSections->onClick) asSections->onClick ();
+    CHECK (panel->markSections () && !panel->markOnly (), "sections: no region markers as well");
 
     // The preview shows the resulting duration for the current percentile.
     const bool hasPreview = scPumpUntil ([&] {
         return panel->getResultText ().startsWith ("Resulting duration");
     }, 10000);
     CHECK (hasPreview, "reduce-gaps mode shows the resulting duration");
+    shot ("cat_gaps.png");
 
     // Percentile parsing + clamping: getPercentile parses the field's text
     // itself, so the value is there at once (the change message only
@@ -20667,7 +20653,7 @@ static void testCatDialog()
     CHECK (panel->getMode () == CatTimeScalePanel::Mode::ExportVariation,
           "mode switched to Export Variation");
     CHECK (!panel->durationRowVisible () && !panel->factorRowVisible ()
-              && !panel->percentileRowVisible () && !panel->markOnlyVisible (),
+              && !panel->percentileRowVisible () && !panel->markOnlyVisible () && !panel->markSections (),
           "all input rows hidden in export-variation mode");
     const bool hasExportPreview = scPumpUntil ([&] {
         return panel->getResultText ().startsWith ("Will write");
@@ -20702,12 +20688,13 @@ static void testCatExportVariation()
     {
         const sc::tables::TableData& t = tables[0];
         CHECK (t.name == "CAT Variation", "table named CAT Variation");
-        CHECK (t.params.size () == 1 && t.params[0].name == "Variation",
-              "single parameter named Variation");
+        CHECK (t.params.size () == 2 && t.params[0].name == "Variation" && t.params[1].name == "Change Index"
+                  && t.params[0].colorIndex != t.params[1].colorIndex,
+              "two parameters: Variation and Change Index (issue #316)");
 
         // One row per gap. At 8 kHz the ~1/48 s window clamps to N=1024, hop 256.
         const int N = 1024, H = N / 4;
-        const int expectGaps = (int) ((int64_t) (2 * kToneRate) - N) / H;
+        const int expectGaps = (int) (int64_t) (2 * kToneRate) / H;
         CHECK ((int) t.params[0].values.size () == expectGaps, "one value per gap");
 
         // Row i sits at the centre of gap i: whole-file export starts half a hop in.
@@ -32150,6 +32137,7 @@ static void testWriteDataToNewChannels()
 #include "regression/stereo_pan_290b.inc"  // Max on PR #290: the map after Apply with near keyframes
 #include "regression/stereo_pan_303.inc"   // Stereo Pan Control: margins, instructions in the tooltips, the message over the map (#303)
 #include "regression/stereo_pan_308.inc"   // Stereo Pan Control: the keyframes' and the ring's texts, no line at the top (#308)
+#include "regression/time_scale_316.inc"   // Content Aware Time Scale: joins, change index, mark as sections (#316)
 #include "regression/view_menu_235.inc"     // View > Show All Channels just above Channel 1, 2, ... (#235)
 #include "regression/window_menu_261.inc"   // Window menu: the panels in alphabetical order (#261)
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
@@ -32852,6 +32840,10 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("cat state remap", testCatStateRemap);
     SC_RUN_TEST ("cat dialog", testCatDialog);
     SC_RUN_TEST ("cat export variation", testCatExportVariation);
+    SC_RUN_TEST ("cat #316: joins that are not heard, exact lengths", testTimeScaleJoins316);
+    SC_RUN_TEST ("cat #316: change index, time map", testTimeScaleVariation316);
+    SC_RUN_TEST ("cat #316: mark as collapsible sections, markers follow the audio", testTimeScaleSections316);
+    SC_RUN_TEST ("cat #316: AI control", testTimeScaleControl316);
     SC_RUN_TEST ("filter eq effect", testFilterEqEffect);
     SC_RUN_TEST ("envelope curve math", testEnvelopeCurveMath);
     SC_RUN_TEST ("env editor set point", testEnvelopeEditorSetPoint);

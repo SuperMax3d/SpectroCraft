@@ -16,6 +16,7 @@
 #include <vector>
 #include <utility>
 #include <memory>
+#include "TimeWarp.h"
 
 // Line (issue #179): clicked points joined by a line, each with a vertical
 // bar; the selection is the shape through the bars' ends.
@@ -420,6 +421,9 @@ public:
         t + (bNew-bOld) after it. Stroke grids are resampled column-wise.
         The frequency axis is untouched. Returns true when anything changed. */
     bool adjustForStretch (double a, double bOld, double bNew);
+    /** The same for any change of the timeline (issue #316); a shape left
+        without any width (all of it cut away) is dropped. */
+    bool adjustForWarp (const sc::TimeWarp& warp);
 
     /** Adjust this selection after len seconds have been inserted at time a:
         shapes entirely before are unchanged; those entirely after shift right

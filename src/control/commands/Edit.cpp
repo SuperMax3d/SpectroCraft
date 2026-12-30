@@ -49,7 +49,10 @@ std::vector<TypedStep> typedSteps()
         { "effect.timeStretch",  kTimeStretch, "Pitch-preserving tempo change", { P ("pct", PType::Number).req().range (-95, 1000).describe ("+ faster / - slower (%)") } },
         { "effect.catTimeScale", kCatTimeScale, "Content-aware time scale", { P ("reduceGaps", PType::Boolean).def (false),
                                                                               P ("percentile", PType::Number).range (0, 100).def (95),
-                                                                              P ("speedFactor", PType::Number).range (0.1, 10).def (1.25) } },
+                                                                              P ("speedFactor", PType::Number).range (0.1, 10).def (1.25),
+                                                                              P ("mark", PType::String).oneOf ({ "none", "sections", "markers" }).def ("none")
+                                                                                  .describe ("Mark what would be removed instead of removing it: collapsed "
+                                                                                             "collapsible sections, or region markers (reduceGaps only)") } },
         { "effect.filterEq",     kFilterEq,    "Zero-phase curve EQ", { points ("f") } },
         { "effect.envelope",     kEnvelope,    "Amplitude envelope over time", { points ("t") } },
         { "effect.resample",     kResample,    "Resample the file (not undoable: clears the history)",

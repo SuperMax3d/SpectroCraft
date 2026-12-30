@@ -168,7 +168,7 @@ static void testSectionsApplication283()
             const auto menu = sc::csec::view::menuFor (d->sections, 0);
             for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
                 if (! it.getItem().isSeparator) { texts.add (it.getItem().text); enabled.push_back (it.getItem().isEnabled); }
-            CHECK (texts.joinIntoString ("|") == "Collapse|Collapse All|Expand All|Remove" && enabled.size() == 4
+            CHECK (texts.joinIntoString ("|") == "Collapse|Collapse All|Expand All|Remove|Remove All" && enabled.size() == 5
                        && enabled[1] && ! enabled[2],
                    "#283: the icon's menu, got " + texts.joinIntoString ("|"));
         }

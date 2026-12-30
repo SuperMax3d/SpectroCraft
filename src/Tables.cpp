@@ -549,22 +549,13 @@ void warpTableForInsertion (TableData& t, double a, double lenSecs)
 
 void warpTableForStretch   (TableData& t, double a, double bOld, double bNew)
 {
-    if (!(bOld > a)) return;
-    const double k = (bNew - a) / (bOld - a);
+    if (bOld > a) warpTable (t, sc::TimeWarp::stretch (a, bOld, bNew));
+}
+
+void warpTable (TableData& t, const sc::TimeWarp& warp)
+{
     for (auto& p : t.params)
-        warpParamGeneric (t, p,
-            [a, bOld, bNew, k] (double x)
-            {
-                if (x <= a) return x;
-                if (x >= bOld) return x + (bNew - bOld);
-                return a + (x - a) * k;
-            },
-            [a, bOld, bNew, k] (double u)
-            {
-                if (u <= a) return u;
-                if (u < bNew) return a + (u - a) / std::max (1e-30, k);
-                return u - (bNew - bOld);
-            });
+        warpParamGeneric (t, p, warp.forward, warp.inverse);
 }
 
 // ------------------------------------------------------------- Value maps --
