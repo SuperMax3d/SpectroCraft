@@ -47,4 +47,42 @@ int stretchTempo (const float* in, int len, double rate, float tempoPercent,
     return (int) out.size ();
 }
 
+std::vector<std::vector<float>> stretchChannels (const std::vector<std::vector<float>>& in, double rate, int newLen)
+{
+    std::vector<std::vector<float>> out (in.size ());
+    const int len = in.empty () ? 0 : (int) in[0].size ();
+    if (len <= 0 || newLen <= 0)
+        return out;
+
+    constexpr int kBlock = 8192;
+    for (size_t first = 0; first < in.size (); first += 2)
+    {
+        const int n = (int) std::min<size_t> (2, in.size () - first);
+        soundtouch::SoundTouch st;
+        st.setChannels ((unsigned int) n);
+        st.setSampleRate ((unsigned int) (rate + 0.5));
+        st.setTempo ((float) ((double) len / newLen));
+        std::vector<float> frames ((size_t) (kBlock * n));
+        for (int c = 0; c < n; ++c) out[first + (size_t) c].reserve ((size_t) newLen + kBlock);
+        const auto drain = [&]
+        {
+            while (const int got = (int) st.receiveSamples (frames.data (), (unsigned int) kBlock))
+                for (int c = 0; c < n; ++c)
+                    for (int i = 0; i < got; ++i) out[first + (size_t) c].push_back (frames[(size_t) (i * n + c)]);
+        };
+        for (int s = 0; s < len; s += kBlock)
+        {
+            const int block = std::min (kBlock, len - s);
+            for (int c = 0; c < n; ++c)
+                for (int i = 0; i < block; ++i) frames[(size_t) (i * n + c)] = in[first + (size_t) c][(size_t) (s + i)];
+            st.putSamples (frames.data (), (unsigned int) block);
+            drain ();
+        }
+        st.flush ();
+        drain ();
+        for (int c = 0; c < n; ++c) out[first + (size_t) c].resize ((size_t) newLen, 0.0f);
+    }
+    return out;
+}
+
 }} // namespace sc::stretch

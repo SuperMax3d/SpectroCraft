@@ -2,6 +2,7 @@
 // SpectroCraft - Application state (owns documents, views, markers, undo)
 #include <JuceHeader.h>
 #include "ContentAwareTimeScale.h"
+#include "MusicRemix.h"
 #include "Settings.h"
 #include "AudioEngine.h"
 #include "SpectralEngine.h"
@@ -1454,6 +1455,47 @@ public:
         an undo step. Returns false on error (errOut set). */
     bool contentAwareExportVariation (std::string* errOut = nullptr, double windowSecs = 0.25);
 
+    // ---- Smart Music Remix (Time Stretch's other mode, issue #317) ----
+    // Same range and same rules as above. The engine is include/MusicRemix.h.
+
+    struct RemixOptions
+    {
+        double seconds = 0.0;          // the duration asked for
+        sc::remix::Settings settings;
+        bool exact = false;            // the rest by a slight tempo change (kMaxRemixTempo at most)
+    };
+    static constexpr double kMaxRemixTempo = 8.0;   // per cent
+    /** From the params of a musicRemix step (src/Actions.cpp). */
+    static RemixOptions remixOptionsFrom (const juce::var& params);
+
+    /** What the remix would do, for a live preview: plan() and the tempo change
+        that `exact` adds. */
+    struct RemixPreview
+    {
+        sc::remix::Plan plan;
+        double seconds = 0.0;          // the result's duration
+        double tempoPercent = 0.0;     // + faster
+        bool possible = false;         // false: nothing would change, or `exact` is out of reach
+    };
+    static RemixPreview previewRemix (const sc::remix::Analysis& a, const RemixOptions& options);
+
+    /** Seconds of the time selection, or of the file without one. */
+    double editedRangeSeconds ();
+
+    /** The analysis alone, for the dialog. False (errOut set) when the range is
+        too short, or too long. */
+    bool remixAnalyzeActiveRange (sc::remix::Analysis& out, std::string* errOut = nullptr);
+
+    /** Another duration for a piece of music by leaving out or playing again
+        whole passages between places that sound alike. One undoable step;
+        everything tied to the timeline stays on the audio it belongs to. */
+    bool musicRemix (const RemixOptions& options, std::string* errOut = nullptr, const sc::remix::Analysis* known = nullptr);
+
+    /** The passages left out marked as collapsed collapsible sections instead.
+        Returns how many, -1 on error (a longer duration leaves nothing out). */
+    int musicRemixMarkSections (const RemixOptions& options, std::string* errOut = nullptr,
+                                const sc::remix::Analysis* known = nullptr);
+
     // Snapshot of the time-anchored state taken before an edit that inserts /
     // deletes / shortens / stretches timeline data: playhead and selection
     // (Application members) plus the active document's spectral selection,
@@ -1486,6 +1528,12 @@ public:
     void followTimeWarp (FileDoc& d, const sc::TimeWarp& warp, juce::Range<double> editedNow,
                          const TimeAnchoredState& before, std::vector<Marker> markersBefore,
                          std::vector<SavedSpectralSelection> savedSelBefore, size_t undoDepthBefore);
+    /** Replaces the range by audio of another length, with everything tied to the
+        timeline following (seconds from the range's start, old -> new and back).
+        One undo step called `label`. */
+    bool replaceRangeAndFollow (juce::Range<int64_t> range, const std::vector<std::vector<float>>& newData,
+                                const juce::String& label, std::function<double (double)> forward,
+                                std::function<double (double)> inverse, std::string* errOut);
     /** Sessions: after a layout change that moved the main file (moved, or
         pushed by a file inserted in front of it), what touches it follows it
         and the last undo step records that too. */

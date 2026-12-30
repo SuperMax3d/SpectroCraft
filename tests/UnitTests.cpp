@@ -32155,6 +32155,8 @@ static void testWriteDataToNewChannels()
 #include "regression/stereo_pan_303.inc"   // Stereo Pan Control: margins, instructions in the tooltips, the message over the map (#303)
 #include "regression/stereo_pan_308.inc"   // Stereo Pan Control: the keyframes' and the ring's texts, no line at the top (#308)
 #include "regression/time_scale_316.inc"   // Content Aware Time Scale: joins, change index, mark as sections (#316)
+#include "TimeStretch.h"
+#include "regression/music_remix_317.inc"   // Time Stretch > Smart Music Remix: passages left out or repeated (#317)
 #include "regression/view_menu_235.inc"     // View > Show All Channels just above Channel 1, 2, ... (#235)
 #include "regression/window_menu_261.inc"   // Window menu: the panels in alphabetical order (#261)
 #include "regression/help_238.inc"          // Help > Help: topics, tutorials, subtitles; Effects > Generate Speech (#238)
@@ -32842,6 +32844,10 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("generate dialogs", testGenerateDialogs);
     SC_RUN_TEST ("new effect dialogs", testNewEffectDialogs);
     SC_RUN_TEST ("time stretch dialog sync", testTimeStretchDialogSync);
+    SC_RUN_TEST ("music remix engine", testMusicRemixEngine317);
+    SC_RUN_TEST ("music remix on a file", testMusicRemixApp317);
+    SC_RUN_TEST ("music remix control", testMusicRemixControl317);
+    SC_RUN_TEST ("music remix dialog", testMusicRemixDialog317);
     SC_RUN_TEST ("eq preset persistence", testEqPresetPersistence);
     SC_RUN_TEST ("eq editor set point", testEqEditorSetPoint);
     SC_RUN_TEST ("curve editor double-click", testCurveEditorDoubleClick);

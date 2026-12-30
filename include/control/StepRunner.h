@@ -15,4 +15,7 @@ Outcome runStepsCommand (Context& ctx, std::vector<sc::ActionStep> steps, bool s
 /** The "select" / "channels" parameters every step-like command accepts. */
 std::vector<ParamSpec> stepScopeParams();
 
+/** effect.musicRemix's parameters, analysis.remixPlan's without `mark`. */
+std::vector<ParamSpec> remixParams (bool withMark);
+
 } // namespace sc::control

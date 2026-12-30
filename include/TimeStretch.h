@@ -24,4 +24,9 @@ namespace sc { namespace stretch {
 int stretchTempo (const float* in, int len, double rate, float tempoPercent,
                   std::vector<float>& out);
 
+/** The same to an exact length, two channels at a time (the most SoundTouch
+    takes): both are spliced at the same places, so the image between them stays.
+    `newLen` samples come out, padded or cut by the few SoundTouch is off. */
+std::vector<std::vector<float>> stretchChannels (const std::vector<std::vector<float>>& in, double rate, int newLen);
+
 }} // namespace sc::stretch

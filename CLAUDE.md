@@ -30,8 +30,8 @@ Vocabulary:
 - **channels**: **0-based** channels (`[0]` = first channel). Absent = visible channels.
 - **Units**: seconds, Hz, dB. Levels always carry their unit (`dBFS`, or `dB-SPL` when the
   document is calibrated): copy it as is, never guess it.
-- **Steps** (`step.run`): the 20 action types — `silence, fadeIn, fadeOut, normalize, reverse, invert,
-  changeGain {db}, timeStretch, catTimeScale, filterEq, envelope, resample, delete, trim, genSilence,
+- **Steps** (`step.run`): the 21 action types — `silence, fadeIn, fadeOut, normalize, reverse, invert,
+  changeGain {db}, timeStretch, catTimeScale, musicRemix {duration}, filterEq, envelope, resample, delete, trim, genSilence,
   genNoise, genTone, noiseSuppress, transcribe, python`. Exact parameters: the
   `spectrocraft://commands` resource or `step.validate`.
 - **Jobs**: long operations (model installation, noise suppression, transcription, large files)
@@ -275,6 +275,16 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   of a range ends with `Application::followTimeWarp` and a `sc::TimeWarp` (`include/TimeWarp.h`): `FileDoc::remapForWarp`
   moves everything tied to the timeline (a uniform stretch is `TimeWarp::stretch`). AI control: `analysis.variation`,
   `analysis.exportVariation`, `effect.catTimeScale`'s `mark`. Tests `tests/regression/time_scale_316.inc`.
+- Smart Music Remix (issue #317; the other Mode of Effects > Time Stretch): the headless engine is
+  `include/MusicRemix.h` + `src/MusicRemix.cpp` (`sc::remix`: `analyze` = beats, metre and a feature vector per beat;
+  `plan` = the passages, by correlating the piece with itself and one pass of dynamic programming; `joins` = the plan's
+  `sc::cat::Edit`s lined up, applied by `sc::cat::applyEdits`). Keep the choice of passages a single global optimisation
+  over disjoint passages (the PR tells which published methods it follows, and which patented ones it stays away
+  from). The active file's side is in `src/ApplicationTimeScale.cpp` (`Application::musicRemix`, `previewRemix`,
+  `musicRemixMarkSections`; `exact` = `sc::stretch::stretchChannels`), the settings `include/MusicRemixPanel.h`, given to
+  and taken from the AlertWindow by the Mode row (`TimeStretchModeRow`), the edit `MainWindow::applyMusicRemix`. Step
+  `musicRemix`, AI control `effect.musicRemix` / `analysis.remixPlan`. Tests `tests/regression/music_remix_317.inc`
+  (`SC_REMIX317_SNAPSHOT=<folder>` writes pictures of the dialog).
 - File > Open Favorite (issue #196; just under Open Recent): files, folders (their files listed again at start, in the
   background, and when a picked one has gone) and groups ("a/b" nests submenus). The model is `include/Favorites.h` +
   `src/Favorites.cpp` (`sc::fav`, no UI; `Application::favorites`, saved by `saveFavorites` under the store key

@@ -260,7 +260,7 @@ bool isKnownActionType (const juce::String& type)
         || type == kFilterEq       || type == kEnvelope     || type == kGenSilence
         || type == kGenNoise       || type == kGenTone      || type == kResample
         || type == kTranscribe     || type == kTrim         || type == kDelete
-        || type == kPython         || type == kNoiseSuppress;
+        || type == kPython         || type == kNoiseSuppress || type == kMusicRemix;
 }
 
 namespace {
@@ -361,6 +361,10 @@ bool validateStepParams (const ActionStep& s, std::string* errOut)
         case 'c':
             if (s.type == kChangeGain && !hasNumParam (p, "db"))
                 return fail ("changeGain needs a numeric \"db\" value");
+            break;
+        case 'm':
+            if (s.type == kMusicRemix && !hasNumParam (p, "duration") && !hasNumParam (p, "speedFactor"))
+                return fail ("musicRemix needs a numeric \"duration\" (seconds) or \"speedFactor\"");
             break;
         case 't':
             if (s.type == kTimeStretch && !hasNumParam (p, "pct"))
@@ -497,6 +501,18 @@ bool applyActionStep (Application& app, const ActionStep& s, std::string* errOut
                     return reduce ? app.contentAwareMarkRemovals (pct, errOut) >= 0
                                   : fail ("catTimeScale: markers need reduceGaps");
                 return app.contentAwareTimeScale (reduce, pct, speed, errOut);
+            }
+            break;
+
+        case 'm':
+            if (s.type == kMusicRemix)
+            {
+                auto o = Application::remixOptionsFrom (p);
+                if (o.seconds <= 0.0 && numParam (p, "speedFactor", 0.0) > 0.0)
+                    o.seconds = app.editedRangeSeconds () / numParam (p, "speedFactor", 1.0);
+                if (p.getProperty ("mark", "none").toString() == "sections")
+                    return app.musicRemixMarkSections (o, errOut) >= 0;
+                return app.musicRemix (o, errOut);
             }
             break;
 
@@ -801,3 +817,18 @@ bool runActionBatch (const Action& action,
 }
 
 } // namespace sc
+
+Application::RemixOptions Application::remixOptionsFrom (const juce::var& p)
+{
+    RemixOptions o;
+    const auto count = [&p] (const char* key, int def) { return (int) std::lround (jlimit (1.0, 1000.0, sc::numParam (p, key, def))); };
+    const auto flag = [&p] (const char* key, bool def) { return p.hasProperty (key) ? (bool) p.getProperty (key, def) : def; };
+    o.seconds = sc::numParam (p, "duration", 0.0);
+    o.settings.matchBeats = count ("matchBeats", o.settings.matchBeats);
+    o.settings.minSectionBars = count ("minSectionBars", o.settings.minSectionBars);
+    o.settings.maxRepeats = count ("maxRepeats", o.settings.maxRepeats);
+    o.settings.keepBars = flag ("keepBars", o.settings.keepBars);
+    o.settings.keepEnds = flag ("keepEnds", o.settings.keepEnds);
+    o.exact = flag ("exact", false);
+    return o;
+}

@@ -824,7 +824,7 @@ std::vector<Edit> refineEdits (const std::vector<std::vector<float>>& chans, int
         return d;   // samples too many
     };
     const auto deltaOf = [] (const Join& j, int64_t shift) { return j.edit.duplicate ? shift * j.edit.copies : -shift; };
-    int64_t err = errorNow();
+    int64_t err = total == kAnyTotal ? 0 : errorNow();
     for (int guard = 0; err != 0 && guard < (int) joins.size() * 2 + 8; ++guard)
     {
         double best = 0.0;

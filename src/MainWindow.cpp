@@ -10290,20 +10290,56 @@ static double stretchReferenceDuration (Application& app)
     return (double) eng.numSamples () / rate;
 }
 
+/** The Time Stretch dialog's Mode row. It keeps the remix's settings while the
+    dialog shows the other mode: only a component given to the AlertWindow
+    takes room in it. */
+class TimeStretchModeRow : public juce::Component
+{
+public:
+    TimeStretchModeRow()
+    {
+        label_.setText ("Mode:", juce::dontSendNotification);
+        combo.setName ("stretchMode");
+        combo.addItem ("Tempo Change", 1);
+        combo.addItem ("Smart Music Remix", 2);
+        combo.setTooltip ("Tempo Change: play everything faster or slower. Smart Music Remix: keep the tempo, find the "
+                          "passages of the music that sound alike, and leave out or play again what is between them.");
+        addAndMakeVisible (label_);
+        addAndMakeVisible (combo);
+        setSize (400, kInputRowH);
+        label_.setBounds (0, 0, 132, kInputRowH);
+        combo.setBounds (138, 0, kInputRowW - 138, kInputRowH);
+    }
+    bool remixes() const { return combo.getSelectedId() == 2; }
+
+    juce::ComboBox combo;
+    std::unique_ptr<MusicRemixPanel> parked;
+private:
+    juce::Label label_;
+};
+
+static MusicRemixPanel* remixPanelOf (juce::AlertWindow& w)
+{
+    for (int i = w.getNumCustomComponents(); --i >= 0;)
+        if (auto* p = dynamic_cast<MusicRemixPanel*> (w.getCustomComponent (i))) return p;
+    return nullptr;
+}
+
 juce::AlertWindow* MainWindow::createTimeStretchDialog()
 {
     auto& eng = app.audioEngine();
     const double rate = std::max (1.0, eng.sampleRate());
 
-    juce::String msg = "Change the tempo of ";
-    if (!app.selection.isEmpty())
-        msg += juce::String (app.selection.getLength (), 3) + "s selection";
-    else
-        msg += "the whole file (" + juce::String (eng.numSamples () / rate, 3) + "s).";
-    msg += "\nThe pitch is preserved. The two fields are linked: a speed factor of 2 makes the audio twice as fast (half the duration), 0.5 twice as slow.";
+    const juce::String what = !app.selection.isEmpty() ? "the " + juce::String (app.selection.getLength (), 3) + "s selection."
+                                                       : "the whole file (" + juce::String (eng.numSamples () / rate, 3) + "s).";
+    const juce::String tempoText = "Change the tempo of " + what
+        + "\nThe pitch is preserved. The two fields are linked: a speed factor of 2 makes the audio twice as fast (half the duration), 0.5 twice as slow.";
+    const juce::String remixText = "Remix the music of " + what
+        + "\nWhole passages are left out or played again, between places that sound alike. The tempo and the pitch stay as they are.";
 
-    auto* w = new OwningAlertWindow ("Time Stretch", msg,
+    auto* w = new OwningAlertWindow ("Time Stretch", tempoText,
                                      juce::AlertWindow::QuestionIcon, this);
+    auto* modeRow = new TimeStretchModeRow();
 
     const double refDur = std::max (1e-9, stretchReferenceDuration (app));
     auto* durRow = new LabeledField ("Time Duration:", formatWeightText (refDur),
@@ -10317,26 +10353,55 @@ juce::AlertWindow* MainWindow::createTimeStretchDialog()
     // one rewrites the other; invalid input leaves it untouched.
     durRow->editor()->setEscapeAndReturnKeysConsumed (false);
     facRow->editor()->setEscapeAndReturnKeysConsumed (false);
-    durRow->editor()->onTextChange = [durRow, facRow, refDur]
+    durRow->editor()->onTextChange = [w, durRow, facRow, refDur]
     {
         double d;
         if (parseGainDbText (durRow->editor()->getText (), d) && d > 0.0)
-            facRow->editor()->setText (formatWeightText (refDur / d));
+            facRow->editor()->setText (formatWeightText (refDur / d), false);   // no message: it would write this field again
+        if (auto* p = remixPanelOf (*w)) p->refresh();
     };
-    facRow->editor()->onTextChange = [durRow, facRow, refDur]
+    facRow->editor()->onTextChange = [w, durRow, facRow, refDur]
     {
         double f;
         if (parseGainDbText (facRow->editor()->getText (), f) && f > 0.0)
-            durRow->editor()->setText (formatWeightText (refDur / f));
+            durRow->editor()->setText (formatWeightText (refDur / f), false);
+        if (auto* p = remixPanelOf (*w)) p->refresh();
+    };
+
+    modeRow->parked = std::make_unique<MusicRemixPanel> (refDur, musicRemixChoices_, [durRow]
+    {
+        double d = 0.0;
+        return parseGainDbText (durRow->editor()->getText (), d) ? d : 0.0;
+    });
+    modeRow->combo.onChange = [this, w, modeRow, tempoText, remixText]
+    {
+        auto* shown = remixPanelOf (*w);
+        if (modeRow->remixes() == (shown != nullptr)) return;
+        w->setMessage (shown != nullptr ? tempoText : remixText);
+        if (shown != nullptr)
+        {
+            for (int i = w->getNumCustomComponents(); --i >= 0;)
+                if (w->getCustomComponent (i) == shown) w->removeCustomComponent (i);
+            modeRow->parked.reset (shown);
+            return;
+        }
+        auto* panel = modeRow->parked.release();
+        w->addCustomComponent (panel);
+        panel->start ([this] (sc::remix::Analysis& a, std::string& e) { return app.remixAnalyzeActiveRange (a, &e); });
+        panel->refresh();
     };
 
     durRow->setSize (kInputRowW, kInputRowH);
     facRow->setSize (kInputRowW, kInputRowH);
+    w->addCustomComponent (modeRow);
     w->addCustomComponent (durRow);
     w->addCustomComponent (facRow);
 
     w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton ("Cancel", 2, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    if (timeStretchRemixes_) modeRow->combo.setSelectedId (2, juce::sendNotificationSync);
+    else                     modeRow->combo.setSelectedId (1, juce::dontSendNotification);
 
     durRow->editor()->setWantsKeyboardFocus (true);
     durRow->editor()->selectAll();
@@ -10356,6 +10421,23 @@ void MainWindow::showTimeStretchDialog(std::function<void(bool)> onApplied)
         editor->grabKeyboardFocus();
 
     const int result = w->runModalLoop ();
+
+    if (auto* remix = remixPanelOf (*w))
+    {
+        if (result == 1)
+        {
+            timeStretchRemixes_ = true;
+            musicRemixChoices_ = remix->choices();
+        }
+        const auto options = remix->options();
+        const bool sections = remix->markSections();
+        const auto analysis = remix->analysis();   // the edit uses the dialog's
+        delete w;
+        if (result != 1 || ! (options.seconds > 0.0)) { if (onApplied) onApplied (false); return; }
+        applyMusicRemix (options, sections, analysis, std::move (onApplied));
+        return;
+    }
+    if (result == 1) timeStretchRemixes_ = false;
 
     // The factor field is authoritative; fall back to the duration when it was
     // left invalid (the two are kept in sync while typing).
@@ -10378,6 +10460,37 @@ void MainWindow::showTimeStretchDialog(std::function<void(bool)> onApplied)
                           sc::makeVarObject ({ { "pct", pct } }));
     runDestructiveEdit ([this, pct] (std::string* e)
         { const bool ok = app.timeStretch (pct, e);
+          if (ok) lastEffectId = ToolsTimeStretch;
+          return ok; },
+                       [onApplied] (bool ok) { if (onApplied) onApplied (ok); });
+}
+
+void MainWindow::applyMusicRemix (const Application::RemixOptions& o, bool markSections,
+                                  std::shared_ptr<const sc::remix::Analysis> analysis, std::function<void(bool)> onApplied)
+{
+    app.recordActionStep (sc::actionTypes::kMusicRemix, sc::makeVarObject ({
+        { "duration", o.seconds }, { "matchBeats", o.settings.matchBeats }, { "minSectionBars", o.settings.minSectionBars },
+        { "maxRepeats", o.settings.maxRepeats }, { "keepBars", o.settings.keepBars }, { "keepEnds", o.settings.keepEnds },
+        { "exact", o.exact }, { "mark", markSections ? "sections" : "none" } }));
+
+    if (markSections)
+    {
+        // No audio is modified and, as for a section made by hand, there is no undo step.
+        std::string err;
+        const int added = app.musicRemixMarkSections (o, &err, analysis.get());
+        if (added >= 0)
+        {
+            syncSharedState ();
+            showNotice ("Smart Music Remix: " + juce::String (added)
+                        + (added == 1 ? " collapsed section added." : " collapsed sections added."));
+        }
+        else
+            showEditError (err);
+        if (onApplied) onApplied (added >= 0);
+        return;
+    }
+    runDestructiveEdit ([this, o, analysis] (std::string* e)
+        { const bool ok = app.musicRemix (o, e, analysis.get());
           if (ok) lastEffectId = ToolsTimeStretch;
           return ok; },
                        [onApplied] (bool ok) { if (onApplied) onApplied (ok); });

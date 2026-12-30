@@ -4,8 +4,12 @@
  * sections or region markers instead, and the export of how much the sound
  * changes at each moment. The analysis and the cuts are the headless engine's
  * (include/ContentAwareTimeScale.h).
+ *
+ * Effects > Time Stretch > Smart Music Remix (issue #317) is the same kind of
+ * edit, its passages chosen by include/MusicRemix.h: at the end of the file.
  */
 #include "Application.h"
+#include "TimeStretch.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,18 +20,20 @@ namespace
 // In-memory analysis cap: nch * span floats must fit comfortably (~1.2 GB).
 constexpr size_t kCatMaxBytes = (size_t) 1200 * 1024 * 1024;
 
-/** The active range's audio and its analysis. */
-struct CatSource
+/** The active range: the time selection, or the whole file. */
+struct Source
 {
     juce::Range<int64_t> range;
     double rate = 0.0;
     int nch = 0;
     std::vector<std::vector<float>> data;
-    sc::cat::Analysis analysis;
 };
+/** The same with its content-aware analysis. */
+struct CatSource : Source { sc::cat::Analysis analysis; };
 
-/** Empty: all went well. An empty range is not an error (out.range is empty). */
-std::string readSource (Application& app, CatSource& out, const sc::cat::Analysis* known, bool keepAudio)
+/** Where the range is, not its audio. Empty: all went well (an empty range is
+    not an error). */
+std::string findSource (Application& app, Source& out)
 {
     auto& eng = app.audioEngine();
     if (! eng.isFileLoaded() || app.doc() == nullptr) return "No file loaded.";
@@ -38,16 +44,22 @@ std::string readSource (Application& app, CatSource& out, const sc::cat::Analysi
     if (! app.selection.isEmpty())
         out.range = juce::Range<int64_t> ((int64_t) (app.selection.getStart() * out.rate),
                                           (int64_t) (app.selection.getEnd() * out.rate)).getIntersectionWith ({ 0, total });
-    if (out.range.isEmpty()) return {};
     if ((size_t) out.nch * (size_t) out.range.getLength() * sizeof (float) > kCatMaxBytes)
-        return "The selection is too large for content-aware analysis.";
+        return "The selection is too large to analyse in memory.";
+    return {};
+}
 
+std::string readAudio (Application& app, Source& s)
+{ return app.audioEngine().readRange (s.range.getStart(), s.range.getLength(), s.data) ? "" : "Could not read the audio data."; }
+
+std::string readSource (Application& app, CatSource& out, const sc::cat::Analysis* known, bool keepAudio)
+{
+    if (auto e = findSource (app, out); ! e.empty() || out.range.isEmpty()) return e;
     const bool have = known != nullptr && known->hop > 0 && known->rate == out.rate
                       && known->numFrames == (int) (out.range.getLength() / known->hop) + 1;
     if (have) out.analysis = *known;
     if (have && ! keepAudio) return {};
-    if (! eng.readRange (out.range.getStart(), out.range.getLength(), out.data))
-        return "Could not read the audio data.";
+    if (auto e = readAudio (app, out); ! e.empty()) return e;
     if (! have && ! sc::cat::analyze (out.data, out.nch, out.rate, out.analysis))
         return "The selection is too short for content-aware time scaling.";
     return {};
@@ -86,21 +98,30 @@ bool Application::contentAwareTimeScale (bool reduceGaps, double percentile, dou
     if (edits.empty()) return true;       // nothing qualifies - bit-exact no-op
     const auto newData = sc::cat::applyEdits (s.data, s.nch, s.rate, edits);
 
+    const auto map = std::make_shared<sc::cat::TimeMap> (edits, s.range.getLength(), s.rate);
+    return replaceRangeAndFollow (s.range, newData, "Content-aware time scale",
+                                  [map] (double t) { return map->forward (t); }, [map] (double t) { return map->inverse (t); }, errOut);
+}
+
+bool Application::replaceRangeAndFollow (juce::Range<int64_t> range, const std::vector<std::vector<float>>& newData,
+                                         const juce::String& label, std::function<double (double)> forward,
+                                         std::function<double (double)> inverse, std::string* errOut)
+{
     FileDoc* d = doc();
+    const double rate = audioEngine().sampleRate();
     const size_t depthBefore = d->undo.depth();
     auto oldMarkers = d->markers.markers();
     auto oldSavedSel = d->savedSelections;
     const TimeAnchoredState before = captureTimeAnchored();
-    if (! audioEngine().replaceRangeWithDifferentLength (s.range, newData, "Content-aware time scale", errOut))
+    if (! audioEngine().replaceRangeWithDifferentLength (range, newData, label, errOut))
         return false;   // the engine sets *errOut
 
     // Everything tied to the timeline goes where its audio went.
-    const double t0 = (double) s.range.getStart() / s.rate;
-    const auto map = std::make_shared<sc::cat::TimeMap> (edits, s.range.getLength(), s.rate);
+    const double t0 = (double) range.getStart() / rate;
     sc::TimeWarp warp;
-    warp.forward = [map, t0] (double t) { return t <= t0 ? t : t0 + map->forward (t - t0); };
-    warp.inverse = [map, t0] (double t) { return t <= t0 ? t : t0 + map->inverse (t - t0); };
-    const double t1 = ((double) s.range.getStart() + (double) newData[0].size()) / s.rate;
+    warp.forward = [forward, t0] (double t) { return t <= t0 ? t : t0 + forward (t - t0); };
+    warp.inverse = [inverse, t0] (double t) { return t <= t0 ? t : t0 + inverse (t - t0); };
+    const double t1 = ((double) range.getStart() + (double) newData[0].size()) / rate;
     followTimeWarp (*d, warp, { t0, t1 }, before, std::move (oldMarkers), std::move (oldSavedSel), depthBefore);
     return true;
 }
@@ -187,4 +208,120 @@ bool Application::contentAwareExportVariation (std::string* errOut, double windo
     if (onTablesChanged)
         onTablesChanged();
     return true;
+}
+
+// ------------------------------------------------------- Smart Music Remix --
+
+namespace
+{
+/** The active range, its analysis (`known` when it is of this range) and, for
+    an edit, its audio. */
+struct RemixSource : Source { sc::remix::Analysis analysis; };
+
+std::string readSource (Application& app, RemixSource& out, const sc::remix::Analysis* known, bool keepAudio)
+{
+    if (auto e = findSource (app, out); ! e.empty()) return e;
+    const double seconds = (double) out.range.getLength() / std::max (1.0, out.rate);
+    if (seconds > sc::remix::kMaxSeconds)
+        return "The music is too long to remix: select at most " + std::to_string ((int) (sc::remix::kMaxSeconds / 60.0)) + " minutes.";
+    const bool have = known != nullptr && known->units() > 0 && known->rate == out.rate && known->span == out.range.getLength();
+    if (have) out.analysis = *known;
+    if (have && ! keepAudio) return {};
+    if (auto e = readAudio (app, out); ! e.empty()) return e;
+    if (! have && ! sc::remix::analyze (out.data, out.nch, out.rate, out.analysis))
+        return "The music is too short to remix: 8 beats at least are needed.";
+    return {};
+}
+
+/** Why nothing can be done, for the user. */
+std::string whyNot (const sc::remix::Analysis& a, const Application::RemixPreview& p, const Application::RemixOptions& o)
+{
+    if (! (o.seconds > 0.0)) return "Invalid duration.";
+    if (p.plan.edits.empty())
+        return "No passage of this music can be left out or repeated for that duration. Try another one, shorter "
+               "passages, or a Tempo Change.";
+    return "The nearest duration with these settings is " + juce::String (((double) a.span + (double) p.plan.delta) / a.rate, 2).toStdString()
+           + " s, too far for a slight tempo change. Try other settings, or turn Exact duration off.";
+}
+} // namespace
+
+double Application::editedRangeSeconds ()
+{
+    const double length = audioEngine().isFileLoaded() ? (double) audioEngine().numSamples() / audioEngine().sampleRate() : 0.0;
+    return selection.isEmpty() ? length : selection.getIntersectionWith ({ 0.0, length }).getLength();
+}
+
+Application::RemixPreview Application::previewRemix (const sc::remix::Analysis& a, const RemixOptions& o)
+{
+    RemixPreview p;
+    const double old = (double) a.span / a.rate;
+    p.seconds = old;
+    if (! (o.seconds > 0.0) || a.units() == 0) return p;
+    p.plan = sc::remix::plan (a, (int64_t) std::llround ((o.seconds - old) * a.rate), o.settings);
+    p.seconds = ((double) a.span + (double) p.plan.delta) / a.rate;
+    p.possible = ! p.plan.edits.empty();
+    if (o.exact)
+    {
+        p.tempoPercent = 100.0 * (p.seconds / o.seconds - 1.0);
+        p.possible = std::abs (p.tempoPercent) <= kMaxRemixTempo && std::abs (o.seconds - old) > 0.5 / a.rate;
+        if (p.possible) p.seconds = o.seconds;
+    }
+    return p;
+}
+
+bool Application::remixAnalyzeActiveRange (sc::remix::Analysis& out, std::string* errOut)
+{
+    RemixSource s;
+    if (auto e = readSource (*this, s, nullptr, false); ! e.empty())
+    {
+        if (errOut != nullptr) *errOut = std::move (e);
+        return false;
+    }
+    out = std::move (s.analysis);
+    return true;
+}
+
+bool Application::musicRemix (const RemixOptions& options, std::string* errOut, const sc::remix::Analysis* known)
+{
+    const auto fail = [errOut] (std::string m) { if (errOut != nullptr) *errOut = std::move (m); return false; };
+    if (std::abs (options.seconds - editedRangeSeconds()) * audioEngine().sampleRate() < 1.0) return true;   // the duration it has
+    RemixSource s;
+    if (auto e = readSource (*this, s, known, true); ! e.empty()) return fail (e);
+    const auto preview = previewRemix (s.analysis, options);
+    if (! preview.possible) return fail (whyNot (s.analysis, preview, options));
+
+    const auto edits = sc::remix::joins (s.data, s.nch, s.rate, preview.plan);
+    auto newData = sc::cat::applyEdits (s.data, s.nch, s.rate, edits);
+    // The rest of the way to the exact duration.
+    const auto wanted = (int64_t) std::llround (options.seconds * s.rate);
+    double k = 1.0;
+    if (options.exact && (int64_t) newData[0].size() != wanted)
+    {
+        k = (double) wanted / (double) newData[0].size();
+        newData = sc::stretch::stretchChannels (newData, s.rate, (int) wanted);
+    }
+
+    const auto map = std::make_shared<sc::cat::TimeMap> (edits, s.range.getLength(), s.rate);
+    const double oldEnd = (double) s.range.getLength() / s.rate, newEnd = (double) newData[0].size() / s.rate;
+    return replaceRangeAndFollow (s.range, newData, "Smart music remix",
+        [map, k, oldEnd, newEnd] (double t) { return t >= oldEnd ? t - oldEnd + newEnd : std::min (newEnd, map->forward (t) * k); },
+        [map, k, oldEnd, newEnd] (double t) { return t >= newEnd ? t - newEnd + oldEnd : map->inverse (t / k); }, errOut);
+}
+
+int Application::musicRemixMarkSections (const RemixOptions& options, std::string* errOut, const sc::remix::Analysis* known)
+{
+    const auto fail = [errOut] (std::string m) { if (errOut != nullptr) *errOut = std::move (m); return -1; };
+    if (options.seconds >= editedRangeSeconds())
+        return fail ("Only a shorter duration leaves out passages that can be marked as collapsible sections.");
+    RemixSource s;
+    if (auto e = readSource (*this, s, known, true); ! e.empty()) return fail (e);
+    auto o = options;
+    o.exact = false;   // the audio stays
+    const auto preview = previewRemix (s.analysis, o);
+    if (! preview.possible) return fail (whyNot (s.analysis, preview, o));
+    std::vector<juce::Range<double>> ranges;
+    for (const auto& e : sc::remix::joins (s.data, s.nch, s.rate, preview.plan))
+        ranges.push_back ({ (double) (s.range.getStart() + e.start) / s.rate, (double) (s.range.getStart() + e.end()) / s.rate });
+    const int added = addCollapsibleSections (ranges, true);
+    return added > 0 ? added : fail ("These passages are collapsible sections already.");
 }

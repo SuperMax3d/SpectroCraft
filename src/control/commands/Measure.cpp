@@ -7,6 +7,7 @@
 #include "control/ControlState.h"
 #include "control/PathPolicy.h"
 #include "control/StateJson.h"
+#include "control/StepRunner.h"
 #include "control/UiBridge.h"
 #include "Application.h"
 #include "ContentAwareTimeScale.h"
@@ -882,6 +883,61 @@ Outcome variationCmd (Context& ctx)
         });
 }
 
+/** What effect.musicRemix would do (issue #317): the beats found and the
+    passages it would leave out or play again. */
+Outcome remixPlanCmd (Context& ctx)
+{
+    Region r; Outcome bad;
+    if (!regionOf (ctx, r, bad)) return bad;
+    const double rate = ctx.doc->engine.sampleRate();
+    const int nch = ctx.doc->engine.numChannels();
+    const auto first = (juce::int64) std::llround (r.t0 * rate);
+    const auto count = std::min ((juce::int64) std::llround (r.t1 * rate), (juce::int64) ctx.doc->engine.numSamples()) - first;
+    if ((double) count > remix::kMaxSeconds * rate)
+        return invalid ("end", "at most " + juce::String (remix::kMaxSeconds) + " s", "the region is too long");
+    juce::DynamicObject::Ptr given = new juce::DynamicObject();
+    for (const auto& p : remixParams (false))
+        if (const auto* key = p.name.toRawUTF8(); ctx.has (key)) given->setProperty (p.name, ctx.get (key));
+    auto o = Application::remixOptionsFrom (juce::var (given.get()));
+    if (o.seconds <= 0.0) o.seconds = (double) count / rate / ctx.num ("speedFactor", 1.0);
+    const bool withBeats = ctx.flag ("beats", false);
+
+    const AudioEngine* eng = &ctx.doc->engine;
+    return runMeasure (ctx, "Listening to the music", workOf (*ctx.doc, r, (size_t) nch) > kJobSampleChannels,
+        [eng, r, o, first, count, rate, nch, withBeats] (const ms::ProgressFn&) {
+            std::vector<std::vector<float>> data;
+            if (!eng->readRange (first, count, data)) return Outcome::failure (err::failed, "could not read the audio");
+            remix::Analysis a;
+            if (!remix::analyze (data, nch, rate, a))
+                return Outcome::failure (err::failed, "the music is too short: 8 beats at least are needed");
+            const auto p = Application::previewRemix (a, o);
+            const auto ms1 = [] (double v) { return std::round (v * 1000.0) / 1000.0; };
+            const auto at = [&] (juce::int64 sample) { return ms1 (r.t0 + (double) sample / rate); };
+            juce::Array<juce::var> passages;
+            for (size_t i = 0; i < p.plan.edits.size(); ++i)
+            {
+                const auto& e = p.plan.edits[i];
+                auto v = obj ({ { "start", at (e.start) }, { "end", at (e.end()) }, { "action", e.duplicate ? "repeat" : "remove" },
+                                { "match", juce::roundToInt (p.plan.matches[i]) } });
+                if (e.duplicate) set (v, "times", e.copies);
+                passages.add (v);
+            }
+            auto res = obj ({ { "bpm", std::round (a.bpm * 100.0) / 100.0 }, { "beatClarity", std::round (a.pulse * 100.0) / 100.0 },
+                              { "beatsPerBar", a.barBeats }, { "beatCount", a.units() }, { "asked", ms1 (o.seconds) },
+                              { "possible", p.possible }, { "reached", p.plan.reached || (o.exact && p.possible) },
+                              { "duration", ms1 (p.seconds) }, { "passages", passages },
+                              { "matchScale", "100 (the same music on both sides of the join) to 0; below 50 a join may be heard" } });
+            if (o.exact) set (res, "tempoChangePercent", std::round (p.tempoPercent * 100.0) / 100.0);
+            if (withBeats)
+            {
+                juce::Array<juce::var> beats;
+                for (const auto b : a.beats) beats.add (at (b));
+                set (res, "beats", beats);
+            }
+            return Outcome::success (res);
+        });
+}
+
 Outcome exportVariationCmd (Context& ctx)
 {
     std::string e;
@@ -1038,6 +1094,14 @@ void registerMeasureCommands (CommandRegistry& r)
                P ("maxSegments", PType::Integer).range (1, 1000).def (5),
                P ("order", PType::String).oneOf ({ "steadiest", "changing" }).def ("steadiest") },
              {}, f, {}, variationCmd });
+    auto remixPlanParams = remixParams (false);
+    for (const auto& q : { P ("start", PType::Number).min (0).describe ("Start (s), default 0"),
+                     P ("end", PType::Number).min (0).describe ("End (s), default the end of the file"),
+                     P ("beats", PType::Boolean).def (false).describe ("Return the time of every beat") })
+        remixPlanParams.push_back (q);
+    r.add ({ "analysis.remixPlan", "What effect.musicRemix would do to a region: tempo, beats a bar, the passages it would leave out or "
+                                   "repeat with how alike the two sides of each join are, and the duration they give", "analysis",
+             remixPlanParams, {}, f, {}, remixPlanCmd });
     r.add ({ "analysis.exportVariation", "Add the CAT Variation table (Variation, Change Index) for the time selection or the whole file "
                                          "(Effects > Content Aware Time Scale > Export Variation)", "analysis",
              { changeWindow }, {}, NeedsDoc, {}, exportVariationCmd });

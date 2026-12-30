@@ -107,8 +107,10 @@ std::vector<Edit> planTimeScaleEdits (const Analysis& a, int64_t deltaSamples);
     audio on both sides of the jump lines up, and picks each join's crossfade
     length. The edits' total then is `total` samples (as totalDelta(); 0: as
     planned), exactly where some join can take the remainder unheard (silence,
-    noise), else within a fraction of the sound's period. Ends never move into
-    a neighbouring edit; silent and uncorrelated joins are left in place. */
+    noise), else within a fraction of the sound's period; kAnyTotal: whatever the
+    alignments make it. Ends never move into a neighbouring edit; silent and
+    uncorrelated joins are left in place. */
+constexpr int64_t kAnyTotal = INT64_MIN;
 std::vector<Edit> refineEdits (const std::vector<std::vector<float>>& chans, int nchans, double rate,
                                const std::vector<Edit>& edits, const Analysis* a = nullptr, int64_t total = 0);
 

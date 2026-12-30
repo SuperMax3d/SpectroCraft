@@ -49,7 +49,7 @@ Drive the SpectroCraft audio/spectral editor that is open on this machine.
 Start with sc_status (or sc_launch if nothing runs). sc_state lists open documents:
 address them by their stable integer docId (`doc`), or by absolute path; omit `doc` for the active one.
 Times are seconds, channels are 0-based, levels are dB with an explicit unit (dBFS or dB-SPL).
-Edits go through sc_run_step (any of the 20 action-step types on an explicit start/end range and
+Edits go through sc_run_step (any of the 21 action-step types on an explicit start/end range and
 channels) or the generated sc_<domain>_<command> tools; every edit is undoable (sc_undo, sc_history).
 Long operations (model install, noise suppression, transcription, big files) are jobs: tools wait
 and relay progress; sc_jobs / sc_cancel manage them. Destructive calls (overwrite, close unsaved,
@@ -484,7 +484,7 @@ def create_server(bridge: Bridge | None = None) -> SpectroCraftMCP:
         type: Annotated[
             str,
             Field(description="Step type: silence, fadeIn, fadeOut, normalize, reverse, invert, changeGain, timeStretch, "
-                              "catTimeScale, filterEq, envelope, resample, delete, trim, genSilence, genNoise, genTone, "
+                              "catTimeScale, musicRemix, filterEq, envelope, resample, delete, trim, genSilence, genNoise, genTone, "
                               "noiseSuppress, transcribe, python"),
         ],
         params: Annotated[dict[str, Any] | None, Field(description='Step parameters, e.g. {"db": -3.0} for changeGain')] = None,
@@ -496,7 +496,7 @@ def create_server(bridge: Bridge | None = None) -> SpectroCraftMCP:
         wait: Wait = True,
         timeout_ms: TimeoutMs = None,
     ) -> str:
-        """Apply one of the 20 action-step types on an explicit time range and channels (step.run).
+        """Apply one of the 21 action-step types on an explicit time range and channels (step.run).
         Without start/end/select_all the current selection is used. Undoable with sc_undo."""
         if (start is None) != (end is None):
             raise ToolError("give both start and end (seconds), or neither")

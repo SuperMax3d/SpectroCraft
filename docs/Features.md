@@ -1433,6 +1433,36 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     nothing is dropped, everything stays in sync. One undoable step that
     restores both the old content and the old length; a spectral selection,
     if present, is ignored (a stretch is a time-domain operation).
+    **Mode** picks between this *Tempo Change* and *Smart Music Remix*.
+  - *Time Stretch… > Smart Music Remix* (issue #317) — another duration for a
+    piece of music with its tempo and pitch as they are: whole passages are left
+    out or played again, between places where the music sounds the same. The
+    dialog listens to the range in the background and tells, as you type, the
+    tempo and the beats a bar it found, the duration the music allows, how many
+    passages that takes and how alike the two sides of the worst join are
+    (**match**, 100 % = the same music; below 50 % it may be heard).
+    - How: the beats are found from the attacks, every beat is described by its
+      levels in 40 bands and its 12 pitch classes, and the piece is correlated
+      with itself at every distance. A passage whose start and end sound alike,
+      a few beats before and after, can go or come back. Among all of them one
+      pass of dynamic programming takes the set, never overlapping, that is
+      heard the least and gives the duration. Each join is lined up on the
+      attacks and crossfaded just before the beat.
+    - **Match Length** (beats): how much music is compared around a join.
+      **Shortest Passage** (bars): the least music between two joins, and the
+      shortest passage repeated. **Max Repeats**: how many more times a passage
+      may be played. **Keep whole bars**: the count of the beats goes on.
+      **Keep the start and the end**: the first and last two bars stay.
+    - **Exact duration**: whole passages rarely give the duration to the second
+      (the nearest is used, within a few per cent); with this on, the rest is
+      made by a tempo change of 8 % at most, to the sample.
+    - **Mark as collapsible sections instead of deleting** (when it shortens):
+      as in Content Aware Time Scale, to hear the result before cutting.
+    - It works on the time selection or the whole file, 8 beats to 20 minutes, as
+      one undoable step; markers and everything tied to the timeline stay on
+      the music they belong to. AI control: `effect.musicRemix`, and
+      `analysis.remixPlan` for what it would do (and the time of every beat).
+      Music that never comes back has no good join: its match is low.
   - *Content Aware Time Scale…* — a content-aware alternative to Time
     Stretch: nothing is resampled, whole segments are removed or repeated
     where it is heard the least. Three modes in a drop-down:
@@ -2959,7 +2989,7 @@ The test executable accepts the same flags (useful for CI without a display).
 ## AI control (Claude Code / MCP)
 
 SpectroCraft can be driven by Claude Code (VS Code extension or terminal) **while it is
-open**: state, history, undo/redo, any of the 20 action steps on a time range
+open**: state, history, undo/redo, any of the 21 action steps on a time range
 and explicit channels, views, playback, markers, long jobs (AI, Python) with progress. The app
 starts a control server on the **loopback interface only** (`127.0.0.1`, ephemeral port,
 token specific to each instance) when *Window > Allow AI control (localhost)* is checked (disabled by
@@ -3179,7 +3209,8 @@ selected (time, frequency) content goes onto the app-level clipboard, which is
 shared across all open files — you can copy from one file and paste into
 another. **Copy to New File** and **Paste Mix** are described above. Effects offers Silence,
 Fade In/Out, Normalize, Reverse, **Invert**, **Time Stretch…** (SoundTouch
-tempo change that preserves pitch; changes the file length and warps markers,
+tempo change that preserves pitch, or a **Smart Music Remix** that leaves out or
+repeats passages of music; changes the file length and warps markers,
 saved selections and FFT snapshots through the same time-warp),
 **Content Aware Time Scale…** (content-aware stretch with a Time Stretch /
 Reduce Gaps mode drop-down: stable segments are removed or duplicated based
@@ -4579,6 +4610,12 @@ delays the window from appearing.
     trailing silence removable up to the end. Issue #316's own tests
     (`tests/regression/time_scale_316.inc`) cover the change index, the marks
     as collapsible sections and the AI control commands.
+  - **Smart Music Remix** (`tests/regression/music_remix_317.inc`): on a
+    synthetic piece of known form, the tempo, the bars and the beats are found,
+    the passages left out or repeated start and end at the same place of the
+    same part, every setting is respected, the beat stays even across the
+    joins, a piece that never comes back gets a low match, the exact duration
+    is exact to the sample; the dialog's mode, the marks, undo and AI control.
   - **Single-instance mode**: the persisted setting round-trips through a real
     properties file (checked by default; stored 0/1 read back); a full wire-
     protocol round trip over a named pipe delivers both paths intact (including
