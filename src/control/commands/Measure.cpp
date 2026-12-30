@@ -9,6 +9,7 @@
 #include "control/StateJson.h"
 #include "control/UiBridge.h"
 #include "Application.h"
+#include "ContentAwareTimeScale.h"
 #include "Measures.h"
 #include "SpectralEngine.h"
 
@@ -793,6 +794,107 @@ Outcome analysisGetCmd (Context& ctx)
     return o;
 }
 
+/** How much the sound changes at each moment (issue #316): the curve, any
+    regions evaluated against it, and time segments picked by it. */
+Outcome variationCmd (Context& ctx)
+{
+    Region r; Outcome bad;
+    if (!regionOf (ctx, r, bad)) return bad;
+    const double rate = ctx.doc->engine.sampleRate();
+    const int nch = ctx.doc->engine.numChannels();
+    const auto first = (juce::int64) std::llround (r.t0 * rate);
+    const auto count = std::min ((juce::int64) std::llround (r.t1 * rate), (juce::int64) ctx.doc->engine.numSamples()) - first;
+    if ((double) count * nch * 4.0 > 1200.0 * 1024 * 1024)
+        return invalid ("end", "a shorter region", "the region is too large to analyse in memory");
+
+    struct Ask { double windowSecs, stepSecs, minSecs, maxIndex; bool values, changing; int maxSegments; std::vector<Region> regions; } ask;
+    ask.windowSecs = ctx.num ("windowMs", 250.0) / 1000.0;
+    ask.stepSecs = ctx.num ("stepMs", 100.0) / 1000.0;
+    ask.values = ctx.flag ("values", true);
+    ask.minSecs = ctx.num ("minSeconds", 0.0);
+    ask.maxIndex = ctx.num ("maxIndex", 20.0);
+    ask.maxSegments = ctx.integer ("maxSegments", 5);
+    ask.changing = ctx.str ("order", "steadiest") == "changing";
+    const auto regions = ctx.get ("regions");
+    for (int i = 0; i < regions.size(); ++i)
+    {
+        const double a = (double) regions[i].getProperty ("start", -1.0), b = (double) regions[i].getProperty ("end", -1.0);
+        if (!(a >= r.t0 - 1e-6 && b > a && b <= r.t1 + 1e-6))
+            return invalid ("regions[" + juce::String (i) + "]", "{start, end} inside the analysed time", "bad region");
+        ask.regions.push_back ({ a, b });
+    }
+
+    const AudioEngine* eng = &ctx.doc->engine;
+    return runMeasure (ctx, "Measuring the variation", workOf (*ctx.doc, r, (size_t) nch) > kJobSampleChannels,
+        [eng, r, ask, first, count, rate, nch] (const ms::ProgressFn&) {
+            std::vector<std::vector<float>> data;
+            if (!eng->readRange (first, count, data)) return Outcome::failure (err::failed, "could not read the audio");
+            cat::Analysis a;
+            if (!cat::analyze (data, nch, rate, a))
+                return Outcome::failure (err::failed, "the region is too short (about 50 ms at least)");
+            const auto index = cat::changeIndex (a, ask.windowSecs);
+            const double hop = (double) a.hop / rate;
+            const auto r1 = [] (double v) { return std::round (v * 10.0) / 10.0; };
+            const auto ms1 = [] (double v) { return std::round (v * 1000.0) / 1000.0; };
+            auto sorted = index;
+            std::sort (sorted.begin(), sorted.end());
+            const auto pct = [&] (double p) { return r1 (sorted[(size_t) std::lround (p * (double) (sorted.size() - 1))]); };
+            const auto whole = cat::evaluateSegment (index, hop, 0.0, (double) index.size() * hop);
+            auto res = obj ({ { "start", r.t0 }, { "end", r.t1 }, { "windowMs", ask.windowSecs * 1000.0 },
+                              { "scale", "0 (steady) to 100 (another sound): the spectrum of the windowMs after a moment against the windowMs before it" },
+                              { "summary", obj ({ { "mean", r1 (whole.mean) }, { "median", pct (0.5) }, { "p10", pct (0.1) },
+                                                  { "p90", pct (0.9) }, { "max", r1 (whole.max) } }) } });
+            if (ask.values)
+            {
+                // The highest value of each step: a short change is not averaged away.
+                const int step = std::max (1, (int) std::lround (ask.stepSecs / hop));
+                juce::Array<juce::var> v;
+                for (size_t i = 0; i < index.size(); i += (size_t) step)
+                    v.add (r1 (*std::max_element (index.begin() + (std::ptrdiff_t) i,
+                                                  index.begin() + (std::ptrdiff_t) std::min (index.size(), i + (size_t) step))));
+                if (v.size() > kInlineValues) return Outcome::failure (err::failed, "too many values: give a larger stepMs");
+                set (res, "stepSec", step * hop);
+                set (res, "values", v);
+            }
+            const auto segment = [&] (const cat::Segment& s) {
+                return obj ({ { "start", ms1 (r.t0 + s.start) }, { "end", ms1 (r.t0 + s.end) }, { "duration", ms1 (s.end - s.start) },
+                              { "mean", r1 (s.mean) }, { "max", r1 (s.max) } });
+            };
+            if (!ask.regions.empty())
+            {
+                juce::Array<juce::var> v;
+                for (const auto& q : ask.regions)
+                    v.add (segment (cat::evaluateSegment (index, hop, q.t0 - r.t0, q.t1 - r.t0)));
+                set (res, "regions", v);
+            }
+            if (ask.minSecs > 0.0)
+            {
+                juce::Array<juce::var> v;
+                for (const auto& s : cat::pickSegments (index, hop, ask.minSecs, ask.maxIndex, ask.maxSegments, ask.changing))
+                {
+                    auto o = segment (s);
+                    if (!ask.changing) set (o, "withinMaxIndex", s.within);
+                    v.add (o);
+                }
+                set (res, "segments", v);
+            }
+            return Outcome::success (res);
+        });
+}
+
+Outcome exportVariationCmd (Context& ctx)
+{
+    std::string e;
+    if (!ctx.app.contentAwareExportVariation (&e, ctx.num ("windowMs", 250.0) / 1000.0))
+        return Outcome::failure (err::failed, juce::String (e));
+    const auto& t = ctx.app.activeTables().back();
+    juce::Array<juce::var> names;
+    for (const auto& p : t.params) names.add (p.name);
+    return Outcome::success (obj ({ { "table", t.name }, { "parameters", names }, { "rowsPerSecond", t.sampleRate },
+                                    { "offsetSecs", t.offsetSecs },
+                                    { "rows", t.params.empty() ? 0 : (int) t.params[0].values.size() } }));
+}
+
 Outcome markersExportCmd (Context& ctx)
 {
     const juce::String p = ctx.str ("path");
@@ -922,6 +1024,23 @@ void registerMeasureCommands (CommandRegistry& r)
                P ("channel", PType::Integer).min (0).describe ("Curve graphs (default 0)"),
                fft, P ("useSpectralSelection", PType::Boolean).def (false).describe ("Curve graphs: only the spectral selection's bins") },
              {}, NeedsDoc | LongRunning | Query, {}, analysisGetCmd });
+    const auto changeWindow = P ("windowMs", PType::Number).range (10, 10000).def (250)
+                                  .describe ("The time compared before and after each moment");
+    r.add ({ "analysis.variation", "How much the sound changes at each moment (index 0-100), over a region; evaluates given regions "
+                                   "and picks the steadiest (or most changing) time segments of a minimum length", "analysis",
+             { P ("start", PType::Number).min (0).describe ("Start (s), default 0"),
+               P ("end", PType::Number).min (0).describe ("End (s), default the end of the file"), changeWindow,
+               P ("values", PType::Boolean).def (true).describe ("Return the curve"),
+               P ("stepMs", PType::Number).range (1, 60000).def (100).describe ("Spacing of the curve's values (the highest index of each step)"),
+               P ("regions", PType::Array).items (PType::Object).describe ("[{start, end}] (s) to evaluate: mean and max index of each"),
+               P ("minSeconds", PType::Number).min (0).describe ("Pick time segments of at least this length"),
+               P ("maxIndex", PType::Number).range (0, 100).def (20).describe ("A steady segment's index stays at or below this"),
+               P ("maxSegments", PType::Integer).range (1, 1000).def (5),
+               P ("order", PType::String).oneOf ({ "steadiest", "changing" }).def ("steadiest") },
+             {}, f, {}, variationCmd });
+    r.add ({ "analysis.exportVariation", "Add the CAT Variation table (Variation, Change Index) for the time selection or the whole file "
+                                         "(Effects > Content Aware Time Scale > Export Variation)", "analysis",
+             { changeWindow }, {}, NeedsDoc, {}, exportVariationCmd });
     r.add ({ "markers.exportCsv", "Write the markers to a CSV file", "markers",
              { P ("path", PType::String).req(), P ("confirm", PType::Boolean) }, {}, NeedsDoc, {}, markersExportCmd });
     r.add ({ "markers.importCsv", "Add markers from a CSV file (same columns as exportCsv)", "markers",

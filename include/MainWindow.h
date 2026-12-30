@@ -49,10 +49,12 @@ class SoundMapViewer;         // the Sound Map panel, defined in SoundMapPanel.h
 namespace sc { namespace update { struct ReleaseInfo; struct AssetInfo; } }   // docs/updates.md
 
 /** Content of the "Content Aware Time Scale" dialog: a mode drop-down
-    (Time Stretch / Reduce Gaps) plus the fields for the selected mode. The
+    (Time Stretch / Reduce Gaps / Export Variation) plus the fields for the
+    selected mode. The
     whole block is one custom component so rows can be shown/hidden per mode.
     A background analysis thread feeds setAnalysis() for the live preview. */
-class CatTimeScalePanel : public juce::Component
+class CatTimeScalePanel : public juce::Component,
+                          private juce::Timer
 {
 public:
     enum class Mode { TimeStretch, ReduceGaps, ExportVariation };
@@ -75,6 +77,11 @@ public:
     double getSpeedFactor () const;   // parsed from the visible fields (> 0)
     double getPercentile () const;    // clamped to [0, 100]
     bool markOnly() const { return markOnly_ != nullptr && markOnly_->getToggleState(); }
+    /** "Mark as collapsible sections instead of deleting" (issue #316): on and
+        possible (Reduce Gaps, or a Time Stretch that shortens). */
+    bool markSections() const { return sections_ != nullptr && sections_->isVisible() && sections_->isEnabled() && sections_->getToggleState(); }
+    /** The range's analysis for the edit to use again (none yet: numFrames 0). */
+    sc::cat::Analysis takeAnalysis() { return analysisOk_ ? std::move (analysis_) : sc::cat::Analysis(); }
     bool exportVariation() const { return mode_ == Mode::ExportVariation; }
 
     juce::ComboBox* modeCombo() const { return modeCombo_; }   // unit tests
@@ -83,6 +90,7 @@ public:
     bool factorRowVisible()     const;
     bool percentileRowVisible() const;
     bool markOnlyVisible()      const;
+    juce::ToggleButton* sectionsButton() const { return sections_; }   // unit tests
     juce::String getResultText() const { return resultLabel_->getText(); }   // unit tests
 
 private:
@@ -90,9 +98,11 @@ private:
     void syncFromDuration ();
     void syncFromFactor ();
     void refreshResult ();
+    void timerCallback() override;   // the cuts of the duration typed, once typing pauses
 
     Mode mode_ = Mode::TimeStretch;
     double refDur_ = 1.0;
+    bool durationTyped_ = false;   // the duration field was edited last, not the factor
     sc::cat::Analysis analysis_;
     bool analysisOk_ = false;
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>> (true);
@@ -104,6 +114,7 @@ private:
     class LabeledField* facRow_ = nullptr;
     class LabeledField* pctRow_ = nullptr;
     juce::TextButton* markOnly_ = nullptr;
+    juce::ToggleButton* sections_ = nullptr;
     juce::Label* resultLabel_ = nullptr;
 };
 

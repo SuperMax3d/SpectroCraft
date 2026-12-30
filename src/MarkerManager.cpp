@@ -161,22 +161,17 @@ bool MarkerManager::adjustForDeletion (double a, double b)
 
 bool MarkerManager::adjustForStretch (double a, double bOld, double bNew)
 {
-    if (!(bOld > a))
-        return false;
-    const double k = (bNew - a) / (bOld - a);
-    const double shiftAfter = bNew - bOld;
-    auto W = [a, bOld, k, shiftAfter] (double t) -> double
-    {
-        if (t < a) return t;
-        if (t <= bOld) return a + (t - a) * k;
-        return t + shiftAfter;
-    };
+    return bOld > a && adjustForWarp (sc::TimeWarp::stretch (a, bOld, bNew));
+}
 
+bool MarkerManager::adjustForWarp (const sc::TimeWarp& warp)
+{
     bool changed = false;
     for (auto& m : list)
     {
-        const double ns = W (m.start);
-        const double ne = (m.end < 0.0) ? -1.0 : W (m.end);
+        const double ns = warp.forward (m.start);
+        double ne = (m.end < 0.0) ? -1.0 : warp.forward (m.end);
+        if (m.end > m.start && ne <= ns) ne = -1.0;
         if (ns != m.start || ne != m.end)
         {
             m.start = ns;

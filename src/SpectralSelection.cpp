@@ -1491,15 +1491,29 @@ bool SpectralSelection::adjustForDeletion (double a, double b)
 
 bool SpectralSelection::adjustForStretch (double a, double bOld, double bNew)
 {
-    if (!(bOld > a))
-        return false;
-    const double k = (bNew - a) / (bOld - a);
-    auto W = [a, bOld, bNew, k] (double t) -> double
+    return bOld > a && adjustForWarp (sc::TimeWarp::stretch (a, bOld, bNew));
+}
+
+bool SpectralSelection::adjustForWarp (const sc::TimeWarp& warp)
+{
+    const auto& W = warp.forward;
+    const auto width = [] (const SpectralShape& s)
     {
-        if (t < a) return t;
-        if (t <= bOld) return a + (t - a) * k;
-        return t + (bNew - bOld);
+        double lo = std::min (s.t0, s.t1), hi = std::max (s.t0, s.t1);
+        if (s.kind == SpectralShape::Kind::Polygon && ! s.pts.empty())
+        {
+            const auto [x, y] = std::minmax_element (s.pts.begin(), s.pts.end(), [] (const auto& p, const auto& q) { return p.first < q.first; });
+            lo = x->first; hi = y->first;
+        }
+        else if (s.kind == SpectralShape::Kind::Line && ! s.bars.empty())
+        {
+            lo = 1e300; hi = -1e300;
+            for (const auto& bar : s.bars) { lo = std::min (lo, bar.t - bar.w); hi = std::max (hi, bar.t + bar.w); }
+        }
+        return hi - lo;
     };
+    std::vector<char> hadWidth;
+    for (const auto& s : shapeList) hadWidth.push_back (width (s) > 0.0);
 
     bool changed = false;
     for (auto& s : shapeList)
@@ -1561,19 +1575,11 @@ bool SpectralSelection::adjustForStretch (double a, double bOld, double bNew)
                 // unchanged (the frequency axis is unaffected).
                 const double oldSpan = std::max (1e-9, s.t1 - s.t0);
                 const double newSpan = std::max (1e-9, nt1 - nt0);
-                const double shiftAfter = bNew - bOld;
-                auto Winv = [a, bOld, k, shiftAfter] (double tp) -> double
-                {
-                    if (tp < a) return tp;
-                    if (tp <= a + (bOld - a) * k) return a + (tp - a) / k;
-                    return tp - shiftAfter;
-                };
-
                 std::vector<uint8_t> g ((size_t) (s.cols * s.rows + 7) / 8, 0);
                 for (int c = 0; c < s.cols; ++c)
                 {
                     const double tc = nt0 + ((double) c + 0.5) * newSpan / (double) s.cols;
-                    int cs = (int) std::floor (((Winv (tc) - s.t0) / oldSpan) * (double) s.cols);
+                    int cs = (int) std::floor (((warp.inverse (tc) - s.t0) / oldSpan) * (double) s.cols);
                     cs = jlimit (0, s.cols - 1, cs);
                     for (int r = 0; r < s.rows; ++r)
                     {
@@ -1594,6 +1600,11 @@ bool SpectralSelection::adjustForStretch (double a, double bOld, double bNew)
             }
         }
     }
+    std::vector<SpectralShape> kept;
+    for (size_t i = 0; i < shapeList.size(); ++i)
+        if (! hadWidth[i] || width (shapeList[i]) > 0.0)
+            kept.push_back (std::move (shapeList[i]));
+    shapeList = std::move (kept);
     return changed;
 }
 

@@ -94,7 +94,7 @@ static void regrSessions_model()
         CHECK (ins0.clips[0].offset == 0 && ins0.clips[0].length == 105 && ins0.clips[2].offset == 25,
                "sessions: the main file stays at 0 and absorbs an insertion at the start");
         Session st = s;
-        warpForStretch (st, 0, 100, 200);   // main doubled
+        warpTime (st, [] (int64_t t) { return 2 * t; });   // main doubled
         CHECK (st.clips[0].length == 200 && st.clips[1].offset == 200 && st.clips[2].offset == 40
                    && st.clips[2].length == 80,
                "sessions: a stretch scales the files inside it and shifts the ones after");

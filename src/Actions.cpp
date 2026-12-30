@@ -487,10 +487,17 @@ bool applyActionStep (Application& app, const ActionStep& s, std::string* errOut
         case 'c':
             if (s.type == kChangeGain)  return app.changeGain ((float) numParam (p, "db", 0.0), errOut);
             if (s.type == kCatTimeScale)
-                return app.contentAwareTimeScale (
-                    (bool) p.getProperty ("reduceGaps", juce::var()),
-                    numParam (p, "percentile", 95.0),
-                    numParam (p, "speedFactor", 1.25), errOut);
+            {
+                const bool reduce = (bool) p.getProperty ("reduceGaps", juce::var());
+                const double pct = numParam (p, "percentile", 95.0), speed = numParam (p, "speedFactor", 1.25);
+                // Mark what would be removed instead of removing it (issue #316).
+                const auto mark = p.getProperty ("mark", "none").toString();
+                if (mark == "sections") return app.contentAwareMarkSections (reduce, pct, speed, errOut) >= 0;
+                if (mark == "markers")
+                    return reduce ? app.contentAwareMarkRemovals (pct, errOut) >= 0
+                                  : fail ("catTimeScale: markers need reduceGaps");
+                return app.contentAwareTimeScale (reduce, pct, speed, errOut);
+            }
             break;
 
         case 'r':

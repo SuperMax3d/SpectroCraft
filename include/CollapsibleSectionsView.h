@@ -139,12 +139,12 @@ inline juce::String tooltipFor (const SectionList& list, int index)
 {
     if (index < 0 || index >= (int) list.items.size()) return {};
     return list.items[(size_t) index].collapsed
-        ? "Collapsed section: click to expand it; right-click for Collapse All, Expand All, Remove."
-        : "Collapsible section: click to collapse it; right-click for Collapse All, Expand All, Remove.";
+        ? "Collapsed section: click to expand it; right-click for Collapse All, Expand All, Remove, Remove All."
+        : "Collapsible section: click to collapse it; right-click for Collapse All, Expand All, Remove, Remove All.";
 }
 
 // The icon's right-click menu.
-enum MenuId : int { kMenuToggle = 1, kMenuCollapseAll = 2, kMenuExpandAll = 3, kMenuRemove = 4 };
+enum MenuId : int { kMenuToggle = 1, kMenuCollapseAll = 2, kMenuExpandAll = 3, kMenuRemove = 4, kMenuRemoveAll = 5 };
 
 inline juce::PopupMenu menuFor (const SectionList& list, int index)
 {
@@ -159,6 +159,7 @@ inline juce::PopupMenu menuFor (const SectionList& list, int index)
     m.addItem (kMenuExpandAll, "Expand All", anyCollapsed, false);
     m.addSeparator();
     m.addItem (kMenuRemove, "Remove");
+    m.addItem (kMenuRemoveAll, "Remove All");
     return m;
 }
 
@@ -173,6 +174,7 @@ inline bool runMenuItem (Application& app, int index, int id)
         case kMenuCollapseAll: return app.setAllSectionsCollapsed (true);
         case kMenuExpandAll:   return app.setAllSectionsCollapsed (false);
         case kMenuRemove:      return app.removeCollapsibleSection (index);
+        case kMenuRemoveAll:   return app.removeAllCollapsibleSections();
         default:               return false;
     }
 }

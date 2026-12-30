@@ -10,7 +10,6 @@
 #include "Diagnostics.h"
 #include "FlacMeta.h"
 #include "WavpackFile.h"
-#include "ContentAwareTimeScale.h"
 #include "Recorder.h"
 #include "StartupTrace.h"
 #include "SpectralMaskProcessor.h"
@@ -43,14 +42,6 @@ static double warpDeletion (double t, double a, double b)
     if (t < a) return t;
     if (t >= b) return t - (b - a);
     return a;   // inside the deleted range: collapses to its start
-}
-
-static double warpStretch (double t, double a, double bOld, double bNew)
-{
-    if (t <= a) return t;
-    if (t >= bOld) return t + (bNew - bOld);
-    const double k = (bNew - a) / (bOld - a);
-    return a + (t - a) * k;
 }
 
 // See Application::useIsolatedSettingsStore().
@@ -4728,254 +4719,33 @@ bool Application::timeStretch (float percentChange, std::string* errOut)
     const double bNew = ((double) range.getStart () + (double) range.getLength ()
                          + (double) delta) / rate;
 
-    d->remapForStretch (aSec, oldEndSecs, bNew);   // markers/savedSel/spectralSel/drawings/SCTT
-    selection = { aSec, bNew };   // the stretched region stays selected
-    playhead = warpStretch (playhead, aSec, oldEndSecs, bNew);
+    followTimeWarp (*d, sc::TimeWarp::stretch (aSec, oldEndSecs, bNew), { aSec, bNew }, oldTA,
+                    std::move (oldMarkers), std::move (oldSavedSel), depthBefore);
+    return true;
+}
 
-    if (d->undo.depth () > depthBefore)   // a patch was actually recorded
+void Application::followTimeWarp (FileDoc& d, const sc::TimeWarp& warp, juce::Range<double> editedNow,
+                                  const TimeAnchoredState& before, std::vector<Marker> markersBefore,
+                                  std::vector<SavedSpectralSelection> savedSelBefore, size_t undoDepthBefore)
+{
+    d.remapForWarp (warp);      // markers/savedSel/spectralSel/drawings/SCTT/tables/...
+    selection = editedNow;      // the edited range stays selected
+    playhead = warp.forward (playhead);
+
+    if (d.undo.depth () > undoDepthBefore)   // a patch was actually recorded
     {
-        Patch& p = d->undo.lastRecorded ();
+        Patch& p = d.undo.lastRecorded ();
         p.hasSideState = true;
-        p.oldMarkers = std::move (oldMarkers);
-        p.newMarkers = d->markers.markers ();
-        p.oldSavedSel = std::move (oldSavedSel);
-        p.newSavedSel = d->savedSelections;
-        commitTimeAnchoredToPatch (oldTA, p);
-        if (onTimeRangeStretched)
-            onTimeRangeStretched (d, aSec, oldEndSecs, bNew, p);
+        p.oldMarkers = std::move (markersBefore);
+        p.newMarkers = d.markers.markers ();
+        p.oldSavedSel = std::move (savedSelBefore);
+        p.newSavedSel = d.savedSelections;
+        commitTimeAnchoredToPatch (before, p);
+        if (onTimeWarped)
+            onTimeWarped (&d, warp, p);
     }
 
     syncActiveDoc ();
-    return true;
-}
-
-// ---------------------------------------------------------------------------
-// Content Aware Time Scale
-// ---------------------------------------------------------------------------
-
-namespace {
-// In-memory analysis cap: nch * span floats must fit comfortably (~1.2 GB).
-constexpr size_t kCatMaxBytes = (size_t) 1200 * 1024 * 1024;
-} // namespace
-
-bool Application::catAnalyzeActiveRange (sc::cat::Analysis& out)
-{
-    auto& eng = audioEngine ();
-    if (!eng.isFileLoaded ()) return false;
-
-    const double rate = eng.sampleRate ();
-    const int nch = eng.numChannels ();
-    const int64_t total = eng.numSamples ();
-    juce::Range<int64_t> range = selection.isEmpty ()
-        ? juce::Range<int64_t> { 0, total }
-        : selectionSamples (*this).getIntersectionWith ({ 0, total });
-    if (range.getLength () <= 0) return false;
-
-    const size_t bytes = (size_t) nch * (size_t) range.getLength () * sizeof (float);
-    if (bytes > kCatMaxBytes) return false;   // too large for in-memory analysis
-
-    std::vector<std::vector<float>> data;
-    if (!eng.readRange (range.getStart (), range.getLength (), data))
-        return false;
-
-    return sc::cat::analyze (data, nch, rate, out);   // false when too short
-}
-
-bool Application::contentAwareTimeScale (bool reduceGaps, double percentile,
-                                        double speedFactor, std::string* errOut)
-{
-    auto& eng = audioEngine ();
-    if (!eng.isFileLoaded ()) { *errOut = "No file loaded."; return false; }
-
-    FileDoc* d = doc ();
-    const double rate = eng.sampleRate ();
-    const int nch = eng.numChannels ();
-    const int64_t total = eng.numSamples ();
-
-    juce::Range<int64_t> range = selection.isEmpty ()
-        ? juce::Range<int64_t> { 0, total }
-        : selectionSamples (*this).getIntersectionWith ({ 0, total });
-    if (range.getLength () <= 0) return true;   // nothing to do - not an error
-
-    const size_t bytes = (size_t) nch * (size_t) range.getLength () * sizeof (float);
-    if (bytes > kCatMaxBytes)
-    { *errOut = "The selection is too large for content-aware analysis."; return false; }
-
-    std::vector<std::vector<float>> data;
-    if (!eng.readRange (range.getStart (), range.getLength (), data))
-    { *errOut = "Could not read the audio data."; return false; }
-
-    sc::cat::Analysis a;
-    if (!sc::cat::analyze (data, nch, rate, a))
-    { *errOut = "The selection is too short for content-aware time scaling."; return false; }
-
-    std::vector<sc::cat::Edit> edits;
-    if (reduceGaps)
-    {
-        edits = sc::cat::reduceGapsEdits (a, percentile, 3);
-        if (edits.empty ())
-            return true;   // no gap qualifies - bit-exact no-op
-    }
-    else
-    {
-        if (!(speedFactor > 0.0)) { *errOut = "Invalid speed factor."; return false; }
-        const double refDur = (double) range.getLength () / rate;
-        const int64_t delta = (int64_t) std::llround ((refDur / speedFactor - refDur) * rate);
-        if (delta == 0)
-            return true;   // factor ~1: bit-exact no-op
-        juce::Random rng;   // fresh seed per run: the same region is not always reused
-        edits = sc::cat::planTimeScaleEdits (a, delta, rng);
-        if (edits.empty ())
-            return true;   // no stable material found - bit-exact no-op
-    }
-
-    // Move each removal's end point to where the audio resembles its start,
-    // so the equal-power crossfade joins similar material. The total number of
-    // samples removed stays exactly as planned.
-    auto refined = sc::cat::refineRemovalEndpoints (data, nch, rate, edits, &a);
-    auto newData = sc::cat::applyEdits (data, nch, rate, refined);
-
-    const double aSec = (double) range.getStart () / rate;
-    const double oldEndSecs = (double) range.getEnd () / rate;
-    const size_t depthBefore = d->undo.depth ();
-    std::vector<Marker> oldMarkers = d->markers.markers ();
-    auto oldSavedSel = d->savedSelections;
-    TimeAnchoredState oldTA = captureTimeAnchored ();   // playhead/sel/spectral/drawings/SCTT
-
-    if (!eng.replaceRangeWithDifferentLength (range, newData,
-                                               "Content-aware time scale", errOut))
-        return false;   // the engine sets *errOut when non-null
-
-    const double bNew = ((double) range.getStart () + (double) newData[0].size ()) / rate;
-
-    d->remapForStretch (aSec, oldEndSecs, bNew);   // markers/savedSel/spectralSel/drawings/SCTT
-    selection = { aSec, bNew };                    // the edited range stays selected
-    playhead = warpStretch (playhead, aSec, oldEndSecs, bNew);
-
-    if (d->undo.depth () > depthBefore)   // a patch was actually recorded
-    {
-        Patch& p = d->undo.lastRecorded ();
-        p.hasSideState = true;
-        p.oldMarkers = std::move (oldMarkers);
-        p.newMarkers = d->markers.markers ();
-        p.oldSavedSel = std::move (oldSavedSel);
-        p.newSavedSel = d->savedSelections;
-        commitTimeAnchoredToPatch (oldTA, p);
-    }
-
-    syncActiveDoc ();
-    return true;
-}
-
-int Application::contentAwareMarkRemovals (double percentile, std::string* errOut)
-{
-    auto& eng = audioEngine ();
-    if (!eng.isFileLoaded ()) { *errOut = "No file loaded."; return -1; }
-
-    const double rate = eng.sampleRate ();
-    const int nch = eng.numChannels ();
-    const int64_t total = eng.numSamples ();
-
-    juce::Range<int64_t> range = selection.isEmpty ()
-        ? juce::Range<int64_t> { 0, total }
-        : selectionSamples (*this).getIntersectionWith ({ 0, total });
-    if (range.getLength () <= 0) { *errOut = "Nothing to mark."; return -1; }
-
-    const size_t bytes = (size_t) nch * (size_t) range.getLength () * sizeof (float);
-    if (bytes > kCatMaxBytes)
-    { *errOut = "The selection is too large for content-aware analysis."; return -1; }
-
-    std::vector<std::vector<float>> data;
-    if (!eng.readRange (range.getStart (), range.getLength (), data))
-    { *errOut = "Could not read the audio data."; return -1; }
-
-    sc::cat::Analysis a;
-    if (!sc::cat::analyze (data, nch, rate, a))
-    { *errOut = "The selection is too short for content-aware analysis."; return -1; }
-
-    auto edits = sc::cat::reduceGapsEdits (a, percentile, 3);
-    if (edits.empty ())
-    { *errOut = "No gaps qualify for removal in this range."; return -1; }
-
-    const double t0 = (double) range.getStart () / rate;
-    int added = 0;
-    for (const sc::cat::Edit& e : edits)
-    {
-        const double ms = t0 + (double) e.start / rate;
-        const double me = t0 + (double) (e.start + e.len) / rate;
-        if (me - ms <= 1e-6) continue;
-        markers().addRegionMarker (ms, me,
-                                   "CAT remove " + juce::String (++added));
-    }
-    return added;
-}
-
-bool Application::contentAwareExportVariation (std::string* errOut)
-{
-    auto& eng = audioEngine ();
-    if (!eng.isFileLoaded ()) { if (errOut) *errOut = "No file loaded."; return false; }
-    FileDoc* d = doc ();
-    if (d == nullptr) { if (errOut) *errOut = "No file is open."; return false; }
-
-    const double rate = eng.sampleRate ();
-    const int nch = eng.numChannels ();
-    const int64_t total = eng.numSamples ();
-
-    juce::Range<int64_t> range = selection.isEmpty ()
-        ? juce::Range<int64_t> { 0, total }
-        : selectionSamples (*this).getIntersectionWith ({ 0, total });
-    if (range.getLength () <= 0) { if (errOut) *errOut = "Nothing to analyse."; return false; }
-
-    const size_t bytes = (size_t) nch * (size_t) range.getLength () * sizeof (float);
-    if (bytes > kCatMaxBytes)
-    { if (errOut) *errOut = "The selection is too large for content-aware analysis."; return false; }
-
-    std::vector<std::vector<float>> data;
-    if (!eng.readRange (range.getStart (), range.getLength (), data))
-    { if (errOut) *errOut = "Could not read the audio data."; return false; }
-
-    sc::cat::Analysis a;
-    if (!sc::cat::analyze (data, nch, rate, a) || a.numGaps () <= 0)
-    { if (errOut) *errOut = "The selection is too short for content-aware analysis."; return false; }
-
-    // Unique table name: CAT Variation, CAT Variation 2, ...
-    const juce::String baseName = "CAT Variation";
-    juce::String name = baseName;
-    for (int n = 2;; ++n)
-    {
-        bool taken = false;
-        for (const auto& t : d->tables)
-            if (t.name == name) { taken = true; break; }
-        if (!taken) break;
-        name = baseName + " " + juce::String (n);
-    }
-
-    sc::tables::TableData t;
-    t.name = name;
-    // One row per gap: row i sits at the centre of gap i in document time.
-    const double hopSecs = (double) a.hop / rate;
-    t.sampleRate = 1.0 / hopSecs;                       // rows per second
-    t.offsetSecs = (double) range.getStart () / rate + 0.5 * hopSecs;
-
-    sc::tables::ParamData p;
-    p.name = "Variation";
-    p.values = a.normDiff;   // per-gap normalised spectral change, [0,1]
-
-    // First palette colour unused by any existing parameter in the document.
-    std::vector<int> used;
-    for (const auto& other : d->tables)
-        for (const auto& q : other.params)
-            used.push_back (q.colorIndex);
-    int ci = 0;
-    while (ci < 12 && std::find (used.begin(), used.end (), ci) != used.end ()) ++ci;
-    p.colorIndex = ci;
-
-    t.params.push_back (std::move (p));
-    d->tables.push_back (std::move (t));
-    d->metaDirty = true;   // the tables persist with the file metadata
-    if (onTablesChanged)
-        onTablesChanged ();
-    return true;
 }
 
 bool Application::applyFilterEq (const std::vector<sc::eq::EqPoint>& pts,

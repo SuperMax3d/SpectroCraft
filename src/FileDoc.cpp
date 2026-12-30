@@ -576,15 +576,6 @@ namespace
         return t < a ? t : t + len;
     }
 
-    // Monotonic time warp for stretching [a, bOld] to [a, bNew].
-    double warpStretch (double t, double a, double bOld, double bNew)
-    {
-        if (t <= a) return t;
-        if (t >= bOld) return t + (bNew - bOld);
-        const double k = (bNew - a) / (bOld - a);
-        return a + (t - a) * k;
-    }
-
     template <typename WarpFn>
     void warpDrawings (std::vector<DrawingItem>& drawings, WarpFn&& W)
     {
@@ -800,26 +791,30 @@ void FileDoc::remapForInsertion (double a, double lenSecs)
 
 void FileDoc::remapForStretch (double a, double bOld, double bNew)
 {
-    if (!(bOld > a))
-        return;
+    if (bOld > a)
+        remapForWarp (sc::TimeWarp::stretch (a, bOld, bNew));
+}
+
+void FileDoc::remapForWarp (const sc::TimeWarp& warp)
+{
+    const auto& W = warp.forward;
     if (session.active ())
     {
         const double r = engine.sampleRate ();
-        sc::session::warpForStretch (session, std::llround (a * r), std::llround (bOld * r),
-                                     std::llround (bNew * r));
+        sc::session::warpTime (session, [&] (int64_t t) { return (int64_t) std::llround (W ((double) t / r) * r); });
         applySessionSaveRegion ();
     }
 
-    markers.adjustForStretch (a, bOld, bNew);
-    remapSpectralState (*this, [&] (auto& sel) { sel.adjustForStretch (a, bOld, bNew); });
-    warpDrawings (drawings, [&](double t) { return warpStretch (t, a, bOld, bNew); });
-    warpMusicSheet (musicSheet, [&](double t) { return warpStretch (t, a, bOld, bNew); });
-    warpIssues (issues, [&](double t) { return warpStretch (t, a, bOld, bNew); });   // issue #258
-    sections.warp ([&](double t) { return warpStretch (t, a, bOld, bNew); });   // issue #283
-    sc::report::warp (reports, [&](double t) { return warpStretch (t, a, bOld, bNew); });   // issue #311
+    markers.adjustForWarp (warp);
+    remapSpectralState (*this, [&] (auto& sel) { sel.adjustForWarp (warp); });
+    warpDrawings (drawings, W);
+    warpMusicSheet (musicSheet, W);
+    warpIssues (issues, W);   // issue #258
+    sections.warp (W);   // issue #283
+    sc::report::warp (reports, W);   // issue #311
     for (auto& tb : tables)
-        sc::tables::warpTableForStretch (tb, a, bOld, bNew);   // table curves follow the timeline
-    warpScttSegments (sctt.segments, [&](double t) { return warpStretch (t, a, bOld, bNew); });
+        sc::tables::warpTable (tb, warp);   // table curves follow the timeline
+    warpScttSegments (sctt.segments, W);
 
     metaDirty = true;
 }
