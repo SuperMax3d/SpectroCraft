@@ -1585,7 +1585,7 @@ SoundMapViewer::SoundMapViewer() : juce::Thread ("Sound map unpacking")
     table_.setModel (this);
     table_.setColour (juce::ListBox::backgroundColourId, kPanel);
     table_.setRowHeight (20);
-    table_.setTooltip ("Right-click a take: Open Take, Reverberation Analysis..., Open Containing Folder. Double-click opens it.");
+    table_.setTooltip ("Right-click a take: Open Take, Reverberation Analysis..., Open Containing Folder, Copy Full Filename. Double-click opens it.");
     auto& h = table_.getHeader();
     const int fixed = juce::TableHeaderComponent::visible;
     h.addColumn ("Take", 1, 54, 40, 80, fixed);
@@ -2278,6 +2278,7 @@ juce::PopupMenu SoundMapViewer::takeMenu (int n) const
         m.addItem (menuAnalyse, "Reverberation Analysis...", hasWav && p->kind == PointKind::Reverb);
         m.addSeparator();
         m.addItem (menuRevealTake, "Open Containing Folder", hasWav);
+        m.addItem (menuCopyTakeName, "Copy Full Filename", hasWav);   // issue #315
     }
     if (project_) m.addItem (menuRevealMap, "Show Map Folder", true);
     else m.addItem (menuOpenMap, "Open Map...", true);
@@ -2303,6 +2304,10 @@ bool SoundMapViewer::runTakeMenu (int item, int n)
         case menuRevealTake:
             if (const auto* p = point (n))
                 if (const auto wav = sc::soundmap::takeFile (*project_, *p); wav != juce::File()) return reveal (wav);
+            return false;
+        case menuCopyTakeName:
+            if (const auto* p = point (n))
+                return sc::files::copyFullFilenames ({ sc::soundmap::takeFile (*project_, *p) }).isNotEmpty();
             return false;
         case menuRevealMap:
             return project_ && reveal (project_->folder.getChildFile ("project.json"));

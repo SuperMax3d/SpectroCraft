@@ -107,6 +107,18 @@ void openFolderInFileBrowser (const juce::File& dir)
    #endif
 }
 
+juce::String copyFullFilenames (const std::vector<juce::File>& files)
+{
+    juce::StringArray paths;
+    for (const auto& f : files)
+        if (f.getFullPathName ().isNotEmpty ())
+            paths.add (f.getFullPathName ());
+    const auto text = paths.joinIntoString (juce::NewLine::getDefault ());
+    if (text.isNotEmpty ())
+        juce::SystemClipboard::copyTextToClipboard (text);
+    return text;
+}
+
 static juce::File& lastRevealed ()
 {
     static juce::File f;   // message thread only

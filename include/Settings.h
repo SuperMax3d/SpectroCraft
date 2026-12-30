@@ -62,6 +62,7 @@ enum ContextMenuIDs : int
     CtxCreateIssue        = 48,   // waveform / spectrogram, while Window > Issues is open (issue #258)
     CtxSessionLocateFile  = 50,   // a session file's missing file, chosen again (issue #301)
     CtxNewCollapsibleSection = 49, // waveform / spectrogram: the time selection as a collapsible section (issue #283)
+    CtxCopyFullFilename   = 51,   // the active document's full path to the clipboard (issue #315)
     CtxAltRefTimeBase     = 100,  // + index: edit an existing time reference
     CtxAltRefFreqBase     = 200   // + index: edit an existing frequency reference
 };

@@ -419,8 +419,8 @@ static void testSoundMap3D()
             return r;
         };
         auto m6 = items (v.takeMenu (6));
-        CHECK (m6.size() == 4 && m6[M::menuOpenTake] && m6[M::menuAnalyse] && m6[M::menuRevealTake] && m6[M::menuRevealMap],
-               "soundmap3d #146: a reverberation take's menu: Open Take, Reverberation Analysis..., Open Containing Folder, Show Map Folder");
+        CHECK (m6.size() == 5 && m6[M::menuOpenTake] && m6[M::menuAnalyse] && m6[M::menuRevealTake] && m6[M::menuCopyTakeName] && m6[M::menuRevealMap],
+               "soundmap3d #146: a reverberation take's menu: Open Take, Reverberation Analysis..., Open Containing Folder, Copy Full Filename, Show Map Folder");
         auto m1 = items (v.takeMenu (1));
         CHECK (m1[M::menuOpenTake] && ! m1[M::menuAnalyse] && m1[M::menuRevealTake], "soundmap3d #146: no reverberation analysis for a map point");
         auto bg = items (v.takeMenu (-1));

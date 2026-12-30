@@ -195,7 +195,7 @@ static void testOpenFavoriteMenu196()
         win->menuItemSelected (alphaId, 0);
         CHECK (shown.size() == 1 && app.numDocs() == 0, "#196: a right-click shows the file's menu, opens nothing");
         if (shown.size() == 1)
-            CHECK (names (shown[0]) == "Open|Remove from Favorite|Change Group...|Add Folder...|Open Containing Folder",
+            CHECK (names (shown[0]) == "Open|Remove from Favorite|Change Group...|Add Folder...|Open Containing Folder|Copy Full Filename",
                    "#196: a favorite file's menu: " + names (shown[0]));
         press (*win, false);
         win->menuItemSelected (alphaId, 0);
@@ -261,7 +261,7 @@ static void testOpenFavoriteMenu196()
         const MainWindow::FavoriteRef f1Ref = *win->favoriteRefForId (f1->itemID);
         CHECK (f1Ref.folder == folder, "#196: f1 is listed by the folder");
         CHECK (names (win->favoriteItemMenu (f1Ref))
-                   == "Open|Remove from Favorite-|Change Group...-|Add Folder...|Open Containing Folder",
+                   == "Open|Remove from Favorite-|Change Group...-|Add Folder...|Open Containing Folder|Copy Full Filename",
                "#196: a folder's file: " + names (win->favoriteItemMenu (f1Ref)));
 
         // A file gone from the folder: picking it lists the folder again.
@@ -368,7 +368,7 @@ static void testAddAsFavorite196()
         win->setSize (1200, 800);
 
         // Open Recent's right-click menu.
-        CHECK (names (win->recentFileMenu (c)) == "Open|Open Containing Folder|Add as Favorite",
+        CHECK (names (win->recentFileMenu (c)) == "Open|Open Containing Folder|Copy Full Filename|Add as Favorite",
                "#196: Open Recent item: " + names (win->recentFileMenu (c)));
         win->runRecentFileMenuItem (c, MainWindow::FileItemFavorite);
         CHECK (app.favorites.isFavoriteFile (c) && names (win->recentFileMenu (c)).endsWith ("Add as Favorite*-"),
@@ -401,7 +401,7 @@ static void testAddAsFavorite196()
         {
             juce::PopupMenu m;
             if (dock.panelMenuExtender) dock.panelMenuExtender (m, tabB);
-            CHECK (names (m) == "Open Containing Folder|Add as Favorite|Scale...|Close\tCtrl+W",
+            CHECK (names (m) == "Open Containing Folder|Copy Full Filename|Add as Favorite|Scale...|Close\tCtrl+W",
                    "#196: an Editor tab's menu: " + names (m));
         }
         dock.runPanelMenuResult (MainWindow::PanelFavoriteId, tabB, 0);

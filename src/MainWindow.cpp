@@ -862,6 +862,7 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         if (d == nullptr && panelId != "editor") return;
         const bool hasPath = d != nullptr && ! d->file.getFullPathName().isEmpty();
         menu.addItem (PanelFolderId, "Open Containing Folder", hasPath, false);
+        menu.addItem (PanelCopyNameId, "Copy Full Filename", hasPath, false);   // issue #315
         // Issue #196: ticked (and greyed) once it is a favorite.
         const bool fav = hasPath && app.favorites.isFavoriteFile (d->file);
         menu.addItem (PanelFavoriteId, "Add as Favorite", hasPath && ! fav, fav);
@@ -6732,6 +6733,12 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         openActiveDocFolder();
         return;
     }
+    if (menuItemID == DocCopyName)
+    {
+        if (const FileDoc* d = app.doc())
+            copyFullFilenames ({ d->file });
+        return;
+    }
     if (menuItemID == DocFavorite)
     {
         if (const FileDoc* d = app.doc(); d != nullptr && ! d->file.getFullPathName().isEmpty())
@@ -7997,6 +8004,10 @@ void MainWindow::handleContextMenuAction (int id)
         case CtxOpenFolder:
             openActiveDocFolder();
             break;
+        case CtxCopyFullFilename:
+            if (const FileDoc* d = app.doc())
+                copyFullFilenames ({ d->file });
+            break;
 
         // ---- Legacy Scale menu items (kept for the AI-control path) ----
         case CtxScaleTimeTime:
@@ -8198,6 +8209,11 @@ void MainWindow::runPanelMenuItem (int itemId, const juce::String& panelId)
             addFavoriteFiles ({ d->file });
         return;
     }
+    if (itemId == PanelCopyNameId)
+    {
+        copyFullFilenames ({ d->file });   // nor does this one (issue #315)
+        return;
+    }
     if (app.doc() != d)
         activateDocById (d->id);   // the menu acts on the tab's own file
     if (app.doc() != d)
@@ -8223,6 +8239,7 @@ juce::PopupMenu MainWindow::recentFileMenu (const juce::File& f) const
     // A file moved or deleted since still has its folder to show.
     m.addItem (FileItemFolder, "Open Containing Folder",
                f.existsAsFile() || f.getParentDirectory().isDirectory(), false);
+    m.addItem (FileItemCopyName, "Copy Full Filename", true, false);   // issue #315
     const bool fav = app.favorites.isFavoriteFile (f);   // issue #196
     m.addItem (FileItemFavorite, "Add as Favorite", f.existsAsFile() && ! fav, fav);
     return m;
@@ -8239,6 +8256,10 @@ void MainWindow::runRecentFileMenuItem (const juce::File& f, int itemId)
     {
         sc::files::revealInFileBrowser (f);   // the folder alone when the file is gone
     }
+    else if (itemId == FileItemCopyName)
+    {
+        copyFullFilenames ({ f });
+    }
     else if (itemId == FileItemFavorite && f.existsAsFile())
     {
         addFavoriteFiles ({ f });
@@ -8253,9 +8274,9 @@ juce::PopupMenu MainWindow::loadedFileMenu (int docId) const
     juce::PopupMenu m;
     m.addItem (FileItemOpen, "Activate", d != nullptr && d != app.doc(), false);
     // A brand-new document has no folder yet.
-    m.addItem (FileItemFolder, "Open Containing Folder",
-               d != nullptr && ! d->file.getFullPathName().isEmpty(), false);
     const bool hasPath = d != nullptr && ! d->file.getFullPathName().isEmpty();
+    m.addItem (FileItemFolder, "Open Containing Folder", hasPath, false);
+    m.addItem (FileItemCopyName, "Copy Full Filename", hasPath, false);   // issue #315
     const bool fav = hasPath && app.favorites.isFavoriteFile (d->file);   // issue #196
     m.addItem (FileItemFavorite, "Add as Favorite", hasPath && ! fav, fav);
     return m;
@@ -8271,6 +8292,8 @@ void MainWindow::runLoadedFileMenuItem (int docId, int itemId)
         activateDocById (docId);
     else if (itemId == FileItemFolder && ! d->file.getFullPathName().isEmpty())
         sc::files::revealInFileBrowser (d->file);   // that document's, not the active one's
+    else if (itemId == FileItemCopyName)
+        copyFullFilenames ({ d->file });
     else if (itemId == FileItemFavorite && ! d->file.getFullPathName().isEmpty())
         addFavoriteFiles ({ d->file });
 }
@@ -8368,6 +8391,7 @@ juce::PopupMenu MainWindow::favoriteItemMenu (const FavoriteRef& r) const
         m.addItem (FavAddFolder, "Add Folder...", true, false);
         m.addItem (FavContainingFolder, "Open Containing Folder",
                    r.path.existsAsFile() || r.path.getParentDirectory().isDirectory(), false);
+        m.addItem (FavCopyName, "Copy Full Filename", true, false);   // issue #315
         return m;
     }
     const bool group = r.kind == K::Group;
@@ -8408,6 +8432,9 @@ void MainWindow::runFavoriteItemMenuItem (const FavoriteRef& r, int itemId)
         }
         case FavContainingFolder:
             sc::files::revealInFileBrowser (r.path);   // the folder alone when the file is gone
+            break;
+        case FavCopyName:
+            copyFullFilenames ({ r.path });
             break;
         case FavGroupRemove:
         {
@@ -8713,6 +8740,15 @@ void MainWindow::openActiveDocFolder()
         return;
     }
     if (statusBar) statusBar->setModeText ("This document has no file path yet.");
+}
+
+void MainWindow::copyFullFilenames (const std::vector<juce::File>& files)
+{
+    const auto text = sc::files::copyFullFilenames (files);
+    if (text.isEmpty())
+        return;
+    const int n = juce::StringArray::fromLines (text).size();
+    showNotice (n == 1 ? "Copied: " + text : "Copied " + juce::String (n) + " full filenames.");
 }
 
 /* A Scale form crosshair button. Which arithmetic it asks for depends on the
@@ -13165,6 +13201,8 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
             docsMenu.addSeparator();
             docsMenu.addItem (DocScaleForm, "Scale...", active != nullptr);
             docsMenu.addItem (DocFolder, "Open Containing Folder", active != nullptr);
+            docsMenu.addItem (DocCopyName, "Copy Full Filename",   // issue #315
+                              active != nullptr && ! active->file.getFullPathName().isEmpty());
             {
                 // Issue #196: the active document; ticked once it is a favorite.
                 const bool hasPath = active != nullptr && ! active->file.getFullPathName().isEmpty();

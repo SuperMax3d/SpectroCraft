@@ -522,10 +522,15 @@ public:
     void openScaleForm (int axisKind);
     /** Reveal the active document's file in the file browser. */
     void openActiveDocFolder();
+    /** Issue #315, Copy Full Filename: the files' full paths to the clipboard,
+        said in the footer. */
+    void copyFullFilenames (const std::vector<juce::File>& files);
     /** Issue #188: an item of File > Open Recent or File > Loaded Files
         right-clicked (or Ctrl+clicked on macOS) gets its own menu instead of
-        running: Open / Activate and Open Containing Folder, for that file. */
-    enum FileItemMenuIds { FileItemOpen = 1, FileItemFolder = 2, FileItemFavorite = 3 };   // Add as Favorite: #196
+        running: Open / Activate, Open Containing Folder and Copy Full
+        Filename (issue #315), for that file. */
+    enum FileItemMenuIds { FileItemOpen = 1, FileItemFolder = 2, FileItemFavorite = 3,   // Add as Favorite: #196
+                           FileItemCopyName = 4 };
     juce::PopupMenu recentFileMenu (const juce::File& f) const;
     void runRecentFileMenuItem (const juce::File& f, int itemId);
     juce::PopupMenu loadedFileMenu (int docId) const;
@@ -537,14 +542,14 @@ public:
         groups (submenus, "a/b" nests) and folders (a submenu of the folder's
         files, listed again at every start and when one of them has gone) come
         from app.favorites. A file's right-click menu: Open, Remove from
-        Favorite, Change Group..., Add Folder..., Open Containing Folder; a
+        Favorite, Change Group..., Add Folder..., Open Containing Folder, Copy Full Filename; a
         group's or folder's (right-click, or a click on its title): Remove
         Group / Remove Folder, Open All (asks first above 10 files), and for a
         folder Change Group.... "Add as Favorite" is in the right-click menus of
         an Open Recent / Loaded Files item, an Editor tab and the Media panel. */
     enum FavoriteItemIds
     {
-        FavOpen = 1, FavRemove, FavChangeGroup, FavAddFolder, FavContainingFolder,
+        FavOpen = 1, FavRemove, FavChangeGroup, FavAddFolder, FavContainingFolder, FavCopyName,
         FavGroupRemove = 11, FavGroupOpenAll, FavGroupChange
     };
     /** What an Open Favorite menu item stands for. */
@@ -1228,11 +1233,13 @@ public:
         DocBase = 9100, DocEnd = 9140,
         DocClose = 9141, DocFolder = 9142, DocScaleForm = 9143,
         DocFavorite = 9144,   // Add as Favorite, the active document (issue #196)
+        DocCopyName = 9145,   // Copy Full Filename, the active document (issue #315)
         // The same actions from a document tab's header menu (right-click on
         // an Editor tab or its menu button): ids clear of the docking ids,
         // which are small integers (issue #109; Close, issue #117).
         PanelFolderId = 9200, PanelScaleId = 9201, PanelCloseId = 9202,
         PanelFavoriteId = 9203,   // Add as Favorite (issue #196)
+        PanelCopyNameId = 9204,   // Copy Full Filename (issue #315)
         // File > Open Recent > Clear Recent Files. It was 9100, DocBase's
         // value: the Loaded Files branch took it, so the list never cleared (#188).
         ClearRecent = 9090,

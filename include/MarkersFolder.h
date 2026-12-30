@@ -244,6 +244,7 @@ public:
         ctxCopy = 1, ctxExportCsv = 2, ctxExportWav = 3, ctxClose = 4, ctxOpenFolder = 5,
         ctxMultiLine = 6,         // Show multiple lines (issue #161)
         ctxAddFavorite = 7,       // Add as Favorite (issue #196)
+        ctxCopyNames = 8,         // Copy Full Filename, one line per selected file (issue #315)
         ctxRunActionBase = 1000   // + the action's index
     };
     /** Issue #161, right-click > Show multiple lines (remembered, on by
