@@ -31,6 +31,41 @@ struct TypedStep
     std::vector<ParamSpec> params;
 };
 
+/** Effects > Compressor / Limiter (issue #323): the keys of sc::dyn::toVar,
+    all optional. */
+std::vector<ParamSpec> compressorParams()
+{
+    using namespace sc::dyn;
+    const Params d;
+    return {
+        P ("curve", PType::String).oneOf ({ "ratio", "points" }).def ("ratio").describe ("threshold / ratio / knee, or \"points\""),
+        P ("threshold", PType::Number).range (kMinLevelDb, kMaxLevelDb).def (d.threshold).describe ("dBFS"),
+        P ("ratio", PType::Number).range (1, kInfiniteRatio).def (d.ratio).describe ("4 = 4:1; 100 = infinite (a limiter)"),
+        P ("knee", PType::Number).range (0, kMaxKneeDb).def (d.knee).describe ("Width in dB, centred on the threshold"),
+        P ("points", PType::Array).items (PType::Object).describe ("[{in, out}] in dBFS: any curve, straight lines between the points"),
+        P ("makeup", PType::Number).range (-kMaxMakeupDb, kMaxMakeupDb).def (d.makeup).describe ("Make-up gain in dB"),
+        P ("autoMakeup", PType::Boolean).def (d.autoMakeup).describe ("Make-up so that 0 dBFS in gives 0 dBFS out"),
+        P ("mix", PType::Number).range (0, 100).def (d.mix).describe ("% of the processed signal"),
+        P ("instant", PType::Boolean).def (d.instant)
+            .describe ("true = no attack, release or detector: every sample's amplitude goes through the curve by itself"),
+        P ("attack", PType::Number).range (0, kMaxAttackMs).def (d.attack).describe ("ms (63 % of a step)"),
+        P ("hold", PType::Number).range (0, kMaxHoldMs).def (d.hold).describe ("ms"),
+        P ("release", PType::Number).range (0, kMaxReleaseMs).def (d.release).describe ("ms (63 % of a step)"),
+        P ("autoRelease", PType::Boolean).def (d.autoRelease).describe ("Fast after short peaks, slow after long loud passages"),
+        P ("lookAhead", PType::Number).range (0, kMaxLookAheadMs).def (d.lookAhead).describe ("ms"),
+        P ("detector", PType::String).oneOf ({ "peak", "rms" }).def ("peak"),
+        P ("rmsWindow", PType::Number).range (kMinRmsMs, kMaxRmsMs).def (d.rmsWindow).describe ("ms"),
+        P ("linked", PType::Boolean).def (d.linked).describe ("One gain for every channel, from the loudest one"),
+        P ("keyChannel", PType::Integer).range (-1, 1023).def (d.keyChannel).describe ("0-based channel the detector listens to (side chain); -1 = the processed ones"),
+        P ("lowCut", PType::Number).range (0, kMaxCutHz).def (d.lowCut).describe ("High-pass on the detector in Hz, 0 = off"),
+        P ("highCut", PType::Number).range (0, kMaxCutHz).def (d.highCut).describe ("Low-pass on the detector in Hz, 0 = off"),
+        P ("limiter", PType::Boolean).def (d.limiter).describe ("A look-ahead limiter last (instant: it clips)"),
+        P ("ceiling", PType::Number).range (kMinLevelDb, kMaxLevelDb).def (d.ceiling).describe ("The limiter's ceiling, dBFS"),
+        P ("limiterRelease", PType::Number).range (0, kMaxReleaseMs).def (d.limiterRelease).describe ("ms"),
+        P ("truePeak", PType::Boolean).def (d.truePeak).describe ("The limiter also holds the peaks between the samples"),
+    };
+}
+
 std::vector<TypedStep> typedSteps()
 {
     using namespace sc::actionTypes;
@@ -52,6 +87,7 @@ std::vector<TypedStep> typedSteps()
                                                                               P ("speedFactor", PType::Number).range (0.1, 10).def (1.25) } },
         { "effect.filterEq",     kFilterEq,    "Zero-phase curve EQ", { points ("f") } },
         { "effect.envelope",     kEnvelope,    "Amplitude envelope over time", { points ("t") } },
+        { "effect.compressor",   kCompressor,  "Compressor / limiter, or (instant) a remapping of every sample's amplitude", compressorParams() },
         { "effect.resample",     kResample,    "Resample the file (not undoable: clears the history)",
                                                { P ("rate", PType::Number).req().range (100, 768000),
                                                  P ("weights", PType::Array).describe ("Channel remix matrix [[...], ...]") } },

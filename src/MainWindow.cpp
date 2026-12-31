@@ -1558,6 +1558,7 @@ MainWindow::~MainWindow()
     bssWin_.reset ();
     dirWin_.reset ();
     cohWin_.reset ();
+    dynWin_.reset ();
     stemWin_.reset ();
 
     // The Application outlives this window (tests reuse it; shutdown resets
@@ -4138,6 +4139,7 @@ void MainWindow::continueReplay()
             case 'c':
                 if (t == kChangeGain)       { showChangeGainDialog (cont);           handled = true; }
                 else if (t == kCatTimeScale) { showContentAwareTimeScaleDialog (cont); handled = true; }
+                else if (t == kCompressor)  { showDynamicsWindow (cont);             handled = true; }
                 break;
             case 't':
                 if (t == kTimeStretch)      { showTimeStretchDialog (cont);          handled = true; }
@@ -7129,6 +7131,7 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
         case ToolsCatTimeScale: showContentAwareTimeScaleDialog(); break;
         case ToolsFilterEq:    showFilterEqDialog(); break;
         case ToolsEnvelope:    showEnvelopeDialog(); break;
+        case ToolsCompressor:  showDynamicsWindow(); break;
 
         case HelpAbout:
             showAboutDialog (this);
@@ -11809,6 +11812,48 @@ void MainWindow::showCoherenceWindow()
     cohWin_->onCloseRequested = [this] { cohWin_.reset(); };
 }
 
+void MainWindow::showDynamicsWindow (std::function<void (bool)> onApplied)
+{
+    if (! app.audioEngine().isFileLoaded())
+    {
+        if (onApplied) onApplied (false);
+        return;
+    }
+    if (auto waiting = std::exchange (dynApplied_, std::move (onApplied))) waiting (false);
+    if (dynWin_ != nullptr)
+    {
+        dynWin_->view().refresh();
+        dynWin_->toFront (true);
+        return;
+    }
+    dynWin_ = std::make_unique<DynamicsWindow> (app);
+    dynWin_->onCloseRequested = [this] { closeDynamicsWindow (false); };
+    // The transport has the file's own sound again: a video track's Solo back.
+    dynWin_->view().onListenEnded = [this] { if (! tearingDown_ && ! app.musicPlaybackActive()) refreshVideoSolo(); };
+    dynWin_->view().onApply = [this]
+    {
+        auto& view = dynWin_->view();
+        view.stopListening();
+        view.remember();
+        const auto p = view.params();
+        app.recordActionStep (sc::actionTypes::kCompressor, sc::dyn::toVar (p));
+        view.setEnabled (false);   // a streamed file is loaded first
+        runDestructiveEdit ([this, p] (std::string* e)
+            { const bool ok = app.applyDynamics (p, e); if (ok) lastEffectId = ToolsCompressor; return ok; },
+                            [this] (bool ok)
+        {
+            if (ok) closeDynamicsWindow (true);
+            else if (dynWin_ != nullptr) dynWin_->view().setEnabled (true);
+        });
+    };
+}
+
+void MainWindow::closeDynamicsWindow (bool applied)
+{
+    dynWin_.reset();
+    if (auto waiting = std::exchange (dynApplied_, nullptr)) waiting (applied);
+}
+
 void MainWindow::showReverbWindow()
 {
     if (! app.audioEngine().isFileLoaded())
@@ -13460,6 +13505,7 @@ juce::PopupMenu MainWindow::getMenuForIndex (int menuIndex, const juce::String& 
         menu.addItem (ToolsFilterEq,    "Filter EQ...\tCtrl+Shift+E",
                       app.audioEngine().isFileLoaded(), false);
         menu.addItem (ToolsEnvelope,    "Envelope...",     app.audioEngine().isFileLoaded(), false);
+        menu.addItem (ToolsCompressor,  "Compressor / Limiter...", app.audioEngine().isFileLoaded(), false);   // issue #323
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
         // AI effects: first use downloads the model weights. Transcription is
         // launched from the buttons in the Transcription tab instead.

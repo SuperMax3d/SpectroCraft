@@ -85,6 +85,7 @@ constexpr char kTimeStretch[]    = "timeStretch";
 constexpr char kCatTimeScale[]   = "catTimeScale";
 constexpr char kFilterEq[]       = "filterEq";
 constexpr char kEnvelope[]       = "envelope";
+constexpr char kCompressor[]     = "compressor";     // Effects > Compressor / Limiter (issue #323)
 constexpr char kGenSilence[]     = "genSilence";
 constexpr char kGenNoise[]       = "genNoise";
 constexpr char kGenTone[]        = "genTone";

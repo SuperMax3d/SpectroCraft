@@ -1,6 +1,6 @@
 // SpectroCraft - AI control: generic action steps (step.run / steps.run / step.validate).
 //
-// One entry point for the 20 recorded step types (include/Actions.h):
+// One entry point for the 21 recorded step types (include/Actions.h):
 // ActionStep::fromJson -> validateStepParams -> applyActionStep ->
 // recordActionStep, with an explicit range ("select") and channel list.
 // Lot 6 splits these into typed edit.* / effect.* / gen.* commands.
@@ -489,7 +489,7 @@ void registerStepCommands (CommandRegistry& r)
     {
         auto params = scopeParams();
         params.insert (params.begin(), stepParam());
-        r.add ({ "step.run", "Apply one action step (any of the 20 recorded types) on an explicit range", "step",
+        r.add ({ "step.run", "Apply one action step (any of the 21 recorded types) on an explicit range", "step",
                  params, {}, Mutates | NeedsDoc, {}, runCmd });
     }
     {

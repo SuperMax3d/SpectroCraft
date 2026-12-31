@@ -2278,6 +2278,35 @@ bool AudioEngine::eqFilterRange (juce::Range<int64_t> samples,
     return true;
 }
 
+bool AudioEngine::editInPlace (juce::Range<int64_t> samples, const std::vector<int>* chans,
+                               const juce::String& description,
+                               const std::function<void (const std::vector<float*>&, int64_t, const std::vector<int>&)>& fn,
+                               std::string* errOut)
+{
+    if (!ensureEditable (errOut)) return false;
+    samples = samples.getIntersectionWith ({ 0, totalSamples });
+    const auto affected = affectedChannels (chans);
+    if (samples.getLength () <= 0 || affected.empty ())
+        return true;   // nothing to change
+
+    try
+    {
+        std::vector<float*> channels ((size_t) nchans);
+        for (int ch = 0; ch < nchans; ++ch)
+            channels[(size_t) ch] = buffer->getWritePointer (ch, 0);
+        recordInPlace (samples, affected, description);   // BEFORE writing
+        fn (channels, totalSamples, affected);
+    }
+    catch (const std::bad_alloc&)
+    {
+        return failNoMemory (errOut);
+    }
+    unsaved = true;
+    bumpRewrite();   // edits invalidate content-keyed caches
+    rebuildMipmaps ();
+    return true;
+}
+
 bool AudioEngine::envelopeRange (juce::Range<int64_t> samples,
                                  const std::vector<sc::env::EnvPoint>& pts,
                                  const std::vector<int>* chans, std::string* errOut)

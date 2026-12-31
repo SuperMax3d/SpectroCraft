@@ -114,6 +114,8 @@ target_sources (SpectroCraftTests
         ${CMAKE_SOURCE_DIR}/src/ReportPanel.cpp
         ${CMAKE_SOURCE_DIR}/src/CoherenceExtract.cpp       # Effects > Coherence Extractor: the DSP (issue #236)
         ${CMAKE_SOURCE_DIR}/src/CoherenceWindow.cpp        # ... and its window
+        ${CMAKE_SOURCE_DIR}/src/Dynamics.cpp               # Effects > Compressor / Limiter: the DSP (issue #323)
+        ${CMAKE_SOURCE_DIR}/src/DynamicsWindow.cpp         # ... and its window
         ${CMAKE_SOURCE_DIR}/src/PanControl.cpp             # Effects > Stereo Pan Control: the DSP (issue #247)
         ${CMAKE_SOURCE_DIR}/src/PanControlWindow.cpp       # ... and its window
         ${CMAKE_SOURCE_DIR}/src/HelpContent.cpp            # Help > Help: topics and tutorials (issue #238)

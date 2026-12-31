@@ -258,6 +258,7 @@ bool isKnownActionType (const juce::String& type)
         || type == kNormalize      || type == kChangeGain   || type == kReverse
         || type == kInvert         || type == kTimeStretch  || type == kCatTimeScale
         || type == kFilterEq       || type == kEnvelope     || type == kGenSilence
+        || type == kCompressor
         || type == kGenNoise       || type == kGenTone      || type == kResample
         || type == kTranscribe     || type == kTrim         || type == kDelete
         || type == kPython         || type == kNoiseSuppress;
@@ -361,6 +362,13 @@ bool validateStepParams (const ActionStep& s, std::string* errOut)
         case 'c':
             if (s.type == kChangeGain && !hasNumParam (p, "db"))
                 return fail ("changeGain needs a numeric \"db\" value");
+            if (s.type == kCompressor)
+            {
+                sc::dyn::Params unused;
+                juce::String why;
+                if (!sc::dyn::fromVar (p, unused, &why))
+                    return fail ("compressor: " + why);
+            }
             break;
         case 't':
             if (s.type == kTimeStretch && !hasNumParam (p, "pct"))
@@ -486,6 +494,13 @@ bool applyActionStep (Application& app, const ActionStep& s, std::string* errOut
 
         case 'c':
             if (s.type == kChangeGain)  return app.changeGain ((float) numParam (p, "db", 0.0), errOut);
+            if (s.type == kCompressor)
+            {
+                sc::dyn::Params dp;
+                juce::String why;
+                if (!sc::dyn::fromVar (p, dp, &why)) return fail ("compressor: " + why);
+                return app.applyDynamics (dp, errOut);
+            }
             if (s.type == kCatTimeScale)
                 return app.contentAwareTimeScale (
                     (bool) p.getProperty ("reduceGaps", juce::var()),

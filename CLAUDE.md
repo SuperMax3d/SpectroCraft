@@ -30,8 +30,8 @@ Vocabulary:
 - **channels**: **0-based** channels (`[0]` = first channel). Absent = visible channels.
 - **Units**: seconds, Hz, dB. Levels always carry their unit (`dBFS`, or `dB-SPL` when the
   document is calibrated): copy it as is, never guess it.
-- **Steps** (`step.run`): the 20 action types — `silence, fadeIn, fadeOut, normalize, reverse, invert,
-  changeGain {db}, timeStretch, catTimeScale, filterEq, envelope, resample, delete, trim, genSilence,
+- **Steps** (`step.run`): the 21 action types — `silence, fadeIn, fadeOut, normalize, reverse, invert,
+  changeGain {db}, timeStretch, catTimeScale, filterEq, envelope, compressor, resample, delete, trim, genSilence,
   genNoise, genTone, noiseSuppress, transcribe, python`. Exact parameters: the
   `spectrocraft://commands` resource or `step.validate`.
 - **Jobs**: long operations (model installation, noise suppression, transcription, large files)
@@ -519,6 +519,15 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `src/CoherenceExtract.cpp` (`sc::cohx::extract`, `coherentShare`), the window `include/CoherenceWindow.h` (weight curve in
   the map's hues, Measure); the result goes through `Application::applyStemSeparationResult` (modes 1 and 3). Keep the stray
   in step with `computeCoherenceFrames`. Tests `tests/regression/coherence_236.inc` (`SC_COH236_SNAPSHOT=<folder>`).
+- Compressor / Limiter (issue #323; Effects menu, under Envelope...): static curve in dB (threshold / ratio / knee or
+  points), make-up, mix, attack / hold / release / look-ahead, peak or RMS detector (linked, each channel, key channel,
+  filtered), look-ahead limiter (optional true peak). `Params::instant` = "Remap amplitude only": out = sign (in) x
+  transfer (|in|) per sample, no time response at all, the limiter clips. DSP headless in `include/Dynamics.h` +
+  `src/Dynamics.cpp` (`sc::dyn`; `transferDb` is what the graph draws and what a steady level settles to), the window
+  `include/DynamicsWindow.h` (`MainWindow::showDynamicsWindow`, not modal, preview of at most 30 s, Listen through
+  `AudioEngine::setSoloAudio`), the edit `Application::applyDynamics` over `dynamicsRange()`; the preview must stay equal to
+  the edit. Step type `compressor`, command `effect.compressor`, docs `docs/compressor.md`. Tests
+  `tests/regression/compressor_323.inc` (`SC_COMP323_SNAPSHOT=<folder>`).
 - Stereo Pan Control (issue #247; a dock panel since issue #285: Window > Stereo Pan Control, dock id `stereopan`, closed by
   default, floats the first time, `MainWindow::showStereoPanControlPanel`; stereo files only): a map of where the
   selected sound is (two cardioid microphones pointing left and right, `Settings::micSpacingCm` apart since PR #290

@@ -1501,10 +1501,22 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     selection if active (through the same STFT masking path as the other
     effects), else the time selection, else the whole file; a flat curve is a
     bit-exact no-op that records nothing. One undoable step.
+- **Compressor / Limiter** (`Effects → Compressor / Limiter…`): threshold,
+  ratio, knee and make-up gain, or any curve drawn point by point; attack,
+  hold, release, look-ahead; a peak or RMS detector with side chain and
+  filters; a look-ahead limiter with a true peak option. Everything is dragged
+  on two graphs — the output level against the input level, and the levels over
+  time before / after with the gain applied — and heard before it is applied
+  (*Listen* / *Original*). **Remap amplitude only** takes every time setting
+  away: each sample's amplitude goes through the curve by itself, with no
+  attack or release. Presets, own presets. Works on the spectral selection if
+  active, else the time selection, else the whole file; one undoable step. See
+  [compressor.md](compressor.md).
 - **Actions panel** (Photoshop-style record/replay/batch): record a sequence of
   edits as an *action*, replay it on the current document, or batch-run it over
   a whole folder tree. Recorded steps include gain, time stretch, content-aware
-  time scale, filter EQ, envelope, generators (silence/noise/tones), resample,
+  time scale, filter EQ, envelope, compressor / limiter, generators
+  (silence/noise/tones), resample,
   transcribe, noise suppression, Python scripts and the immediate effects
   (silence/fade/normalize/reverse/invert/delete/trim). Steps can be marked
   *prompt* so replay re-opens their dialog for fresh parameters. Actions persist
@@ -2944,7 +2956,7 @@ The test executable accepts the same flags (useful for CI without a display).
 ## AI control (Claude Code / MCP)
 
 SpectroCraft can be driven by Claude Code (VS Code extension or terminal) **while it is
-open**: state, history, undo/redo, any of the 20 action steps on a time range
+open**: state, history, undo/redo, any of the 21 action steps on a time range
 and explicit channels, views, playback, markers, long jobs (AI, Python) with progress. The app
 starts a control server on the **loopback interface only** (`127.0.0.1`, ephemeral port,
 token specific to each instance) when *Window > Allow AI control (localhost)* is checked (disabled by
@@ -3106,7 +3118,7 @@ Schema, events and limits: [docs/diagnostics.md](docs/diagnostics.md).
 | Fade In / Fade Out (on the time selection, or whole file when none) | Ctrl+Shift+I / Ctrl+Shift+O |
 | Filter EQ... (graphical curve equalizer dialog) | Ctrl+Shift+E |
 | Time Stretch... (SoundTouch tempo change dialog) | Ctrl+Shift+T |
-| Repeat last effect (re-applies the most recent Effects-menu edit; re-opens its dialog for dialog-based effects like Change Gain / Filter EQ / Time Stretch / Content Aware Time Scale / Envelope) | Ctrl+Shift+R |
+| Repeat last effect (re-applies the most recent Effects-menu edit; re-opens its dialog for dialog-based effects like Change Gain / Filter EQ / Time Stretch / Content Aware Time Scale / Envelope / Compressor) | Ctrl+Shift+R |
 | Copy to New File (the time selection, or the whole file, into a new document) | Ctrl+Shift+C |
 | Media panel (opens it on the open file's folder with the search field focused, or raises it) | Ctrl+Shift+F |
 | Resample... (Edit menu, own section: new sample rate + optional channel remix) | F11 |
@@ -3171,7 +3183,8 @@ Reduce Gaps mode drop-down: stable segments are removed or duplicated based
 on STFT frame-to-frame differences, transients protected; see above) and
 **Filter EQ…** (graphical curve equalizer applied as a zero-phase FFT filter;
 see [above](#features)), **Envelope…** (amplitude-over-time envelope drawn on
-a time/dB graph, applied per sample; spectral-selection aware) — plus
+a time/dB graph, applied per sample; spectral-selection aware),
+**Compressor / Limiter…** (see [compressor.md](compressor.md)) — plus
 **Change Gain...** (a dB dialog whose
 field opens focused with its value pre-selected so a new one can be typed in
 right away; it also has a -60..+24 dB slider kept two-way synced with the box —
