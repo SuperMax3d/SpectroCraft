@@ -3442,11 +3442,12 @@ static bool maskedGainEdit (Application& app, const juce::String& desc,
     return true;
 }
 
-// Apply fn (in-place on one channel's masked part) to the selected spectral
-// content only: A = masked signal, B = original - A, write back fn(A) + B.
-static bool applyMaskedEffect (Application& app, const juce::String& desc,
-                               std::function<void (float*, int)> fn,
-                               std::string* errOut)
+// Apply fn (in-place on every channel's masked part at once; it may change the
+// visible channels) to the selected spectral content only: A = masked signal,
+// B = original - A, write back fn(A) + B.
+static bool applyMaskedEffectTogether (Application& app, const juce::String& desc,
+                                       const std::function<void (std::vector<std::vector<float>>&, int)>& fn,
+                                       std::string* errOut)
 {
     auto* d = app.doc();
     if (!d || d->spectralSel.empty ()) return false;
@@ -3476,15 +3477,18 @@ static bool applyMaskedEffect (Application& app, const juce::String& desc,
 
     // B = original - A on the affected channels; then out = B + fn(A).
     std::vector<std::vector<float>> out (orig);
-    for (int ch : app.visibleChannels)
+    auto addMasked = [&] (float sign)
     {
-        if (ch < 0 || ch >= nch) continue;
-        for (int i = 0; i < len; ++i)
-            out[(size_t) ch][(size_t) i] -= A[(size_t) ch][(size_t) i];
-        fn (A[(size_t) ch].data (), len);
-        for (int i = 0; i < len; ++i)
-            out[(size_t) ch][(size_t) i] += A[(size_t) ch][(size_t) i];
-    }
+        for (int ch : app.visibleChannels)
+        {
+            if (ch < 0 || ch >= nch) continue;
+            for (int i = 0; i < len; ++i)
+                out[(size_t) ch][(size_t) i] += sign * A[(size_t) ch][(size_t) i];
+        }
+    };
+    addMasked (-1.0f);
+    fn (A, len);
+    addMasked (1.0f);
 
     // replaceSamples does not rebuild the waveform mipmaps (see maskedGainEdit);
     // do it here so the views update immediately after the edit.
@@ -3492,6 +3496,19 @@ static bool applyMaskedEffect (Application& app, const juce::String& desc,
         return false;
     eng.rebuildMipmaps ();
     return true;
+}
+
+// The same, one channel at a time.
+static bool applyMaskedEffect (Application& app, const juce::String& desc,
+                               std::function<void (float*, int)> fn,
+                               std::string* errOut)
+{
+    return applyMaskedEffectTogether (app, desc, [&app, &fn] (std::vector<std::vector<float>>& A, int len)
+    {
+        for (int ch : app.visibleChannels)
+            if (ch >= 0 && ch < (int) A.size ())
+                fn (A[(size_t) ch].data (), len);
+    }, errOut);
 }
 
 bool Application::isChannelVisible (int ch) const
@@ -5016,6 +5033,42 @@ bool Application::applyEnvelope (const std::vector<sc::env::EnvPoint>& pts,
     const auto range = effectTargetRange (*this);
     if (range.getLength () <= 0) return true;
     return eng.envelopeRange (range, pts, &visibleChans (*this), errOut);
+}
+
+// ------------------------------------------------- Compressor / Limiter (issue #323)
+
+juce::Range<int64_t> Application::dynamicsRange ()
+{
+    if (!audioEngine ().isFileLoaded ()) return {};
+    return hasSpectralSelection () ? spectralSelSamples (*this) : effectTargetRange (*this);
+}
+
+bool Application::applyDynamics (const sc::dyn::Params& params, std::string* errOut)
+{
+    auto& eng = audioEngine ();
+    if (!eng.isFileLoaded ())
+        return true;   // nothing to compress - not an error
+    const auto p = sc::dyn::clamped (params);
+    if (sc::dyn::isIdentity (p))
+        return true;   // 1:1: bit-exact no-op, no undo entry
+
+    const juce::String what = p.instant ? "Amplitude remapping" : p.limiter && p.curve == sc::dyn::Params::Curve::Ratio && p.ratio <= 1.0
+                                                                      ? "Limiter" : "Compressor";
+    const double rate = eng.sampleRate ();
+    if (hasSpectralSelection ())   // the selected sound alone: its own level is what the detector follows
+        return applyMaskedEffectTogether (*this, what + " on spectral selection",
+            [this, rate, &p] (std::vector<std::vector<float>>& A, int len) {
+                std::vector<float*> channels;
+                for (auto& a : A) channels.push_back (a.data ());
+                sc::dyn::process (channels, len, 0, len, rate, visibleChannels, p);
+            }, errOut);
+
+    const auto range = dynamicsRange ();
+    if (range.getLength () <= 0) return true;
+    return eng.editInPlace (range, &visibleChans (*this), what + " applied",
+        [&] (const std::vector<float*>& channels, int64_t total, const std::vector<int>& affected) {
+            sc::dyn::process (channels, total, range.getStart (), range.getEnd (), rate, affected, p);
+        }, errOut);
 }
 
 // ------------------------------------------------- signal generation (Effects > Generate ...)

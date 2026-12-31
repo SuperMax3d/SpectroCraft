@@ -199,6 +199,14 @@ const std::vector<Topic>& topics()
           "selection gain slider also appears on the selection itself.", {} },
         { "e-eq", "effects", "Filter / EQ and envelope",
           "The EQ draws a curve of gain against frequency; the envelope draws gain against time.", {} },
+        { "e-comp", "effects", "Compressor / Limiter",
+          "**Effects > Compressor / Limiter...** turns loud sound down. Drag the threshold, the ratio, the knee and the "
+          "make-up gain on the curve, or choose **Custom Points** and draw any curve. The other graph shows the levels "
+          "before and after, and the gain.\n"
+          "- **Attack / Release**: how fast the gain moves. **Remap amplitude only** takes them away: every sample's "
+          "amplitude goes through the curve by itself.\n"
+          "- **Limit the output**: nothing comes out above the ceiling.\n"
+          "- **Listen** plays the result in a loop before you apply it; **Original** compares.", {} },
         { "e-time", "effects", "Time stretch and resample",
           "**Time Stretch** changes the length without changing the pitch. **Resample** (F11) changes the sample rate.", {} },
         { "e-ai", "effects", "AI tools",

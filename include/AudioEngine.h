@@ -299,6 +299,15 @@ public:
                         const std::vector<int>* channels = nullptr,
                         std::string* errOut = nullptr);
 
+    /** Runs `fn` over `samples` of the file's own buffer, as one undo step (one
+        version of the changed channels). It gets every channel's whole buffer,
+        the file's length and the channels it may change (`chans`), and must
+        only write inside the range; it may read around it (a detector's
+        pre-roll, a look-ahead). */
+    bool editInPlace (juce::Range<int64_t> samples, const std::vector<int>* chans, const juce::String& description,
+                      const std::function<void (const std::vector<float*>& channels, int64_t total,
+                                                const std::vector<int>& affected)>& fn,
+                      std::string* errOut = nullptr);
     /** Per-sample amplitude envelope of the given channels inside the range.
         The curve's time axis starts at 0 seconds at the range start; pts must
         be sorted by ascending time and a flat curve is a no-op. */

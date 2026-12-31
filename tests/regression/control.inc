@@ -62,6 +62,7 @@ static bool ctlStepParams (const juce::String& type, juce::var& params, juce::St
     else if (type == kCatTimeScale) params = scctl::obj ({ { "reduceGaps", false }, { "speedFactor", 1.1 } });
     else if (type == kFilterEq) params = scctl::obj ({ { "points", pts ({ { 100.0, -6.0 }, { 2000.0, -6.0 } }, "f") } });
     else if (type == kEnvelope) params = scctl::obj ({ { "points", pts ({ { 0.0, -3.0 }, { 0.2, -6.0 } }, "t") } });
+    else if (type == kCompressor) params = scctl::obj ({ { "threshold", -30.0 }, { "instant", true } });
     else if (type == kGenSilence) params = scctl::obj ({ { "dur", 0.1 } });
     else if (type == kGenNoise) params = scctl::obj ({ { "type", "pink" }, { "intensity", 0.2 }, { "dur", 0.1 } });
     else if (type == kGenTone)
@@ -108,11 +109,11 @@ static void testControlRegistry()
         sc::actionTypes::kSilence, sc::actionTypes::kFadeIn, sc::actionTypes::kFadeOut,
         sc::actionTypes::kNormalize, sc::actionTypes::kChangeGain, sc::actionTypes::kReverse,
         sc::actionTypes::kInvert, sc::actionTypes::kTimeStretch, sc::actionTypes::kCatTimeScale,
-        sc::actionTypes::kFilterEq, sc::actionTypes::kEnvelope, sc::actionTypes::kGenSilence,
+        sc::actionTypes::kFilterEq, sc::actionTypes::kEnvelope, sc::actionTypes::kCompressor, sc::actionTypes::kGenSilence,
         sc::actionTypes::kGenNoise, sc::actionTypes::kGenTone, sc::actionTypes::kResample,
         sc::actionTypes::kTranscribe, sc::actionTypes::kTrim, sc::actionTypes::kDelete,
         sc::actionTypes::kPython, sc::actionTypes::kNoiseSuppress };
-    CHECK ((int) std::size (all) == 20, "control: 20 step types enumerated");
+    CHECK ((int) std::size (all) == 21, "control: 21 step types enumerated");
 
     const juce::File scriptDir = makeTempFile ("ctl_scripts");
     scriptDir.createDirectory();

@@ -18,6 +18,7 @@
 #include "PanControlWindow.h"        // Window > Stereo Pan Control (issues #247, #285)
 #include "ConfigurationPanel.h"      // Window > Configuration (issue #234)
 #include "CoherenceWindow.h"         // Effects > Coherence Extractor (issue #236)
+#include "DynamicsWindow.h"          // Effects > Compressor / Limiter (issue #323)
 #include "HelpPanel.h"               // Help > Help: topics, tutorials, subtitles (issue #238)
 #include <memory>
 #include <algorithm>
@@ -968,6 +969,10 @@ public:
     /** Effects > Coherence Extractor... (issue #236): any file. */
     void showCoherenceWindow();
     CoherenceWindow* coherenceWindow() const noexcept { return cohWin_.get(); }
+    /** Effects > Compressor / Limiter... (issue #323). `onApplied`: a recorded
+        action waits for it (true once applied, false when closed without). */
+    void showDynamicsWindow (std::function<void (bool)> onApplied = nullptr);
+    DynamicsWindow* dynamicsWindow() const noexcept { return dynWin_.get(); }
     /** Effects > Stereo Pan Control... (issue #247): stereo files only. */
     /** Window > Stereo Pan Control (issue #285; was a window under Effects):
         opens the dock panel "stereopan". */
@@ -1198,6 +1203,7 @@ public:
         ToolsGenerateSpeech = 5105,    // Effects > Generate Speech... (issue #238, audio.cpp CLI)
         ToolsDirectionality = 5103,    // Effects > Directionality Extractor... (issue #185, stereo only)
         ToolsCoherence = 5104,         // Effects > Coherence Extractor... (issue #236)
+        ToolsCompressor = 5106,        // Effects > Compressor / Limiter... (issue #323)
         ActionsRunSelected = 6800, // Actions > Run Selected Action (Ctrl+Shift+P)
         ActionsBatch = 6801,       // Actions > Batch...
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
@@ -1360,6 +1366,9 @@ private:
     std::unique_ptr<BlindSeparationWindow> bssWin_;   // Effects > Blind Source Separation (issue #68)
     std::unique_ptr<DirectionalityWindow> dirWin_;    // Effects > Directionality Extractor (issue #185)
     std::unique_ptr<CoherenceWindow> cohWin_;         // Effects > Coherence Extractor (issue #236)
+    std::unique_ptr<DynamicsWindow> dynWin_;          // Effects > Compressor / Limiter (issue #323)
+    std::function<void (bool)> dynApplied_;           // ... and the action waiting for it
+    void closeDynamicsWindow (bool applied);
     std::unique_ptr<ScaleFormPanel> scalePanel_;   // Window > Scale, the Scale... menu items (issue #307)
     std::unique_ptr<sc::panctl::PanControlView> panCtlPanel_;   // Window > Stereo Pan Control (issues #247, #285)
     std::unique_ptr<ReverbWindow> reverbWin_;         // Effects > Reverberation Analysis

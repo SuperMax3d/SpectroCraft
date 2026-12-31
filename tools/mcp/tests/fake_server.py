@@ -21,7 +21,7 @@ from typing import Any, Callable
 DATA = Path(__file__).parent / "data"
 ACTION_TYPES = [
     "silence", "fadeIn", "fadeOut", "normalize", "reverse", "invert", "changeGain", "timeStretch",
-    "catTimeScale", "filterEq", "envelope", "resample", "delete", "trim", "genSilence", "genNoise",
+    "catTimeScale", "filterEq", "envelope", "compressor", "resample", "delete", "trim", "genSilence", "genNoise",
     "genTone", "noiseSuppress", "transcribe", "python",
 ]
 

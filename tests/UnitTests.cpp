@@ -16532,9 +16532,9 @@ static void testSplitSpectralSelectionApp()
         // Menu bar order: File Edit Selection Transport Effects View Window Help.
         const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-        CHECK (fxMenu.getNumItems() == 25, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238); Stereo Pan Control moved to the Window menu (#285)
+        CHECK (fxMenu.getNumItems() == 26, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Compressor / Limiter (#323); Stereo Pan Control moved to the Window menu (#285)
 #else
-        CHECK (fxMenu.getNumItems() == 24, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238); Stereo Pan Control moved to the Window menu (#285)
+        CHECK (fxMenu.getNumItems() == 25, "Effects menu lists the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Compressor / Limiter (#323); Stereo Pan Control moved to the Window menu (#285)
 #endif
     }
     app.settings.splitConfig = { { 0, 1 } };   // ch1 -> new ch2 (the old F12 behaviour)
@@ -26190,9 +26190,9 @@ static void testTrackAxisPlacement()
     CHECK (editMenu.getNumItems() == 13, "Edit menu includes the Resample item");
     const juce::PopupMenu fxMenu = win->getMenuForIndex (4, "Effects");
 #if defined(SC_ENABLE_AI) && SC_ENABLE_AI
-    CHECK (fxMenu.getNumItems() == 25, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238); Stereo Pan Control moved to the Window menu (#285)
+    CHECK (fxMenu.getNumItems() == 26, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Blind Source Separation (#68), Reverberation Analysis, Generate AI (#131), Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Compressor / Limiter (#323); Stereo Pan Control moved to the Window menu (#285)
 #else
-    CHECK (fxMenu.getNumItems() == 24, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238); Stereo Pan Control moved to the Window menu (#285)
+    CHECK (fxMenu.getNumItems() == 25, "Effects menu includes the invert/stretch/cat-time-scale/eq/envelope + split + generate + super-res items");   // + Directionality Extractor (#185), Coherence Extractor (#236), Generate Speech (#238), Compressor / Limiter (#323); Stereo Pan Control moved to the Window menu (#285)
 #endif
 
     app.settings.trackAxisOnRight = false;
@@ -32143,6 +32143,7 @@ static void testWriteDataToNewChannels()
 #include "regression/config_view_260.inc"   // Window > Configuration: Colors / View tabs, the View menu toggles, F9 toggles (#260)
 #include "regression/stored_menu_246.inc"   // Frequency Analysis stored curves' right-click menu, opacity sliders (#246)
 #include "regression/coherence_236.inc"     // Effects > Coherence Extractor: coherent / incoherent parts (#236)
+#include "regression/compressor_323.inc"    // Effects > Compressor / Limiter: curve, time response, limiter, window (#323)
 #include "regression/record_237.inc"        // Record into the open file from the playhead, one undo step (#237)
 #include "regression/music_233.inc"         // Music Sheet: no track without notes, play button on the left, Alt = pitch only (#233)
 #include "regression/stereo_pan_247.inc"    // Effects > Stereo Pan Control: the map, keyframes, moving the sound (#247)
@@ -32501,6 +32502,13 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("colour map: follows the open file's channel count (#293)", testColourMapFollowsChannels293);
     SC_RUN_TEST ("coherence extractor: the split (#236)", testCoherenceExtract236);
     SC_RUN_TEST ("coherence extractor: the window (#236)", testCoherenceWindow236);
+    SC_RUN_TEST ("compressor: the static curve, the settings, the presets (#323)", testCompressorCurve323);
+    SC_RUN_TEST ("compressor: remap amplitude only (#323)", testCompressorInstant323);
+    SC_RUN_TEST ("compressor: the time response and the detector (#323)", testCompressorTime323);
+    SC_RUN_TEST ("compressor: the limiter (#323)", testLimiter323);
+    SC_RUN_TEST ("compressor: the edit, the action step, the command (#323)", testCompressorEdit323);
+    SC_RUN_TEST ("compressor: the window (#323)", testCompressorWindow323);
+    SC_RUN_TEST ("compressor: bench (#323)", testCompressorBench323);
     SC_RUN_TEST ("recording: take helpers, channels and rate (#237)", testRecordTakeHelpers237);
     SC_RUN_TEST ("recording: into the open file from the playhead, one undo step (#237)", testRecordIntoFile237);
     SC_RUN_TEST ("stereo pan control: the model, locating, moving (#247)", testStereoPanModel247);

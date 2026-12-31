@@ -18,6 +18,7 @@
 #include "PitchCorrect.h"      // the Music Sheet's Autotune (the #227 review)
 #include "RecordTake.h"        // recording into the open file (issue #237)
 #include "PanControl.h"        // Effects > Stereo Pan Control (issue #247)
+#include "Dynamics.h"          // Effects > Compressor / Limiter (issue #323)
 #include <vector>
 #include <memory>
 #include <functional>
@@ -1490,6 +1491,15 @@ public:
         ascending time and a flat curve is a no-op. One undoable step. */
     bool applyEnvelope (const std::vector<sc::env::EnvPoint>& pts,
                         std::string* errOut = nullptr);
+
+    /** Effects > Compressor / Limiter... (issue #323, include/Dynamics.h): on
+        the visible channels of dynamicsRange(). With a spectral selection only
+        the selected sound is compressed, by its own level. One undoable step;
+        settings that change nothing (1:1) record none. */
+    bool applyDynamics (const sc::dyn::Params& params, std::string* errOut = nullptr);
+    /** The samples applyDynamics works on: the spectral selection's time
+        extent, else the time selection, else the whole file. */
+    juce::Range<int64_t> dynamicsRange();
 
     /** Effects > Generate ...: replaces the active spectral selection region,
         or the time selection if there is one; with neither present it inserts
