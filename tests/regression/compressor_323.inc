@@ -13,7 +13,7 @@ namespace comp323
     constexpr double kRate = 48000.0;
 
     static double db (double a) { return 20.0 * std::log10 (std::max (1e-12, std::abs (a))); }
-    static bool near (double a, double b, double tol) { return std::abs (a - b) <= tol; }
+    static bool within (double a, double b, double tol) { return std::abs (a - b) <= tol; }
 
     static void run (std::vector<std::vector<float>>& x, const Params& p, std::vector<int> affected = {}, double rate = kRate,
                      int64_t begin = 0, int64_t end = -1)
@@ -61,15 +61,15 @@ static void testCompressorCurve323()
     namespace dy = sc::dyn;
     Params p;
     p.knee = 0.0;   // -20 dBFS, 4:1
-    CHECK (near (dy::transferDb (p, -30), -30, 1e-9) && near (dy::transferDb (p, -20), -20, 1e-9) && near (dy::transferDb (p, 0), -15, 1e-9),
+    CHECK (within (dy::transferDb (p, -30), -30, 1e-9) && within (dy::transferDb (p, -20), -20, 1e-9) && within (dy::transferDb (p, 0), -15, 1e-9),
            "#323 curve: 1:1 under the threshold, 4:1 over it");
     p.ratio = dy::kInfiniteRatio;
-    CHECK (near (dy::transferDb (p, 0), -20, 1e-9) && near (dy::transferDb (p, 12), -20, 1e-9), "#323 curve: an infinite ratio lets nothing over");
+    CHECK (within (dy::transferDb (p, 0), -20, 1e-9) && within (dy::transferDb (p, 12), -20, 1e-9), "#323 curve: an infinite ratio lets nothing over");
 
     // The knee: continuous, between the two lines, its ends on them.
     p.ratio = 4.0;
     p.knee = 10.0;
-    CHECK (near (dy::curveDb (p, -25), -25, 1e-9) && near (dy::curveDb (p, -15), -20 + 5.0 / 4.0, 1e-9), "#323 curve: the knee's ends are on the lines");
+    CHECK (within (dy::curveDb (p, -25), -25, 1e-9) && within (dy::curveDb (p, -15), -20 + 5.0 / 4.0, 1e-9), "#323 curve: the knee's ends are on the lines");
     bool smooth = true;
     for (double x = -30; x < 0; x += 0.01)
     {
@@ -81,28 +81,28 @@ static void testCompressorCurve323()
     // Make-up, automatic make-up, mix, ceiling.
     p.knee = 0.0;
     p.makeup = 5.0;
-    CHECK (near (dy::transferDb (p, -40), -35, 1e-9), "#323 curve: the make-up gain moves the whole curve");
+    CHECK (within (dy::transferDb (p, -40), -35, 1e-9), "#323 curve: the make-up gain moves the whole curve");
     p.autoMakeup = true;
-    CHECK (near (dy::makeupDb (p), 15, 1e-9) && near (dy::transferDb (p, 0), 0, 1e-9), "#323 curve: automatic make-up: full scale stays full scale");
+    CHECK (within (dy::makeupDb (p), 15, 1e-9) && within (dy::transferDb (p, 0), 0, 1e-9), "#323 curve: automatic make-up: full scale stays full scale");
     p.autoMakeup = false;
     p.makeup = 0.0;
     p.mix = 50.0;
-    CHECK (near (dy::transferDb (p, 0), db (0.5 + 0.5 * std::pow (10.0, -15.0 / 20.0)), 1e-9) && dy::transferDb (p, -40) == -40.0,
+    CHECK (within (dy::transferDb (p, 0), db (0.5 + 0.5 * std::pow (10.0, -15.0 / 20.0)), 1e-9) && dy::transferDb (p, -40) == -40.0,
            "#323 curve: the mix adds the untouched sound");
     p.mix = 100.0;
     p.limiter = true;
     p.ceiling = -18.0;
-    CHECK (near (dy::transferDb (p, 0), -18, 1e-9) && near (dy::transferDb (p, -19), -19.75, 1e-9), "#323 curve: nothing over the ceiling");
+    CHECK (within (dy::transferDb (p, 0), -18, 1e-9) && within (dy::transferDb (p, -19), -19.75, 1e-9), "#323 curve: nothing over the ceiling");
 
     // Points: lines between them, the gain kept before the first, the last
     // line carried on after the last.
     Params q;
     q.curve = Params::Curve::Points;
     q.points = { { -60, -80 }, { -40, -40 }, { 0, -20 } };
-    CHECK (near (dy::curveDb (q, -50), -60, 1e-9) && near (dy::curveDb (q, -20), -30, 1e-9) && near (dy::curveDb (q, -70), -90, 1e-9)
-               && near (dy::curveDb (q, 10), -15, 1e-9), "#323 curve: the points' lines and what is beyond them");
+    CHECK (within (dy::curveDb (q, -50), -60, 1e-9) && within (dy::curveDb (q, -20), -30, 1e-9) && within (dy::curveDb (q, -70), -90, 1e-9)
+               && within (dy::curveDb (q, 10), -15, 1e-9), "#323 curve: the points' lines and what is beyond them");
     q.points = { { -10, -10 }, { -5, 5 } };
-    CHECK (near (dy::curveDb (q, 5), 15, 1e-9), "#323 curve: beyond the last point, 1:1 at most");
+    CHECK (within (dy::curveDb (q, 5), 15, 1e-9), "#323 curve: beyond the last point, 1:1 at most");
     CHECK (dy::isIdentity ([] { Params i; i.ratio = 1.0; return i; }()) && ! dy::isIdentity (Params())
                && dy::isIdentity ([] { Params i; i.mix = 0.0; return i; }()), "#323 curve: settings that change nothing are told");
     // The points a ratio curve is turned into follow it.
@@ -195,28 +195,28 @@ static void testCompressorTime323()
     p.knee = 0.0; p.ratio = sc::dyn::kInfiniteRatio; p.attack = 20.0; p.release = 200.0;   // -20 dBFS
     std::vector<std::vector<float>> x { step };
     run (x, p);
-    CHECK (near (gainAt (x[0], 499), 0.0, 1e-6) && near (gainAt (x[0], 1499), -20.0, 0.05), "#323 time: settles on the static curve");
+    CHECK (within (gainAt (x[0], 499), 0.0, 1e-6) && within (gainAt (x[0], 1499), -20.0, 0.05), "#323 time: settles on the static curve");
     // After one time constant the level has done 63.2 % of the step.
-    CHECK (near (gainAt (x[0], 520), -20.0 - db (0.01 + 0.99 * 0.6321), 0.1), "#323 time: attack 20 ms: " + juce::String (gainAt (x[0], 520), 2) + " dB at 20 ms");
+    CHECK (within (gainAt (x[0], 520), -20.0 - db (0.01 + 0.99 * 0.6321), 0.1), "#323 time: attack 20 ms: " + juce::String (gainAt (x[0], 520), 2) + " dB at 20 ms");
     CHECK (gainAt (x[0], 500.1) > -1.0, "#323 time: the attack lets the start of the sound through");
     Params q = p;
     q.attack = 0.0;
     x = { step };
     run (x, q);
-    CHECK (near (gainAt (x[0], 1700), -20.0 - db (0.3679), 0.1), "#323 time: release 200 ms: " + juce::String (gainAt (x[0], 1700), 2) + " dB at 200 ms");
-    CHECK (near (gainAt (x[0], 3400), 0.0, 1e-6), "#323 time: released at the end");
+    CHECK (within (gainAt (x[0], 1700), -20.0 - db (0.3679), 0.1), "#323 time: release 200 ms: " + juce::String (gainAt (x[0], 1700), 2) + " dB at 200 ms");
+    CHECK (within (gainAt (x[0], 3400), 0.0, 1e-6), "#323 time: released at the end");
 
     // Hold: the reduction stays that long first.
     q.hold = 300.0;
     x = { step };
     run (x, q);
-    CHECK (near (gainAt (x[0], 1790), -20.0, 1e-3) && gainAt (x[0], 2000) > -13.0, "#323 time: hold 300 ms");
+    CHECK (within (gainAt (x[0], 1790), -20.0, 1e-3) && gainAt (x[0], 2000) > -13.0, "#323 time: hold 300 ms");
     // Look-ahead: down before the sound, not after its start.
     q = p;
     q.attack = 2.0; q.lookAhead = 15.0;
     x = { step };
     run (x, q);
-    CHECK (near (gainAt (x[0], 500), -20.0, 0.1) && gainAt (x[0], 480) > -0.01, "#323 time: look-ahead: ready when the sound comes: " + juce::String (gainAt (x[0], 500), 2));
+    CHECK (within (gainAt (x[0], 500), -20.0, 0.1) && gainAt (x[0], 480) > -0.01, "#323 time: look-ahead: ready when the sound comes: " + juce::String (gainAt (x[0], 500), 2));
 
     // No attack, release, hold or look-ahead on one channel: the instant remapping.
     q = p;
@@ -252,7 +252,7 @@ static void testCompressorTime323()
     std::vector<std::vector<float>> rms { sine }, pk { sine };
     run (rms, q);
     run (pk, p);
-    CHECK (near (db (peak (rms[0], at (900))), -20.0 + 3.01, 0.15) && near (db (peak (pk[0], at (900))), -20.0, 0.25),
+    CHECK (within (db (peak (rms[0], at (900))), -20.0 + 3.01, 0.15) && within (db (peak (pk[0], at (900))), -20.0, 0.25),
            "#323 detector: RMS " + juce::String (db (peak (rms[0], at (900))), 2) + ", peak " + juce::String (db (peak (pk[0], at (900))), 2) + " dBFS");
 
     // The detector's low cut: a 50 Hz tone no longer pulls the level down.
@@ -261,13 +261,13 @@ static void testCompressorTime323()
     q.lowCut = 1000.0;
     pk = { sine };
     run (pk, q);
-    CHECK (near (db (peak (pk[0], at (500))), 0.0, 0.01), "#323 detector: low cut");
+    CHECK (within (db (peak (pk[0], at (500))), 0.0, 0.01), "#323 detector: low cut");
     q.lowCut = 0.0;
     q.highCut = 10.0;
     for (size_t i = 0; i < sine.size(); ++i) sine[i] = (float) std::sin (2.0 * juce::MathConstants<double>::pi * 2000.0 * (double) i / kRate);
     pk = { sine };
     run (pk, q);
-    CHECK (near (db (peak (pk[0], at (500))), 0.0, 0.01), "#323 detector: high cut");
+    CHECK (within (db (peak (pk[0], at (500))), 0.0, 0.01), "#323 detector: high cut");
 
     // Linked, each by itself, a key channel that is not changed.
     std::vector<float> loud, quiet;
@@ -275,20 +275,20 @@ static void testCompressorTime323()
     level (quiet, 0, at (500), 0.05);
     x = { loud, quiet };
     run (x, p);
-    CHECK (near (db (x[0].back()), -20, 0.05) && near (db (x[1].back()) - db (0.05), -20, 0.05), "#323 channels: linked: the same gain on both");
+    CHECK (within (db (x[0].back()), -20, 0.05) && within (db (x[1].back()) - db (0.05), -20, 0.05), "#323 channels: linked: the same gain on both");
     q = p;
     q.linked = false;
     x = { loud, quiet };
     run (x, q);
-    CHECK (near (db (x[0].back()), -20, 0.05) && x[1] == quiet, "#323 channels: each by itself: the quiet one stays");
+    CHECK (within (db (x[0].back()), -20, 0.05) && x[1] == quiet, "#323 channels: each by itself: the quiet one stays");
     q.keyChannel = 0;
     x = { loud, quiet };
     run (x, q, { 1 });
-    CHECK (x[0] == loud && near (db (x[1].back()) - db (0.05), -20, 0.05), "#323 channels: channel 1 turns channel 2 down and stays as it is");
+    CHECK (x[0] == loud && within (db (x[1].back()) - db (0.05), -20, 0.05), "#323 channels: channel 1 turns channel 2 down and stays as it is");
     q.keyChannel = 7;   // no such channel: the changed ones
     x = { loud, quiet };
     run (x, q);
-    CHECK (near (db (x[0].back()), -20, 0.05) && x[1] == quiet, "#323 channels: a key channel the file has not");
+    CHECK (within (db (x[0].back()), -20, 0.05) && x[1] == quiet, "#323 channels: a key channel the file has not");
 
     // A range in the middle: nothing outside it moves, and it gets what the
     // whole file would.
@@ -315,8 +315,8 @@ static void testCompressorTime323()
     level (g, at (600), at (1200), 0.0005);
     x = { g };
     run (x, gate);
-    CHECK (near (db (x[0][at (290)] / g[at (290)]), -40, 0.1) && near (db (x[0][at (590)] / g[at (590)]), 0, 0.01)
-               && near (db (x[0][at (1190)] / g[at (1190)]), -40, 0.1), "#323 points: a gate closes on the quiet parts and opens on the loud one");
+    CHECK (within (db (x[0][at (290)] / g[at (290)]), -40, 0.1) && within (db (x[0][at (590)] / g[at (590)]), 0, 0.01)
+               && within (db (x[0][at (1190)] / g[at (1190)]), -40, 0.1), "#323 points: a gate closes on the quiet parts and opens on the loud one");
 
     // Odd input: silence, not-a-numbers, one sample, an empty range.
     std::vector<std::vector<float>> odd { std::vector<float> (2000, 0.0f) };
@@ -377,7 +377,7 @@ static void testLimiter323()
     for (size_t i = 1; i < tone.size(); ++i)
         jump = std::max (jump, (double) std::abs (std::abs (x[0][i] / tone[i]) - std::abs (x[0][i - 1] / tone[i - 1])));
     CHECK (jump < 0.01 && std::abs (x[0][at (200)]) <= top + 1e-6, "#323 limiter: the gain has no step: " + juce::String (jump, 5));
-    CHECK (near (db (x[0][at (190)] / tone[at (190)]), 0.0, 1e-9) && near (db (x[0][at (390)] / tone[at (390)]), 0.0, 0.05),
+    CHECK (within (db (x[0][at (190)] / tone[at (190)]), 0.0, 1e-9) && within (db (x[0][at (390)] / tone[at (390)]), 0.0, 0.05),
            "#323 limiter: the gain is back to 1 around the peak");
 
     // Peaks between the samples: a tone at a quarter of the rate, sampled 45
@@ -385,7 +385,7 @@ static void testLimiter323()
     std::vector<float> between (at (300));
     for (size_t i = 0; i < between.size(); ++i)
         between[i] = (float) (1.2 * std::sin (juce::MathConstants<double>::halfPi * (double) i + juce::MathConstants<double>::pi / 4));
-    CHECK (near (sc::dyn::truePeakDb (between.data(), (int64_t) between.size()), db (1.2), 0.15), "#323 true peak: measured: "
+    CHECK (within (sc::dyn::truePeakDb (between.data(), (int64_t) between.size()), db (1.2), 0.15), "#323 true peak: measured: "
                + juce::String (sc::dyn::truePeakDb (between.data(), (int64_t) between.size()), 2));
     x = { between };
     run (x, p);
@@ -422,9 +422,9 @@ static void testLimiter323()
     out = in;
     for (auto& v : out[0]) v *= 0.5f;
     const auto o = sc::dyn::overview (in, out, { 0 }, 10);
-    CHECK (o.columns.size() == 10 && ! o.columns[2].sound && o.columns[7].sound && near (o.columns[7].inDb, db (0.5), 1e-3)
-               && near (o.columns[7].outDb, db (0.25), 1e-3) && near (o.columns[7].gainDb, -6.02, 0.01) && near (o.minGainDb, -6.02, 0.01)
-               && near (o.maxGainDb, -6.02, 0.01) && near (o.rmsInDb, db (0.5) - 3.01, 0.01), "#323 overview: levels and gain per column");
+    CHECK (o.columns.size() == 10 && ! o.columns[2].sound && o.columns[7].sound && within (o.columns[7].inDb, db (0.5), 1e-3)
+               && within (o.columns[7].outDb, db (0.25), 1e-3) && within (o.columns[7].gainDb, -6.02, 0.01) && within (o.minGainDb, -6.02, 0.01)
+               && within (o.maxGainDb, -6.02, 0.01) && within (o.rmsInDb, db (0.5) - 3.01, 0.01), "#323 overview: levels and gain per column");
     CHECK (o.histogram[(size_t) (std::floor (db (0.5)) + 120)] == 1.0f, "#323 overview: the samples' levels");
 }
 
@@ -450,7 +450,7 @@ static void testCompressorEdit323()
         CHECK (app.applyDynamics (p, &err) && app.doc()->undo.undoSize() == depth + 1, "#323 edit: one undo step: " + juce::String (err));
         CHECK (app.doc()->undo.lastRecorded().description == "Amplitude remapping applied", "#323 edit: its name");
         auto l2 = read (eng, 0);
-        CHECK (near (std::abs (l2[6000]), 0.1, 1e-5) && l2[3999] == l[3999] && l2[8000] == l[8000] && read (eng, 1) == r,
+        CHECK (within (std::abs (l2[6000]), 0.1, 1e-5) && l2[3999] == l[3999] && l2[8000] == l[8000] && read (eng, 1) == r,
                "#323 edit: the selection of the shown channel only");
         app.undoStep();
         CHECK (read (eng, 0) == l, "#323 edit: undone, bit for bit");
@@ -470,7 +470,7 @@ static void testCompressorEdit323()
         CHECK (app.doc()->undo.lastRecorded().description == "Compressor applied", "#323 edit: a compressor's name");
         l2 = read (eng, 0);
         const auto r2 = read (eng, 1);
-        CHECK (near (db (l2[15000]), -20.0 + (db (0.8) + 20.0) / 4.0, 0.05) && near (db (l2[15000] / r2[15000]), db (2.0), 1e-3),
+        CHECK (within (db (l2[15000]), -20.0 + (db (0.8) + 20.0) / 4.0, 0.05) && within (db (l2[15000] / r2[15000]), db (2.0), 1e-3),
                "#323 edit: both channels, their balance kept");
         app.undoStep();
 
@@ -519,7 +519,7 @@ static void testCompressorEdit323()
             }
             return std::hypot (re, im) / 2000.0;
         };
-        CHECK (near (tone (out, 500.0), 0.4, 0.004) && near (tone (out, 2500.0), 0.1, 0.005),
+        CHECK (within (tone (out, 500.0), 0.4, 0.004) && within (tone (out, 2500.0), 0.1, 0.005),
                "#323 edit: 500 Hz stays, 2500 Hz goes to -20 dBFS: " + juce::String (tone (out, 500.0), 3) + ", " + juce::String (tone (out, 2500.0), 3));
     }
     wav.deleteFile();
@@ -586,20 +586,20 @@ static void testCompressorWindow323()
 
         // The handles of the curve.
         drag (handle (CurveGraph::Handle::Threshold), { curve.xOf (-40.0), 100.0f });
-        CHECK (near (v->params().threshold, -40.0, 0.4) && near (v->thresholdSlider().getValue(), v->params().threshold, 0.06),
+        CHECK (within (v->params().threshold, -40.0, 0.4) && within (v->thresholdSlider().getValue(), v->params().threshold, 0.06),
                "#323 graph: the threshold dragged: " + juce::String (v->params().threshold, 1));
         drag (handle (CurveGraph::Handle::Ratio), { curve.xOf (0.0), curve.yOf (-20.0) });   // (-40 -> 0) gives (-40 -> -20)
-        CHECK (near (v->params().ratio, 2.0, 0.1), "#323 graph: the ratio dragged: " + juce::String (v->params().ratio, 2));
+        CHECK (within (v->params().ratio, 2.0, 0.1), "#323 graph: the ratio dragged: " + juce::String (v->params().ratio, 2));
         drag (handle (CurveGraph::Handle::Ratio), { curve.xOf (0.0), curve.yOf (-45.0) });
         CHECK (v->params().ratio == sc::dyn::kInfiniteRatio && v->ratioSlider().getTextFromValue (v->ratioSlider().getValue()) == "inf:1",
                "#323 graph: down to an infinite ratio");
         const double knee = v->params().knee;
         const auto k = handle (CurveGraph::Handle::Knee);
         drag (k, { k.x + curve.xOf (5.0) - curve.xOf (0.0), k.y });
-        CHECK (near (v->params().knee, knee + 10.0, 0.8), "#323 graph: the knee dragged: " + juce::String (v->params().knee, 1));
+        CHECK (within (v->params().knee, knee + 10.0, 0.8), "#323 graph: the knee dragged: " + juce::String (v->params().knee, 1));
         const auto m = handle (CurveGraph::Handle::Makeup);
         drag (m, { m.x, m.y - (curve.yOf (0.0) - curve.yOf (6.0)) });
-        CHECK (near (v->params().makeup, 6.0, 0.4) && near (v->makeupSlider().getValue(), v->params().makeup, 0.06), "#323 graph: the make-up gain dragged");
+        CHECK (within (v->params().makeup, 6.0, 0.4) && within (v->makeupSlider().getValue(), v->params().makeup, 0.06), "#323 graph: the make-up gain dragged");
         // A click without moving changes nothing; a double-click puts the default back.
         const auto still = v->params();
         drag (handle (CurveGraph::Handle::Threshold), handle (CurveGraph::Handle::Threshold));
@@ -611,15 +611,15 @@ static void testCompressorWindow323()
         v->limiterToggle().triggerClick();
         CHECK (scPumpUntil ([&v] { return v->params().limiter; }), "#323 window: the limiter on");
         drag ({ curve.plot().getX() + 40.0f, curve.yOf (v->params().ceiling) }, { curve.plot().getX() + 40.0f, curve.yOf (-10.0) });
-        CHECK (near (v->params().ceiling, -10.0, 0.4), "#323 graph: the ceiling dragged: " + juce::String (v->params().ceiling, 1));
+        CHECK (within (v->params().ceiling, -10.0, 0.4), "#323 graph: the ceiling dragged: " + juce::String (v->params().ceiling, 1));
         auto& levels = v->levelGraph();
         levels.mouseDown (mkMouse (levels, 200, juce::roundToInt (levels.yOf (-20.0)), juce::ModifierKeys::leftButtonModifier));
         levels.mouseDrag (mkMouse (levels, 200, juce::roundToInt (levels.yOf (-30.0)), juce::ModifierKeys::leftButtonModifier));
         levels.mouseUp (mkMouse (levels, 200, juce::roundToInt (levels.yOf (-30.0)), {}));
-        CHECK (near (v->params().threshold, -30.0, 0.5), "#323 levels: the threshold dragged: " + juce::String (v->params().threshold, 1));
+        CHECK (within (v->params().threshold, -30.0, 0.5), "#323 levels: the threshold dragged: " + juce::String (v->params().threshold, 1));
         levels.mouseDown (mkMouse (levels, juce::roundToInt (levels.plot().getCentreX()), juce::roundToInt (levels.yOf (-60.0)), juce::ModifierKeys::leftButtonModifier));
         levels.mouseUp (mkMouse (levels, juce::roundToInt (levels.plot().getCentreX()), juce::roundToInt (levels.yOf (-60.0)), {}));
-        CHECK (near (app.playhead, 2.0, 0.02), "#323 levels: a click moves the playhead");
+        CHECK (within (app.playhead, 2.0, 0.02), "#323 levels: a click moves the playhead");
 
         // Custom points: from the curve shown; add, drag, type, remove.
         v->resetButton().triggerClick();
@@ -627,13 +627,13 @@ static void testCompressorWindow323()
         v->shapeCombo().setSelectedId (2, juce::sendNotificationSync);
         const size_t count = v->params().points.size();
         CHECK (v->params().curve == Params::Curve::Points && count >= 5 && ! v->thresholdSlider().isEnabled()
-                   && near (sc::dyn::transferDb (v->params(), 0.0), -15.0, 0.1), "#323 points: start from the ratio's curve");
+                   && within (sc::dyn::transferDb (v->params(), 0.0), -15.0, 0.1), "#323 points: start from the ratio's curve");
         drag ({ curve.xOf (-60.0), curve.yOf (-30.0) }, { curve.xOf (-60.0), curve.yOf (-30.0) });
-        CHECK (v->params().points.size() == count + 1 && near (sc::dyn::transferDb (v->params(), -60.0), -30.0, 0.5), "#323 points: a click adds one");
+        CHECK (v->params().points.size() == count + 1 && within (sc::dyn::transferDb (v->params(), -60.0), -30.0, 0.5), "#323 points: a click adds one");
         const auto pointAt = [&] (size_t i) { const auto& q = v->params().points[i]; return juce::Point<float> (curve.xOf (q.in), curve.yOf (q.out)); };
         drag (pointAt (1), { curve.xOf (-50.0), curve.yOf (-70.0) });
-        CHECK (near (v->params().points[1].in, -50.0, 0.4) && near (v->params().points[1].out, -70.0, 0.4), "#323 points: dragged");
-        v->pointForTests = [] (double& in, double& out) { CHECK (near (in, -50.0, 0.4), "#323 points: the dialog has its levels"); in = -55.0; out = -65.0; return true; };
+        CHECK (within (v->params().points[1].in, -50.0, 0.4) && within (v->params().points[1].out, -70.0, 0.4), "#323 points: dragged");
+        v->pointForTests = [] (double& in, double& out) { CHECK (within (in, -50.0, 0.4), "#323 points: the dialog has its levels"); in = -55.0; out = -65.0; return true; };
         curve.mouseDoubleClick (mkMouse (curve, juce::roundToInt (pointAt (1).x), juce::roundToInt (pointAt (1).y), {}, 2));
         CHECK (v->params().points[1] == (sc::dyn::CurvePoint { -55.0, -65.0 }), "#323 points: a double-click types its levels");
         curve.mouseDown (mkMouse (curve, juce::roundToInt (pointAt (1).x), juce::roundToInt (pointAt (1).y), juce::ModifierKeys::rightButtonModifier));
@@ -664,7 +664,7 @@ static void testCompressorWindow323()
         v->refresh();
         CHECK (settle() && v->rangeText().startsWith ("Selection: 1.000 - 3.000 s"), "#323 window: the selection: " + v->rangeText());
         const auto solo = v->rendered();
-        CHECK (solo != nullptr && solo->data.size() == 2 && solo->data[0].size() == 32000 && near (solo->offsetSecs, 1.0, 1e-9), "#323 preview: 2 s of both channels");
+        CHECK (solo != nullptr && solo->data.size() == 2 && solo->data[0].size() == 32000 && within (solo->offsetSecs, 1.0, 1e-9), "#323 preview: 2 s of both channels");
         if (const auto dir = juce::SystemStats::getEnvironmentVariable ("SC_COMP323_SNAPSHOT", {}); dir.isNotEmpty())
         {
             juce::File (dir).createDirectory();
@@ -699,15 +699,15 @@ static void testCompressorWindow323()
         const auto wantedPeak = [] (const std::vector<float>& x, size_t from) { return peak (x, from, from + 5120); };
         const auto original = read (eng, 0);
         v->startListening();
-        CHECK (v->isListening() && eng.isPlaying() && eng.isLooping() && eng.hasSoloAudio() && near (eng.loopRange().getStart(), 1.0, 1e-9),
+        CHECK (v->isListening() && eng.isPlaying() && eng.isLooping() && eng.hasSoloAudio() && within (eng.loopRange().getStart(), 1.0, 1e-9),
                "#323 listen: loops the selection through the effect");
         const float g = eng.gain();
-        CHECK (near (playedPeak(), g * wantedPeak (v->rendered()->data[0], 24000), 1e-3), "#323 listen: the processed sound is heard");
+        CHECK (within (playedPeak(), g * wantedPeak (v->rendered()->data[0], 24000), 1e-3), "#323 listen: the processed sound is heard");
         v->setOriginal (true);
-        CHECK (near (playedPeak(), g * wantedPeak (original, 40000), 1e-3), "#323 listen: Original: the file's own sound");
+        CHECK (within (playedPeak(), g * wantedPeak (original, 40000), 1e-3), "#323 listen: Original: the file's own sound");
         v->setOriginal (false);
         v->thresholdSlider().setValue (-50.0, juce::sendNotificationSync);
-        CHECK (settle() && v->isListening() && near (playedPeak(), g * wantedPeak (v->rendered()->data[0], 24000), 1e-3), "#323 listen: follows a change");
+        CHECK (settle() && v->isListening() && within (playedPeak(), g * wantedPeak (v->rendered()->data[0], 24000), 1e-3), "#323 listen: follows a change");
         app.pause();
         CHECK (scPumpUntil ([&v] { return ! v->isListening(); }) && ! eng.hasSoloAudio() && ! eng.isLooping(), "#323 listen: ends with the transport, everything as before");
         CHECK (read (eng, 0) == original && app.doc()->undo.undoSize() == 0, "#323 listen: the file is not edited");
@@ -757,10 +757,10 @@ static void testCompressorWindow323()
         app.doc()->scale.unit = ScaleCalibration::Unit::Pascal;
         app.doc()->scale.fullScaleValue = 20.0;   // 120 dB-SPL at full scale
         v->refresh();
-        CHECK (settle() && v->scale().hi >= 10.0 && v->scale().unit == "dB-SPL" && near (v->scale().offset, 120.0, 1e-6), "#323 window: over full scale, calibrated: up to "
+        CHECK (settle() && v->scale().hi >= 10.0 && v->scale().unit == "dB-SPL" && within (v->scale().offset, 120.0, 1e-6), "#323 window: over full scale, calibrated: up to "
                    + juce::String (v->scale().hi, 1) + ", " + v->scale().unit + " " + juce::String (v->scale().offset, 2) + ", " + v->statsText());
         v->thresholdSlider().setValue (v->thresholdSlider().getValueFromText ("94 dB"), juce::sendNotificationSync);
-        CHECK (near (v->params().threshold, -26.0, 1e-6) && v->thresholdSlider().getTextFromValue (-26.0) == "94.0 dB", "#323 window: levels typed in the file's unit");
+        CHECK (within (v->params().threshold, -26.0, 1e-6) && v->thresholdSlider().getTextFromValue (-26.0) == "94.0 dB", "#323 window: levels typed in the file's unit");
         win.reset();   // open window, playing or not: it goes with the main one
     }
     CHECK (scAssertCounter().count.load() == assertsBefore, "#323: no JUCE assertion");
