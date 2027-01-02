@@ -250,6 +250,12 @@ void Application::loadSettings ()
     // Configuration > View > F9 toggles (issue #260): Both -> Waveform -> Spectrogram for a new user.
     settings.f9WaveformSpectrogramOnly = recentStore->getIntValue ("f9_two_views", 0) != 0;
     settings.textMacro = recentStore->getValue ("text_macro", {});   // issue #267
+    {   // The default unit (issue #325): none for a new user.
+        settings.defaultScale.unit = ScaleCalibration::unitFromKey (recentStore->getValue ("default_unit"));
+        const double v = recentStore->getDoubleValue ("default_full_scale", 1.0);
+        settings.defaultScale.fullScaleValue = ScaleCalibration::isDefaultFullScale (v) ? v : 1.0;
+        settings.saveDefaultUnit = recentStore->getIntValue ("save_default_unit", 0) != 0;
+    }
     // Configuration > View: a taskbar button per floating window (Windows; on for a new user).
     settings.floatingTaskbarIcons = recentStore->getIntValue ("floating_taskbar_icons", 1) != 0;
     // Selection > Size in Percentage (PR #203): off for a new user.
@@ -437,6 +443,9 @@ void Application::saveSettings ()
     recentStore->setValue ("show_transcript_indicators", settings.showTranscriptIndicators ? 1 : 0);
     recentStore->setValue ("f9_two_views", settings.f9WaveformSpectrogramOnly ? 1 : 0);
     recentStore->setValue ("text_macro", settings.textMacro);   // issue #267
+    recentStore->setValue ("default_unit", ScaleCalibration::unitKey (settings.defaultScale.unit));   // issue #325
+    recentStore->setValue ("default_full_scale", settings.defaultScale.fullScaleValue);
+    recentStore->setValue ("save_default_unit", settings.saveDefaultUnit ? 1 : 0);
     recentStore->setValue ("floating_taskbar_icons", settings.floatingTaskbarIcons ? 1 : 0);
     recentStore->setValue ("brush_size_percent", settings.brushSizeInPercent ? 1 : 0);
     recentStore->setValue ("smooth_line", settings.smoothLine ? 1 : 0);
@@ -601,6 +610,7 @@ uint64_t Application::beginSave (FileDoc& d, const juce::File& file)
 {
     const bool toSession = sc::session::isSessionFile (file);
     d.sessionAudioUnsaved = false;
+    keepDefaultUnits (d);   // issue #325
     if (&d == doc ())
         syncLinkedSessionFiles ();   // copies of one file are written identical
     if (toSession)
@@ -1006,6 +1016,64 @@ void Application::inheritSessionMeta (FileDoc& d)
         }
         d.altRef = ar;
     }
+    applyDefaultUnits (d);   // issue #325
+}
+
+// ---------------------------------------------------------------------------
+// Default unit (issue #325; Window > Configuration > View)
+// ---------------------------------------------------------------------------
+
+void Application::setDefaultUnits (ScaleCalibration::Unit unit, double fullScale)
+{
+    auto& def = settings.defaultScale;
+    if (! ScaleCalibration::isDefaultFullScale (fullScale)) fullScale = def.fullScaleValue;
+    if (def.unit == unit && juce::exactlyEqual (def.fullScaleValue, fullScale)) return;
+    def.unit = unit;
+    def.fullScaleValue = fullScale;
+    saveSettings();
+    refreshDefaultUnits();
+    if (onStateChange) onStateChange();
+}
+
+void Application::refreshDefaultUnits()
+{
+    for (auto& d : docs) applyDefaultUnits (*d);
+    if (doc() == nullptr)   // the axes the next new document starts with
+        sc::axes::applyDefaultUnits (axisEntries, settings.defaultScale);
+}
+
+bool Application::applyDefaultUnits (FileDoc& d)
+{
+    const auto& def = defaultUnitsFor (d);
+    if (d.axes.empty())   // not shown yet: activate() would build them from its scale
+    {
+        if (! def.isCalibrated() || ! d.scale.followsDefault()) return false;
+        d.axes = axesOf (d);
+    }
+    if (! sc::axes::applyDefaultUnits (d.axes, def)) return false;
+    if (&d == doc())
+    {
+        axisEntries = d.axes;
+        sc::axes::applyEntries (*this, axisEntries);
+    }
+    else
+        d.scale = sc::axes::calibrationOf (d.axes);
+    return true;
+}
+
+const ScaleCalibration& Application::defaultUnitsFor (const FileDoc& d) const
+{
+    return d.keptUnit.isCalibrated() ? d.keptUnit : settings.defaultScale;
+}
+
+void Application::keepDefaultUnits (FileDoc& d)
+{
+    if (! settings.saveDefaultUnit || d.scale.source != ScaleCalibration::Source::Default || ! d.scale.isCalibrated())
+        return;
+    d.keptUnit = d.scale;
+    d.keptUnit.source = ScaleCalibration::Source::File;
+    applyDefaultUnits (d);
+    d.metaDirty = true;   // until it is written: a save that fails leaves it to save
 }
 
 // ---------------------------------------------------------------------------
@@ -1014,24 +1082,9 @@ void Application::inheritSessionMeta (FileDoc& d)
 
 sc::axes::List Application::axesOf (const FileDoc& d)
 {
-    if (! d.axes.empty())
-        return d.axes;
-
-    // A file written before the Scale form: rebuild the entries from what it
-    // does carry (calibration, alternative references, custom frequency units)
-    // so nothing is lost, and fall back to the built-in defaults otherwise.
-    sc::axes::Legacy lg;
-    lg.scale = d.scale;
-    lg.specFreqScaleMode = d.altRef.freqScaleMode;
-    lg.specFreqFactor    = d.altRef.freqFactor;
-    for (const auto& r : d.altRef.altTimeRefs)
-        lg.altTime.push_back ({ r.name, { r.refMain, r.altValue } });
-    for (const auto& r : d.altRef.altFreqRefs)
-        lg.altFreq.push_back ({ r.name, { r.refMain, r.altValue } });
-
-    bool hadLegacy = false;
-    auto migrated = sc::axes::migrateLegacy (lg, hadLegacy);
-    return hadLegacy ? migrated : sc::axes::defaults();
+    // A file saved without axes of its own (nothing changed in the Scale form,
+    // or an older version): what its other fields stand for.
+    return d.axes.empty() ? d.axesFrom (d.scale) : d.axes;
 }
 
 void Application::applyAxisEntries()
@@ -1062,7 +1115,8 @@ bool Application::setAxisEntries (const sc::axes::List& next, const juce::String
 
     const auto previous = axisEntries;
     axisEntries = next;
-    d->axes     = next;
+    sc::axes::markUnitSource (previous, axisEntries, defaultUnitsFor (*d));   // issue #325
+    d->axes     = axisEntries;
     sc::axes::applyEntries (*this, axisEntries);
     pushActiveDocMetaTo (*d);   // keeps the legacy fields in step for older versions
 
@@ -1089,11 +1143,31 @@ int Application::rulerStackHeight() const
     return sc::axes::rulerStackHeight (*this);
 }
 
+// The axes of another file given to a document that is no copy of it (issue
+// #325): "no unit" was chosen for that file only, and with a default unit its
+// unit is not taken either.
+static void forgetUnitChoice (sc::axes::List& axes, const ScaleCalibration& defaultScale)
+{
+    using Source = ScaleCalibration::Source;
+    for (auto& e : axes)
+        if (e.kind == sc::axes::Kind::Amplitude)
+        {
+            if (defaultScale.isCalibrated()) e.source = Source::Default;
+            else if (sc::axes::calibrationUnit (e.units) == ScaleCalibration::Unit::None) e.source = Source::File;
+        }
+}
+
 void Application::pushActiveDocMetaTo (FileDoc& d)
 {
     // The axis entries are the document's own state: they carry the units,
     // offset, scale, order and visibility of every axis of the tracks.
     d.axes = axisEntries;
+    if (&d != doc())   // a new document: the active file's unit, else the default one (issue #325)
+    {
+        if (doc() == nullptr)
+            forgetUnitChoice (d.axes, settings.defaultScale);   // the axes are the last closed file's
+        applyDefaultUnits (d);
+    }
 
     sc::FreqAnalysisState fa;
     fa.axisMode = std::clamp (settings.fftAxisMode, 0, 5);
@@ -1166,6 +1240,7 @@ bool Application::setActiveDocMetaMode (sc::MetaMode mode)
     const bool embeds = sc::canEmbedMetadata (d->file);
     if (!embeds && mode == sc::MetaMode::Embedded)
         return false;   // the other formats cannot carry the metadata
+    keepDefaultUnits (*d);   // issue #325
 
     auto deleteLegacySidecars = [&] ()
     {
@@ -1235,6 +1310,7 @@ bool Application::saveActiveDocMeta (std::string* errOut)
 
     if (d->isSessionFile ())   // issue #301: the session file alone, no WAV is written
     {
+        keepDefaultUnits (*d);   // issue #325
         if (!d->writeSessionFile (d->file))
         {
             if (errOut != nullptr) *errOut = ("Could not write " + d->file.getFullPathName ()).toStdString ();
@@ -1251,6 +1327,7 @@ bool Application::saveActiveDocMeta (std::string* errOut)
             *errOut = "Only WAV, FLAC and WavPack files can carry embedded metadata.";
         return false;
     }
+    keepDefaultUnits (*d);   // issue #325
 
     auto makeEntry = [] (const char* id, bool adtlList,
                          std::string payload, bool present) -> RiffPatchEntry
@@ -4290,6 +4367,8 @@ bool Application::newFile (int numChans, double sampleRate)
     // Inherit the current session's display state so activating the new doc
     // doesn't reset the Frequency Analysis panel / axis calibrations.
     pushActiveDocMetaTo (*d);
+    forgetUnitChoice (d->axes, settings.defaultScale);   // blank: no unit of its own yet
+    applyDefaultUnits (*d);
 
     docs.push_back (std::move (d));
     activate ((int) docs.size() - 1);   // fires onActiveDocChanged -> UI sync
@@ -6249,6 +6328,7 @@ void Application::restorePatchSideState (FileDoc* d, const Patch& p, bool isRedo
         // An edit of the Scale form: restore the axis entries and re-derive
         // the session's display state from them.
         d->axes     = isRedo ? p.newAxes : p.oldAxes;
+        sc::axes::applyDefaultUnits (d->axes, defaultUnitsFor (*d));   // it may have changed since (issue #325)
         axisEntries = d->axes;
         sc::axes::applyEntries (*this, axisEntries);
     }

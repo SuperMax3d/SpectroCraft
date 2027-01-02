@@ -122,9 +122,9 @@ struct MetaBundle
     ScttData transcription;   // only serialised in external mode
 
     /** Axis entries of the Scale form (time / amplitude / frequency axes).
-        Written as the "axes" array; read back from it when present, otherwise
-        rebuilt from the legacy "scale" / "altRef" fields so existing files keep
-        their calibration and alternative scales (see sc::axes::migrateLegacy). */
+        Written as the "axes" array, unless the "scale" / "altRef" fields give
+        the same list back (sc::axes::toStore); without it the axes are rebuilt
+        from those fields (FileDoc::axesFrom). */
     std::vector<sc::axes::Entry> axes;
 
     // Tables panel: imported CSV tables with per-parameter alignment, plus
@@ -185,7 +185,8 @@ struct MetaBundle
     bool hasContent() const
     {
         return !markers.empty() || !selections.empty() || !drawings.empty()
-            || scale.isCalibrated() || !altRef.isDefault()
+            || (scale.isCalibrated() && scale.source != ScaleCalibration::Source::Default)
+            || scale.isChosenNone() || !altRef.isDefault()
             || !freqAnalysis.isDefault() || !tables.empty()
             || !videoTracks.empty() || !axes.empty() || session.isObject()
             || soundModel.isObject() || musicSheet.isObject()

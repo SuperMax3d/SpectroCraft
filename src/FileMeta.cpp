@@ -605,16 +605,20 @@ std::string serialiseBundle (const MetaBundle& b, bool includeTranscription, con
     if (b.micCompensation.isObject())
         root->setProperty ("micCompensation", b.micCompensation);
 
+    // A default unit (issue #325) is not the file's: written as no unit.
+    const ScaleCalibration own = b.scale.source == ScaleCalibration::Source::Default ? ScaleCalibration {} : b.scale;
     auto scale = new juce::DynamicObject();
-    scale->setProperty ("unit", static_cast<int> (b.scale.unit));
-    scale->setProperty ("fullScaleValue", b.scale.fullScaleValue);
-    if (!b.scale.channelFullScale.empty())
+    scale->setProperty ("unit", static_cast<int> (own.unit));
+    scale->setProperty ("fullScaleValue", own.fullScaleValue);
+    if (!own.channelFullScale.empty())
     {
         juce::Array<juce::var> arr;
-        for (const double v : b.scale.channelFullScale)
+        for (const double v : own.channelFullScale)
             arr.add (juce::var (v));
         scale->setProperty ("channelFullScale", arr);
     }
+    if (own.isChosenNone())
+        scale->setProperty ("noUnit", 1);   // chosen: no default unit either
     root->setProperty ("scale", scale);
 
     auto appendAltRefs = [] (const std::vector<AltScaleRefData>& list,
@@ -867,6 +871,8 @@ bool parseBundle (const juce::String& json, MetaBundle& out, std::string* errOut
                 for (const auto& item : *static_cast<const juce::Array<juce::var>*> (v.getArray()))
                     sc.channelFullScale.push_back (std::max (1e-30, static_cast<double> (item)));
         }
+        if (static_cast<int> (sp.getWithDefault ("noUnit", 0)) != 0 && ! sc.isCalibrated())
+            sc.source = ScaleCalibration::Source::User;   // issue #325
         out.scale = sc;
     }
 
@@ -934,9 +940,9 @@ bool parseBundle (const juce::String& json, MetaBundle& out, std::string* errOut
         out.altRef = ar;
     }
 
-    // Axis entries of the Scale form. When the document has none, the caller
-    // rebuilds them from the legacy calibration / alternative references above
-    // (Application::axesOf), so files written by older versions are unchanged.
+    // Axis entries of the Scale form. When the document has none, they are
+    // rebuilt from the calibration / alternative references above
+    // (FileDoc::axesFrom), so files written by older versions are unchanged.
     out.haveAxes = p.contains ("axes");
     {
         std::vector<sc::axes::Entry> ax;

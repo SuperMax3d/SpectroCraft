@@ -176,6 +176,7 @@ bool FileListPanel::applyScaleValues (FileDoc& d, ScaleCalibration::Unit unit,
 {
     if (unit == ScaleCalibration::Unit::None || vals.empty())
     {
+        d.scale.source = ScaleCalibration::Source::User;   // chosen for this file (issue #325)
         d.scale.unit = unit;
         d.scale.fullScaleValue = 0.0;
         d.scale.channelFullScale.clear();
@@ -189,6 +190,7 @@ bool FileListPanel::applyScaleValues (FileDoc& d, ScaleCalibration::Unit unit,
     for (size_t i = 1; i < vals.size() && same; ++i)
         if (vals[i] != vals[0]) same = false;
 
+    d.scale.source = ScaleCalibration::Source::User;
     d.scale.unit = unit;
     d.scale.fullScaleValue = vals[0];
     d.scale.channelFullScale.clear();

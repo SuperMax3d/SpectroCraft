@@ -33,20 +33,9 @@ void applyEntries (Application& app, const List& entries)
     // ---- Amplitude: the primary entry IS the file's calibration. ----
     if (auto* d = app.doc())
     {
-        if (const Entry* a = primary (entries, Kind::Amplitude))
-        {
-            d->scale.unit = calibrationUnit (a->units);
-            d->scale.fullScaleValue = (a->units >= 2) ? a->scaleFor (-1) : 0.0;
-            d->scale.channelFullScale.clear();
-            if (a->hasPerChannelScale() && a->units >= 2)
-                d->scale.channelFullScale = a->chanScale;
-            app.waveVScaleMode = (a->units == 0) ? 1 : (a->units == 1) ? 2 : 0;
-        }
-        else
-        {
-            d->scale = ScaleCalibration{};
-            app.waveVScaleMode = 1;
-        }
+        const Entry* a = primary (entries, Kind::Amplitude);
+        d->scale = calibrationOf (entries);
+        app.waveVScaleMode = (a == nullptr || a->units == 0) ? 1 : (a->units == 1) ? 2 : 0;
         d->altRef.altTimeRefs.clear();
         d->altRef.altFreqRefs.clear();
     }

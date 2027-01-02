@@ -32162,6 +32162,7 @@ static void testWriteDataToNewChannels()
 #include "regression/scale_307.inc"        // Time rulers in the axis' unit at every zoom, the Scale form as a dock panel (#307)
 #include "regression/report_311.inc"       // The Report panel: reports on pages, references, exports, AI control (#311)
 #include "regression/report_312.inc"       // Max's review of PR #312: title page, captions, header / footer, fields, taskbar icons
+#include "regression/default_unit_325.inc"  // Window > Configuration > View > Default unit: files without a unit of their own (#325)
 #include "regression/report_312b.inc"      // Max's second review of PR #312: header / footer on the page, logos, hidden captions
 
 
@@ -32483,6 +32484,11 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("top ruler: the window with the Music Sheet track (#295)", testRuler295Window);
     SC_RUN_TEST ("time rulers: the axis' unit at every zoom (#307)", testRulerLabels307);
     SC_RUN_TEST ("scale form: a dock panel, its place remembered (#307)", testScalePanel307);
+    SC_RUN_TEST ("default unit: files without a unit (#325)", testDefaultUnitFiles325);
+    SC_RUN_TEST ("default unit: the Scale form, undo, Cancel, sessions (#325)", testDefaultUnitScaleForm325);
+    SC_RUN_TEST ("default unit: when it is saved with a file (#325)", testDefaultUnitSaved325);
+    SC_RUN_TEST ("default unit: the time offset, unit and other axes saved with the file (#326)", testAxesSaved326);
+    SC_RUN_TEST ("default unit: the Configuration panel and AI control (#325)", testDefaultUnitPanel325);
     SC_RUN_TEST ("report: the model, markup, edits, JSON, places (#311)", testReportModel311);
     SC_RUN_TEST ("report: pages, contents, clicks, HTML and PDF (#311)", testReportLayout311);
     SC_RUN_TEST ("report: saved with the file, places follow the edits and undo (#311)", testReportFile311);
