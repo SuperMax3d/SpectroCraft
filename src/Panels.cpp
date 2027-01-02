@@ -7,6 +7,7 @@
 #include "HarmonicsDialog.h"   // Select Harmonics... settings (issue #219)
 #include "AlertGate.h"
 #include "Diagnostics.h"
+#include "FrequencyMarks.h"   // axes in 1/3 octaves and notes (issue #328)
 #include "WaveformView.h"   // formatFooterTime / parseTimeText (shared time text)
 #include "FFTHelpers.h"
 #include "OwningAlertWindow.h"   // dialogs with new-ed custom components
@@ -2325,6 +2326,8 @@ void FFTAnalysisView::paintCurveModes (juce::Graphics& g)
                         break;
                     }
             }
+            else if (unitTicks ([this] (double f) { return (float) freqToY (f); }, 14.0f, fTicks))
+                done = true;
             else
             {
                 // Nice values of the chosen frequency unit (displayed = k * Hz),
@@ -2582,6 +2585,8 @@ void FFTAnalysisView::buildFreqAxisTicks (std::vector<double>& freqTicks,
     // frequency it stands for (issue #54). 1/3 octave keeps its band centres.
     const double k = freqUnitK();
     const double dLo = fLo * k, dHi = fHi * k;
+    if (unitTicks ([this] (double f) { return (float) freqToX (f); }, 32.0f, freqTicks))
+        return;
     if (axisMode_ == 2)
     {
         // One grid line per 1/3-octave band centre.
@@ -2939,13 +2944,29 @@ double FFTAnalysisView::freqUnitK() const
     return k > 0.0 ? k : 1.0;
 }
 
+bool FFTAnalysisView::unitTicks (const std::function<float (double)>& pos, float labelGap, std::vector<double>& ticks) const
+{
+    const auto* e = freqUnitEntry();
+    if (e == nullptr || axisMode_ == 2 || ! sc::axes::hasMarks (e->units)) return false;
+    std::vector<double> found;
+    for (const auto& m : sc::axes::frequencyMarks (e->units, freqUnitK(), fLo_, fHi_, pos, labelGap))
+        if (m.label.isNotEmpty()) found.push_back (m.hz);
+    if (found.size() < 2) return false;
+    std::sort (found.begin(), found.end());
+    ticks = std::move (found);
+    return true;
+}
+
 juce::String FFTAnalysisView::freqTickLabel (double fHz) const
 {
     if (parameterXAxis())
         return sc::axes::formatTickNumber (fHz);   // the parameter's value, as is
     const double k = freqUnitK();
     const double d = fHz * k;
-    if (freqUnitEntry() != nullptr && axisMode_ != 2)
+    const auto* e = axisMode_ != 2 ? freqUnitEntry() : nullptr;
+    if (e != nullptr && e->units == sc::axes::kFreqNotes)
+        return sc::axes::noteText (d);
+    if (e != nullptr && e->units != sc::axes::kFreqThirdOctave)
         return sc::axes::formatTickNumber (d);           // the unit's plain number
     // Hz, compact: every digit of the tick ("1.25k", not "1.3k").
     if (std::abs (d) >= 1000.0) return sc::axes::formatTickNumber (d / 1000.0) + "k";
@@ -4682,7 +4703,7 @@ void FFTAnalysisView::copySpectrumToClipboard()
     auto appendAlts = [&] (juce::String& line, double freqHz)
     {
         for (const auto& e : freqSec)
-            line += sep + juce::String (sc::axes::displayValueFrequency (e, freqHz, nyq), 3);
+            line += sep + sc::axes::frequencyColumnValue (e, freqHz, nyq);
         for (const auto* r : altRefs)
             line += sep + juce::String (Application::altScaleValue (*r, freqHz), 3);
     };
@@ -4691,7 +4712,7 @@ void FFTAnalysisView::copySpectrumToClipboard()
     auto appendAltHeaders = [&] (juce::String& header, const juce::String& prefix)
     {
         for (const auto& e : freqSec)
-            header += sep + prefix + e.name;
+            header += sep + prefix + sc::axes::frequencyColumnName (e);
         for (const auto* r : altRefs)
             header += sep + prefix + r->name;
     };

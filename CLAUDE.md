@@ -103,6 +103,14 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   time, `MainWindow::openScaleForm`), applied through `Application::setAxisEntries`, saved whole
   with the file (`axes` in the metadata, `FileDoc::axesFrom` / `sc::axes::toStore` / `completeStored`; PR #326); behaviour and
   limits: `docs/scale-form.md`, tests `tests/regression/axes.inc`, `scale_307.inc` (`SC_SCALE307_SNAPSHOT=<folder>`).
+  Frequency units (issue #328): the index in `sc::axes::unitNames` is saved, so a new unit goes last there and where it
+  belongs in `unitOrder`. `Hz (1/3 Octave)` and `Musical Notes` are graduated by `include/FrequencyMarks.h` +
+  `src/FrequencyMarks.cpp` (`sc::axes::frequencyMarks`, from the places on screen alone: any frequency scale), drawn by
+  `SpectralView::drawFrequencyRuler` and `FFTAnalysisView::unitTicks`; every horizontal grid line of the tracks can be
+  drawn by `sc::axes::drawGridLine` (`Settings::ampGridDashed` / `freqGridDashed`, keys `amp_grid_dashed` /
+  `freq_grid_dashed`; the lists beside Configuration > View's check boxes, `ConfigurationPanel::ViewToggle::styles`).
+  Show Grid in the vertical axes' right-click menus is `CtxShowGrid`. Tests `tests/regression/frequency_grid_328.inc`
+  (`SC_GRID328_SNAPSHOT=<folder>` writes pictures).
   A desktop time ruler's label is `formatRulerTime (displayed, mode, step)` (`include/TimeFormat.h`): the axis' unit at
   every zoom, the step's decimals; an extra time axis' labels are `sc::axes::timeTickLabels`. The time ruler stack is laid out by
   `sc::axes::timeStrip`; a view that draws it at the top hangs it from `rulerAnchorTop()`, above the dedicated

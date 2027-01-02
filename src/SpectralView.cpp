@@ -7,6 +7,7 @@
  */
 
 #include "SpectralView.h"
+#include "FrequencyMarks.h"   // axes in 1/3 octaves and notes, grid lines (issue #328)
 #include "Appearance.h"   // Window > Configuration (issue #234)
 #include "MusicNotation.h"   // the Music Sheet's notes over the spectrogram (issue #225)
 #include "Diagnostics.h"
@@ -330,6 +331,8 @@ juce::PopupMenu SpectralView::contextMenuFor (Application& app, double clickT, d
     // one place, and "Footer Only" is the old alternative-scale readout.
     m.addSeparator();
     m.addItem (CtxScaleForm, "Scale...", true, false);
+    if (onFreqAxis)
+        m.addItem (CtxShowGrid, "Show Grid", true, app.settings.showFreqGrid);   // issue #328
     // The file this document came from (a brand-new document has none yet).
     const bool hasPath = app.doc() != nullptr
                          && ! app.doc()->file.getFullPathName().isEmpty();
@@ -1567,7 +1570,13 @@ void SpectralView::mouseMove (const juce::MouseEvent& e)
     }
 
     const double factor = (app.specFreqScaleMode == 1) ? app.specFreqFactor : 1.0;
-    juce::String info = tText + "   f=" + formatFreqAxisLabel (freq, factor)
+    const double shown = freq * factor;
+    juce::String fText = formatFreqAxisLabel (freq, factor);
+    if (app.specFreqUnits == sc::axes::kFreqNotes)   // the note too (issue #328)
+        fText += " (" + sc::axes::noteText (shown) + ")";
+    else if (app.specFreqUnits == sc::axes::kFreqPercent)
+        fText = juce::String (shown / std::max (1.0, rate * 0.5) * 100.0, 2) + " %";
+    juce::String info = tText + "   f=" + fText
                         + "   " + ScaleCalibration::formatSpectralLevel (dB, app.scale(), ch);
     if (isCoherenceMap (spectral.getColourMap()))
     {
@@ -2459,7 +2468,6 @@ void SpectralView::paint (juce::Graphics& g)
     else
         g.fillRect (0, 0, axisW(), getHeight());
     drawFrequencyRuler (g);
-    drawThirdOctaveGrid (g);
     drawTimeRuler (g);
     // Issue #283: a line down the tracks where a collapsed section was.
     if (const FileDoc* d = app.doc(); d != nullptr && ! d->sections.empty())
@@ -2871,8 +2879,12 @@ void SpectralView::drawFrequencyRuler (juce::Graphics& g)
                                                       axisOnRight(), 0);
     const juce::Justification mainJ = axisOnRight() ? juce::Justification::bottomLeft
                                                     : juce::Justification::bottomRight;
-    const double factor = (app.specFreqScaleMode == 1 && app.specFreqFactor > 0.0) ? app.specFreqFactor : 1.0;
     const double nyq = rate * 0.5;
+    const int mainUnits = app.specFreqUnits;
+    const double factor = ((app.specFreqScaleMode == 1 && app.specFreqFactor > 0.0) ? app.specFreqFactor : 1.0)
+                        * (mainUnits == sc::axes::kFreqPercent ? 100.0 / std::max (1.0, nyq) : 1.0);
+    freqAxisLabels_.clear();
+    freqGridLines_.clear();
 
     // Every axis picks its ticks at nice values of ITS displayed unit
     // (displayed = k * Hz) and draws each one at the exact frequency it stands
@@ -2987,11 +2999,47 @@ void SpectralView::drawFrequencyRuler (juce::Graphics& g)
 
     // Where a label may go in a row: clear of the channel label at the row
     // centre and of the neighbouring row's edge.
-    auto labelFits = [&] (const juce::Rectangle<int>& rr, float y)
+    auto labelFits = [&] (const juce::Rectangle<int>& rr, float y, bool nearName)
     {
-        if (hasChanLabel && std::abs (y - ((float) rr.getY() + rr.getHeight() * 0.5f)) < 10.0f)
+        if (nearName && std::abs (y - ((float) rr.getY() + rr.getHeight() * 0.5f)) < 10.0f)
             return false;
         return ! ((float) y < rr.getY() + 13.0f || (float) y > rr.getBottom() - 1.0f);
+    };
+
+    // Issue #328: an axis in 1/3 octaves or notes has its own marks; false when
+    // it has too few labels in view (zoomed in between two band centres).
+    auto marksOf = [&] (const juce::Rectangle<int>& rr, int units, double k, float labelH,
+                        std::vector<sc::axes::FreqMark>& marks)
+    {
+        marks = sc::axes::frequencyMarks (units, k, fMin, fMax, [&] (double f) { return freqToY (f, rr.getHeight()); }, labelH);
+        int labels = 0;
+        for (const auto& m : marks) labels += m.label.isNotEmpty() ? 1 : 0;
+        return labels >= 2;
+    };
+    // The channel names are at the outer edge of the strip, in a gutter of
+    // their own: a mark's label makes way for them only when it is long enough
+    // to reach them (no 1 kHz missing in the middle of every stereo track).
+    juce::Range<int> names;
+    if (hasChanLabel)
+        for (const int ch : channels)
+        {
+            const auto b = channelLabelBounds (ch, 0).getHorizontalRange().expanded (3);
+            names = names.isEmpty() ? b : names.getUnionWith (b);
+        }
+    // The place of a mark's label (its top), none when nothing fits: centred
+    // in its band for a 1/3 octave, above its line for a note.
+    auto labelTop = [&] (const juce::Rectangle<int>& rr, const sc::axes::FreqMark& m, const juce::Rectangle<int>& strip, float labelH) -> std::optional<float>
+    {
+        const int w = (int) std::ceil (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), m.label));
+        const bool nearName = names.intersects ({ axisOnRight() ? strip.getX() : strip.getRight() - w,
+                                                  axisOnRight() ? strip.getX() + w : strip.getRight() });
+        const float y = (float) rr.getY() + freqToY (m.hz, rr.getHeight());
+        if (m.hiHz <= 0.0)
+            return labelFits (rr, y, nearName) ? std::optional<float> ((float) ((int) y - 12)) : std::nullopt;
+        const float top = std::min (y - labelH * 0.5f, (float) rr.getY() + freqToY (m.hiHz, rr.getHeight()));
+        const float bottom = std::max (y + labelH * 0.5f, (float) rr.getY() + freqToY (m.loHz, rr.getHeight()));
+        const auto c = thirdOctaveLabelY (y, top, bottom, rr, nearName, labelH);
+        return c ? std::optional<float> (*c - labelH * 0.5f) : std::nullopt;
     };
 
     for (const auto& rr : rows)
@@ -3000,29 +3048,45 @@ void SpectralView::drawFrequencyRuler (juce::Graphics& g)
         // Labels only when the row is tall enough to hold them.
         const bool showLabels = rr.getHeight() >= 48;
 
-        forEachTick (rr, factor, [&] (double f, bool minor, bool withLabel)
+        // Grid lines span the plot only; labels sit in the axis strip on
+        // whichever side it is placed. Hiding the grid (Show Grid) leaves the
+        // labels alone.
+        auto gridLine = [&] (double f, bool minor, float strength)
         {
+            if (! app.settings.showFreqGrid) return;
             const float y = (float) rr.getY() + freqToY (f, rr.getHeight());
-            // Grid line spans the plot only; labels sit in the axis strip on
-            // whichever side it is placed.
-            const float tickX0 = axisOnRight() ? 0.0f : (float) axisW();
-            const float tickX1 = axisOnRight() ? (float) (layoutWidth() - axisW())
-                                               : (float) layoutWidth();
-            // The grey grid line can be hidden from the View menu; the axis
-            // labels below are unaffected. Same colour as the other tracks.
-            if (app.settings.showFreqGrid)
+            sc::axes::drawGridLine (g, axisOnRight() ? 0.0f : (float) axisW(),
+                                    axisOnRight() ? (float) (layoutWidth() - axisW()) : (float) layoutWidth(),
+                                    y, app.settings.freqGridDashed, minor, strength);
+            freqGridLines_.push_back (f);
+        };
+        auto label = [&] (const juce::String& text, double f, int top, int height, bool minor)
+        {
+            g.setColour (minor ? sc::axes::axisMinorLabelColour() : sc::axes::axisLabelColour());
+            g.drawText (text, mainLab.getX(), top, mainLab.getWidth(), height, mainJ, false);
+            freqAxisLabels_.push_back ({ text, f });
+        };
+        std::vector<sc::axes::FreqMark> marks;
+        const bool marked = sc::axes::hasMarks (mainUnits) && marksOf (rr, mainUnits, factor, 12.0f, marks);
+        for (const auto& m : marks)
+        {
+            if (m.line) gridLine (m.hz, m.minor, m.strength);
+            if (m.label.isEmpty() || ! marked || ! showLabels) continue;
+            if (const auto top = labelTop (rr, m, mainLab, 12.0f))
+                label (m.label, m.hz, (int) std::lround (*top), 12, m.minor);
+        }
+        if (! marked)
+            forEachTick (rr, factor, [&] (double f, bool minor, bool withLabel)
             {
-                g.setColour (minor ? sc::axes::axisGridColour().darker (0.35f)
-                                   : sc::axes::axisGridColour());
-                g.drawLine (tickX0, y, tickX1, y, 1.0f);
-            }
-            if (!showLabels || !withLabel || !labelFits (rr, y)) return;
-            g.setColour (minor ? sc::axes::axisMinorLabelColour()
-                               : sc::axes::axisLabelColour());
-            g.drawText (formatFreqTickLabel (f * factor, std::abs (factor - 1.0) < 1e-12),
-                       mainLab.getX(), (int) y - 12, mainLab.getWidth(), 12,
-                       mainJ, false);
-        });
+                gridLine (f, minor || sc::axes::hasMarks (mainUnits), 1.0f);
+                const float y = (float) rr.getY() + freqToY (f, rr.getHeight());
+                if (!showLabels || !withLabel || !labelFits (rr, y, hasChanLabel)) return;
+                const double d = f * factor;
+                const auto text = mainUnits == sc::axes::kFreqNotes     ? sc::axes::noteText (d)
+                                : mainUnits == sc::axes::kFreqPercent   ? sc::axes::formatTickNumber (d) + " %"
+                                : formatFreqTickLabel (d, std::abs (factor - 1.0) < 1e-12 && mainUnits != sc::axes::kFreqNone);
+                label (text, f, (int) y - 12, 12, minor);
+            });
 
         // Extra frequency axes, in the strips further out: their own nice
         // values, each with a short tick at the exact height it stands for.
@@ -3050,6 +3114,21 @@ void SpectralView::drawFrequencyRuler (juce::Graphics& g)
             g.setFont (juce::Font { juce::FontOptions (8.5f) });
             const float edgeX = axisOnRight() ? (float) strip.getX() : (float) strip.getRight();
             const float dir = axisOnRight() ? 1.0f : -1.0f;
+            if (sc::axes::hasMarks (e.units) && marksOf (rr, e.units, k, 11.0f, marks))
+            {
+                for (const auto& m : marks)
+                {
+                    const float y = (float) rr.getY() + freqToY (m.hz, rr.getHeight());
+                    g.setColour ((m.minor ? sc::axes::axisMinorLabelColour().darker (0.25f) : sc::axes::axisMinorLabelColour())
+                                     .withMultipliedAlpha (m.strength));
+                    if (m.line) g.drawLine (edgeX, y, edgeX + dir * (m.minor ? 2.0f : 4.0f), y, 1.0f);
+                    if (m.label.isEmpty() || ! showLabels) continue;
+                    if (const auto top = labelTop (rr, m, lab, 11.0f))
+                        g.drawText (m.label, lab.getX(), (int) std::lround (*top), lab.getWidth(), 12,
+                                    axisOnRight() ? juce::Justification::bottomLeft : juce::Justification::bottomRight, true);
+                }
+                continue;
+            }
             forEachTick (rr, k, [&] (double f, bool minor, bool withLabel)
             {
                 const float y = (float) rr.getY() + freqToY (f, rr.getHeight());
@@ -3057,7 +3136,7 @@ void SpectralView::drawFrequencyRuler (juce::Graphics& g)
                                      : sc::axes::axisMinorLabelColour();
                 g.setColour (c);
                 g.drawLine (edgeX, y, edgeX + dir * (minor ? 2.0f : 4.0f), y, 1.0f);
-                if (!showLabels || !withLabel || !labelFits (rr, y)) return;
+                if (!showLabels || !withLabel || !labelFits (rr, y, hasChanLabel)) return;
                 const auto box = juce::Rectangle<int> (lab.getX(), (int) y - 12, lab.getWidth(), 12);
                 // With the unit spelled out: an extra axis in Hz must read as Hz.
                 g.drawText (sc::axes::formatFrequencyTick (e, f * k), box,
@@ -3094,110 +3173,6 @@ std::optional<float> SpectralView::thirdOctaveLabelY (float yc, float topY, floa
         if (fits (c + (8.0f + labH * 0.5f))) return c + (8.0f + labH * 0.5f);
     }
     return std::nullopt;
-}
-
-std::vector<double> SpectralView::thirdOctaveCentres (double fMin, double fMax)
-{
-    // IEC 61260-1 preferred centre frequencies: {1, 1.25, 1.6, 2, 2.5,
-    // 3.15, 4, 5, 6.3, 8} x 10^m Hz.
-    static const double mant[] = { 1.0, 1.25, 1.6, 2.0, 2.5, 3.15, 4.0, 5.0,
-                                   6.3, 8.0 };
-    std::vector<double> out;
-    for (int p = -1; p <= 6; ++p)
-        for (double m : mant)
-        {
-            const double f = m * std::pow (10.0, p);
-            if (f >= fMin - 1e-9 && f <= fMax + 1e-9) out.push_back (f);
-        }
-    std::sort (out.begin(), out.end());
-    return out;
-}
-
-void SpectralView::drawThirdOctaveGrid (juce::Graphics& g)
-{
-    if (!app.settings.showThirdOctaveGrid) return;
-
-    const double rate = app.audioEngine().sampleRate();
-    const double fMax = std::min (rate * 0.5, freqMax);
-    const double fMin = std::max (1.0, freqMin);
-    if (fMax <= fMin) return;
-
-    const auto centres = thirdOctaveCentres (fMin, fMax);
-    if (centres.empty()) return;
-
-    // Band borders sit at the geometric mean of neighbouring centre
-    // frequencies; the outermost visible bands fall back to the range edges.
-    auto border = [] (double a, double b) { return std::sqrt (a * b); };
-
-    const float x0 = axisOnRight() ? 0.0f : (float) axisW();
-    const float x1 = axisOnRight() ? (float) (layoutWidth() - axisW())
-                                   : (float) layoutWidth();
-    // The centre label sits just inside the plot, on the same side as the
-    // vertical frequency axis.
-    const int labelW = 56;
-    const float labelX = axisOnRight() ? x1 - labelW : x0 + 2;
-
-    // A channel label ("L"/"R") sits at each row's centre; keep band labels
-    // out of that zone, like the frequency ruler does.
-    const bool hasChanLabel = (channels.size() > 1 || app.audioEngine().numChannels() == 2);
-
-    g.setFont (9.0f);
-    const float labH = g.getCurrentFont().getHeight();
-    static const float dash[] = { 4.0f, 3.0f };
-
-    for (const auto& rr : rowRects())
-    {
-        if (rr.getHeight() <= 0) continue;
-        auto yOf = [&] (double f) { return (float) rr.getY() + freqToY (f, rr.getHeight()); };
-
-        for (size_t i = 0; i < centres.size(); ++i)
-        {
-            const double fc = centres[i];
-            // Nothing is drawn below the 40 Hz band: "40" is the lowest label
-            // and its lower border (~35.5 Hz) the lowest grid line.
-            if (fc < 40.0) continue;
-            const double lo = (i > 0) ? border (centres[i - 1], fc) : fMin;
-            const double hi = (i + 1 < centres.size()) ? border (fc, centres[i + 1]) : fMax;
-
-            // On-screen band height in pixels. Fully zoomed out, the bands
-            // compress to a few pixels and the dashed borders alias into a
-            // dense mess: fade the grid as the height shrinks and stop drawing
-            // it below 5 px per band so it recedes instead of cluttering.
-            const float h = std::abs (yOf (hi) - yOf (lo));
-            if (h < 5.0f) continue;
-            const float fade = std::clamp ((h - 5.0f) / (12.0f - 5.0f), 0.0f, 1.0f);
-
-            // Thin delicate white dashed lines at the band borders.
-            g.setColour (juce::Colour::fromRGBA (255, 255, 255, (int) std::lround (70.0 * fade)));
-            g.drawDashedLine (juce::Line<float> (x0, yOf (lo), x1, yOf (lo)), dash, 2, 1.0f);
-            g.drawDashedLine (juce::Line<float> (x0, yOf (hi), x1, yOf (hi)), dash, 2, 1.0f);
-
-            // Centre value between the borders; nudge it clear of the channel
-            // label when needed and drop it only if no position fits.
-            const float yc = yOf (fc);
-            const auto labY = thirdOctaveLabelY (yc, yOf (hi), yOf (lo), rr,
-                                                 hasChanLabel, labH);
-            if (!labY) continue;
-
-            juce::String lab;
-            if (fc >= 1000.0)
-            {
-                juce::String s = juce::String (fc / 1000.0, 2);
-                while (s.endsWith ("0")) s = s.dropLastCharacters (1);
-                if (s.endsWith (".")) s = s.dropLastCharacters (1);
-                lab = s + "k";
-            }
-            else
-                lab = juce::String ((int) std::lround (fc));
-
-            g.setColour (juce::Colours::white);
-            g.drawText (lab, (int) labelX, (int) std::lround (*labY - labH * 0.5f), labelW,
-                        (int) std::ceil (labH),
-                        axisOnRight() ? juce::Justification::bottomRight
-                                      : juce::Justification::bottomLeft,
-                        false);
-        }
-    }
 }
 
 // ------------------------------------------------ Move tool on the spectral selection (issue #245)

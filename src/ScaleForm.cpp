@@ -288,8 +288,8 @@ struct ScaleFormPanel::Block : public juce::Component
     {
         const auto& list = sc::axes::unitNames (kind);
         units.clear();
-        for (int i = 0; i < list.size(); ++i)
-            units.addItem (list[i], i + 1);
+        for (const int i : sc::axes::unitOrder (kind))
+            units.addItem (list[i], i + 1);   // the id is the unit, not its place in the list
         units.setSelectedId (std::clamp (e.units, 0, list.size() - 1) + 1, false);
         previousUnits = std::clamp (e.units, 0, list.size() - 1);
 

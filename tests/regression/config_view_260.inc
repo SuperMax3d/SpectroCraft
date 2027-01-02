@@ -29,7 +29,7 @@ static void testConfigurationViewTab260()
 
         // The View tab's check boxes; none of them left in the View menu.
         juce::StringArray want { "Toolbar", "Vertical Axis on Right", "Time Ruler at Bottom", "Show Amplitude Grid",
-                                 "Show Frequency Grid", "Show 1/3 Octave Grid", "Show Dedicated Track Grid",
+                                 "Show Frequency Grid", "Show Dedicated Track Grid",
                                  "Marker Indicators", "Transcription Indicators", "Show File Borders" };
         if (MainWindow::titleBarHidingSupported()) want.insert (1, "Hide Title Bar");
        #if JUCE_WINDOWS
@@ -58,7 +58,6 @@ static void testConfigurationViewTab260()
         CHECK (cfg->setViewToggle ("rulerAtBottom", true) && app.settings.trackRulerAtBottom, "#260: Time Ruler at Bottom");
         CHECK (cfg->setViewToggle ("ampGrid", false) && ! app.settings.showAmpGrid, "#260: Show Amplitude Grid");
         CHECK (cfg->setViewToggle ("freqGrid", false) && ! app.settings.showFreqGrid, "#260: Show Frequency Grid");
-        CHECK (cfg->setViewToggle ("thirdOctGrid", true) && app.settings.showThirdOctaveGrid, "#260: Show 1/3 Octave Grid");
         CHECK (cfg->setViewToggle ("dedTrackGrid", false) && ! app.settings.showDedicatedTrackGrid, "#260: Show Dedicated Track Grid");
         CHECK (cfg->setViewToggle ("markerIndicators", false) && ! app.settings.showMarkerIndicators, "#260: Marker Indicators");
         CHECK (cfg->setViewToggle ("transcriptIndicators", false) && ! app.settings.showTranscriptIndicators,

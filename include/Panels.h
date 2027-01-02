@@ -584,6 +584,11 @@ public:
     /** displayed = k * Hz for the chosen frequency unit (1 for Hz and in the
         1/3-octave mode, which keeps its band centres). */
     double freqUnitK() const;
+    /** Issue #328: the ticks of an axis whose unit is Hz (1/3 Octave) or
+        Musical Notes (fLo_..fHi_; pos: a frequency's place along it, labelGap:
+        the pixels a label takes). False for another unit, and when too few are
+        in view: the axis then ticks at nice values of Hz. */
+    bool unitTicks (const std::function<float (double)>& pos, float labelGap, std::vector<double>& ticks) const;
     juce::String levelTickLabel (double relDb, int ch) const;
 
     // Grid/label helpers shared between the classic and curve modes.

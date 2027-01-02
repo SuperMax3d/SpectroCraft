@@ -117,7 +117,8 @@ struct ConfigurationPanel::Row : public juce::Component
     juce::TextButton reset;
 };
 
-// Issue #260: one check box of the View tab.
+// Issue #260: one check box of the View tab. Issue #328: and, for a grid, the
+// list of its looks to the right of the text.
 struct ConfigurationPanel::ViewToggleRow : public juce::Component
 {
     explicit ViewToggleRow (ViewToggle t) : toggle (std::move (t))
@@ -130,17 +131,51 @@ struct ConfigurationPanel::ViewToggleRow : public juce::Component
         box.setColour (juce::ToggleButton::tickDisabledColourId, kFaint);
         box.onClick = [this] { if (toggle.set) toggle.set (box.getToggleState()); };
         addAndMakeVisible (box);
+        if (hasStyles())
+        {
+            for (int i = 0; i < toggle.styles.size(); ++i)
+                styles.addItem (toggle.styles[i], i + 1);
+            styles.setTooltip ("How the lines are drawn.");
+            styles.onChange = [this] { if (toggle.setStyle && styles.getSelectedId() > 0) toggle.setStyle (styles.getSelectedId() - 1); };
+            addAndMakeVisible (styles);
+        }
         show();
     }
+    bool hasStyles() const { return ! toggle.styles.isEmpty(); }
     void show()
     {
         box.setToggleState (toggle.isOn && toggle.isOn(), juce::dontSendNotification);
         box.setEnabled (! toggle.isEnabled || toggle.isEnabled());
+        if (hasStyles())
+            styles.setSelectedId (toggle.getStyle ? toggle.getStyle() + 1 : 1, juce::dontSendNotification);
     }
-    void resized() override { box.setBounds (getLocalBounds()); }
+    /** The room the check box and its text take. */
+    int boxWidth()
+    {
+        auto b = box.getBounds();
+        box.setSize (b.getWidth(), 24);   // the text's font follows the height
+        box.changeWidthToFitText();
+        const int w = box.getWidth();
+        box.setBounds (b);
+        return w;
+    }
+    void resized() override
+    {
+        auto b = getLocalBounds();
+        if (hasStyles())
+        {
+            box.setBounds (b.removeFromLeft (std::min (stylesX, b.getWidth() - 90)));
+            b.removeFromLeft (6);
+            styles.setBounds (b.removeFromLeft (std::min (b.getWidth(), 160)).reduced (0, 1));
+            return;
+        }
+        box.setBounds (b);
+    }
 
     ViewToggle toggle;
     juce::ToggleButton box;
+    juce::ComboBox styles;
+    int stylesX = 170;   // where the list starts: the same for every row that has one (layoutView)
 };
 
 // Issue #260: a choice of the View tab (its label, then the list).
@@ -522,6 +557,26 @@ bool ConfigurationPanel::setViewToggle (const juce::String& id, bool on)
     return false;
 }
 
+bool ConfigurationPanel::setViewToggleStyle (const juce::String& id, int index)
+{
+    for (auto& t : viewToggles_)
+        if (t->toggle.id == id && index >= 0 && index < t->toggle.styles.size())
+        {
+            t->styles.setSelectedId (index + 1, juce::dontSendNotification);
+            if (t->toggle.setStyle) t->toggle.setStyle (index);
+            t->show();
+            return true;
+        }
+    return false;
+}
+
+juce::ComboBox* ConfigurationPanel::viewToggleStyleFor (const juce::String& id) const
+{
+    for (auto& t : viewToggles_)
+        if (t->toggle.id == id && t->hasStyles()) return &t->styles;
+    return nullptr;
+}
+
 bool ConfigurationPanel::setViewChoice (const juce::String& id, int index)
 {
     for (auto& c : viewChoices_)
@@ -566,8 +621,12 @@ void ConfigurationPanel::layoutView()
     int y = 8;
     viewTitle_.setBounds (10, y, w - 20, 18);
     y += 24;
+    int stylesX = 0;
+    for (auto& t : viewToggles_)
+        if (t->hasStyles()) stylesX = std::max (stylesX, t->boxWidth());
     for (auto& t : viewToggles_)
     {
+        t->stylesX = stylesX;
         t->setBounds (10, y, w - 20, 24);
         y += 26;
     }

@@ -64,6 +64,7 @@ enum ContextMenuIDs : int
     CtxSessionLocateFile  = 50,   // a session file's missing file, chosen again (issue #301)
     CtxNewCollapsibleSection = 49, // waveform / spectrogram: the time selection as a collapsible section (issue #283)
     CtxCopyFullFilename   = 51,   // the active document's full path to the clipboard (issue #315)
+    CtxShowGrid           = 52,   // on a vertical axis: the view's grid on / off (issue #328)
     CtxAltRefTimeBase     = 100,  // + index: edit an existing time reference
     CtxAltRefFreqBase     = 200   // + index: edit an existing frequency reference
 };
@@ -205,7 +206,9 @@ struct Settings
     // amplitude levels in the waveform, frequency ticks in the spectrogram.
     bool showAmpGrid = true;      // "Show Amplitude Grid"
     bool showFreqGrid = true;     // "Show Frequency Grid"
-    bool showThirdOctaveGrid = false; // "Show 1/3 Octave Grid" (off on first launch, persisted after)
+    // How each is drawn (issue #328, the lists beside them): dark gray lines,
+    // or light gray dashes.
+    bool ampGridDashed = false, freqGridDashed = false;
     bool showDedicatedTrackGrid = true;   // "Show Dedicated Track Grid"
     // Range indicators over the data tracks (View menu, issue #154), persisted:
     // the markers (yellow) and the transcription segments (green).
@@ -364,7 +367,8 @@ struct Settings
             && trackRulerAtBottom == o.trackRulerAtBottom
             && showAmpGrid == o.showAmpGrid
             && showFreqGrid == o.showFreqGrid
-            && showThirdOctaveGrid == o.showThirdOctaveGrid
+            && ampGridDashed == o.ampGridDashed
+            && freqGridDashed == o.freqGridDashed
             && showDedicatedTrackGrid == o.showDedicatedTrackGrid
             && showMarkerIndicators == o.showMarkerIndicators
             && showTranscriptIndicators == o.showTranscriptIndicators

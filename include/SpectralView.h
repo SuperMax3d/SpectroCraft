@@ -190,8 +190,9 @@ public:
     /** The right-click menu of the plot at (clickT, clickF): zoom, the
         spectral selection's actions (Move / Scale when on it; Table from
         Spectral Selection, Select Harmonics and Store Harmonics as Group,
-        issue #219, when there is one), edit, Scale..., and the FFT Size
-        submenu when onFreqAxis. Shown by the right button's mouseUp. */
+        issue #219, when there is one), edit, Scale..., and, when onFreqAxis,
+        Show Grid (issue #328) and the FFT Size submenu. Shown by the right
+        button's mouseUp. */
     static juce::PopupMenu contextMenuFor (Application& app, double clickT, double clickF,
                                            bool onFreqAxis, int autoFftSize,
                                            const std::array<int, 3>& multiResSizes,
@@ -523,9 +524,10 @@ public:
         otherwise the plain number of the custom unit. */
     static juce::String formatFreqTickLabel (double displayed, bool plainHz);
 
-    // The preferred 1/3 octave centre frequencies inside [fMin, fMax] Hz,
-    // ascending: {1, 1.25, 1.6, 2, 2.5, 3.15, 4, 5, 6.3, 8} x 10^m.
-    static std::vector<double> thirdOctaveCentres (double fMin, double fMax);
+    /** The main frequency axis as last painted (tests): its labels with the
+        frequency each stands for, and the grid lines. */
+    const std::vector<std::pair<juce::String, double>>& freqAxisLabels() const noexcept { return freqAxisLabels_; }
+    const std::vector<double>& freqGridLines() const noexcept { return freqGridLines_; }
 
     // On-screen y position of the band label for a 1/3-octave band whose centre
     // sits at `yc` between borders [topY, botY], inside row `row`. The label
@@ -869,13 +871,8 @@ private:
     void drawTimeRuler (juce::Graphics& g);
     juce::StringArray rulerLabels_;
     void drawFrequencyRuler (juce::Graphics& g);
-
-    // 1/3 octave band overlay (View > Show 1/3 Octave Grid): thin white
-    // dashed lines at each IEC 61260-1 band border plus the band's centre
-    // frequency written in white between them, on the axis side of the plot.
-    // Lines fade out as a band's on-screen height shrinks below ~12 px and
-    // stop entirely below 5 px, so a fully zoomed-out view stays uncluttered.
-    void drawThirdOctaveGrid (juce::Graphics& g);
+    std::vector<std::pair<juce::String, double>> freqAxisLabels_;
+    std::vector<double> freqGridLines_;
     void drawOverlays (juce::Graphics& g);
 
     // Draws the active doc's drawings plus (optionally) the live in-progress

@@ -252,7 +252,8 @@ std::vector<SettingKey> settingKeys()
         b ("track_ruler_bottom", &Settings::trackRulerAtBottom),
         b ("show_amp_grid", &Settings::showAmpGrid),
         b ("show_freq_grid", &Settings::showFreqGrid),
-        b ("show_third_oct_grid", &Settings::showThirdOctaveGrid),
+        b ("amp_grid_dashed", &Settings::ampGridDashed),     // light gray dashes, not dark lines (issue #328)
+        b ("freq_grid_dashed", &Settings::freqGridDashed),
         b ("show_ded_track_grid", &Settings::showDedicatedTrackGrid),
         b ("brush_size_percent", &Settings::brushSizeInPercent),   // Selection > Size in Percentage (PR #203)
         b ("smooth_line", &Settings::smoothLine),                  // Selection > Smooth Line (issue #226)
@@ -310,7 +311,7 @@ Outcome settingsSetCmd (Context& ctx)
                 return invalid ("values." + n, "an API-settable setting (see settings.get)",
                                 n.startsWith ("control_") ? "control settings cannot be changed through the API"
                                                           : "unknown setting \"" + n + "\"");
-            if (sk != nullptr && sk->type == PType::String)   // default_unit, the only one
+            if (n == "default_unit")   // one of the units' names
             {
                 if (! kv.value.isString() || kv.value.toString() != ScaleCalibration::unitKey (ScaleCalibration::unitFromKey (kv.value.toString())))
                     return invalid ("values." + n, "\"none\", \"volt\", \"pascal\" or \"g\"", "wrong value for " + n);

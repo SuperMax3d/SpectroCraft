@@ -44,7 +44,9 @@ void applyEntries (Application& app, const List& entries)
     if (const Entry* f = primary (entries, Kind::Frequency))
     {
         const double sc = (f->scale != 0.0 ? f->scale : 1.0);
-        app.specFreqScaleMode = (f->units == 0 && std::abs (sc - 1.0) < 1e-12) ? 0 : 1;
+        // (1/3 octaves and notes are Hz, graduated another way: issue #328.)
+        const bool hz = f->units == kFreqHz || f->units == kFreqThirdOctave || f->units == kFreqNotes;
+        app.specFreqScaleMode = (hz && std::abs (sc - 1.0) < 1e-12) ? 0 : 1;
         app.specFreqFactor    = sc;
         app.specFreqUnits     = f->units;
     }

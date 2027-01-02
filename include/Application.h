@@ -288,7 +288,7 @@ public:
     int waveVScaleMode = 0;        // waveform vertical axis: 0=Wav Units, 1=dB, 2=Normalized
     int specFreqScaleMode = 0;     // spectrogram frequency axis: 0=Hz, 1=Custom
     double specFreqFactor = 1.0;   // displayed(f) = f * factor (Custom mode)
-    int specFreqUnits = 0;         // 0=Hz, 1=% of Nyquist, 2=bare numbers
+    int specFreqUnits = 0;         // the main frequency axis' unit (sc::axes::kFreqHz ...)
 
     // Alternative scale overlays (spectrogram right-click "Alternative Scale").
     // Any number of reference points per axis; each is a linear rescale

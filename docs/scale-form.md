@@ -108,7 +108,12 @@ Unit vocabularies:
 
 - **Time**: `hh:mm:ss.xxxx`, `ss.xxxx`, `samples`
 - **Amplitude**: `dB`, `None`, `Volt`, `Pascal`, `g` (a physical unit calibrates the file, as the old "Set Unit and Scale" did)
-- **Frequency**: `Hz`, `%` (of Nyquist), `None`
+- **Frequency**: `Hz`, `%` (of Nyquist), `None`, `Hz (1/3 Octave)`, `Musical Notes` (issue #328)
+
+The index is what the file keeps, so a new unit goes last; the form lists them
+in the order of `sc::axes::unitOrder` (`Hz`, `Hz (1/3 Octave)`, `Musical Notes`,
+`%`, `None`). An older version shows an axis in
+one of the new units in Hz.
 
 The **first visible Axis and Footer entry of each kind is the main axis**: it
 drives the grid, the ruler, the level readouts and the existing session state
@@ -232,6 +237,19 @@ digit of the tick value (`sc::axes::formatTickNumber`): the main axis used to
 round to one decimal of kHz and an extra axis labelled the main axis' positions
 in its own unit, rounded, so a line at 1605 Hz read "1.6 kHz". Extra strips
 spell the unit out (`sc::axes::formatFrequencyTick`: `1.25 kHz`, `12.5 %`).
+**1/3 octaves and notes have marks of their own** (issue #328;
+`include/FrequencyMarks.h`, `sc::axes::frequencyMarks`): for
+`Hz (1/3 Octave)` a label at each band's nominal centre and a grid line at each
+border (the borders fade out from 12 px to 5 px a band, the octaves' borders and
+centres stay longer), for `Musical Notes` a line and a label at each note, C
+first, then G, E, D and A, F and B, the sharps, then the cents once two notes at
+most are in view. They are chosen from the places on screen only (`pos`, a
+function from Hz to pixels), so they suit a linear, a log or any other frequency
+scale. With fewer than two labels in view (zoomed in inside one band) the axis
+ticks at nice values again. The Frequency Analysis panel uses the same marks
+when one of these axes is chosen in Unit > Frequency; copied data and tables get
+a note as its MIDI number (`sc::axes::frequencyColumnValue`).
+
 The time rulers tick at nice displayed values, and the amplitude axes label
 fixed dB levels with their exact converted value.
 

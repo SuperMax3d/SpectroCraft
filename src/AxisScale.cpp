@@ -1,5 +1,6 @@
 // SpectroCraft - axis scale entries (see include/AxisScale.h).
 #include "AxisScale.h"
+#include "MusicSheet.h"   // note names
 #include "TimeFormat.h"   // formatClockTime / parseTimeText
 
 #include <algorithm>
@@ -57,7 +58,7 @@ const juce::StringArray& unitNames (Kind k)
 {
     static const juce::StringArray timeUnits  { "hh:mm:ss.xxxx", "ss.xxxx", "samples" };
     static const juce::StringArray ampUnits   { "dB", "None", "Volt", "Pascal", "g" };
-    static const juce::StringArray freqUnits  { "Hz", "%", "None" };
+    static const juce::StringArray freqUnits  { "Hz", "%", "None", "Hz (1/3 Octave)", "Musical Notes" };
     switch (k)
     {
         case Kind::Amplitude: return ampUnits;
@@ -74,6 +75,15 @@ int defaultUnits (Kind k)
         case Kind::Frequency: return 0;   // Hz
         default:              return 0;   // hh:mm:ss.xxxx
     }
+}
+
+std::vector<int> unitOrder (Kind k)
+{
+    if (k == Kind::Frequency)
+        return { kFreqHz, kFreqThirdOctave, kFreqNotes, kFreqPercent, kFreqNone };
+    std::vector<int> all ((size_t) unitNames (k).size());
+    for (size_t i = 0; i < all.size(); ++i) all[i] = (int) i;
+    return all;
 }
 
 List defaults()
@@ -213,9 +223,29 @@ double displayValueFrequency (const Entry& e, double fHz, double nyq)
     return fHz * sc;
 }
 
+juce::String noteText (double hz)
+{
+    if (! (hz > 0.0) || ! std::isfinite (hz)) return {};
+    const double midi = music::hzToMidi (hz);
+    const int note = (int) std::ceil (midi - 0.5 - 1e-9);   // halfway: the note under it
+    const double cents = (midi - note) * 100.0;
+    const auto text = formatTickNumber (std::abs (cents), 1);
+    return music::noteName (note) + (text == "0" ? juce::String() : (cents > 0.0 ? " +" : " -") + text + "c");
+}
+
+juce::String frequencyColumnName (const Entry& e) { return e.units == kFreqNotes ? e.name + " (MIDI)" : e.name; }
+
+juce::String frequencyColumnValue (const Entry& e, double fHz, double nyq)
+{
+    const double v = displayValueFrequency (e, fHz, nyq);
+    if (e.units != kFreqNotes) return juce::String (v, 3);
+    return v > 0.0 ? juce::String (music::hzToMidi (v), 3) : juce::String();
+}
+
 juce::String formatFrequency (const Entry& e, double fHz, double nyq)
 {
     const double v = displayValueFrequency (e, fHz, nyq);
+    if (e.units == kFreqNotes) return noteText (v);
     if (e.units == 1) return juce::String (v, 2) + "%";
     if (e.units == 2) return juce::String (v, 1);
     // Hz: the compact form the frequency axis uses today.
@@ -243,6 +273,7 @@ juce::String formatTickNumber (double v, int maxDecimals)
 
 juce::String formatFrequencyTick (const Entry& e, double displayed)
 {
+    if (e.units == kFreqNotes) return noteText (displayed);
     if (e.units == 1) return formatTickNumber (displayed) + " %";
     if (e.units == 2) return formatTickNumber (displayed);
     if (std::abs (displayed) >= 1000.0) return formatTickNumber (displayed / 1000.0) + " kHz";
@@ -252,6 +283,7 @@ juce::String formatFrequencyTick (const Entry& e, double displayed)
 juce::String formatFrequencyAxis (const Entry& e, double fHz, double nyq)
 {
     const double v = displayValueFrequency (e, fHz, nyq);
+    if (e.units == kFreqNotes) return noteText (v);
     if (e.units == 1) return juce::String (v, 2) + " %";
     if (e.units == 2) return juce::String (v, 1);
 

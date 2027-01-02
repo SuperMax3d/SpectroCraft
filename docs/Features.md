@@ -1015,23 +1015,18 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     bottom. When both views are stacked, exactly one of them draws the shared
     time ruler: the waveform when it is at the top, the spectrogram (the lower
     view) when it is at the bottom — the other hides its strip and expands.
-    The same section offers **Show Amplitude Grid**, **Show Frequency
-    Grid** and **Show 1/3 Octave Grid**. The first two hide/show the
-    horizontal grey grid lines inside the data tracks - the dB amplitude
+    The same section offers **Show Amplitude Grid** and **Show Frequency
+    Grid**: the horizontal grid lines inside the data tracks - the dB amplitude
     levels in each waveform track (plus a line at amplitude 0, labelled
     **-inf** in dB mode, **0.000** in Normalized and **0** in Wav Units) and
-    the frequency tick lines in each spectrogram track. The waveform grid lines
-    are semi-transparent, so a quiet signal drawn along the zero line is not
-    hidden behind them. The third overlays
-    thin delicate white dashed lines at the borders of the IEC 61260-1 1/3
-    octave bands (centres 1, 1.25, 1.6, 2, 2.5, 3.15, 4, 5, 6.3, 8 × 10ⁿ Hz)
-    with each band's centre value written in white between its borders,
-    just inside the spectrogram on the same side as the vertical frequency
-    axis (labels are skipped when a band is too thin on screen or would hit
-    a channel label). Nothing is drawn below the 40 Hz band: **40** is the
-    lowest label and its lower border (~35.5 Hz) the lowest grid line. The first two default to on; **Show 1/3 Octave Grid**
-    defaults to off. All three are remembered between sessions and leave the
-    axis labels untouched when off.
+    the frequency lines in each spectrogram track. Both default to on, are
+    remembered between sessions and leave the axis labels alone when off. The
+    list at the right of each box chooses how its lines are drawn (issue #328):
+    **Dark Gray Lines** (the default; behind the waveform, so a quiet signal
+    along the zero line is not hidden) or **Light Gray Dashes**. A right-click
+    on the vertical axis has **Show Grid**, which turns that axis' grid on or
+    off. The frequency lines follow the unit of the frequency axis in the Scale
+    panel: **Hz (1/3 Octave)** there replaces the former Show 1/3 Octave Grid.
     **Marker Indicators** and **Transcription Indicators** (issue #154) show or
     hide the ranges drawn over the data tracks (waveform, spectrogram and the
     dedicated Tables track): the markers in their colour (yellow by default)
@@ -3365,8 +3360,17 @@ across restarts.
   below them. Units are
   `hh:mm:ss.xxxx` / `ss.xxxx` / `samples` for time, `dB` / `None` / `Volt` /
   `Pascal` / `g` for amplitude (a physical unit calibrates the file, as the old
-  "Set Unit and Scale" did, with one scale value per channel), and `Hz` / `%`
-  (of Nyquist) / `None` for frequency. The time rulers keep the unit at every
+  "Set Unit and Scale" did, with one scale value per channel), and `Hz` /
+  `Hz (1/3 Octave)` / `Musical Notes` / `%` (of Nyquist) / `None` for frequency.
+  **Hz (1/3 Octave)** (issue #328) labels the axis at the centres of the 1/3
+  octave bands (1, 1.25, 1.6, 2, 2.5, 3.15, 4, 5, 6.3, 8 x 10^n Hz) and puts the
+  grid lines at their borders; where the bands are too close, the octaves (...
+  500 Hz, 1 kHz, 2 kHz ...) remain. **Musical Notes** labels it with the notes of
+  the equal temperament (A4 = 440 Hz; a Scale of 440/442 puts A4 at 442 Hz): C
+  first, then G, E, D and A, and all of them as one zooms in, then the cents
+  between two notes (`A4 +5c`); the cursor readout gives the note after the
+  frequency. Both suit any frequency scale, and a second axis can show the notes
+  beside the Hz. The time rulers keep the unit at every
   zoom (issue #307): a clock, or plain seconds, with no decimals when zoomed
   out and more as one zooms in, the same number on every label. Every field of
   every axis, the time offset and the time unit included, is saved with the
@@ -4595,14 +4599,13 @@ delays the window from appearing.
     offset exactly; reversing responds immediately, no ratcheting), and a
     left-drag on the dedicated track's value axis moves content with the
     cursor like the other tracks' axes do.
-  - **1/3 octave grid**: the IEC preferred centre series inside a range is
-    exact (100…1600 for [100 Hz, 2 kHz]), and a headless paint check renders
-    the spectrogram with the overlay off vs on — the grid-on image must show
-    visible new pixels (the dashed band borders + centre labels).
+  - **1/3 octaves and notes** (issue #328, `tests/regression/frequency_grid_328.inc`):
+    the IEC preferred centres and the notes on linear, log and Mel axes at
+    several zooms, their labels and lines in the spectrogram (mono, stereo, a
+    second axis), the grids' two looks, Show Grid in the vertical axes' menus
+    and the Configuration lists.
   - **Menu bar order**: View sits directly between Effects and Window in the
-    menu bar (File Edit Selection Transport Effects View Window Help), and
-    the View menu's new "Show 1/3 Octave Grid" item (listed directly under
-    "Show Frequency Grid") toggles its setting when clicked.
+    menu bar (File Edit Selection Transport Effects View Window Help).
   - **FFT axis wheel zoom**: in Amp vs Time / Freq vs Time a wheel over the
     plot or bottom time ruler shrinks only the time window, one over the right
     vertical axis strip (or Shift+wheel) shrinks only the level/frequency

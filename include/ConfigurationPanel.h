@@ -13,6 +13,7 @@
 // grids, the indicators, Show File Borders) as check boxes, and "F9 toggles:".
 // MainWindow gives them (setViewOptions): each reads and sets its own state.
 // Issue #325: and the default unit of the files without one (ViewUnit).
+// Issue #328: a list to the right of the grids' check boxes (ViewToggle::styles).
 #include <JuceHeader.h>
 #include "Appearance.h"
 #include <functional>
@@ -42,13 +43,18 @@ public:
     /** The row's component (tests: its place, its swatch / slider). */
     juce::Component* rowFor (const juce::String& id) const;
 
-    /** Issue #260: a check box of the View tab, and a choice (a list). */
+    /** Issue #260: a check box of the View tab, and a choice (a list).
+        Issue #328: a check box may have a list to the right of its text (how
+        the grid it shows is drawn). */
     struct ViewToggle
     {
         juce::String id, label, tooltip;
         std::function<bool()> isOn;
         std::function<void (bool)> set;
         std::function<bool()> isEnabled;   // empty: always
+        juce::StringArray styles;          // empty: no list
+        std::function<int()> getStyle;
+        std::function<void (int)> setStyle;
     };
     struct ViewChoice
     {
@@ -92,6 +98,7 @@ public:
     void refreshView();
     /** As the user would (tests): tick / untick a check box, pick a choice. */
     bool setViewToggle (const juce::String& id, bool on);
+    bool setViewToggleStyle (const juce::String& id, int index);
     bool setViewChoice (const juce::String& id, int index);
     /** As the user would (tests): type a text, pick an example (its index). */
     bool setViewText (const juce::String& id, const juce::String& text);
@@ -107,6 +114,8 @@ public:
     juce::TextEditor* viewTextFor (const juce::String& id) const;
     juce::String viewTextStatus (const juce::String& id) const;
     juce::ToggleButton* viewToggleFor (const juce::String& id) const;
+    /** The list to the right of a check box's text, null when it has none. */
+    juce::ComboBox* viewToggleStyleFor (const juce::String& id) const;
     juce::ComboBox* viewChoiceFor (const juce::String& id) const;
     juce::StringArray viewToggleLabels() const;
     /** The tabs: 0 = Colors, 1 = View. */

@@ -241,8 +241,8 @@ void Application::loadSettings ()
     settings.trackRulerAtBottom = recentStore->getIntValue ("track_ruler_bottom", 0) != 0;
     settings.showAmpGrid        = recentStore->getIntValue ("show_amp_grid", 1) != 0;
     settings.showFreqGrid       = recentStore->getIntValue ("show_freq_grid", 1) != 0;
-    // Off on first launch; the user's choice is persisted afterwards.
-    settings.showThirdOctaveGrid = recentStore->getIntValue ("show_third_oct_grid", 0) != 0;
+    settings.ampGridDashed      = recentStore->getIntValue ("amp_grid_dashed", 0) != 0;
+    settings.freqGridDashed     = recentStore->getIntValue ("freq_grid_dashed", 0) != 0;
     settings.showDedicatedTrackGrid = recentStore->getIntValue ("show_ded_track_grid", 1) != 0;
     // Marker / transcription indicators (issue #154): on for a new user.
     settings.showMarkerIndicators = recentStore->getIntValue ("show_marker_indicators", 1) != 0;
@@ -437,7 +437,8 @@ void Application::saveSettings ()
     recentStore->setValue ("track_ruler_bottom", settings.trackRulerAtBottom ? 1 : 0);
     recentStore->setValue ("show_amp_grid", settings.showAmpGrid ? 1 : 0);
     recentStore->setValue ("show_freq_grid", settings.showFreqGrid ? 1 : 0);
-    recentStore->setValue ("show_third_oct_grid", settings.showThirdOctaveGrid ? 1 : 0);
+    recentStore->setValue ("amp_grid_dashed", settings.ampGridDashed ? 1 : 0);
+    recentStore->setValue ("freq_grid_dashed", settings.freqGridDashed ? 1 : 0);
     recentStore->setValue ("show_ded_track_grid", settings.showDedicatedTrackGrid ? 1 : 0);
     recentStore->setValue ("show_marker_indicators", settings.showMarkerIndicators ? 1 : 0);
     recentStore->setValue ("show_transcript_indicators", settings.showTranscriptIndicators ? 1 : 0);
@@ -3094,7 +3095,7 @@ juce::String Application::freqVsTimeCsv (std::string* errOut) const
         const juce::String chName = "ch" + juce::String (chans[c] + 1) + "_";
         header += sep + chName + "Hz";
         for (const auto& e : freqSec)
-            header += sep + chName + e.name;
+            header += sep + chName + sc::axes::frequencyColumnName (e);
         for (const auto* r : altRefs)
             header += sep + chName + r->name;
         header += sep + chName + sc.spectralUnitLabel ();
@@ -3119,7 +3120,7 @@ juce::String Application::freqVsTimeCsv (std::string* errOut) const
             }
             out << sep << juce::String (cd.freqHz[i], 2);
             for (const auto& e : freqSec)
-                out << sep << juce::String (sc::axes::displayValueFrequency (e, cd.freqHz[i], nyq), 3);
+                out << sep << sc::axes::frequencyColumnValue (e, cd.freqHz[i], nyq);
             for (const auto* r : altRefs)
                 out << sep << juce::String (altScaleValue (*r, cd.freqHz[i]), 3);
             out << sep << fmtLevel (cd.ampDb[i], chans[c]);

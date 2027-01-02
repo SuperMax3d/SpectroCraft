@@ -71,11 +71,16 @@ const char* typeName (Type t);              // "Axis and Footer" / "Footer Only"
 /** The unit choices of a kind, in combo order.
     Time:      "hh:mm:ss.xxxx", "ss.xxxx", "samples"
     Amplitude: "dB", "None", "Volt", "Pascal", "g"
-    Frequency: "Hz", "%", "None"
+    Frequency: "Hz", "%", "None", "Hz (1/3 Octave)", "Musical Notes" (issue #328)
     Amplitude "None" is the uncalibrated plain -1..1 axis; a physical unit
     calibrates the file (the old Files panel "Set Unit and Scale"). */
 const juce::StringArray& unitNames (Kind k);
 int defaultUnits (Kind k);
+/** The Frequency units. The index is what the file keeps: a new unit goes last,
+    wherever unitOrder lists it. */
+inline constexpr int kFreqHz = 0, kFreqPercent = 1, kFreqNone = 2, kFreqThirdOctave = 3, kFreqNotes = 4;
+/** The indexes of a kind's units in the order the form lists them. */
+std::vector<int> unitOrder (Kind k);
 
 /** Default entries for a document without stored axis state: one axis per kind
     with the built-in names ("Time hh:mm:ss.xxxx", "Amplitude dB",
@@ -183,6 +188,16 @@ juce::String formatTickNumber (double v, int maxDecimals = 3);
 /** An extra frequency axis' tick label for a DISPLAYED value of its unit
     (not Hz): "1.25 kHz" / "500 Hz", "12.5 %", or the plain number. */
 juce::String formatFrequencyTick (const Entry& e, double displayed);
+
+/** A frequency as the nearest note (equal temperament, A4 = 440 Hz) and the
+    cents to it: "A4", "A4 +3c", "C#5 -12c". Empty at 0 Hz and under. */
+juce::String noteText (double hz);
+
+/** A frequency axis as a column of a table or of copied data: its name and a
+    frequency's value, always a number (a note's is its MIDI number, 69 = A4,
+    with decimals for the cents, which the name says; empty at 0 Hz). */
+juce::String frequencyColumnName (const Entry& e);
+juce::String frequencyColumnValue (const Entry& e, double fHz, double nyq);
 
 /* --------------------------------------------------------------------------
    The inverse of the formatters: what an entry's offset / scale must be for a
