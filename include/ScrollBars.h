@@ -1,6 +1,7 @@
 #pragma once
 // SpectroCraft - Custom scrollbars (zoom/pan sliders)
 #include <JuceHeader.h>
+#include "Settings.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -114,12 +115,12 @@ private:
     bool useLog() const { return scaleMode == ScaleMode::Log && rangeMin > 0.0; }
     double toU (double v) const
     {
-        if (scaleMode == ScaleMode::Mel) return std::log1p (std::max (0.0, v) / 700.0);
+        if (scaleMode == ScaleMode::Mel) return freqToAxis (v, FreqScale::Mel);
         return useLog() ? std::log (std::max (v, rangeMin)) : v;
     }
     double fromU (double u) const
     {
-        if (scaleMode == ScaleMode::Mel) return 700.0 * std::expm1 (u);
+        if (scaleMode == ScaleMode::Mel) return axisToFreq (u, FreqScale::Mel);
         return useLog() ? std::exp (u) : u;
     }
 

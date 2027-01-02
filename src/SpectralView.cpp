@@ -2048,10 +2048,21 @@ void SpectralView::resetFrequencyRange()
 void SpectralView::setFrequencyRange (double lo, double hi)
 {
     const double rate = app.audioEngine().sampleRate();
-    const double floorHz = (settings_.freqScale() == FreqScale::Mel) ? 0.0 : 1.0;
-    lo = std::clamp (lo, floorHz, rate * 0.5);
-    hi = std::clamp (hi, floorHz, rate * 0.5);
-    if (hi <= std::max (lo * 1.01, lo + 0.01)) return; // degenerate range
+    const double nyq = rate * 0.5;
+    const FreqScale sc = settings_.freqScale();
+    const double floorHz = (sc == FreqScale::Mel) ? 0.0 : 1.0;
+    lo = std::clamp (lo, floorHz, nyq);
+    hi = std::clamp (hi, floorHz, nyq);
+    if (!(hi > lo)) return;
+    // Allow translating an existing valid span (e.g. panning a narrow Mel
+    // window up to high frequencies where Hz width is < 1% of lo) while
+    // keeping the minimum-span guard when zooming in to a smaller window.
+    const double curLo = std::max (floorHz, freqMin), curHi = std::min (nyq, freqMax);
+    const double curAxisSpan = (curHi > curLo) ? (freqToAxis (curHi, sc) - freqToAxis (curLo, sc)) : 0.0;
+    const double newAxisSpan = freqToAxis (hi, sc) - freqToAxis (lo, sc);
+    const bool isTranslation = curAxisSpan > 0.0 && newAxisSpan >= curAxisSpan * (1.0 - 1e-6);
+    if (!isTranslation && hi <= std::max (lo * 1.01, lo + 0.01)) return; // degenerate zoom range
+    if (!((float) hi > (float) lo)) return;                              // collapses at render precision
     if (lo == freqMin && hi == freqMax)
         return;
     freqMin = lo;

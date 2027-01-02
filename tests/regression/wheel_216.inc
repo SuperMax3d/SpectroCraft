@@ -116,6 +116,31 @@ static void testWheelModifierViews216()
         view.mouseWheelMove (mkMouse (view, x, y, ctrlKey), mouseNotch (-0.234f));
         CHECK (approx211 (view.getFreqMin(), 0.0, 1e-6) && approx211 (span(), zoomed, 1e-6),
                "Mel pan stops at 0 Hz without squeezing the zoom");
+
+        // Narrow Mel window (0..2 Hz) pans cleanly by wheel well past the old
+        // 1% Hz guard (> 1 kHz) and reverses back to 0 Hz, keeping the Mel span.
+        const double nyq = app.audioEngine().sampleRate() * 0.5;
+        view.setFrequencyRange (0.0, 2.0);
+        const double narrowSpan = span();
+        for (int i = 0; i < 800; ++i)
+            view.mouseWheelMove (mkMouse (view, x, y, ctrlKey), mouseNotch (+1.0f));
+        CHECK (view.getFreqMin() > 1000.0 && approx211 (span(), narrowSpan, 1e-5),
+               "narrow Mel wheel pan moves past 1 kHz keeping the Mel span ("
+                   + juce::String (view.getFreqMin(), 2) + "-" + juce::String (view.getFreqMax(), 2) + " Hz)");
+        for (int i = 0; i < 900 && view.getFreqMin() > 1e-5; ++i)
+            view.mouseWheelMove (mkMouse (view, x, y, ctrlKey), mouseNotch (-1.0f));
+        CHECK (approx211 (view.getFreqMin(), 0.0, 1e-5) && approx211 (span(), narrowSpan, 1e-5),
+               "narrow Mel wheel pan reverses back to 0 Hz keeping the Mel span");
+        // And near Nyquist, wheel panning stops cleanly at Nyquist keeping a narrow Mel span.
+        const double aNyq = freqToAxis (nyq, FreqScale::Mel);
+        const double aNarrow = freqToAxis (2.0, FreqScale::Mel) - freqToAxis (0.0, FreqScale::Mel);
+        view.setFrequencyRange (axisToFreq (aNyq - 1.5 * aNarrow, FreqScale::Mel),
+                                axisToFreq (aNyq - 0.5 * aNarrow, FreqScale::Mel));
+        for (int i = 0; i < 30; ++i)
+            view.mouseWheelMove (mkMouse (view, x, y, ctrlKey), mouseNotch (+1.0f));
+        CHECK (approx211 (view.getFreqMax(), nyq, 1e-3) && approx211 (span(), narrowSpan, 1e-5),
+               "narrow Mel wheel pan stops at Nyquist without squeezing the zoom ("
+                   + juce::String (view.getFreqMin(), 2) + "-" + juce::String (view.getFreqMax(), 2) + " Hz)");
     }
 
     // ---- Spectrogram, two rows: Alt + wheel zooms around the cursor's

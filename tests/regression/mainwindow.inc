@@ -479,6 +479,114 @@ static void regMwIntegrationHandoffs()
     dst.deleteFile ();
 }
 
+static void regMwMelScrollBarSync()
+{
+    progress ("regression mainwindow: Mel vertical scrollbar jump/drag sync on narrow windows");
+    const juce::File wav = makeTempFile ("reg_mw_mel_vscroll_48k.wav");
+    writeWav (wav, 1, 48000.0, 48000, [] (int, int64_t n, double sr)
+    { return 0.3f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 1000.0 * (double) n / sr); });
+    Application app;
+    CHECK (app.openFile (wav), "reg mw mel bar: opened 48 kHz wav");
+    const auto origScale = app.settings.freqScale();
+    std::unique_ptr<MainWindow> win (new MainWindow (app, "reg mw mel vscroll"));
+    win->setSize (1200, 800);
+    win->resized();
+    app.settings.setFreqScale (FreqScale::Mel);
+    if (app.onStateChange) app.onStateChange ();
+
+    auto* sv = win->spectralViewComp ();
+    auto* bar = dynamic_cast<ValueScrollBar*> (win->specVScrollBarComp ());
+    CHECK (sv != nullptr && bar != nullptr && bar->getHeight() > 50, "reg mw mel bar: view and scrollbar laid out");
+    if (sv != nullptr && bar != nullptr && bar->getHeight() > 50)
+    {
+        const double nyq = app.audioEngine().sampleRate() * 0.5;
+        const double uMax = freqToAxis (nyq, FreqScale::Mel);
+        auto barYForHz = [&] (double hz)
+        {
+            const double u = freqToAxis (hz, FreqScale::Mel);
+            return (uMax - u) / uMax * (double) bar->getHeight();
+        };
+        auto melSpan = [] (double lo, double hi)
+        {
+            return freqToAxis (hi, FreqScale::Mel) - freqToAxis (lo, FreqScale::Mel);
+        };
+        auto mkBarMouse = [bar] (int x, int y)
+        {
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(),
+                                     juce::Point<float> ((float) x, (float) y),
+                                     juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                     1.0f, 0.0f, 0.0f, 0.0f, 0.0f, bar, bar,
+                                     juce::Time::getCurrentTime(),
+                                     juce::Point<float> ((float) x, (float) y),
+                                     juce::Time::getCurrentTime(), 1, false);
+        };
+        auto thumbMatchesView = [&] ()
+        {
+            const double y0 = barYForHz (sv->getFreqMax()), y1 = barYForHz (sv->getFreqMin());
+            double cy = 0.5 * (y0 + y1);
+            if (y1 - y0 < 8.0) cy = std::clamp (cy, 4.0, (double) bar->getHeight() - 4.0);
+            return std::abs ((double) bar->thumbRect().getCentreY() - cy) <= 2.0;
+        };
+
+        for (double hi0 : { 0.5, 2.0, 5.0, 10.0 })
+        {
+            const juce::String tag = "reg mw mel bar (0-" + juce::String (hi0, 1) + " Hz): ";
+            sv->setFrequencyRange (0.0, hi0);
+            const double span0 = melSpan (0.0, hi0);
+
+            // Jump to 8 kHz: plot moves so 8 kHz is visible, Mel span preserved, thumb matches view.
+            bar->jumpToValue (8000.0);
+            CHECK (sv->getFreqMin() < 8000.0 && sv->getFreqMax() > 8000.0
+                       && std::abs (melSpan (sv->getFreqMin(), sv->getFreqMax()) - span0) < 1e-6
+                       && thumbMatchesView(),
+                   tag + "jump to 8 kHz moves plot and keeps Mel span ("
+                       + juce::String (sv->getFreqMin(), 2) + "-" + juce::String (sv->getFreqMax(), 2) + " Hz)");
+
+            // Drag from 0..hi0 up to ~8 kHz, then Nyquist, then back down to 0 Hz.
+            sv->setFrequencyRange (0.0, hi0);
+            const auto tr0 = bar->thumbRect();
+            const int cx = tr0.getCentreX(), yStart = tr0.getCentreY();
+            const int dyTo8k = (int) std::lround (barYForHz (0.5 * hi0) - barYForHz (8000.0));
+            bar->mouseDown (mkBarMouse (cx, yStart));
+            bar->mouseDrag (mkBarMouse (cx, yStart - dyTo8k));
+            CHECK (sv->getFreqMin() > 7000.0 && sv->getFreqMax() < 9000.0
+                       && std::abs (melSpan (sv->getFreqMin(), sv->getFreqMax()) - span0) < 1e-6
+                       && thumbMatchesView(),
+                   tag + "drag to 8 kHz moves plot and keeps Mel span ("
+                       + juce::String (sv->getFreqMin(), 2) + "-" + juce::String (sv->getFreqMax(), 2) + " Hz)");
+
+            // Drag to top edge (Nyquist) -> clamps as a unit keeping Mel span.
+            bar->mouseDrag (mkBarMouse (cx, -40));
+            CHECK (std::abs (sv->getFreqMax() - nyq) < 1e-4
+                       && std::abs (melSpan (sv->getFreqMin(), sv->getFreqMax()) - span0) < 1e-6
+                       && thumbMatchesView(),
+                   tag + "drag to Nyquist clamps cleanly while keeping Mel span");
+
+            // Reverse drag back down to bottom edge (0 Hz).
+            bar->mouseDrag (mkBarMouse (cx, bar->getHeight() + 40));
+            bar->mouseUp (mkBarMouse (cx, bar->getHeight() + 40));
+            CHECK (std::abs (sv->getFreqMin() - 0.0) < 1e-6
+                       && std::abs (sv->getFreqMax() - hi0) < 1e-4
+                       && std::abs (melSpan (sv->getFreqMin(), sv->getFreqMax()) - span0) < 1e-6
+                       && thumbMatchesView(),
+                   tag + "reverse drag returns to 0 Hz with original Mel span");
+        }
+
+        // If the view declines a degenerate range, the scrollbar thumb resyncs to the view.
+        sv->setFrequencyRange (0.0, 2.0);
+        const auto trBefore = bar->thumbRect();
+        bar->applyWindow (8000.0, 8000.0 + 1e-5);
+        CHECK (std::abs (sv->getFreqMin() - 0.0) < 1e-6 && std::abs (sv->getFreqMax() - 2.0) < 1e-6
+                   && bar->thumbRect() == trBefore,
+               "reg mw mel bar: declined degenerate move resyncs thumb to authoritative view range");
+    }
+
+    app.settings.setFreqScale (origScale);
+    if (app.onStateChange) app.onStateChange ();
+    win.reset ();
+    wav.deleteFile ();
+}
+
 static void runRegression_mainwindow()
 {
     regMwFilterEqDialogOwnsComponents ();
@@ -492,4 +600,5 @@ static void runRegression_mainwindow()
     regMwOpenFailureAndDragFilter ();
     regMwWaveScrollBarPans ();
     regMwIntegrationHandoffs ();
+    regMwMelScrollBarSync ();
 }

@@ -1089,7 +1089,13 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         }
     };
     specVScroll->onChange = [this] (double lo, double hi) {
-        if (spectralView && hi > lo) spectralView->setFrequencyRange (lo, hi);
+        if (spectralView && hi > lo)
+        {
+            spectralView->setFrequencyRange (lo, hi);
+            // Keep the thumb synchronized with the authoritative view range
+            // if the view clamped or declined the request (no recursive onChange).
+            specVScroll->setWindow (spectralView->getFreqMin(), spectralView->getFreqMax());
+        }
     };
 
     // Status bar at the very bottom of the window.

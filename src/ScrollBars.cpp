@@ -183,7 +183,7 @@ void ValueScrollBar::jumpToValue (double v)
     const double uMin = toU (rangeMin), uMax = toU (rangeMax);
     const double span = toU (winHi) - toU (winLo);
     const double nlo = std::clamp (toU (v) - 0.5 * span, uMin, std::max (uMin, uMax - span));
-    applyWindow (fromU (nlo), std::min (rangeMax, fromU (nlo + span)));
+    applyWindow (std::max (rangeMin, fromU (nlo)), std::min (rangeMax, fromU (nlo + span)));
 }
 
 void ValueScrollBar::paint (juce::Graphics& g)
@@ -236,7 +236,7 @@ void ValueScrollBar::mouseDrag (const juce::MouseEvent& e)
         {
             const double span = uHi - uLo;
             const double nlo = std::clamp (uLo + dv, uMin, std::max (uMin, uMax - span));
-            applyWindow (fromU (nlo), std::min (rangeMax, fromU (nlo + span)));
+            applyWindow (std::max (rangeMin, fromU (nlo)), std::min (rangeMax, fromU (nlo + span)));
             break;
         }
         case Mode::TopEdge: // drag the top edge -> zoom in/out at the high end
