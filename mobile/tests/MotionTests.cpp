@@ -291,6 +291,7 @@ public:
             expectEquals (narrowestSpanHz (50.0, 50.0), 10.0);
             const double logLow = wholeRangeLowHz (24000.0), span = narrowestSpanHz (24000.0, 10.0);
             expectEquals (lowHzAfterMel (FreqScale::Log, 10.0, logLow, span), 1.0);
+            expectEquals (lowHzAfterMel (FreqScale::Log, 21.5, logLow, span), 1.0);
             expectEquals (lowHzAfterMel (FreqScale::Log, 24000.0, logLow, span), 20.0);
             expectEquals (lowHzAfterMel (FreqScale::Linear, 24000.0, logLow, span), 1.0);
             expect (100.0 * 0.5 < kLowRateNyquistHz && 8000.0 * 0.5 >= kLowRateNyquistHz);

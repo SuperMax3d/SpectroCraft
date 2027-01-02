@@ -85,10 +85,12 @@ inline double freqScaleFloor (FreqScale scale) noexcept
 }
 
 // Leaving a Mel window that includes 0 Hz: restore the usual log minimum
-// only if it leaves room for the current view (e.g. 0-10 Hz cannot start at 20 Hz).
+// only if it leaves comfortable room for the current view (at least an octave
+// and minSpanHz above logLowHz, so e.g. 0-10 Hz or 0-21.5 Hz stays near 1 Hz).
 inline double lowHzAfterMel (FreqScale next, double highHz, double logLowHz, double minSpanHz) noexcept
 {
-    return next == FreqScale::Log && highHz > logLowHz + minSpanHz ? std::max (1.0, logLowHz) : 1.0;
+    const double minHi = std::max (logLowHz + minSpanHz, logLowHz * 2.0);
+    return next == FreqScale::Log && highHz >= minHi ? std::max (1.0, logLowHz) : 1.0;
 }
 
 inline double freqToAxis (double fHz, FreqScale scale) noexcept
@@ -122,6 +124,11 @@ inline const char* freqScaleKey (FreqScale scale) noexcept
         case FreqScale::Linear:
         default:                return "linear";
     }
+}
+
+inline bool isFreqScaleKey (const juce::String& key) noexcept
+{
+    return key == "linear" || key == "log" || key == "mel";
 }
 
 inline FreqScale freqScaleFromKey (const juce::String& key, FreqScale fallback) noexcept

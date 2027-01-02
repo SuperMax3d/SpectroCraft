@@ -282,7 +282,7 @@ void SpectrogramPane::setFreqScale (FreqScale scale)
     const double logDefLo = analysis::wholeRangeLowHz (nyq);
     if (scale == FreqScale::Mel && prev != FreqScale::Mel)
     {
-        if (fLo <= logDefLo + 1e-6)
+        if (fLo <= 1.0 + 1e-6 || std::abs (fLo - logDefLo) <= 1e-6)
             fLo = 0.0;
     }
     else if (prev == FreqScale::Mel && scale != FreqScale::Mel && fLo < 1.0)

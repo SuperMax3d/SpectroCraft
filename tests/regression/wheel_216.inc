@@ -69,7 +69,7 @@ static void testWheelModifierViews216()
     // ---- Spectrogram (one row, log axis)
     {
         SpectralView view (app);
-        app.settings.logFrequency = true;
+        app.settings.setFreqScale (FreqScale::Log);
         view.setSettings (app.settings);
         view.setSize (900, 400);
         view.setVisibleChannels ({ 0 });
@@ -122,7 +122,7 @@ static void testWheelModifierViews216()
     // frequency in the row under it (each row has its own axis).
     {
         SpectralView view (app);
-        app.settings.logFrequency = true;
+        app.settings.setFreqScale (FreqScale::Log);
         view.setSettings (app.settings);
         view.setSize (900, 600);
         view.setVisibleChannels ({ 0, 1 });
@@ -206,7 +206,7 @@ static void testPanStopsAtFrequencyEdges216()
     // ---- Spectrogram, linear axis: middle-drag up (lower frequencies) far past 0 Hz.
     {
         SpectralView view (app);
-        app.settings.logFrequency = false;
+        app.settings.setFreqScale (FreqScale::Linear);
         view.setSettings (app.settings);
         view.setSize (900, 400);
         view.setVisibleChannels ({ 0 });
@@ -242,7 +242,7 @@ static void testPanStopsAtFrequencyEdges216()
     // ---- Spectrogram, log axis: the ratio is kept at the edges.
     {
         SpectralView view (app);
-        app.settings.logFrequency = true;
+        app.settings.setFreqScale (FreqScale::Log);
         view.setSettings (app.settings);
         view.setSize (900, 400);
         view.setVisibleChannels ({ 0 });

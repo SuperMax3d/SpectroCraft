@@ -2051,7 +2051,7 @@ void SpectralView::setFrequencyRange (double lo, double hi)
     const double floorHz = (settings_.freqScale() == FreqScale::Mel) ? 0.0 : 1.0;
     lo = std::clamp (lo, floorHz, rate * 0.5);
     hi = std::clamp (hi, floorHz, rate * 0.5);
-    if (hi <= std::max (lo * 1.01, lo + 1.0)) return; // degenerate range
+    if (hi <= std::max (lo * 1.01, lo + 0.01)) return; // degenerate range
     if (lo == freqMin && hi == freqMax)
         return;
     freqMin = lo;
@@ -2362,7 +2362,7 @@ void SpectralView::zoomFreqAtY (float y, double factor)
     lo = axisToFreq (std::clamp (aF + (aLo - aF) / factor, aMin, aMax), sc);
     hi = axisToFreq (std::clamp (aF + (aHi - aF) / factor, aMin, aMax), sc);
 
-    if (hi <= std::max (lo * 1.01, lo + 1.0) || (lo == freqMin && hi == freqMax))
+    if (hi <= std::max (lo * 1.01, lo + 0.01) || (lo == freqMin && hi == freqMax))
         return; // degenerate or unchanged range
     freqMin = lo;
     freqMax = hi;

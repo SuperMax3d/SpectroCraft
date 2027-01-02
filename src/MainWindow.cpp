@@ -1690,7 +1690,12 @@ void MainWindow::setupViews()
     spectralView->onHoverTime = onHoverTime;
 
     controlsPanel->onResetFreq = [this] {
-        if (spectralView) { spectralView->resetFrequencyRange(); spectralView->repaint(); }
+        if (spectralView)
+        {
+            spectralView->setSettings (app.settings);
+            spectralView->resetFrequencyRange();
+            spectralView->repaint();
+        }
     };
 
     // Spectral Controls > Refresh button (also F5): discard every cached tile
@@ -11732,7 +11737,11 @@ void MainWindow::showReportReference (const sc::report::Reference& ref)
     {
         case RefKind::Spectrogram:
             if (! showSpectralView) setViewVisible ("spectral", true);
-            if (spectralView != nullptr && ref.highHz > ref.lowHz) spectralView->setFrequencyRange (ref.lowHz, ref.highHz);
+            if (spectralView != nullptr)
+            {
+                spectralView->setSettings (app.settings);
+                if (ref.highHz > ref.lowHz) spectralView->setFrequencyRange (ref.lowHz, ref.highHz);
+            }
             break;
         case RefKind::Waveform:
             if (! showWaveformView) setViewVisible ("waveform", true);

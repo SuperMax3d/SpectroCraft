@@ -103,7 +103,7 @@ static void testWheelPanViews211()
     // ---- Spectrogram
     {
         SpectralView view (app);
-        app.settings.logFrequency = true;
+        app.settings.setFreqScale (FreqScale::Log);
         view.setSettings (app.settings);
         view.setSize (900, 400);
         view.setVisibleChannels ({ 0 });

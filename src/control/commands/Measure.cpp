@@ -659,6 +659,11 @@ Outcome exportSpectrogramCmd (Context& ctx)
         s.minFrequency = (float) lowHz;
         s.maxFrequency = (float) highHz;
     }
+    else if (s.freqScale() == FreqScale::Mel)
+    {
+        s.minFrequency = 0.0f;
+        s.maxFrequency = (float) nyq;
+    }
     // What renderToPixels spans (rowFrequency): the log scale starts at 1 Hz
     // at least, Mel starts at 0 Hz, and all end at Nyquist at most.
     const FreqScale drawnScale = s.freqScale();

@@ -147,8 +147,27 @@ static void testLot6Commands()
                == "invalid_params" && !app.settings.controlEnabled, "settings.set refuses control_* keys");
     CHECK (ctlCode (ctlCall (app, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "nope", 1 } }) } }))) == "invalid_params",
            "settings.set refuses unknown keys");
-    const auto sg = ctlResult (ctlCall (app, "settings.get", scctl::obj ({ { "keys", scctl::arr ({ "fft_size", "snap_zero" }) } })));
-    CHECK ((int) sg.getProperty ("values", {}).getProperty ("fft_size", 0) == 65536, "settings.get reads back");
+    const auto sg = ctlResult (ctlCall (app, "settings.get", scctl::obj ({ { "keys", scctl::arr ({ "fft_size", "snap_zero", "freq_scale" }) } })));
+    CHECK ((int) sg.getProperty ("values", {}).getProperty ("fft_size", 0) == 65536
+               && sg.getProperty ("values", {}).hasProperty ("freq_scale"), "settings.get reads back");
+    {
+        const auto origScale = app.settings.freqScale();
+        auto sm = ctlCall (app, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "freq_scale", "mel" } }) } }));
+        CHECK (ctlOk (sm) && app.settings.freqScale() == FreqScale::Mel
+                   && ctlResult (sm).getProperty ("applied", {}).getProperty ("freq_scale", "").toString() == "mel"
+                   && ctlResult (sm).getProperty ("clamped", {}).size() == 0,
+               "settings.set applies string freq_scale=mel");
+        CHECK (ctlCode (ctlCall (app, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "freq_scale", "bogus" } }) } })))
+                   == "invalid_params" && app.settings.freqScale() == FreqScale::Mel,
+               "settings.set refuses unknown freq_scale values");
+        CHECK (ctlCode (ctlCall (app, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "freq_scale", 2 } }) } })))
+                   == "invalid_params" && app.settings.freqScale() == FreqScale::Mel,
+               "settings.set refuses non-string freq_scale values");
+        auto sl = ctlCall (app, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "log_freq", false } }) } }));
+        CHECK (ctlOk (sl) && app.settings.freqScale() == FreqScale::Linear,
+               "settings.set log_freq=false clears mel and switches to linear");
+        app.settings.setFreqScale (origScale);
+    }
 
     // Recent files, metadata, actions, tables, record.
     CHECK (ctlResult (ctlCall (app, "recent.list")).getProperty ("recent", {}).size() >= 1, "recent.list");

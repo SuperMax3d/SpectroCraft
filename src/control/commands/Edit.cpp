@@ -307,8 +307,25 @@ Outcome settingsSetCmd (Context& ctx)
                                 n.startsWith ("control_") ? "control settings cannot be changed through the API"
                                                           : "unknown setting \"" + n + "\"");
             const bool isBool = sk == nullptr || sk->type == PType::Boolean;
-            if (isBool ? !kv.value.isBool() : !(kv.value.isInt() || kv.value.isInt64() || kv.value.isDouble()))
-                return invalid ("values." + n, isBool ? "boolean" : "integer", "wrong type for " + n);
+            const bool isString = sk != nullptr && sk->type == PType::String;
+            if (isBool)
+            {
+                if (!kv.value.isBool())
+                    return invalid ("values." + n, "boolean", "wrong type for " + n);
+            }
+            else if (isString)
+            {
+                if (!kv.value.isString())
+                    return invalid ("values." + n, "string", "wrong type for " + n);
+                if (n == "freq_scale" && !isFreqScaleKey (kv.value.toString()))
+                    return invalid ("values." + n, "\"linear\", \"log\", or \"mel\"",
+                                    "unknown frequency scale \"" + kv.value.toString() + "\"");
+            }
+            else if (!(kv.value.isInt() || kv.value.isInt64() || kv.value.isDouble()))
+            {
+                return invalid ("values." + n, sk->type == PType::Number ? "number" : "integer",
+                                "wrong type for " + n);
+            }
         }
         for (const auto& kv : o->getProperties())
         {
@@ -319,7 +336,7 @@ Outcome settingsSetCmd (Context& ctx)
                 {
                     const auto got = s.set (ctx.app.settings, kv.value);
                     set (applied, n, got);
-                    if (got != kv.value && !(kv.value.isBool())) clamped.add (n);
+                    if (got != kv.value && !kv.value.isBool() && !kv.value.isString()) clamped.add (n);
                 }
         }
     }

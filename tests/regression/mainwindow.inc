@@ -448,10 +448,10 @@ static void regMwIntegrationHandoffs()
     CHECK (bar != nullptr, "reg mw integ: spectral scrollbar exists");
     if (bar != nullptr)
     {
-        app.settings.logFrequency = true;
+        app.settings.setFreqScale (FreqScale::Log);
         if (app.onStateChange) app.onStateChange ();
         CHECK (bar->isLogarithmic (), "reg mw integ: log frequency -> logarithmic scrollbar");
-        app.settings.logFrequency = false;
+        app.settings.setFreqScale (FreqScale::Linear);
         if (app.onStateChange) app.onStateChange ();
         CHECK (!bar->isLogarithmic (), "reg mw integ: linear frequency -> linear scrollbar");
     }

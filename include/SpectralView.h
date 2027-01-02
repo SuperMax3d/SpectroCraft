@@ -149,25 +149,39 @@ public:
             const FreqScale prev = settings_.freqScale();
             const FreqScale next = s.freqScale();
             settings_ = s;
+            bool rangeChanged = false;
             if (prev != next)
             {
                 const double rate = app.audioEngine().sampleRate();
                 const double nyq = rate > 0.0 ? rate * 0.5 : (double) s.maxFrequency;
+                const double defLo = std::max (1.0, (double) s.minFrequency);
+                const double defHi = nyq > 0.0 ? std::min (nyq, (double) s.maxFrequency) : (double) s.maxFrequency;
+                const double oldMin = freqMin, oldMax = freqMax;
                 if (next == FreqScale::Mel)
                 {
-                    if (freqMin <= (double) s.minFrequency + 1e-6)
+                    const bool atDefaultLo = (freqMin <= 1.0 + 1e-6)
+                                          || (std::abs (freqMin - defLo) <= 1e-6);
+                    if (atDefaultLo)
                         freqMin = 0.0;
-                    if (nyq > 0.0 && freqMax >= std::min (nyq, (double) s.maxFrequency) - 1e-6)
+                    if (nyq > 0.0 && freqMax >= defHi - 1e-6)
                         freqMax = nyq;
                 }
                 else if (prev == FreqScale::Mel)
                 {
                     if (freqMin < 1.0)
-                        freqMin = lowHzAfterMel (next, freqMax, s.minFrequency, 1.0);
+                        freqMin = lowHzAfterMel (next, freqMax, defLo, 1.0);
+                    if (freqMax <= freqMin)
+                        freqMax = std::min (nyq > 0.0 ? nyq : (double) s.maxFrequency,
+                                            std::max (freqMin * 1.02, freqMin + 1.0));
+                    if (oldMin < 1.0 && nyq > 0.0 && std::abs (oldMax - nyq) <= 1e-6 && defHi > freqMin)
+                        freqMax = defHi;
                 }
+                rangeChanged = (freqMin != oldMin || freqMax != oldMax);
             }
             imageDirty = true;
             repaint();
+            if (rangeChanged && onFrequencyRangeChanged)
+                onFrequencyRangeChanged (freqMin, freqMax);
         }
     }
 

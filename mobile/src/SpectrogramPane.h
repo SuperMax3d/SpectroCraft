@@ -52,6 +52,7 @@ public:
     void setLogFrequency (bool log);
     void setFreqScale (FreqScale scale);
     FreqScale getFreqScale() const noexcept { return freqScale; }
+    double defaultLowHz() const;
     /** Development hook: the precision reticle at (fx, fy), fractions of the plot. */
     void showPreciseAt (float fx, float fy)
     {
@@ -104,7 +105,6 @@ private:
     juce::Rectangle<float> plotArea() const;
     double nyquist() const;
     double minAllowedHz() const noexcept { return freqScale == FreqScale::Mel ? 0.0 : 1.0; }
-    double defaultLowHz() const;
     double yToFreq (double y) const;
     double freqToY (double f) const;
     void requestRender();

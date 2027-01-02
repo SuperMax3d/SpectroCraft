@@ -7180,10 +7180,34 @@ static void testSpectralAxisContextActions()
         win->handleContextMenuAction (CtxAxisMel);
         CHECK (sv->getFreqMin() == 0.0 && sv->getFreqMax() == 10.0,
                "switching back to Mel restores 0 Hz without losing the zoom");
-        sv->resetFrequencyRange();
+        // Leaving Mel from 0..21.5 Hz must not squash the view to 20..21.5 Hz.
+        sv->setFrequencyRange (0.0, 21.5);
         win->handleContextMenuAction (CtxAxisLog);
-        CHECK (sv->getFreqMin() == app.settings.minFrequency,
-               "a full-range Mel view restores the usual Log minimum");
+        CHECK (sv->getFreqMin() == 1.0 && sv->getFreqMax() == 21.5,
+               "Mel to Log keeps a 0..21.5 Hz window near 1 Hz instead of squashing to 20 Hz");
+        // Sub-1 Hz zoom spans below 100 Hz still work in Log/Linear.
+        sv->setFrequencyRange (10.0, 10.5);
+        CHECK (std::abs (sv->getFreqMin() - 10.0) < 1e-9 && std::abs (sv->getFreqMax() - 10.5) < 1e-9,
+               "narrow sub-1 Hz span remains allowed at low frequencies");
+        // Deliberate low-frequency zoom (15..500 Hz) is preserved when entering Mel.
+        sv->setFrequencyRange (15.0, 500.0);
+        win->handleContextMenuAction (CtxAxisMel);
+        CHECK (std::abs (sv->getFreqMin() - 15.0) < 1e-9 && std::abs (sv->getFreqMax() - 500.0) < 1e-9,
+               "Log to Mel preserves a deliberate 15..500 Hz zoom");
+        // Ultra-narrow Mel window below 1 Hz stays ordered when switching to Log.
+        sv->setFrequencyRange (0.0, 0.5);
+        win->handleContextMenuAction (CtxAxisLog);
+        CHECK (sv->getFreqMin() >= 1.0 && sv->getFreqMax() > sv->getFreqMin(),
+               "leaving a 0..0.5 Hz Mel window keeps freqMax > freqMin");
+        // Full-range Log -> Mel -> Log round-trips both minFrequency and maxFrequency.
+        sv->resetFrequencyRange();
+        win->handleContextMenuAction (CtxAxisMel);
+        CHECK (sv->getFreqMin() == 0.0 && std::abs (sv->getFreqMax() - nyq) < 1e-6,
+               "full-range Log to Mel expands to 0 Hz .. Nyquist");
+        win->handleContextMenuAction (CtxAxisLog);
+        CHECK (sv->getFreqMin() == app.settings.minFrequency
+                   && std::abs (sv->getFreqMax() - std::min (nyq, (double) app.settings.maxFrequency)) < 1e-6,
+               "a full-range Mel view restores both the Log minimum and maximum");
         win->handleContextMenuAction (CtxAxisMel);
     }
     win->handleContextMenuAction (CtxAxisLinear);
@@ -10089,11 +10113,12 @@ static void testSpectralControlsResetAndAutoLabel()
 
     if (!panel || !resetBtn) { win.reset (); wav.deleteFile (); return; }
 
-    // Dirty every setting the Reset button is supposed to restore.
+    // Dirty every setting the Reset button is supposed to restore (including Mel mode).
     app.settings.fftAuto = false;
     app.settings.fftSize = 1024;
     app.settings.fftMultiRes = true;
-    app.settings.logFrequency = false;
+    app.settings.setFreqScale (FreqScale::Mel);
+    if (app.onStateChange) app.onStateChange ();
     app.settings.minFrequency = 50.0;
     app.settings.maxFrequency = 8000.0;
     app.settings.dbMinDb = -90.0;
@@ -10107,12 +10132,17 @@ static void testSpectralControlsResetAndAutoLabel()
     // triggerClick() posts an async message, so call onClick directly.
     resetBtn->onClick ();
 
+    const double resetNyq = app.audioEngine().sampleRate() * 0.5;
     CHECK (app.settings.fftAuto && !app.settings.fftMultiRes, "reset restores auto mode (multi-resolution off)");
     CHECK (app.settings.fftSize == 2048, "reset restores the default FFT size");
-    CHECK (app.settings.logFrequency, "reset restores the log frequency axis");
+    CHECK (app.settings.logFrequency && app.settings.freqScale() == FreqScale::Log, "reset restores the log frequency axis");
     CHECK (std::abs (app.settings.minFrequency - 20.0) < 1e-9
           && std::abs (app.settings.maxFrequency - 20000.0) < 1e-9,
            "reset restores the default frequency range");
+    CHECK (win->spectralViewComp() != nullptr
+           && std::abs (win->spectralViewComp()->getFreqMin() - 20.0) < 1e-6
+           && std::abs (win->spectralViewComp()->getFreqMax() - std::min (resetNyq, 20000.0)) < 1e-6,
+           "reset from Mel restores the spectral view's 20 Hz .. 20 kHz range");
     CHECK (std::abs (app.settings.dbMinDb + 120.0) < 1e-9 && std::abs (app.settings.dbMaxDb) < 1e-9,
            "reset restores the default dB range");
     CHECK (!app.settings.specHarmVisible && app.settings.specHarmMaxK == 10
@@ -10312,6 +10342,16 @@ static void testSettingsPersistence()
         CHECK (b.settings.snapToZeroCrossings, "zero-crossing snap setting restored");
         CHECK (b.settings.fftAxisMode == 2, "analysis axis mode restored");
         CHECK (b.settings.fftLocalN == 8192, "analysis fft size restored");
+
+        b.settings.setFreqScale (FreqScale::Mel);
+        b.saveSettings();
+    }
+    {
+        Application m (store);
+        CHECK (m.settings.freqScale() == FreqScale::Mel && m.settings.melFrequency && !m.settings.logFrequency,
+               "spectral Mel scale restored");
+        m.settings.setFreqScale (FreqScale::Linear);
+        m.saveSettings();
     }
 
     // Non-power-of-two stored values are rounded up to the next power of two
@@ -30624,7 +30664,7 @@ static void testThirdOctaveGrid()
 
     Application app;
     CHECK (app.audioEngine().loadFile (wav), "open wav for third-octave grid test");
-    app.settings.logFrequency = true;   // deterministic frequency mapping
+    app.settings.setFreqScale (FreqScale::Log);   // deterministic frequency mapping
     app.settings.showFreqGrid = false;  // keep the diff free of other grid lines
 
     SpectralView view (app);
@@ -30662,7 +30702,7 @@ static void testThirdOctaveGrid()
     // the 40 Hz band's lower border (~35.5 Hz) must match the grid-off render
     // while lines at/above it differ.
     {
-        app.settings.logFrequency = false;   // exact linear mapping
+        app.settings.setFreqScale (FreqScale::Linear);   // exact linear mapping
         view.setFrequencyRange (10.0, 60.0);
         app.settings.showThirdOctaveGrid = false;
         const auto off2 = render ();
@@ -30702,7 +30742,7 @@ static void testThirdOctaveGrid()
     // out and stop entirely below 5 px per band, instead of drawing a dense
     // mess of dashed lines when fully zoomed out.
     {
-        app.settings.logFrequency = true;   // uniform band heights in log scale
+        app.settings.setFreqScale (FreqScale::Log);   // uniform band heights in log scale
         view.setSettings (app.settings);   // the view keeps its own copy
         view.setSize (480, 120);
 

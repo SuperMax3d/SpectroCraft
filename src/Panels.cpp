@@ -5711,7 +5711,7 @@ SpectralControlsPanel::SpectralControlsPanel (Application& appIn)
                           "circles land on that tone's whole harmonic series.");
     freqScaleCombo.setTooltip ("Select the spectrogram's frequency axis scale: Linear, Logarithmic, or Mel.");
     resetFreqBtn.setTooltip ("Reset every Spectral Controls setting to its defaults: color map, "
-                             "dB window, harmonic markers, Auto FFT-size parameters, log/linear axis, "
+                             "dB window, harmonic markers, Auto FFT-size parameters, frequency axis scale, "
                              "frequency range and FFT size.");
     refreshBtn.setTooltip ("Force a full recomputation of the spectrogram: discards every cached tile "
                             "and re-renders all tracks from the audio.");

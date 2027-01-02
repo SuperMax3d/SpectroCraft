@@ -77,6 +77,15 @@ static void testMcpFrequencyBoundedExport266()
                && mcp207::closeTo (res["bounds"]["frequency"]["highHz"], 8000.0) && res["bounds"]["frequency"]["scale"].toString() == "log",
            "#266: log scale from 1 Hz, capped at Nyquist: " + scctl::toLine (res["bounds"]["frequency"]));
     png.deleteFile();
+    // Mel scale without explicit bounds defaults to 0 Hz .. Nyquist and reports the Mel mapping.
+    r = call (app, "export.spectrogram", exportParams (png, R"(,"frequencyScale":"mel","width":64,"height":64)"));
+    res = runJob (app, r);
+    CHECK (ctlOk (r) && mcp207::closeTo (res["bounds"]["frequency"]["lowHz"], 0.0)
+               && mcp207::closeTo (res["bounds"]["frequency"]["highHz"], 8000.0)
+               && res["bounds"]["frequency"]["scale"].toString() == "mel"
+               && res["bounds"]["mapping"].toString().contains ("700"),
+           "#266: mel scale defaults to 0 Hz .. Nyquist: " + scctl::toLine (res["bounds"]));
+    png.deleteFile();
     CHECK (ctlCode (call (app, "export.spectrogram", exportParams (png, R"(,"minFreqHz":900,"maxFreqHz":100)"))) == "invalid_params"
                && ! png.existsAsFile(),
            "#266: an empty frequency window is refused");
@@ -102,6 +111,17 @@ static void testMcpFrequencyBoundedExport266()
                    && ob["frequency"]["scale"].toString() == "linear" && mcp207::closeTo (ob["time"]["start"], 0.5, 1e-3),
                "#266: overlays with the frequency window and the region");
         CHECK (sv != nullptr && std::abs (sv->getFreqMin() - viewLo) < 1e-9, "#266: the view keeps its own frequency window");
+        png.deleteFile();
+        r = call (app, "export.spectrogram",
+                  exportParams (png, R"(,"start":0.5,"end":1.5,"minFreqHz":0,"maxFreqHz":4000,"frequencyScale":"mel","width":600,"height":400,"overlays":{"axes":true}})"),
+                  win.get());
+        res = runJob (app, r);
+        const auto mb = res["bounds"];
+        CHECK (ctlOk (r) && png.existsAsFile() && mcp207::closeTo (mb["frequency"]["lowHz"], 0.0, 1e-3)
+                   && mcp207::closeTo (mb["frequency"]["highHz"], 4000.0, 1e-3)
+                   && mb["frequency"]["scale"].toString() == "mel"
+                   && sv != nullptr && std::abs (sv->getFreqMin() - viewLo) < 1e-9,
+               "#266: overlays export in Mel from 0 Hz without modifying the view");
         win.reset();
     }
     png.deleteFile();
