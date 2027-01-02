@@ -849,6 +849,7 @@ juce::PopupMenu MarkerFolderPanel::buildContextMenu ()
     if (std::any_of (files.begin (), files.end (), [this] (const juce::File& f) { return isOpenInApp (f); }))
         m.addItem (ctxClose, "Close", true);
     m.addItem (ctxOpenFolder, "Open Containing Folder", ! files.empty ());
+    m.addItem (ctxCopyNames, files.size () > 1 ? "Copy Full Filenames" : "Copy Full Filename", ! files.empty ());   // issue #315
     // Issue #196: ticked (and greyed) when every selected file is a favorite.
     const bool allFav = ! files.empty ()
         && std::all_of (files.begin (), files.end (), [this] (const juce::File& f) { return app.favorites.isFavoriteFile (f); });
@@ -940,6 +941,8 @@ void MarkerFolderPanel::runContextMenuItem (int id)
         if (! files.empty ())
             sc::files::revealInFileBrowser (files.front ());   // issue #109
     }
+    else if (id == ctxCopyNames)
+        sc::files::copyFullFilenames (files);
     else if (id == ctxAddFavorite)
     {
         if (! files.empty () && onAddFavorites)

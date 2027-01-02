@@ -495,6 +495,7 @@ Right-click a take in the list for:
   view): opens it and runs Effects > Reverberation Analysis with the sweep its
   metadata names (docs/reverberation.md);
 - Open Containing Folder: the take's WAV in the file browser;
+- Copy Full Filename: the take's WAV, its full path on the clipboard;
 - Show Map Folder: the unpacked map in the file browser (also on the list's
   empty part).
 

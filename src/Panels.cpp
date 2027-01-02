@@ -152,6 +152,8 @@ void FileListPanel::showFileMenu (int row)
     // Brand-new documents have no folder to open yet.
     m.addItem (4, "Open Containing Folder",
                !d.file.getFullPathName().isEmpty(), false);
+    m.addItem (5, "Copy Full Filename",   // issue #315
+               !d.file.getFullPathName().isEmpty(), false);
     const int r = m.showMenu (juce::PopupMenu::Options().withMousePosition());
     if (r == 1) activateDoc (row);
     else if (r == 2) closeDoc (row);
@@ -163,6 +165,7 @@ void FileListPanel::showFileMenu (int row)
         else showScaleDialog (row);
     }
     else if (r == 4) openContainingFolder (row);
+    else if (r == 5) sc::files::copyFullFilenames ({ app.docs[(size_t) row]->file });
 }
 
 // Field name for channel ch's full-scale editor in the scale dialog.

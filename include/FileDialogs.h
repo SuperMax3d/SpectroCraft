@@ -33,6 +33,12 @@ void revealInFileBrowser (const juce::File& f);
 /** The last file revealInFileBrowser() was asked for, headless or not (tests). */
 juce::File lastRevealedForTests ();
 
+/** "Copy Full Filename" (issue #315), the item under every "Open Containing
+    Folder": puts the files' full paths on the clipboard, one per line. Files
+    without a path (a brand-new document) are left out; with none left the
+    clipboard is not touched. Returns the text copied. */
+juce::String copyFullFilenames (const std::vector<juce::File>& files);
+
 /** Opens the folder `dir` in the system's file browser. Headless: nothing. */
 void openFolderInFileBrowser (const juce::File& dir);
 

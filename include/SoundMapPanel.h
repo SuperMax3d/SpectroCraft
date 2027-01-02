@@ -404,7 +404,7 @@ public:
     int pointOfRow (int row) const noexcept;
 
     /** The list's right-click menu for a take (-1: the list's background). */
-    enum TakeMenuItem { menuOpenTake = 1, menuAnalyse, menuRevealTake, menuRevealMap, menuOpenMap };
+    enum TakeMenuItem { menuOpenTake = 1, menuAnalyse, menuRevealTake, menuRevealMap, menuOpenMap, menuCopyTakeName };
     juce::PopupMenu takeMenu (int pointNumber) const;
     /** Runs one of its items for a take. False when it cannot (no WAV, not a reverberation take). */
     bool runTakeMenu (int item, int pointNumber);

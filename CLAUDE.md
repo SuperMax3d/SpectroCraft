@@ -280,7 +280,9 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   `MainWindow::resolveUnsavedThen` (Yes saves with `runSaveAsync`'s completion callback, then goes on); tests
   answer through `MainWindow::saveChoiceForTests`. Showing a file or folder in the system's file browser or a
   log in the text editor: `sc::files::revealInFileBrowser` / `openFolderInFileBrowser` / `openInTextEditor`
-  (`include/FileDialogs.h`), never `juce::File ("explorer.exe")` (a relative path, issue #109).
+  (`include/FileDialogs.h`), never `juce::File ("explorer.exe")` (a relative path, issue #109). A menu with "Open
+  Containing Folder" has "Copy Full Filename" right under it (issue #315): `sc::files::copyFullFilenames`,
+  `MainWindow::copyFullFilenames` to say it in the footer; tests `tests/regression/copy_filename_315.inc`.
 - Range indicators over the data tracks (markers in their colour, transcription segments in green; issue #154): one
   list, lanes for overlapping brackets, drawing and the title band's double-click pick in `include/TrackIndicators.h` +
   `src/TrackIndicators.cpp` (no `Application`: the mobile app compiles it, issue #174; `sc::ind::forView` in

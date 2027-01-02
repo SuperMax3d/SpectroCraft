@@ -248,6 +248,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   Right-clicking the results (a row outside the selection is selected alone
   first) offers **Close** when a selected file is open in SpectroCraft (as
   File > Close: unsaved changes are asked about), **Open Containing Folder**,
+  **Copy Full Filename** (issue #315: the selected files' full paths, one per
+  line),
   **Run Action** (a sub-menu of the actions recorded in the Actions panel: each
   selected file is opened in turn and the action replayed on it as the Actions
   panel's Run does; the results are left open, unsaved), **Copy Selected To
@@ -767,10 +769,10 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       are closed as before (File > Close, File > Loaded Files > Close Active
       Document). The old **Files** panel is gone: its document list lives in
       **File > Loaded Files** (activate a document, **Scale...**, **Open
-      Containing Folder**, **Close Active Document**). Right-click a
+      Containing Folder**, **Copy Full Filename**, **Close Active Document**). Right-click a
       document's name there (Ctrl+click on macOS) for its own menu
-      (issue #188): **Activate**, **Open Containing Folder** and **Add as
-      Favorite** (issue #196) for that document, whichever is active.
+      (issue #188): **Activate**, **Open Containing Folder**, **Copy Full
+      Filename** and **Add as Favorite** (issue #196) for that document, whichever is active.
     - **Drag a tab** onto another group: a drop overlay splits that group into
       a centre rectangle (*add as a tab*) and four trapezoids (*dock left /
       right / top / bottom* of it); the zone under the cursor turns violet and
@@ -798,7 +800,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
       — for a floating window — **Always on Top** to keep it above every
       other window, **Close Other Panels in Group** and *Panel Group
       Settings* (**Close / Undock / Maximize Panel Group**). A document's tab
-      (its file name) adds **Open Containing Folder**, **Scale...** and
+      (its file name) adds **Open Containing Folder**, **Copy Full Filename**
+      (issue #315), **Scale...** and
       **Close** (Ctrl+W: closes the file, as File > Close, not the panel),
       each acting on that tab's file. **Double-click a tab** or press **`**
       (backquote, shown as *Backquote* in the Window menu) to maximise the group under the mouse, again to restore it.
@@ -1181,9 +1184,11 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   application-data folder), survives restarts, deduplicates repeated opens,
   and self-heals: entries whose file was deleted or moved are dropped when
   clicked. "Clear Recent Files" empties the list. Right-click an entry
-  (Ctrl+click on macOS) for its own menu (issue #188): **Open** and **Open
+  (Ctrl+click on macOS) for its own menu (issue #188): **Open**, **Open
   Containing Folder** (the folder of a file moved or deleted since still
-  opens). JUCE's menus run an item on any button's release without saying
+  opens), **Copy Full Filename** (issue #315: its full path on the clipboard;
+  the same item follows Open Containing Folder in every menu that has it, the
+  waveform's and the spectrogram's too) and **Add as Favorite**. JUCE's menus run an item on any button's release without saying
   which; `sc::ui::MenuPressTracker` (`include/MenuPress.h`, a global mouse
   listener) tells the handler the press was a right-click.
 - **Open Favorite** (issue #196): File > Open Favorite, just under Open
@@ -1195,7 +1200,8 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   macOS) for **Open**, **Remove from Favorite**, **Change Group...** (a group
   is a submenu; `/` nests them, "Projects/Drafts"; empty = the top of the
   menu; the dialog also lists the groups in use), **Add Folder...** (the
-  folder joins the file's group) and **Open Containing Folder**. A folder is a
+  folder joins the file's group), **Open Containing Folder** and **Copy Full
+  Filename**. A folder is a
   submenu of the files the app opens that are directly in it (not its
   sub-folders', not hidden ones); it is listed again at every start (in the
   background) and whenever one of its files is picked but has gone. A folder's
