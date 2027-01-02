@@ -7210,6 +7210,108 @@ static void testSpectralAxisContextActions()
                "a full-range Mel view restores both the Log minimum and maximum");
         win->handleContextMenuAction (CtxAxisMel);
     }
+
+    // Issue #327: preserve custom high-frequency windows across scale changes
+    // at 48 kHz and 96 kHz (both default and custom maxFrequency), while genuine
+    // default full-range views still map 20..maxFrequency <-> 0..Nyquist.
+    {
+        const float origMinF = app.settings.minFrequency;
+        const float origMaxF = app.settings.maxFrequency;
+        auto closeHz = [] (double a, double b) { return std::abs (a - b) < 1e-6; };
+
+        for (double sr : { 48000.0, 96000.0 })
+        {
+            const juce::File wav = makeTempFile ("spectral_axis_" + juce::String ((int) sr) + ".wav");
+            writeWav (wav, 1, sr, (int64_t) (sr * 0.25), [] (int, int64_t f, double rate)
+            { return 0.25f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 1000.0 * (double) f / rate); });
+            CHECK (app.openFile (wav), "open " + juce::String ((int) sr) + " Hz wav for scale round-trip");
+            const double nyq = sr * 0.5;
+            auto* sv = win->spectralViewComp();
+            const juce::String tag = juce::String ((int) sr) + " Hz: ";
+
+            app.settings.minFrequency = 20.0f;
+            app.settings.maxFrequency = 20000.0f;
+            app.settings.setFreqScale (FreqScale::Mel);
+            if (app.onStateChange) app.onStateChange();
+
+            // Custom windows must preserve both bounds through Mel -> Log -> Mel
+            // and Mel -> Linear -> Mel.
+            struct Case { double lo, hi; const char* name; };
+            const Case cases[] = {
+                { 15.0,    22000.0, "15..22000" },
+                { 20000.0, 22000.0, "20000..22000" },
+                { 15.0,    20000.0, "15..20000" },
+                { 15.0,    500.0,   "15..500" },
+            };
+            for (const auto& c : cases)
+            {
+                sv->setFrequencyRange (c.lo, c.hi);
+                win->handleContextMenuAction (CtxAxisLog);
+                CHECK (closeHz (sv->getFreqMin(), c.lo) && closeHz (sv->getFreqMax(), c.hi),
+                       tag + "Mel -> Log preserves " + c.name + " ("
+                           + juce::String (sv->getFreqMin(), 1) + ".." + juce::String (sv->getFreqMax(), 1) + ")");
+                win->handleContextMenuAction (CtxAxisMel);
+                CHECK (closeHz (sv->getFreqMin(), c.lo) && closeHz (sv->getFreqMax(), c.hi),
+                       tag + "Log -> Mel preserves " + c.name + " ("
+                           + juce::String (sv->getFreqMin(), 1) + ".." + juce::String (sv->getFreqMax(), 1) + ")");
+                win->handleContextMenuAction (CtxAxisLinear);
+                CHECK (closeHz (sv->getFreqMin(), c.lo) && closeHz (sv->getFreqMax(), c.hi),
+                       tag + "Mel -> Linear preserves " + c.name + " ("
+                           + juce::String (sv->getFreqMin(), 1) + ".." + juce::String (sv->getFreqMax(), 1) + ")");
+                win->handleContextMenuAction (CtxAxisMel);
+                CHECK (closeHz (sv->getFreqMin(), c.lo) && closeHz (sv->getFreqMax(), c.hi),
+                       tag + "Linear -> Mel preserves " + c.name + " ("
+                           + juce::String (sv->getFreqMin(), 1) + ".." + juce::String (sv->getFreqMax(), 1) + ")");
+            }
+
+            // Genuine default 20..20000 Hz Log view maps to 0..Nyquist Mel and back.
+            win->handleContextMenuAction (CtxAxisLog);
+            sv->resetFrequencyRange();
+            CHECK (closeHz (sv->getFreqMin(), 20.0) && closeHz (sv->getFreqMax(), 20000.0),
+                   tag + "Log reset sets default 20..20000 Hz");
+            win->handleContextMenuAction (CtxAxisMel);
+            CHECK (closeHz (sv->getFreqMin(), 0.0) && closeHz (sv->getFreqMax(), nyq),
+                   tag + "default Log 20..20000 -> Mel expands to 0..Nyquist");
+            win->handleContextMenuAction (CtxAxisLog);
+            CHECK (closeHz (sv->getFreqMin(), 20.0) && closeHz (sv->getFreqMax(), 20000.0),
+                   tag + "full Mel 0..Nyquist -> Log restores 20..20000");
+
+            // Custom configured maxFrequency (12 kHz): default 20..12 kHz maps to 0..Nyquist,
+            // while custom 15..20000 and 20..20000 stay untouched.
+            app.settings.maxFrequency = 12000.0f;
+            if (app.onStateChange) app.onStateChange();
+            sv->resetFrequencyRange();
+            CHECK (closeHz (sv->getFreqMin(), 20.0) && closeHz (sv->getFreqMax(), 12000.0),
+                   tag + "custom maxFrequency=12000 Log reset sets 20..12000");
+            win->handleContextMenuAction (CtxAxisMel);
+            CHECK (closeHz (sv->getFreqMin(), 0.0) && closeHz (sv->getFreqMax(), nyq),
+                   tag + "custom maxFrequency=12000 default Log -> Mel expands to 0..Nyquist");
+            win->handleContextMenuAction (CtxAxisLog);
+            CHECK (closeHz (sv->getFreqMin(), 20.0) && closeHz (sv->getFreqMax(), 12000.0),
+                   tag + "custom maxFrequency=12000 full Mel -> Log restores 20..12000");
+            sv->setFrequencyRange (15.0, 20000.0);
+            win->handleContextMenuAction (CtxAxisMel);
+            CHECK (closeHz (sv->getFreqMin(), 15.0) && closeHz (sv->getFreqMax(), 20000.0),
+                   tag + "custom maxFrequency=12000 preserves custom 15..20000 on Log -> Mel");
+            sv->setFrequencyRange (20.0, 20000.0);
+            win->handleContextMenuAction (CtxAxisLog);
+            win->handleContextMenuAction (CtxAxisMel);
+            CHECK (closeHz (sv->getFreqMin(), 20.0) && closeHz (sv->getFreqMax(), 20000.0),
+                   tag + "custom maxFrequency=12000 preserves custom 20..20000 on Log -> Mel");
+
+            // Reset from Mel restores 0..Nyquist.
+            sv->setFrequencyRange (500.0, 4000.0);
+            sv->resetFrequencyRange();
+            CHECK (closeHz (sv->getFreqMin(), 0.0) && closeHz (sv->getFreqMax(), nyq),
+                   tag + "Reset in Mel restores 0..Nyquist");
+
+            app.closeFile();
+            wav.deleteFile();
+        }
+        app.settings.minFrequency = origMinF;
+        app.settings.maxFrequency = origMaxF;
+        if (app.onStateChange) app.onStateChange();
+    }
     win->handleContextMenuAction (CtxAxisLinear);
     CHECK (!app.settings.logFrequency && !app.settings.melFrequency
                && app.settings.freqScale() == FreqScale::Linear,

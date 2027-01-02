@@ -160,12 +160,19 @@ public:
                 const double oldMin = freqMin, oldMax = freqMax;
                 if (next == FreqScale::Mel)
                 {
-                    const bool atDefaultLo = (freqMin <= 1.0 + 1e-6)
-                                          || (std::abs (freqMin - defLo) <= 1e-6);
-                    if (atDefaultLo)
+                    const bool atDefaultFull = (std::abs (oldMin - defLo) <= 1e-6
+                                                || (prev == FreqScale::Linear && oldMin <= 1.0 + 1e-6))
+                                            && std::abs (oldMax - defHi) <= 1e-6;
+                    if (atDefaultFull)
+                    {
                         freqMin = 0.0;
-                    if (nyq > 0.0 && freqMax >= defHi - 1e-6)
-                        freqMax = nyq;
+                        if (nyq > 0.0)
+                            freqMax = nyq;
+                    }
+                    else if (oldMin <= 1.0 + 1e-6)
+                    {
+                        freqMin = 0.0;
+                    }
                 }
                 else if (prev == FreqScale::Mel)
                 {
