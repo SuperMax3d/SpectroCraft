@@ -7114,10 +7114,10 @@ static void testSpectralAxisContextActions()
     std::unique_ptr<MainWindow> win (new MainWindow (app, "spectral axis ctx"));
 
     // Pin the settings: a fresh Application loads persisted values from disk.
-    const bool origLog = app.settings.logFrequency;
+    const auto origScale = app.settings.freqScale();
     app.settings.fftAuto = true;
     app.settings.fftSize = 2048;
-    app.settings.logFrequency = false;
+    app.settings.setFreqScale (FreqScale::Linear);
 
     using enum ContextMenuIDs;
 
@@ -7171,6 +7171,20 @@ static void testSpectralAxisContextActions()
                "Mel maps 1000 Hz with m(f)=log(1+f/700) from 0 Hz to Nyquist");
         CHECK (std::abs (sv->yToFreq (y1k, 1000) - 1000.0) < 1.0,
                "Mel yToFreq inverts freqToY accurately");
+
+        sv->setFrequencyRange (0.0, 10.0);
+        win->handleContextMenuAction (CtxAxisLog);
+        CHECK (sv->getFreqMin() == 1.0 && sv->getFreqMax() == 10.0
+                   && std::abs (sv->yToFreq (500.0f, 1000) - std::sqrt (10.0)) < 1e-6,
+               "Mel to Log keeps a narrow low-frequency window in ascending order");
+        win->handleContextMenuAction (CtxAxisMel);
+        CHECK (sv->getFreqMin() == 0.0 && sv->getFreqMax() == 10.0,
+               "switching back to Mel restores 0 Hz without losing the zoom");
+        sv->resetFrequencyRange();
+        win->handleContextMenuAction (CtxAxisLog);
+        CHECK (sv->getFreqMin() == app.settings.minFrequency,
+               "a full-range Mel view restores the usual Log minimum");
+        win->handleContextMenuAction (CtxAxisMel);
     }
     win->handleContextMenuAction (CtxAxisLinear);
     CHECK (!app.settings.logFrequency && !app.settings.melFrequency
@@ -7181,8 +7195,7 @@ static void testSpectralAxisContextActions()
     // any change of the persistent fields).
     app.settings.fftAuto = true;
     app.settings.fftSize = 2048;
-    app.settings.melFrequency = false;
-    app.settings.logFrequency = origLog;
+    app.settings.setFreqScale (origScale);
     if (app.onStateChange) app.onStateChange ();
 }
 

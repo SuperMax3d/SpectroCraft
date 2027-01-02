@@ -163,7 +163,7 @@ public:
                 else if (prev == FreqScale::Mel)
                 {
                     if (freqMin < 1.0)
-                        freqMin = (next == FreqScale::Log) ? std::max (1.0, (double) s.minFrequency) : 1.0;
+                        freqMin = lowHzAfterMel (next, freqMax, s.minFrequency, 1.0);
                 }
             }
             imageDirty = true;

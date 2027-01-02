@@ -2310,25 +2310,17 @@ void SpectralView::panFrequencyByCursorY (int y)
     for (const auto& rr : rows)
         if (rr.contains (dragStartX, dragStartY)) { row = rr; break; }
 
-    const int dy = y - panLastY;
+    // Linear drags keep moving outside the row (#216). On a log or Mel
+    // axis keep the existing limit of one row per pass.
+    const auto dragY = [&] (int pos)
+    {
+        return settings_.freqScale() == FreqScale::Linear ? pos
+            : std::clamp (pos, row.getY(), row.getBottom());
+    };
+    const int dy = dragY (y) - dragY (panLastY);
     panLastY = y;
     if (dy == 0 || row.getHeight() <= 0) return;
-
-    const double nyq = app.audioEngine().sampleRate() * 0.5;
-    const FreqScale sc = settings_.freqScale();
-    const double floorHz = (sc == FreqScale::Mel) ? 0.0 : 1.0;
-    const double lo = std::max (floorHz, freqMin), hi = std::min (nyq, freqMax);
-    if (!(hi > lo)) return;
-
-    const float yPrev = std::clamp ((float) (y - dy), (float) row.getY(), (float) row.getBottom());
-    const float yNow  = std::clamp ((float) y,        (float) row.getY(), (float) row.getBottom());
-    const double aPrev = freqToAxis (yToFreq ((float) (yPrev - row.getY()), row.getHeight()), sc);
-    const double aNow  = freqToAxis (yToFreq ((float) (yNow  - row.getY()), row.getHeight()), sc);
-    const double aLo = freqToAxis (lo, sc), aHi = freqToAxis (hi, sc);
-    const double aMin = freqToAxis (floorHz, sc), aMax = freqToAxis (nyq, sc);
-    const double shift = std::clamp (kPanSpeedFactor * (aPrev - aNow), aMin - aLo, aMax - aHi);
-    if (shift != 0.0)
-        setFrequencyRange (axisToFreq (aLo + shift, sc), axisToFreq (aHi + shift, sc));
+    panFrequencyBy (kPanSpeedFactor * dy / row.getHeight());
 }
 
 void SpectralView::panFrequencyBy (double fraction)

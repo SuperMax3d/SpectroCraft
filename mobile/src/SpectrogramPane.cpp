@@ -285,10 +285,11 @@ void SpectrogramPane::setFreqScale (FreqScale scale)
         if (fLo <= logDefLo + 1e-6)
             fLo = 0.0;
     }
-    else if (prev == FreqScale::Mel && scale != FreqScale::Mel)
+    else if (prev == FreqScale::Mel && scale != FreqScale::Mel && fLo < 1.0)
     {
-        if (fLo < 1.0)
-            fLo = (scale == FreqScale::Log) ? logDefLo : 1.0;
+        const double span = analysis::narrowestSpanHz (nyq, 10.0);
+        setFrequencyRange (lowHzAfterMel (scale, fHi, logDefLo, span), fHi);
+        return;
     }
     requestRender();
     repaint();

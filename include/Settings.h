@@ -84,6 +84,13 @@ inline double freqScaleFloor (FreqScale scale) noexcept
     return scale == FreqScale::Log ? 1.0 : 0.0;
 }
 
+// Leaving a Mel window that includes 0 Hz: restore the usual log minimum
+// only if it leaves room for the current view (e.g. 0-10 Hz cannot start at 20 Hz).
+inline double lowHzAfterMel (FreqScale next, double highHz, double logLowHz, double minSpanHz) noexcept
+{
+    return next == FreqScale::Log && highHz > logLowHz + minSpanHz ? std::max (1.0, logLowHz) : 1.0;
+}
+
 inline double freqToAxis (double fHz, FreqScale scale) noexcept
 {
     switch (scale)

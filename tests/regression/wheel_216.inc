@@ -94,6 +94,30 @@ static void testWheelModifierViews216()
                "#216: spectrogram: Alt + wheel up over the plot zooms the frequencies around the cursor, not the time");
     }
 
+    // Mel wheel zoom keeps the frequency under the cursor. Panning keeps
+    // the new span in Mel space, even at the 0 Hz limit.
+    {
+        SpectralView view (app);
+        auto settings = app.settings;
+        settings.setFreqScale (FreqScale::Mel);
+        view.setSettings (settings);
+        view.setSize (900, 400);
+        view.setVisibleChannels ({ 0 });
+        view.setViewRange (2.0, 4.0);
+        view.setFrequencyRange (0.0, 10000.0);
+        const auto row = view.rowRects().front();
+        const int x = row.getCentreX(), y = row.getCentreY();
+        const auto cursorHz = [&] { return view.yToFreq ((float) (y - row.getY()), row.getHeight()); };
+        const auto span = [&] { return std::log ((700.0 + view.getFreqMax()) / (700.0 + view.getFreqMin())); };
+        const double anchor = cursorHz(), zoomed = span() / 1.2;
+        view.mouseWheelMove (mkMouse (view, x, y, altKey), mouseNotch (+0.234f));
+        CHECK (approx211 (cursorHz(), anchor, 1e-5) && approx211 (span(), zoomed, 1e-6),
+               "Mel zoom keeps the cursor frequency and scales the Mel span");
+        view.mouseWheelMove (mkMouse (view, x, y, ctrlKey), mouseNotch (-0.234f));
+        CHECK (approx211 (view.getFreqMin(), 0.0, 1e-6) && approx211 (span(), zoomed, 1e-6),
+               "Mel pan stops at 0 Hz without squeezing the zoom");
+    }
+
     // ---- Spectrogram, two rows: Alt + wheel zooms around the cursor's
     // frequency in the row under it (each row has its own axis).
     {
