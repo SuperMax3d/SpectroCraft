@@ -131,6 +131,32 @@ inline bool isFreqScaleKey (const juce::String& key) noexcept
     return key == "linear" || key == "log" || key == "mel";
 }
 
+// Effective frequency interval actually rendered by SpectralEngine (which stores
+// frequency bounds in float Settings::minFrequency / maxFrequency). Applies the
+// scale floor (1 Hz for Log, 0 Hz for Mel, 1 Hz for Linear when capped to the
+// live view), Nyquist cap, and float render precision check. Returns false when
+// the resulting interval is non-finite, empty, or reversed.
+inline bool resolveExportFreqRange (FreqScale scale, double rawLo, double rawHi,
+                                    double nyq, bool viewFloorAndCap,
+                                    float& outLo, float& outHi) noexcept
+{
+    if (!std::isfinite (rawLo) || !std::isfinite (rawHi) || !(nyq > 0.0) || !std::isfinite (nyq))
+        return false;
+    const double floorHz = scale == FreqScale::Log ? 1.0
+                         : scale == FreqScale::Mel ? 0.0
+                                                   : (viewFloorAndCap ? 1.0 : 0.0);
+    const double effLo = std::max (floorHz, rawLo);
+    const double effHi = (scale != FreqScale::Linear || viewFloorAndCap)
+                       ? std::min (nyq, rawHi) : rawHi;
+    const float fLo = (float) effLo;
+    const float fHi = (float) effHi;
+    if (!std::isfinite (fLo) || !std::isfinite (fHi) || !(fHi > fLo))
+        return false;
+    outLo = fLo;
+    outHi = fHi;
+    return true;
+}
+
 inline FreqScale freqScaleFromKey (const juce::String& key, FreqScale fallback) noexcept
 {
     if (key == "linear") return FreqScale::Linear;

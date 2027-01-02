@@ -14374,7 +14374,7 @@ std::function<bool (const std::atomic<bool>*)> MainWindow::spectralExportJob (co
 std::function<bool (const std::atomic<bool>*)> MainWindow::spectralExportJobFor (const juce::File& png, const ExportRequest& r,
                                                                                 ExportLayout* layout)
 {
-    if (spectralView == nullptr) return {};
+    if (spectralView == nullptr || !showSpectralView) return {};
     SpectralView::SpectralExportOptions o;
     o.axes = r.axes;
     o.markers = r.markers;
@@ -14397,6 +14397,7 @@ std::function<bool (const std::atomic<bool>*)> MainWindow::spectralExportJobFor 
         layout->lowHz = l.lowHz;             layout->highHz = l.highHz;
         layout->logFrequency = l.logFrequency;
         layout->freqScale = l.freqScale;
+        layout->invalidRange = l.invalidRange;
     }
     return job;
 }

@@ -43,6 +43,7 @@ struct SpectralExportLayout
     double start = 0.0, end = 0.0, lowHz = 0.0, highHz = 0.0;
     bool logFrequency = false;
     FreqScale freqScale = FreqScale::Log;
+    bool invalidRange = false;
 };
 
 class SpectralView : public juce::Component,

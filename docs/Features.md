@@ -3010,7 +3010,8 @@ What the commands reach beyond the steps (issue #207; the full list: [docs/comma
   renderer; `start` / `end` set the view's time window first); without the window, overlays answer `needs_ui`.
 - **A frequency window, bounds and batches** (issue #266): `export.spectrogram` takes `minFreqHz` / `maxFreqHz`
   and `frequencyScale` (`linear` / `log` / `mel`), with or without overlays (with overlays, `width` / `height` size the plot
-  and the view itself is left as it is), and its result has `bounds`: the image, the plot's place in it, its time
+  and the view itself is left as it is; if the effective rendered range after the scale floor, Nyquist cap and render
+  precision is empty or reversed, it fails with `invalid_params` without touching the output file), and its result has `bounds`: the image, the plot's place in it, its time
   and frequency window and the formulas that map a pixel to seconds and Hz; `fileReady` says the PNG is written.
   `selections.storeMany` stores several selections in one call, each its own stored selection with its own name,
   lines / rectangles and `halfHeightHz` (the points' size when they carry none, so a line's width does not follow

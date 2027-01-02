@@ -561,6 +561,11 @@ bool frequencyWindowOf (Context& ctx, double nyq, double& lo, double& hi, int& s
     else
         scale = -1;
     if (lo < 0.0 && hi < 0.0) return true;
+    if (!std::isfinite (lo) || !std::isfinite (hi))
+    {
+        bad = invalid ("maxFreqHz", "finite frequency limits in Hz", "the frequency window is not finite");
+        return false;
+    }
     if (lo < 0.0) lo = 0.0;
     if (hi < 0.0) hi = nyq;
     hi = std::min (hi, nyq);
@@ -571,6 +576,16 @@ bool frequencyWindowOf (Context& ctx, double nyq, double& lo, double& hi, int& s
         return false;
     }
     return true;
+}
+
+Outcome invalidExportFreqOutcome (FreqScale scale, double nyq)
+{
+    const double floorHz = scale == FreqScale::Log ? 1.0 : 0.0;
+    return invalid ("maxFreqHz",
+                    "> max(minFreqHz, " + juce::String (floorHz, 0) + " Hz) and <= "
+                        + juce::String (nyq) + " Hz (Nyquist) at render precision",
+                    "the effective frequency window for " + juce::String (freqScaleKey (scale))
+                        + " scale is empty or reversed");
 }
 
 Outcome exportSpectrogramCmd (Context& ctx)
@@ -630,8 +645,12 @@ Outcome exportSpectrogramCmd (Context& ctx)
         UiBridge::ExportLayout lay;
         auto job = ctx.ui->spectralExportJobFor (png, req, &lay);
         if (!job)
+        {
+            if (lay.invalidRange)
+                return invalidExportFreqOutcome (lay.freqScale, nyq);
             return Outcome::failure (err::failed, "nothing to export: the spectrogram is not shown",
                                      obj ({ { "hint", "show the spectrogram (view.show)" } }));
+        }
         const auto ovCopy = ov;
         const auto bounds = exportBoundsVar (lay.imageWidth, lay.imageHeight, lay.plotX, lay.plotY, lay.plotWidth, lay.plotHeight,
                                              lay.start, lay.end, lay.lowHz, lay.highHz, lay.freqScale);
@@ -654,24 +673,25 @@ Outcome exportSpectrogramCmd (Context& ctx)
     const AudioEngine* eng = &ctx.doc->engine;
     Settings s = ctx.app.settings;   // copy (colour map, FFT, dB range)
     if (scale >= 0) s.setFreqScale (scale == 2 ? FreqScale::Mel : (scale == 1 ? FreqScale::Log : FreqScale::Linear));
+    double rawLo = (double) s.minFrequency;
+    double rawHi = (double) s.maxFrequency;
     if (lowHz >= 0.0)
     {
-        s.minFrequency = (float) lowHz;
-        s.maxFrequency = (float) highHz;
+        rawLo = lowHz;
+        rawHi = highHz;
     }
     else if (s.freqScale() == FreqScale::Mel)
     {
-        s.minFrequency = 0.0f;
-        s.maxFrequency = (float) nyq;
+        rawLo = 0.0;
+        rawHi = nyq;
     }
-    // What renderToPixels spans (rowFrequency): the log scale starts at 1 Hz
-    // at least, Mel starts at 0 Hz, and all end at Nyquist at most.
     const FreqScale drawnScale = s.freqScale();
-    const double drawnLow = drawnScale == FreqScale::Log ? std::max (1.0, (double) s.minFrequency)
-                          : drawnScale == FreqScale::Mel ? std::max (0.0, (double) s.minFrequency)
-                                                         : (double) s.minFrequency;
-    const double drawnHigh = drawnScale != FreqScale::Linear ? std::min (nyq, (double) s.maxFrequency) : (double) s.maxFrequency;
-    const auto bounds = exportBoundsVar (w, h, 0, 0, w, h, r.t0, r.t1, drawnLow, drawnHigh, drawnScale);
+    float effLo = 0.0f, effHi = 0.0f;
+    if (!resolveExportFreqRange (drawnScale, rawLo, rawHi, nyq, false, effLo, effHi))
+        return invalidExportFreqOutcome (drawnScale, nyq);
+    s.minFrequency = effLo;
+    s.maxFrequency = effHi;
+    const auto bounds = exportBoundsVar (w, h, 0, 0, w, h, r.t0, r.t1, (double) effLo, (double) effHi, drawnScale);
     const juce::File src = ctx.doc->file;
     return runMeasure (ctx, "Exporting the spectrogram", true,
         [eng, s, src, png, w, h, r, bounds] (const ms::ProgressFn& prog) {
@@ -917,7 +937,7 @@ void registerMeasureCommands (CommandRegistry& r)
                P ("minFreqHz", PType::Number).min (0).describe ("Bottom of the frequency window (Hz; default as the view / settings)"),
                P ("maxFreqHz", PType::Number).min (0).describe ("Top of the frequency window (Hz, at most Nyquist)"),
                P ("frequencyScale", PType::String).oneOf ({ "linear", "log", "mel" })
-                   .describe ("The frequency axis (default as the view / settings); log starts at 1 Hz at least, mel starts at 0 Hz"),
+                   .describe ("The frequency axis (default as the view / settings); log starts at 1 Hz at least, mel starts at 0 Hz; returns invalid_params if the effective rendered window is empty or reversed"),
                P ("overlays", PType::Object).props ({ P ("axes", PType::Boolean), P ("markers", PType::Boolean),
                                                       P ("selections", PType::Boolean), P ("drawings", PType::Boolean),
                                                       P ("filenameHeader", PType::Boolean) })

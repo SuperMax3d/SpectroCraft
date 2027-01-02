@@ -76,6 +76,7 @@ public:
         double start = 0.0, end = 0.0, lowHz = 0.0, highHz = 0.0;
         bool logFrequency = false;
         FreqScale freqScale = FreqScale::Log;
+        bool invalidRange = false;
     };
     virtual std::function<bool (const std::atomic<bool>*)> spectralExportJobFor (const juce::File& png, const ExportRequest& r,
                                                                                  ExportLayout* layout)

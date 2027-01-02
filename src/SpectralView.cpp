@@ -2122,16 +2122,26 @@ SpectralView::PngExportJob SpectralView::preparePngExport (const juce::File& fil
     if (opts.logScale >= 0)
         settings_.setFreqScale (opts.logScale == 2 ? FreqScale::Mel
                                 : (opts.logScale != 0 ? FreqScale::Log : FreqScale::Linear));
-    const double exportFloor = (settings_.freqScale() == FreqScale::Mel) ? 0.0 : 1.0;
-    if (opts.lowHz >= 0.0 && opts.highHz > opts.lowHz)
+    const double rawLo = (opts.lowHz >= 0.0 && opts.highHz > opts.lowHz) ? opts.lowHz : freqMin;
+    const double rawHi = (opts.lowHz >= 0.0 && opts.highHz > opts.lowHz) ? opts.highHz : freqMax;
+    float effLo = 0.0f, effHi = 0.0f;
+    if (!resolveExportFreqRange (settings_.freqScale(), rawLo, rawHi, nyq, true, effLo, effHi))
     {
-        freqMin = std::max (exportFloor, opts.lowHz);
-        freqMax = std::min (nyq, opts.highHz);
+        if (layout != nullptr)
+        {
+            layout->invalidRange = true;
+            layout->freqScale = settings_.freqScale();
+            layout->lowHz = rawLo;
+            layout->highHz = rawHi;
+        }
+        return {};
     }
+    freqMin = (double) effLo;
+    freqMax = (double) effHi;
 
     Settings rs = settings_;
-    rs.minFrequency = (float) std::max (exportFloor, freqMin);
-    rs.maxFrequency = (float) std::min (nyq, freqMax);
+    rs.minFrequency = effLo;
+    rs.maxFrequency = effHi;
     const RenderSnapshot snap = makeRenderSnapshot();
 
     // The export canvas follows the current axis/ruler placement (View
