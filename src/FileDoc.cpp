@@ -240,6 +240,8 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
     haveStoredAltRef       = unifiedB.haveAltRef || scmdB.haveAltRef;
     haveStoredFreqAnalysis = unifiedB.haveFreqAnalysis || scmdB.haveFreqAnalysis;
 
+    keptUnit = ScaleCalibration {};
+
     // "bkdk" calibration chunk (if present): auto-calibrate to Pascal using
     // each channel's Calibration field. A single defined group applies to every
     // channel; the raw payload is kept so WAV saves preserve it byte-for-byte.

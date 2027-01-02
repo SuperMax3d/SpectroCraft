@@ -32484,8 +32484,9 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("top ruler: the window with the Music Sheet track (#295)", testRuler295Window);
     SC_RUN_TEST ("time rulers: the axis' unit at every zoom (#307)", testRulerLabels307);
     SC_RUN_TEST ("scale form: a dock panel, its place remembered (#307)", testScalePanel307);
-    SC_RUN_TEST ("default unit: files without a unit, never saved with them (#325)", testDefaultUnitFiles325);
+    SC_RUN_TEST ("default unit: files without a unit (#325)", testDefaultUnitFiles325);
     SC_RUN_TEST ("default unit: the Scale form, undo, Cancel, sessions (#325)", testDefaultUnitScaleForm325);
+    SC_RUN_TEST ("default unit: when it is saved with a file (#325)", testDefaultUnitSaved325);
     SC_RUN_TEST ("default unit: the Configuration panel and AI control (#325)", testDefaultUnitPanel325);
     SC_RUN_TEST ("report: the model, markup, edits, JSON, places (#311)", testReportModel311);
     SC_RUN_TEST ("report: pages, contents, clicks, HTML and PDF (#311)", testReportLayout311);

@@ -28,8 +28,8 @@ struct ScaleCalibration
     enum class Source
     {
         File,      // read with the file; without a unit, the file simply has none
-        Default,   // the default unit (Window > Configuration > View): never saved with the file
-        User       // chosen for this file in the Scale form; "no unit" too, which is then saved as such
+        Default,   // the default unit (Window > Configuration > View): written as no unit
+        User       // set for this file in the Scale form; "no unit" too, which is then saved as such
     };
     Source source = Source::File;
 

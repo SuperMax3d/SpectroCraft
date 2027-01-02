@@ -1177,10 +1177,13 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   follow a change at once; new and recorded files take it too. A file with its
   own unit (saved with it, or from its `bkdk` chunk) keeps it, and so does one
   whose unit or amplitude scale is set in the Scale form - *dB* included, which
-  is then saved as this file's choice. The default is an assumption about the
-  files, so it is **never written into them**: to save it with a file, choose the
-  unit in the Scale form. AI control: the settings `default_unit` (`none`,
-  `volt`, `pascal`, `g`) and `default_full_scale`; each document's `scale` in
+  is then saved as this file's choice. **Save the default unit in the files**
+  (off by default) says when a file gets it for good. On: a file without a unit
+  of its own is saved with the default one, by any save. Off: only once
+  something was changed in its Scale form, whatever it is (unit, amplitude,
+  time, frequency, a name...). A file saved with it keeps it when the default
+  changes. AI control: the settings `default_unit` (`none`, `volt`, `pascal`,
+  `g`), `default_full_scale` and `save_default_unit`; each document's `scale` in
   `doc.list` / `app.state` has a `source` (`file`, `user` or `default`).
 - **Automatic calibration from `bkdk` WAV chunks**: some legacy measurement WAV
   files carry a custom top-level RIFF chunk named `bkdk` with per-channel

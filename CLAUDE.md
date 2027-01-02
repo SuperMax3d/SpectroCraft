@@ -382,8 +382,9 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (`ConfigurationPanel::ViewToggle` / `ViewChoice`, each running its old menu command id) and "F9 toggles:"
   (`Settings::f9WaveformSpectrogramOnly`, key `f9_two_views`, used by `MainWindow::cycleViewVisibility`); tests
   `tests/regression/config_view_260.inc`. Issue #325: "Default unit" (`ConfigurationPanel::ViewUnit`,
-  `Settings::defaultScale`, `Application::setDefaultUnits`): the unit of the files without one of their own, never
-  saved with them. Where a scale comes from is `ScaleCalibration::source` (File / Default / User), mirrored by the
+  `Settings::defaultScale`, `Application::setDefaultUnits`): the unit of the files without one of their own, saved with a
+  file once anything is changed in its Scale form, or by every save with `Settings::saveDefaultUnit` (key
+  `save_default_unit`; a new writer of a document's metadata calls `Application::keepDefaultUnits` first). Where a scale comes from is `ScaleCalibration::source` (File / Default / User), mirrored by the
   main amplitude axis' `Entry::source`: change a document's unit through `Application::setAxisEntries`, and ask
   `ScaleCalibration::followsDefault`; details in `docs/scale-form.md`, tests
   `tests/regression/default_unit_325.inc` (`SC_UNIT325_SNAPSHOT=<folder>`).

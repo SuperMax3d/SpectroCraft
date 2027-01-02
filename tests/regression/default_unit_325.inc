@@ -1,7 +1,9 @@
 // Issue #325 (Max): Window > Configuration > View > Default unit: the unit and
 // the full-scale value of every file that has none of its own (an ordinary
-// WAV at 1 Pa full scale reads in dB-SPL). The files keep their own unit, and
-// the default is never saved with them; "no unit" chosen for one file is.
+// WAV at 1 Pa full scale reads in dB-SPL). The files keep their own unit, "no
+// unit" chosen for one file included. The default is saved with a file when
+// its Scale form is changed, or with every save when "Save the default unit
+// in the files" is on (Max, PR #326).
 // SC_UNIT325_SNAPSHOT=<folder> writes pictures. Included by
 // tests/UnitTests.cpp (uses CHECK, makeTempFile, writeWav, ctlOk, ctlResult).
 
@@ -110,7 +112,7 @@ static void testDefaultUnitFiles325()
         // Saved with a change of its own: the default is not written.
         app.markers().addPointMarker (0.25, "M");
         CHECK (app.saveActiveDocMeta() && ! onDisk (plain).isCalibrated() && onDisk (plain).source == Source::File,
-               "#325: the default unit is not saved with the file");
+               "#325: saved with no change in the Scale form: without the default unit");
         CHECK (sc::fileMetaSidecarPath (plain).existsAsFile() == false && app.doc()->markers.markers().size() == 1, "#325: (embedded)");
 
         // A new file, and a copy to a new one.
@@ -172,10 +174,14 @@ static void testDefaultUnitScaleForm325()
         app.setDefaultUnits (Unit::Pascal, 1.0 / 3.0);
         CHECK (app.openFile (wav) && is (app.scale(), Unit::Pascal, 1.0 / 3.0, Source::Default), "#325: follows 1/3 Pa");
 
-        // Another axis edited (the form rereads its fields, 6 decimals): still the default, exactly.
+        // Another axis edited (the form rereads its fields, 6 decimals): the file's own from then on, exactly.
         auto list = withAmplitude (app, 3, 0.333333);
+        CHECK (app.setAxisEntries (list, "Scale") && is (app.scale(), Unit::Pascal, 1.0 / 3.0, Source::Default), "#325: nothing changed but the digits shown: still the default");
+        app.undoStep();
         list[0].offset = 2.0;
-        CHECK (app.setAxisEntries (list, "Scale") && is (app.scale(), Unit::Pascal, 1.0 / 3.0, Source::Default), "#325: a time offset changes nothing to it");
+        CHECK (app.setAxisEntries (list, "Scale") && is (app.scale(), Unit::Pascal, 1.0 / 3.0, Source::User), "#325: a time offset makes it the file's");
+        app.undoStep();
+        CHECK (is (app.scale(), Unit::Pascal, 1.0 / 3.0, Source::Default), "#325: undone: the default");
 
         // A value typed: the file's own, whatever the default becomes.
         CHECK (app.setAxisEntries (withAmplitude (app, 3, 4.0), "Scale") && is (app.scale(), Unit::Pascal, 4.0, Source::User), "#325: 4 Pa typed: its own");
@@ -241,6 +247,178 @@ static void testDefaultUnitScaleForm325()
     CHECK (scAssertCounter().count.load() == assertsBefore, "#325: no assertion");
 }
 
+// When the default is saved with a file (Max, PR #326): any change in the Scale
+// form, or every save with "Save the default unit in the files".
+static void testDefaultUnitSaved325()
+{
+    using namespace unit325;
+    const int assertsBefore = scAssertCounter().count.load();
+    const juce::File store = makeTempFile ("unit325d.recent");
+    store.deleteFile();
+    const juce::File wav = makeTempFile ("unit325d.wav"), copy = makeTempFile ("unit325d_copy.wav"), flac = makeTempFile ("unit325d.flac"),
+                     ses = makeTempFile ("unit325d.json"), mix = makeTempFile ("unit325d_mix.wav");
+    auto fresh = [&wav] (int channels = 1)
+    {
+        sc::fileMetaSidecarPath (wav).deleteFile();
+        CHECK (writeWav (wav, channels, 8000.0, 8000, tone), "#326: an ordinary WAV");
+    };
+    std::string err;
+    auto save = [&err] (Application& app) { return app.saveDocument (*app.doc(), app.doc()->file, false, &err) && ! app.docIsUnsaved (*app.doc()); };
+
+    // No default: 1.5 Pa set in the Scale form and saved is the file's, one value per channel too.
+    fresh (2);
+    {
+        Application app (store);
+        CHECK (! app.settings.saveDefaultUnit, "#326: off for a new user");
+        CHECK (app.openFile (wav) && app.setAxisEntries (withAmplitude (app, 3, 1.5), "Scale") && save (app)
+                   && is (onDisk (wav), Unit::Pascal, 1.5, Source::File), "#326: 1.5 Pa saved with the file");
+        auto list = app.axisEntries;
+        for (auto& e : list) if (e.kind == sc::axes::Kind::Amplitude) e.chanScale = { 1.5, 3.0 };
+        CHECK (app.setAxisEntries (list, "Scale") && save (app) && onDisk (wav).fullScaleFor (0) == 1.5 && onDisk (wav).fullScaleFor (1) == 3.0,
+               "#326: one value per channel");
+        app.setDefaultUnits (Unit::Pascal, 9.0);
+        CHECK (app.reloadDoc (0) && app.scale().fullScaleFor (1) == 3.0 && app.scale().source == Source::File, "#326: kept whatever the default is");
+    }
+
+    // Off: each kind of change in the form makes the default the file's; without one, nothing is written.
+    using Change = std::pair<const char*, std::function<void (sc::axes::List&)>>;
+    auto axis = [] (sc::axes::List& l, sc::axes::Kind k) -> sc::axes::Entry& { return *std::find_if (l.begin(), l.end(), [k] (const auto& e) { return e.kind == k; }); };
+    using Kind = sc::axes::Kind;
+    const std::vector<Change> changes {
+        { "nothing", nullptr },
+        { "the time offset", [axis] (auto& l) { axis (l, Kind::Time).offset = 2.0; } },
+        { "the time unit", [axis] (auto& l) { axis (l, Kind::Time).units = 1; } },
+        { "the frequency scale", [axis] (auto& l) { axis (l, Kind::Frequency).scale = 2.0; } },
+        { "a name", [axis] (auto& l) { axis (l, Kind::Amplitude).name = "Level"; } },
+        { "a hidden axis", [axis] (auto& l) { axis (l, Kind::Time).visible = false; } },
+        { "an added axis", [] (auto& l) { sc::axes::Entry e; e.kind = Kind::Frequency; e.name = "Hz 2"; l.push_back (e); } },
+    };
+    for (const auto& [what, change] : changes)
+    {
+        fresh();
+        Application app (store);
+        app.setDefaultUnits (Unit::Pascal, 1.0 / 3.0);
+        CHECK (app.openFile (wav), "#326: open");
+        if (change)
+        {
+            auto list = app.axisEntries;
+            change (list);
+            CHECK (app.setAxisEntries (list, "Scale"), "#326: the Scale form");
+        }
+        CHECK (save (app), "#326: saved");
+        const auto disk = onDisk (wav);   // 9 decimals in the file, the form shows 6
+        if (change)
+            CHECK (disk.unit == Unit::Pascal && std::abs (disk.fullScaleFor (-1) - 1.0 / 3.0) < 1.0e-9,
+                   juce::String ("#326: saved with the file after a change of ") + what + ": " + juce::String (disk.fullScaleFor (-1), 12));
+        else
+            CHECK (! disk.isCalibrated(), "#326: no change in the form: not saved");
+        app.setDefaultUnits (Unit::Volts, 2.0);
+        CHECK (change ? is (app.scale(), Unit::Pascal, 1.0 / 3.0, Source::User) : is (app.scale(), Unit::Volts, 2.0, Source::Default),
+               juce::String ("#326: and another default: ") + what);
+    }
+
+    // No default and no unit: a change in the form leaves the file without one.
+    fresh();
+    {
+        Application app (store);
+        app.setDefaultUnits (Unit::None, 1.0);
+        app.settings.saveDefaultUnit = true;
+        CHECK (app.openFile (wav), "#326: open");
+        auto list = app.axisEntries;
+        axis (list, Kind::Time).offset = 2.0;
+        CHECK (app.setAxisEntries (list, "Scale") && save (app) && ! onDisk (wav).isCalibrated() && ! onDisk (wav).isChosenNone(),
+               "#326: no default: no unit to save, and none chosen");
+    }
+
+    // On: every save writes it, the file having changed or not.
+    fresh();
+    {
+        Application app (store);
+        app.setDefaultUnits (Unit::Pascal, 1.0);
+        app.settings.saveDefaultUnit = true;
+        app.saveSettings();
+        CHECK (app.openFile (wav) && is (app.scale(), Unit::Pascal, 1.0, Source::Default) && ! app.docIsUnsaved (*app.doc()) && ! onDisk (wav).isCalibrated(),
+               "#326: opening writes nothing");
+
+        // A save that fails: still to save.
+        const juce::File nowhere = wav.getSiblingFile ("unit325d_no_such_folder").getChildFile ("a.wav");
+        CHECK (! app.saveDocument (*app.doc(), nowhere, true, &err) && app.docIsUnsaved (*app.doc()), "#326: a save that fails leaves it to save");
+
+        CHECK (save (app) && is (onDisk (wav), Unit::Pascal, 1.0, Source::File) && is (app.scale(), Unit::Pascal, 1.0, Source::File)
+                   && ! app.undo().canUndo(), "#326: saved with the file, its own from then on");
+        app.setDefaultUnits (Unit::Volts, 5.0);
+        CHECK (is (app.scale(), Unit::Pascal, 1.0, Source::File), "#326: another default leaves it alone");
+        CHECK (app.newFile (1, 8000.0) && is (app.scale(), Unit::Volts, 5.0, Source::Default), "#326: a new file takes the new one");
+        CHECK (app.saveDocument (*app.doc(), copy, true, &err) && is (onDisk (copy), Unit::Volts, 5.0, Source::File), "#326: Save As writes it");
+    }
+
+    // Undo and Cancel after it was saved: the file's own, not today's default.
+    fresh();
+    {
+        Application app (store);
+        CHECK (app.settings.saveDefaultUnit, "#326: the choice is remembered");
+        app.setDefaultUnits (Unit::Pascal, 1.0);
+        std::unique_ptr<MainWindow> win (new MainWindow (app, "unit325d"));
+        win->setSize (1200, 800);
+        win->resized();
+        auto* form = win->scaleFormPanel();
+        CHECK (app.openFile (wav) && form != nullptr, "#326: the Scale form");
+        if (form != nullptr)
+        {
+            win->openScaleForm ((int) sc::axes::Kind::Amplitude);
+            CHECK (app.setAxisEntries (withAmplitude (app, 2, 9.0), "Scale"), "#326: 9 V");
+            app.undoStep();
+            CHECK (save (app) && is (onDisk (wav), Unit::Pascal, 1.0, Source::File), "#326: undone, then saved: the default");
+            app.setDefaultUnits (Unit::Grams, 3.0);
+            app.redoStep();
+            CHECK (is (app.scale(), Unit::Volts, 9.0, Source::User), "#326: redone: 9 V");
+            app.undoStep();
+            CHECK (is (app.scale(), Unit::Pascal, 1.0, Source::File), "#326: undone: what was saved with the file");
+            const auto steps = app.undo().undoSize();
+            form->cancelChanges();
+            CHECK (is (app.scale(), Unit::Pascal, 1.0, Source::File) && app.undo().undoSize() == steps, "#326: Cancel: nothing to put back");
+            win->openScaleForm ((int) sc::axes::Kind::Amplitude);
+            CHECK (app.setAxisEntries (withAmplitude (app, 2, 9.0), "Scale"), "#326: 9 V again");
+            form->cancelChanges();
+            CHECK (app.scale().unit == Unit::Pascal && app.scale().fullScaleFor (-1) == 1.0 && ! app.scale().followsDefault(), "#326: Cancel: the file's own");
+        }
+        win.reset();
+    }
+
+    // The other writers: Save Metadata, the sidecar and back, FLAC, a session file and its mixdown.
+    fresh();
+    {
+        Application app (store);
+        app.setDefaultUnits (Unit::Grams, 3.0);
+        CHECK (app.openFile (wav) && app.saveActiveDocMeta() && is (onDisk (wav), Unit::Grams, 3.0, Source::File), "#326: Save Metadata");
+        fresh();
+        CHECK (app.reloadDoc (0) && is (app.scale(), Unit::Grams, 3.0, Source::Default) && app.setActiveDocMetaMode (sc::MetaMode::External)
+                   && sc::fileMetaSidecarPath (wav).existsAsFile() && is (onDisk (wav), Unit::Grams, 3.0, Source::File)
+                   && ! app.docIsUnsaved (*app.doc()), "#326: metadata moved to its own file");
+        fresh();
+        CHECK (app.reloadDoc (0) && app.saveDocument (*app.doc(), flac, true, &err) && is (onDisk (flac), Unit::Grams, 3.0, Source::File), "#326: a FLAC");
+        app.closeFile();
+        fresh();
+        CHECK (app.openFile (wav) && app.transformToSession (&err) && app.mixdownSession (*app.doc(), mix, {}, nullptr, &err)
+                   && is (onDisk (mix), Unit::Grams, 3.0, Source::File) && is (app.scale(), Unit::Grams, 3.0, Source::Default), "#326: a mixdown: " + err);
+        CHECK (app.saveDocument (*app.doc(), ses, true, &err) && is (app.scale(), Unit::Grams, 3.0, Source::File), "#326: a session file: " + err);
+        app.setDefaultUnits (Unit::Volts, 5.0);
+        app.closeFile();
+        CHECK (app.openFile (ses) && is (app.scale(), Unit::Grams, 3.0, Source::File), "#326: read back with its unit");
+    }
+
+    // Files with their own choice are left alone.
+    fresh();
+    {
+        Application app (store);
+        app.setDefaultUnits (Unit::Pascal, 1.0);
+        CHECK (app.openFile (wav) && app.setAxisEntries (withAmplitude (app, 0, 1.0), "Scale") && save (app) && onDisk (wav).isChosenNone(), "#326: dB chosen: saved as dB");
+        CHECK (app.setAxisEntries (withAmplitude (app, 2, 9.0), "Scale") && save (app) && is (onDisk (wav), Unit::Volts, 9.0, Source::File), "#326: 9 V chosen: saved as 9 V");
+    }
+    for (const auto& f : { store, wav, copy, flac, ses, mix, sc::fileMetaSidecarPath (wav) }) f.deleteFile();
+    CHECK (scAssertCounter().count.load() == assertsBefore, "#326: no assertion");
+}
+
 // The panel's fields, and the same through AI control.
 static void testDefaultUnitPanel325()
 {
@@ -267,10 +445,17 @@ static void testDefaultUnitPanel325()
                "#325: Default unit: none for a new user");
         if (units == nullptr || value == nullptr) { win.reset(); return; }
         CHECK (! cfg->typeViewUnitValue (id, "3"), "#325: no full scale to type without a unit");
+        auto* keep = cfg->viewUnitKeepFor (id);
+        CHECK (keep != nullptr && ! keep->isEnabled() && ! keep->getToggleState(), "#326: Save the default unit in the files: off, greyed without a unit");
+        if (keep == nullptr) { win.reset(); return; }
 
         CHECK (cfg->setViewUnit (id, 2) && is (app.scale(), Unit::Pascal, 1.0, Source::Default) && value->isEnabled(), "#325: Pascal picked: 1 Pa");
         CHECK (cfg->viewUnitStatus (id).contains ("1 Pa") && cfg->viewUnitStatus (id).contains ("94.0 dB-SPL"), "#325: the line says it: " + cfg->viewUnitStatus (id));
         CHECK (app.recentStore->getValue ("default_unit") == "pascal", "#325: saved at once");
+        keep->setToggleState (true, juce::dontSendNotification);
+        keep->onClick();
+        CHECK (keep->isEnabled() && app.settings.saveDefaultUnit && app.recentStore->getIntValue ("save_default_unit") == 1
+                   && is (app.scale(), Unit::Pascal, 1.0, Source::Default) && ! app.docIsUnsaved (*app.doc()), "#326: ticked: saved with the settings, nothing to save in the file");
         CHECK (cfg->typeViewUnitValue (id, "2,5") && is (app.scale(), Unit::Pascal, 2.5, Source::Default) && value->getText() == "2.5", "#325: 2,5 typed");
         for (const char* bad : { "0", "-1", "", "abc" })
             CHECK (! cfg->typeViewUnitValue (id, bad) && is (app.scale(), Unit::Pascal, 2.5, Source::Default) && value->getText() == "2.5",
@@ -283,7 +468,8 @@ static void testDefaultUnitPanel325()
             cfg->setSize (w, 760);
             auto* row = units->getParentComponent();
             CHECK (row->getRight() <= w && units->getRight() <= row->getWidth() && value->getBottom() < row->getHeight()
-                       && value->getY() >= units->getBottom() && units->getWidth() >= 80,
+                       && value->getY() >= units->getBottom() && units->getWidth() >= 80
+                       && keep->getY() >= value->getBottom() && keep->getBottom() < row->getHeight() && keep->getRight() <= row->getWidth(),
                    "#325: the fields fit a panel of " + juce::String (w));
             app.setDefaultUnits (Unit::Pascal, 1.0);
             snapshot (*cfg, "unit325_config_" + juce::String (w));
@@ -301,6 +487,8 @@ static void testDefaultUnitPanel325()
         r = call ("settings.get", R"({"keys":["default_unit","default_full_scale"]})");
         CHECK (ctlOk (r) && ctlResult (r)["values"]["default_unit"].toString() == "volt" && (double) ctlResult (r)["values"]["default_full_scale"] == 4.0,
                "#325: settings.get");
+        r = call ("settings.set", R"({"values":{"save_default_unit":false}})");
+        CHECK (ctlOk (r) && ! app.settings.saveDefaultUnit && ! keep->getToggleState(), "#326: settings.set: the box follows");
         CHECK (! ctlOk (call ("settings.set", R"({"values":{"default_unit":"bar"}})")) && ! ctlOk (call ("settings.set", R"({"values":{"default_unit":2}})"))
                    && is (app.scale(), Unit::Volts, 4.0, Source::Default), "#325: an unknown unit is refused");
         const auto docs = ctlResult (call ("doc.list", "{}"))["docs"];

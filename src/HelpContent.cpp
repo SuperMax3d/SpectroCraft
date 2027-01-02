@@ -153,8 +153,9 @@ const std::vector<Topic>& topics()
           "playhead, the notes. "
           "Changes show and are saved at once; Reset All brings back the defaults. The **View** tab chooses what the "
           "tracks and the window show, and the **Default unit**: with Pascal and a full scale of 1, every file without "
-          "a unit of its own opens as 1 Pa at full scale, its levels in dB-SPL. Files with their own unit keep it, and "
-          "the default is not saved in the files (Window > Scale gives a file its own).", {} },
+          "a unit of its own opens as 1 Pa at full scale, its levels in dB-SPL. Files with their own unit keep it. "
+          "**Save the default unit in the files** writes it in each of them when it is saved; without it, only a file "
+          "changed in the Scale form (Window > Scale) is saved with a unit.", {} },
         { "p-scale", "panels", "Scale",
           "The axes of the file (Window > Scale, or right-click the waveform or the spectrogram > Scale...): one column "
           "each for time, amplitude and frequency. Each axis has its **units** (time: hh:mm:ss.xxxx, seconds or "

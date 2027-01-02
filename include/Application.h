@@ -794,14 +794,22 @@ public:
     // ---- Default unit (issue #325; Window > Configuration > View) --------
     /** What a full-scale sample stands for in the files without a unit of
         their own: the open ones follow at once, the next ones when they are
-        opened. Saved in the settings, never in the files. Unit None: such
-        files keep plain dB (the value is kept for the next time). */
+        opened. Kept in the settings; a file gets it when its Scale form is
+        changed, or with settings.saveDefaultUnit when it is saved. Unit None:
+        such files keep plain dB (the value is kept for the next time). */
     void setDefaultUnits (ScaleCalibration::Unit unit, double fullScale);
     /** Every open document without a unit of its own takes
         settings.defaultScale (after it changed). */
     void refreshDefaultUnits();
     /** The same for one document; true when its scale changed. */
     bool applyDefaultUnits (FileDoc& d);
+    /** The unit that applies to `d` while it has none of its own: the default
+        one, or the one that was saved with it (FileDoc::keptUnit). */
+    const ScaleCalibration& defaultUnitsFor (const FileDoc& d) const;
+    /** Called by everything that writes a document's metadata, before it does:
+        with settings.saveDefaultUnit, a default unit becomes the file's own
+        and is written with it. */
+    void keepDefaultUnits (FileDoc& d);
 
     /** Horizontal space every track reserves for its vertical axes: the widest
         one wins, the others get empty space (see sc::axes::axisStripWidth). */

@@ -82,6 +82,9 @@ public:
         std::function<void (int, double)> set;
         std::function<bool (double)> accepts;   // a value the field takes (empty: any)
         std::function<juce::String()> describe;
+        juce::String keepLabel, keepTooltip;    // a check box under them (greyed for "none")
+        std::function<bool()> isKept;
+        std::function<void (bool)> setKept;
     };
     void setViewOptions (std::vector<ViewToggle> toggles, std::vector<ViewChoice> choices,
                          std::vector<ViewText> texts = {}, std::vector<ViewUnit> units = {});
@@ -99,6 +102,7 @@ public:
     bool typeViewUnitValue (const juce::String& id, const juce::String& text);
     juce::ComboBox* viewUnitFor (const juce::String& id) const;
     juce::TextEditor* viewUnitValueFor (const juce::String& id) const;
+    juce::ToggleButton* viewUnitKeepFor (const juce::String& id) const;
     juce::String viewUnitStatus (const juce::String& id) const;
     juce::TextEditor* viewTextFor (const juce::String& id) const;
     juce::String viewTextStatus (const juce::String& id) const;

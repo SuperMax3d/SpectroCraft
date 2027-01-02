@@ -264,6 +264,7 @@ std::vector<SettingKey> settingKeys()
           [] (Settings& s, const juce::var& v) { const double x = v;
                                                  if (ScaleCalibration::isDefaultFullScale (x)) s.defaultScale.fullScaleValue = x;
                                                  return juce::var (s.defaultScale.fullScaleValue); } },
+        b ("save_default_unit", &Settings::saveDefaultUnit),   // written in such a file when it is saved
         b ("export_axes", &Settings::exportAxes),
         b ("export_markers", &Settings::exportMarkers),
         b ("export_selections", &Settings::exportSelections),

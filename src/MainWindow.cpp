@@ -6321,8 +6321,7 @@ void MainWindow::installConfigViewOptions()
     unit.valueLabel = "Full scale:";
     unit.tooltip = "The unit of every file that has none of its own (an ordinary WAV), and what a full-scale sample (1.0) "
                    "stands for in it: with Pascal and 1, its levels read in dB-SPL for 1 Pa at full scale. Open files "
-                   "follow at once. A file calibrated by its own data or in the Scale form keeps its unit; the default "
-                   "is not saved in the files.";
+                   "follow at once. A file calibrated by its own data or in the Scale form keeps its unit.";
     unit.units = { "None (dB)", "Volt", "Pascal", "g" };   // ScaleCalibration::Unit's order
     unit.symbols = { "", "V", "Pa", "g" };
     unit.get = [this] { return std::make_pair ((int) app.settings.defaultScale.unit, app.settings.defaultScale.fullScaleValue); };
@@ -6333,7 +6332,16 @@ void MainWindow::installConfigViewOptions()
         const auto& def = app.settings.defaultScale;
         if (! def.isCalibrated()) return juce::String ("Files without a unit show dB relative to full scale.");
         return "Files without a unit: full scale is " + ScaleCalibration::formatLevelValue (def.fullScaleValue, 6) + def.unitSuffix()
-                   + " (" + ScaleCalibration::formatLevelDb (0.0, def) + "). Not saved in the files.";
+                   + " (" + ScaleCalibration::formatLevelDb (0.0, def) + ").";
+    };
+    unit.keepLabel = "Save the default unit in the files";
+    unit.keepTooltip = "On: a file without a unit of its own is saved with the default one, and keeps it whatever the default "
+                       "becomes. Off: only when something was changed in its Scale form (unit, amplitude, time, frequency...).";
+    unit.isKept = [this] { return app.settings.saveDefaultUnit; };
+    unit.setKept = [this] (bool on)
+    {
+        app.settings.saveDefaultUnit = on;
+        app.saveSettings();
     };
     configPanel_->setViewOptions (std::move (toggles), { f9 }, { macro }, { unit });
 }

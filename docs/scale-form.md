@@ -147,18 +147,31 @@ is the unit of the files that have none. Where a file's scale comes from is
 | source | meaning | saved with the file |
 |---|---|---|
 | `File` | read with the file, or no unit at all | as it is |
-| `Default` | the default unit | no: written as no unit |
-| `User` | chosen in the Scale form | yes, *dB* included (`"noUnit": 1` in `scale`) |
+| `Default` | the default unit | no: written as no unit (see below) |
+| `User` | set in the Scale form | yes, *dB* included (`"noUnit": 1` in `scale`) |
+
+A `Default` scale becomes the file's own, and is saved with it, in two cases:
+
+- **any change in the Scale form**, of whichever axis (unit, amplitude, time,
+  frequency, name, visibility, an axis added or removed): it becomes `User`,
+  with the default's exact value;
+- with **Save the default unit in the files** on (`Settings::saveDefaultUnit`,
+  key `save_default_unit`, off for a new user), **any save**, of a file changed
+  or not: `Application::keepDefaultUnits`, called by everything that writes a
+  document's metadata before it does (`beginSave`, `saveActiveDocMeta`,
+  `setActiveDocMetaMode`), makes it `File`. `FileDoc::keptUnit` remembers it, so
+  that Undo and Cancel bring that one back, not a default chosen since. The
+  other WAV files of a session are not given it: the session's file is.
 
 `ScaleCalibration::followsDefault()` is a `Default` scale, or a `File` one
 without a unit. `Application::applyDefaultUnits` gives such a document today's
 default: when it is loaded (`inheritSessionMeta`), when it is created
 (`pushActiveDocMetaTo`), and for every open document when the default changes
 (`setDefaultUnits`, `refreshDefaultUnits`). It is no edit: no undo step,
-nothing to save. `setAxisEntries` goes through `sc::axes::markUnitSource`: a
-unit or an amplitude scale that changed becomes the file's own (`User`), while
-an edit of another axis, hiding the only amplitude axis or the 6 decimals of
-the form's fields change nothing. A blank new file takes the default, or
+nothing to save. `setAxisEntries` goes through `sc::axes::markUnitSource`,
+which decides what an edit makes the file's own; the 6 decimals of the form's
+fields are no change, and hiding the only amplitude axis is not choosing *dB*.
+A blank new file takes the default, or
 without one the active file's unit, as before; a copy keeps the unit of the
 file it comes from. Undo and **Cancel** bring the default back, at
 the value it has by then. Tests: `tests/regression/default_unit_325.inc`

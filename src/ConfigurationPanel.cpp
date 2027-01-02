@@ -291,6 +291,13 @@ struct ConfigurationPanel::ViewUnitRow : public juce::Component
         value.onFocusLost = [this] { commit(); };
         value.onEscapeKey = [this] { show (true); };
         addAndMakeVisible (value);
+        keep.setButtonText (unit.keepLabel);
+        keep.setTooltip (unit.keepTooltip);
+        keep.setColour (juce::ToggleButton::textColourId, kInk);
+        keep.setColour (juce::ToggleButton::tickColourId, kInk);
+        keep.setColour (juce::ToggleButton::tickDisabledColourId, kFaint);
+        keep.onClick = [this] { if (unit.setKept) unit.setKept (keep.getToggleState()); show(); };
+        addAndMakeVisible (keep);
         show (true);
     }
     /** `evenTyping`: also the number being typed (else it is left alone). */
@@ -303,6 +310,8 @@ struct ConfigurationPanel::ViewUnitRow : public juce::Component
         value.setEnabled (now.first > 0);
         valueLabel.setEnabled (now.first > 0);
         symbol.setText (unit.symbols[now.first], juce::dontSendNotification);
+        keep.setToggleState (unit.isKept && unit.isKept(), juce::dontSendNotification);
+        keep.setEnabled (now.first > 0);
         status.setText (unit.describe ? unit.describe() : juce::String(), juce::dontSendNotification);
     }
     bool commit()
@@ -326,14 +335,16 @@ struct ConfigurationPanel::ViewUnitRow : public juce::Component
         valueLabel.setBounds (line.removeFromLeft (labelW));
         value.setBounds (line.removeFromLeft (std::min (line.getWidth() / 2, 100)).reduced (0, 2));
         symbol.setBounds (line);
+        keep.setBounds (b.removeFromTop (kLine));
         status.setBounds (b);
     }
-    static constexpr int kLine = 28, kStatus = 34, kHeight = 2 * kLine + kStatus;
+    static constexpr int kLine = 28, kStatus = 34, kHeight = 3 * kLine + kStatus;
 
     ViewUnit unit;
     juce::Label label, valueLabel, symbol, status;
     juce::ComboBox combo;
     juce::TextEditor value;
+    juce::ToggleButton keep;
 };
 
 ConfigurationPanel::ConfigurationPanel()
@@ -446,6 +457,12 @@ juce::TextEditor* ConfigurationPanel::viewUnitValueFor (const juce::String& id) 
 {
     auto* r = unitRow (id);
     return r != nullptr ? &r->value : nullptr;
+}
+
+juce::ToggleButton* ConfigurationPanel::viewUnitKeepFor (const juce::String& id) const
+{
+    auto* r = unitRow (id);
+    return r != nullptr ? &r->keep : nullptr;
 }
 
 juce::String ConfigurationPanel::viewUnitStatus (const juce::String& id) const

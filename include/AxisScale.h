@@ -116,11 +116,15 @@ ScaleCalibration calibrationOf (const List& entries);
 
 /** Issue #325: gives the default unit (Window > Configuration > View) to the
     main amplitude axis when the file has no unit of its own, and takes it back
-    when there is no default any more. True when the entry changed. */
+    when there is no default any more. The entry's source becomes
+    `defaultScale.source`: Default, or File for a default that was saved with
+    the file (FileDoc::keptUnit). True when the entry changed. */
 bool applyDefaultUnits (List& entries, const ScaleCalibration& defaultScale);
 /** After an edit of the entries (`before` -> `next`): a unit or a full scale
-    changed by hand becomes the file's own (no unit included); entries brought
-    back with a default unit (the Scale form's Cancel) take today's default. */
+    changed by hand becomes the file's own (no unit included), and so does a
+    default unit after any change at all, of whichever axis (Max, PR #326);
+    entries brought back with a default unit (the Scale form's Cancel) take
+    today's default. */
 void markUnitSource (const List& before, List& next, const ScaleCalibration& defaultScale);
 
 /** Writes the entries into the session's existing display state: the primary

@@ -401,7 +401,7 @@ bool applyDefaultUnits (List& entries, const ScaleCalibration& def)
     e->units = units;
     e->scale = calibrated ? def.fullScaleValue : 1.0;
     e->chanScale.clear();
-    e->source = calibrated ? Source::Default : Source::File;
+    e->source = calibrated ? def.source : Source::File;
     return *e != was;
 }
 
@@ -428,10 +428,19 @@ void markUnitSource (const List& before, List& next, const ScaleCalibration& def
     {
         if (edited) now->source = Source::User;
     }
-    else if (edited && was != nullptr && was->source == Source::Default)
-        now->source = Source::User;
+    else if (was != nullptr && was->source == Source::Default)
+    {
+        if (! edited)   // the exact default, not the form's 6 decimals
+        {
+            now->scale = was->scale;
+            now->chanScale = was->chanScale;
+        }
+        if (next != before) now->source = Source::User;
+    }
     else
         applyDefaultUnits (next, def);
+    for (auto& e : next)   // another axis is the main one now: this one is no default any more
+        if (&e != now && e.source == Source::Default) e.source = Source::User;
 }
 
 List migrateLegacy (const Legacy& in, bool& hadLegacy)
