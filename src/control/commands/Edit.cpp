@@ -296,7 +296,11 @@ Outcome settingsSetCmd (Context& ctx)
     juce::Array<juce::var> clamped;
     if (auto* o = vals.getDynamicObject())
     {
-        // Validate everything first: unknown key or wrong type -> nothing applied.
+        // Validate everything first: unknown key, wrong type, or conflicting
+        // freq_scale/log_freq pair -> nothing applied and nothing persisted.
+        bool hasFreqScale = false, hasLogFreq = false, wantLog = false;
+        FreqScale wantScale = FreqScale::Log;
+        juce::String wantScaleStr;
         for (const auto& kv : o->getProperties())
         {
             const juce::String n = kv.name.toString();
@@ -312,14 +316,25 @@ Outcome settingsSetCmd (Context& ctx)
             {
                 if (!kv.value.isBool())
                     return invalid ("values." + n, "boolean", "wrong type for " + n);
+                if (n == "log_freq")
+                {
+                    hasLogFreq = true;
+                    wantLog = (bool) kv.value;
+                }
             }
             else if (isString)
             {
                 if (!kv.value.isString())
                     return invalid ("values." + n, "string", "wrong type for " + n);
-                if (n == "freq_scale" && !isFreqScaleKey (kv.value.toString()))
-                    return invalid ("values." + n, "\"linear\", \"log\", or \"mel\"",
-                                    "unknown frequency scale \"" + kv.value.toString() + "\"");
+                if (n == "freq_scale")
+                {
+                    if (!isFreqScaleKey (kv.value.toString()))
+                        return invalid ("values." + n, "\"linear\", \"log\", or \"mel\"",
+                                        "unknown frequency scale \"" + kv.value.toString() + "\"");
+                    hasFreqScale = true;
+                    wantScaleStr = kv.value.toString();
+                    wantScale = freqScaleFromKey (wantScaleStr, ctx.app.settings.freqScale());
+                }
             }
             else if (!(kv.value.isInt() || kv.value.isInt64() || kv.value.isDouble()))
             {
@@ -327,6 +342,17 @@ Outcome settingsSetCmd (Context& ctx)
                                 "wrong type for " + n);
             }
         }
+        if (hasFreqScale && hasLogFreq && wantLog != (wantScale == FreqScale::Log))
+            return invalid ("values",
+                            "consistent freq_scale and log_freq (log_freq must be true only when freq_scale is \"log\")",
+                            "conflicting freq_scale \"" + wantScaleStr + "\" and log_freq "
+                                + juce::String (wantLog ? "true" : "false"));
+
+        // Resolve and apply the frequency scale once so key order cannot matter.
+        if (hasFreqScale || hasLogFreq)
+            ctx.app.settings.setFreqScale (hasFreqScale ? wantScale
+                                                        : (wantLog ? FreqScale::Log : FreqScale::Linear));
+
         for (const auto& kv : o->getProperties())
         {
             const juce::String n = kv.name.toString();
@@ -334,7 +360,9 @@ Outcome settingsSetCmd (Context& ctx)
             for (const auto& s : keys)
                 if (n == s.name)
                 {
-                    const auto got = s.set (ctx.app.settings, kv.value);
+                    const auto got = (n == "freq_scale" || n == "log_freq")
+                        ? s.get (ctx.app.settings)
+                        : s.set (ctx.app.settings, kv.value);
                     set (applied, n, got);
                     if (got != kv.value && !kv.value.isBool() && !kv.value.isString()) clamped.add (n);
                 }
@@ -720,7 +748,8 @@ void registerEditCommands (CommandRegistry& r)
 
     r.add ({ "settings.get", "Read settings (same clamps and names as the settings store)", "settings",
              { P ("keys", PType::Array).items (PType::String) }, {}, Query, {}, settingsGetCmd });
-    r.add ({ "settings.set", "Change settings (clamped like the app, persisted); control_* refused", "settings",
+    r.add ({ "settings.set", "Change settings (clamped like the app, persisted); control_* refused; "
+                             "if both freq_scale and log_freq are supplied, log_freq must equal (freq_scale == \"log\")", "settings",
              { P ("values", PType::Object).req().describe ("{name: value}; see settings.get") }, {}, None, {}, settingsSetCmd });
 
     r.add ({ "recent.list", "Open Recent list", "recent", {}, {}, Query, {}, recentListCmd });
