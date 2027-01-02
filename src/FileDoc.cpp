@@ -268,6 +268,7 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
                 if (allReadable)
                 {
                     scale.unit = ScaleCalibration::Unit::Pascal;
+                    scale.source = ScaleCalibration::Source::File;
                     bool same = true;
                     for (int i = 1; i < nch && same; ++i)
                         if (vals[(size_t) i] != vals[0]) same = false;

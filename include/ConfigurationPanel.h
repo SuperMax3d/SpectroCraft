@@ -12,6 +12,7 @@
 // that were in the View menu (Toolbar, Hide Title Bar, the axes' places, the
 // grids, the indicators, Show File Borders) as check boxes, and "F9 toggles:".
 // MainWindow gives them (setViewOptions): each reads and sets its own state.
+// Issue #325: and the default unit of the files without one (ViewUnit).
 #include <JuceHeader.h>
 #include "Appearance.h"
 #include <functional>
@@ -69,8 +70,21 @@ public:
         std::vector<std::pair<juce::String, juce::String>> examples;   // menu name, text
         int lines = 6;
     };
+    /** Issue #325: a unit (a list) with the value of a full-scale sample (a
+        number field, greyed for the first item, "none") and a line under them
+        saying what they give: the default unit of the files without one. */
+    struct ViewUnit
+    {
+        juce::String id, label, valueLabel, tooltip;
+        juce::StringArray units;     // the list; the first one is "none"
+        juce::StringArray symbols;   // shown after the number, one per unit
+        std::function<std::pair<int, double>()> get;
+        std::function<void (int, double)> set;
+        std::function<bool (double)> accepts;   // a value the field takes (empty: any)
+        std::function<juce::String()> describe;
+    };
     void setViewOptions (std::vector<ViewToggle> toggles, std::vector<ViewChoice> choices,
-                         std::vector<ViewText> texts = {});
+                         std::vector<ViewText> texts = {}, std::vector<ViewUnit> units = {});
     /** The View tab re-reads every state (after a change made elsewhere). */
     void refreshView();
     /** As the user would (tests): tick / untick a check box, pick a choice. */
@@ -79,6 +93,13 @@ public:
     /** As the user would (tests): type a text, pick an example (its index). */
     bool setViewText (const juce::String& id, const juce::String& text);
     bool pickViewTextExample (const juce::String& id, int index);
+    /** As the user would (tests): pick a unit, type its full-scale value and
+        press Return (false: refused, the field shows the value in use). */
+    bool setViewUnit (const juce::String& id, int unit);
+    bool typeViewUnitValue (const juce::String& id, const juce::String& text);
+    juce::ComboBox* viewUnitFor (const juce::String& id) const;
+    juce::TextEditor* viewUnitValueFor (const juce::String& id) const;
+    juce::String viewUnitStatus (const juce::String& id) const;
     juce::TextEditor* viewTextFor (const juce::String& id) const;
     juce::String viewTextStatus (const juce::String& id) const;
     juce::ToggleButton* viewToggleFor (const juce::String& id) const;
@@ -97,6 +118,7 @@ private:
     struct ViewToggleRow;
     struct ViewChoiceRow;
     struct ViewTextRow;
+    struct ViewUnitRow;
     juce::TabbedComponent tabs_ { juce::TabbedButtonBar::TabsAtTop };
     juce::Viewport viewViewport_;
     juce::Component viewContent_;
@@ -104,6 +126,8 @@ private:
     std::vector<std::unique_ptr<ViewToggleRow>> viewToggles_;
     std::vector<std::unique_ptr<ViewChoiceRow>> viewChoices_;
     std::vector<std::unique_ptr<ViewTextRow>> viewTexts_;
+    std::vector<std::unique_ptr<ViewUnitRow>> viewUnits_;
+    ViewUnitRow* unitRow (const juce::String& id) const;
     void layoutView();
     sc::look::Appearance look_;
     juce::Viewport viewport_;

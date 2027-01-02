@@ -72,6 +72,26 @@ static juce::var channelList (const std::vector<int>& v)
     return a;
 }
 
+// A document's physical scale: its unit (null without one), the value of a
+// full-scale sample (one per channel when they differ) and where it comes
+// from: "file", "user" (the Scale form) or "default" (the default unit,
+// issue #325: an assumption, not a calibration of this file).
+static juce::var scaleVar (const ScaleCalibration& s)
+{
+    using Source = ScaleCalibration::Source;
+    const juce::String source = s.source == Source::Default ? "default" : s.source == Source::User ? "user" : "file";
+    if (! s.isCalibrated())
+        return obj ({ { "unit", juce::var() }, { "source", source } });
+    juce::var full (s.fullScaleValue);
+    if (s.hasPerChannelValues())
+    {
+        juce::Array<juce::var> a;
+        for (const double v : s.channelFullScale) a.add (v);
+        full = a;
+    }
+    return obj ({ { "unit", s.unitTitle() }, { "fullScale", full }, { "source", source } });
+}
+
 juce::var docSummary (Application& app, const FileDoc& d)
 {
     const auto& e = d.engine;
@@ -89,6 +109,7 @@ juce::var docSummary (Application& app, const FileDoc& d)
                   { "redoDepth", (int) d.undo.redoSize() },
                   { "contentVersion", (juce::int64) e.contentVersion() },
                   { "metaMode", metaModeName (d) },
+                  { "scale", scaleVar (d.scale) },
                   { "markers", (int) d.markers.markers().size() },
                   { "hasTranscription", !d.sctt.empty() } });
 }

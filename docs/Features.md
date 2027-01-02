@@ -1004,8 +1004,9 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
     default: F9 cycles the three layouts, Shift+F9 backwards) or
     *Waveform->Spectrogram* (F9 toggles between Waveform only and Spectrogram
     only; with both views shown, through the separator at the top, F9 goes to
-    Waveform only), and the **Shift+F2 macro** (issue #267, see the lists'
-    editing). Every change is saved at once.
+    Waveform only), the **Default unit** (issue #325, see **Default unit**
+    under the scale calibration) and the **Shift+F2 macro** (issue #267, see
+    the lists' editing). Every change is saved at once.
   - Track axis placement (both views at once, remembered between sessions):
     **Vertical Axis on Right** moves the amplitude/frequency axis strip from
     the left edge to the right edge of both track views (the data stops at its
@@ -1168,6 +1169,19 @@ Built with **C++20**, **JUCE 9** (vendored in `extern/JUCE`) and **CMake**.
   switches the whole band computation to the reference-analyser pipeline
   described above, so its readings match those instruments). "None" restores
   plain relative dB.
+- **Default unit** (issue #325; **Window > Configuration > View**): the unit
+  of every file that has none of its own (**None (dB)**, the default, **Volt**,
+  **Pascal** or **g**) and what a full-scale sample stands for in it. With
+  *Pascal* and *1*, an ordinary WAV opens as 1 Pa at full scale and its levels
+  read in dB-SPL wherever a calibrated file's do. The open files without a unit
+  follow a change at once; new and recorded files take it too. A file with its
+  own unit (saved with it, or from its `bkdk` chunk) keeps it, and so does one
+  whose unit or amplitude scale is set in the Scale form - *dB* included, which
+  is then saved as this file's choice. The default is an assumption about the
+  files, so it is **never written into them**: to save it with a file, choose the
+  unit in the Scale form. AI control: the settings `default_unit` (`none`,
+  `volt`, `pascal`, `g`) and `default_full_scale`; each document's `scale` in
+  `doc.list` / `app.state` has a `source` (`file`, `user` or `default`).
 - **Automatic calibration from `bkdk` WAV chunks**: some legacy measurement WAV
   files carry a custom top-level RIFF chunk named `bkdk` with per-channel
   *Calibration* gains (sample × Calibration = pascals). Loading such a file

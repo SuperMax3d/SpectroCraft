@@ -37,6 +37,9 @@ struct Entry
     std::vector<double> chanScale;    // Amplitude: one multiplier per channel (empty = scale)
     bool visible = true;
     Type type = Type::AddAxis;
+    /** The main amplitude axis: where its unit comes from (issue #325; not
+        in the JSON, the file's "scale" says it). */
+    ScaleCalibration::Source source = ScaleCalibration::Source::File;
 
     double scaleFor (int ch) const
     {
@@ -53,7 +56,7 @@ struct Entry
     {
         return kind == o.kind && name == o.name && units == o.units
             && offset == o.offset && scale == o.scale && chanScale == o.chanScale
-            && visible == o.visible && type == o.type;
+            && visible == o.visible && type == o.type && source == o.source;
     }
     bool operator!= (const Entry& o) const noexcept { return ! (*this == o); }
 };
@@ -104,6 +107,21 @@ List migrateLegacy (const Legacy& in, bool& hadLegacy);
 int unitsFromCalibration (const ScaleCalibration& sc);
 /** The calibration unit an Amplitude units index stands for (None for dB / None). */
 ScaleCalibration::Unit calibrationUnit (int units);
+
+/** The entry that stands for the file's calibration: its main amplitude axis,
+    the first one while none is shown. nullptr without an amplitude axis. */
+const Entry* mainAmplitude (const List& entries);
+/** The calibration the shown main amplitude axis gives (none without one). */
+ScaleCalibration calibrationOf (const List& entries);
+
+/** Issue #325: gives the default unit (Window > Configuration > View) to the
+    main amplitude axis when the file has no unit of its own, and takes it back
+    when there is no default any more. True when the entry changed. */
+bool applyDefaultUnits (List& entries, const ScaleCalibration& defaultScale);
+/** After an edit of the entries (`before` -> `next`): a unit or a full scale
+    changed by hand becomes the file's own (no unit included); entries brought
+    back with a default unit (the Scale form's Cancel) take today's default. */
+void markUnitSource (const List& before, List& next, const ScaleCalibration& defaultScale);
 
 /** Writes the entries into the session's existing display state: the primary
     entry of each kind drives timeAxisMode / timeOffsetSecs / waveVScaleMode /

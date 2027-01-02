@@ -136,6 +136,34 @@ them. It applies the entries, marks the metadata dirty and records **one
 undoable step** (History shows "Scale"): undo/redo restores the axis list. An
 empty list is rejected — every kind keeps at least its main axis.
 
+### The default unit
+
+**Window > Configuration > View > Default unit** (issue #325,
+`Settings::defaultScale`, settings keys `default_unit` / `default_full_scale`)
+is the unit of the files that have none. Where a file's scale comes from is
+`ScaleCalibration::source`, mirrored by its main amplitude axis
+(`Entry::source`, `sc::axes::mainAmplitude`):
+
+| source | meaning | saved with the file |
+|---|---|---|
+| `File` | read with the file, or no unit at all | as it is |
+| `Default` | the default unit | no: written as no unit |
+| `User` | chosen in the Scale form | yes, *dB* included (`"noUnit": 1` in `scale`) |
+
+`ScaleCalibration::followsDefault()` is a `Default` scale, or a `File` one
+without a unit. `Application::applyDefaultUnits` gives such a document today's
+default: when it is loaded (`inheritSessionMeta`), when it is created
+(`pushActiveDocMetaTo`), and for every open document when the default changes
+(`setDefaultUnits`, `refreshDefaultUnits`). It is no edit: no undo step,
+nothing to save. `setAxisEntries` goes through `sc::axes::markUnitSource`: a
+unit or an amplitude scale that changed becomes the file's own (`User`), while
+an edit of another axis, hiding the only amplitude axis or the 6 decimals of
+the form's fields change nothing. A blank new file takes the default, or
+without one the active file's unit, as before; a copy keeps the unit of the
+file it comes from. Undo and **Cancel** bring the default back, at
+the value it has by then. Tests: `tests/regression/default_unit_325.inc`
+(`SC_UNIT325_SNAPSHOT=<folder>` writes pictures).
+
 ## Shared geometry and one look for every track
 
 - `Application::axisStripWidth()` — every track reserves the same horizontal

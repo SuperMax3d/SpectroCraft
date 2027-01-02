@@ -285,6 +285,10 @@ struct ScaleFormPanel::Block : public juce::Component
         units.setSelectedId (std::clamp (e.units, 0, list.size() - 1) + 1, false);
         previousUnits = std::clamp (e.units, 0, list.size() - 1);
 
+        units.setTooltip (isMain && e.source == ScaleCalibration::Source::Default
+                              ? "The default unit (Window > Configuration > View): this file has none of its own. Another "
+                                "unit or scale chosen here becomes the file's and is saved with it."
+                              : "");
         name.setText (e.name, false);
         offset.setText (juce::String (e.offset, 6), false);
         scale.setText (juce::String (e.scale, 6), false);
@@ -591,7 +595,9 @@ void ScaleFormPanel::cancelChanges()
         if (const auto it = openedWith.find (d->id);
             it != openedWith.end() && ! it->second.empty() && app.axisEntries != it->second)
         {
-            app.setAxisEntries (sc::axes::List (it->second), "Scale (cancelled)");
+            auto list = it->second;
+            sc::axes::applyDefaultUnits (list, app.settings.defaultScale);   // it may have changed since (issue #325)
+            app.setAxisEntries (list, "Scale (cancelled)");
             shown = app.axisEntries;
             if (app.onStateChange) app.onStateChange ();
             rebuild();

@@ -469,7 +469,8 @@ public:
 
     /** For a freshly loaded doc that carried no stored display state, copy
         the current session's Frequency Analysis + axis-calibration settings
-        into it so activating the doc does not reset the user's view. */
+        into it so activating the doc does not reset the user's view. A doc
+        without a unit of its own takes the default unit (issue #325). */
     void inheritSessionMeta (FileDoc& d);
 
     /** Loads a file on a background thread (for large files). onProgress is
@@ -789,6 +790,18 @@ public:
     void applyAxisEntries();
     /** The entries of a document, or the built-in defaults when it has none. */
     static sc::axes::List axesOf (const FileDoc& d);
+
+    // ---- Default unit (issue #325; Window > Configuration > View) --------
+    /** What a full-scale sample stands for in the files without a unit of
+        their own: the open ones follow at once, the next ones when they are
+        opened. Saved in the settings, never in the files. Unit None: such
+        files keep plain dB (the value is kept for the next time). */
+    void setDefaultUnits (ScaleCalibration::Unit unit, double fullScale);
+    /** Every open document without a unit of its own takes
+        settings.defaultScale (after it changed). */
+    void refreshDefaultUnits();
+    /** The same for one document; true when its scale changed. */
+    bool applyDefaultUnits (FileDoc& d);
 
     /** Horizontal space every track reserves for its vertical axes: the widest
         one wins, the others get empty space (see sc::axes::axisStripWidth). */

@@ -355,6 +355,85 @@ ScaleCalibration::Unit calibrationUnit (int units)
     }
 }
 
+const Entry* mainAmplitude (const List& entries)
+{
+    if (const Entry* p = primary (entries, Kind::Amplitude)) return p;
+    const Entry* first = nullptr;
+    for (const auto& e : entries)
+        if (e.kind == Kind::Amplitude)
+        {
+            if (e.isAddAxis()) return &e;
+            if (first == nullptr) first = &e;
+        }
+    return first;
+}
+
+ScaleCalibration calibrationOf (const List& entries)
+{
+    ScaleCalibration sc;
+    if (const Entry* a = primary (entries, Kind::Amplitude))
+    {
+        sc.unit = calibrationUnit (a->units);
+        sc.fullScaleValue = (a->units >= 2) ? a->scaleFor (-1) : 0.0;
+        if (a->hasPerChannelScale() && a->units >= 2)
+            sc.channelFullScale = a->chanScale;
+        sc.source = a->source;
+    }
+    else if (const Entry* m = mainAmplitude (entries); m != nullptr && m->source == ScaleCalibration::Source::Default)
+        sc.source = m->source;   // hidden: still the default's, not "no unit"
+    return sc;
+}
+
+bool applyDefaultUnits (List& entries, const ScaleCalibration& def)
+{
+    using Source = ScaleCalibration::Source;
+    auto* e = const_cast<Entry*> (mainAmplitude (entries));
+    if (e == nullptr || e->source == Source::User) return false;
+    const bool given = e->source == Source::Default, calibrated = def.isCalibrated();
+    if (! given && (calibrationUnit (e->units) != ScaleCalibration::Unit::None || ! calibrated))
+        return false;   // the file has its own unit, or there is none to give
+
+    const Entry was = *e;
+    const int units = calibrated ? unitsFromCalibration (def) : defaultUnits (Kind::Amplitude);
+    // A name the user typed stays; the built-in one follows the unit.
+    if (e->name.trim() == defaultName (Kind::Amplitude, e->units) || e->name.trim() == kindName (Kind::Amplitude))
+        e->name = defaultName (Kind::Amplitude, units);
+    e->units = units;
+    e->scale = calibrated ? def.fullScaleValue : 1.0;
+    e->chanScale.clear();
+    e->source = calibrated ? Source::Default : Source::File;
+    return *e != was;
+}
+
+void markUnitSource (const List& before, List& next, const ScaleCalibration& def)
+{
+    using Source = ScaleCalibration::Source;
+    auto* now = const_cast<Entry*> (mainAmplitude (next));
+    if (now == nullptr) return;
+    const Entry* was = mainAmplitude (before);
+    // The Scale form's fields show 6 decimals: a scale that only lost the
+    // digits after them was not edited.
+    auto sameScale = [] (const Entry& a, const Entry& b)
+    {
+        constexpr double tol = 6.0e-7;
+        if (calibrationUnit (a.units) != calibrationUnit (b.units) || std::abs (a.scale - b.scale) > tol
+            || a.chanScale.size() != b.chanScale.size())
+            return false;
+        for (size_t i = 0; i < a.chanScale.size(); ++i)
+            if (std::abs (a.chanScale[i] - b.chanScale[i]) > tol) return false;
+        return true;
+    };
+    const bool edited = was == nullptr || ! sameScale (*now, *was);
+    if (now->source != Source::Default)
+    {
+        if (edited) now->source = Source::User;
+    }
+    else if (edited && was != nullptr && was->source == Source::Default)
+        now->source = Source::User;
+    else
+        applyDefaultUnits (next, def);
+}
+
 List migrateLegacy (const Legacy& in, bool& hadLegacy)
 {
     List l;
@@ -408,6 +487,7 @@ List migrateLegacy (const Legacy& in, bool& hadLegacy)
         if (sc.hasPerChannelValues())
             for (const double v : sc.channelFullScale)
                 e.chanScale.push_back (v > 0.0 ? v : 1.0);
+        e.source = sc.source;
         e.name = (e.units == 0) ? "Amplitude dB"
                                 : (e.units == 1) ? "Amplitude"
                                 : juce::String ("Amplitude ") + unitNames (Kind::Amplitude)[e.units];

@@ -24,6 +24,28 @@ struct ScaleCalibration
     double fullScaleValue = 0.0;   // physical value at |1.0| (in the chosen unit)
     std::vector<double> channelFullScale;   // per-channel overrides (empty = uniform)
 
+    /** Where the scale comes from (issue #325). */
+    enum class Source
+    {
+        File,      // read with the file; without a unit, the file simply has none
+        Default,   // the default unit (Window > Configuration > View): never saved with the file
+        User       // chosen for this file in the Scale form; "no unit" too, which is then saved as such
+    };
+    Source source = Source::File;
+
+    /** The file has no unit of its own: the default unit applies to it. */
+    bool followsDefault() const
+    {
+        return source == Source::Default || (source == Source::File && ! isCalibrated());
+    }
+    /** The user chose to have no unit for this file (saved, so that the
+        default unit leaves it alone the next time too). */
+    bool isChosenNone() const { return source == Source::User && ! isCalibrated(); }
+
+    /** A full scale the default unit takes (the Scale form's fields show 6
+        decimals: a smaller one would read 0 there). */
+    static bool isDefaultFullScale (double v) { return std::isfinite (v) && v >= 1.0e-6; }
+
     bool isCalibrated() const
     {
         if (unit == Unit::None) return false;
@@ -119,6 +141,24 @@ struct ScaleCalibration
             case Unit::Grams:  return "g";
             default:           return "None";
         }
+    }
+
+    /** The unit's name in the settings store: "none" / "volt" / "pascal" / "g". */
+    static const char* unitKey (Unit u)
+    {
+        switch (u)
+        {
+            case Unit::Volts:  return "volt";
+            case Unit::Pascal: return "pascal";
+            case Unit::Grams:  return "g";
+            default:           return "none";
+        }
+    }
+    static Unit unitFromKey (const juce::String& key)
+    {
+        for (const Unit u : { Unit::Volts, Unit::Pascal, Unit::Grams })
+            if (key == unitKey (u)) return u;
+        return Unit::None;
     }
 
     /** Trimmed physical value, e.g. 2 -> "2", 0.5 -> "0.5", 0.126 -> "0.126". */

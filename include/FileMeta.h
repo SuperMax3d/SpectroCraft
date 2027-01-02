@@ -185,7 +185,8 @@ struct MetaBundle
     bool hasContent() const
     {
         return !markers.empty() || !selections.empty() || !drawings.empty()
-            || scale.isCalibrated() || !altRef.isDefault()
+            || (scale.isCalibrated() && scale.source != ScaleCalibration::Source::Default)
+            || scale.isChosenNone() || !altRef.isDefault()
             || !freqAnalysis.isDefault() || !tables.empty()
             || !videoTracks.empty() || !axes.empty() || session.isObject()
             || soundModel.isObject() || musicSheet.isObject()

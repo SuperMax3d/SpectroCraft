@@ -29,7 +29,8 @@ Vocabulary:
   selection is used. `sc_run_step(type, params, start, end, channels)` builds it.
 - **channels**: **0-based** channels (`[0]` = first channel). Absent = visible channels.
 - **Units**: seconds, Hz, dB. Levels always carry their unit (`dBFS`, or `dB-SPL` when the
-  document is calibrated): copy it as is, never guess it.
+  document is calibrated): copy it as is, never guess it. A document's `scale.source` `"default"` means
+  its unit is the user's default for files without one, not a calibration of that file: say so with the levels.
 - **Steps** (`step.run`): the 20 action types — `silence, fadeIn, fadeOut, normalize, reverse, invert,
   changeGain {db}, timeStretch, catTimeScale, filterEq, envelope, resample, delete, trim, genSilence,
   genNoise, genTone, noiseSuppress, transcribe, python`. Exact parameters: the
@@ -380,7 +381,12 @@ python3 tools/acpp_e2e.py --exe <exe> [--backend metal]          # real audio.cp
   (Toolbar, Hide Title Bar, axes, grids, indicators, Show File Borders) given by `MainWindow::installConfigViewOptions`
   (`ConfigurationPanel::ViewToggle` / `ViewChoice`, each running its old menu command id) and "F9 toggles:"
   (`Settings::f9WaveformSpectrogramOnly`, key `f9_two_views`, used by `MainWindow::cycleViewVisibility`); tests
-  `tests/regression/config_view_260.inc`.
+  `tests/regression/config_view_260.inc`. Issue #325: "Default unit" (`ConfigurationPanel::ViewUnit`,
+  `Settings::defaultScale`, `Application::setDefaultUnits`): the unit of the files without one of their own, never
+  saved with them. Where a scale comes from is `ScaleCalibration::source` (File / Default / User), mirrored by the
+  main amplitude axis' `Entry::source`: change a document's unit through `Application::setAxisEntries`, and ask
+  `ScaleCalibration::followsDefault`; details in `docs/scale-form.md`, tests
+  `tests/regression/default_unit_325.inc` (`SC_UNIT325_SNAPSHOT=<folder>`).
 - Draggable separators (waveform/spectrogram, video picture/tracks, table
   list/preview plot) share one widget style: `include/SplitterStyle.h`
   (`sc::ui::kSplitterH`, `sc::ui::drawSplitterGrip`). Do not draw a private grip

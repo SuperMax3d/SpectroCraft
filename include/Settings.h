@@ -1,6 +1,7 @@
 #pragma once
 // SpectroCraft - shared settings and colour maps
 #include <JuceHeader.h>
+#include "ScaleCalibration.h"   // the default unit
 #include <array>
 #include <vector>
 
@@ -217,6 +218,11 @@ struct Settings
     // Issue #267: the Shift+F2 macro's rules, one "find => replace" per line
     // (include/TextMacro.h; Window > Configuration > View). Empty: none.
     juce::String textMacro;
+    // Issue #325: the default unit (Window > Configuration > View), persisted
+    // ("default_unit" by name, "default_full_scale"): what a full-scale sample
+    // stands for in a file without a unit of its own. Unit None (a new user):
+    // such a file keeps plain dB. Set by Application::setDefaultUnits.
+    ScaleCalibration defaultScale { ScaleCalibration::Unit::None, 1.0, {}, ScaleCalibration::Source::Default };
     // Window > Configuration > View (Windows, Max's review of PR #312): a
     // taskbar button for every undocked (floating) panel window, persisted
     // ("floating_taskbar_icons"); on for a new user.
@@ -360,6 +366,8 @@ struct Settings
             && showTranscriptIndicators == o.showTranscriptIndicators
             && f9WaveformSpectrogramOnly == o.f9WaveformSpectrogramOnly
             && textMacro == o.textMacro
+            && defaultScale.unit == o.defaultScale.unit
+            && defaultScale.fullScaleValue == o.defaultScale.fullScaleValue
             && floatingTaskbarIcons == o.floatingTaskbarIcons
             && brushSizeInPercent == o.brushSizeInPercent
             && smoothLine == o.smoothLine
