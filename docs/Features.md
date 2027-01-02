@@ -3368,7 +3368,9 @@ across restarts.
   "Set Unit and Scale" did, with one scale value per channel), and `Hz` / `%`
   (of Nyquist) / `None` for frequency. The time rulers keep the unit at every
   zoom (issue #307): a clock, or plain seconds, with no decimals when zoomed
-  out and more as one zooms in, the same number on every label.
+  out and more as one zooms in, the same number on every label. Every field of
+  every axis, the time offset and the time unit included, is saved with the
+  file and comes back with it.
 - **Crosshair buttons take a value from the track instead of the keyboard.**
   Next to a time axis's **Offset**: the time the playhead should show, which
   sets the offset. Next to a time axis's **Scale**: the times the selection's

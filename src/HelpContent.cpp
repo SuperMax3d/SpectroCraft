@@ -160,8 +160,8 @@ const std::vector<Topic>& topics()
           "The axes of the file (Window > Scale, or right-click the waveform or the spectrogram > Scale...): one column "
           "each for time, amplitude and frequency. Each axis has its **units** (time: hh:mm:ss.xxxx, seconds or "
           "samples), an offset (time) and a scale; the crosshair buttons take them from the playhead, the selection or "
-          "a click in the tracks. **New** adds an axis, beside the first one or in the footer only. Changes show at once; "
-          "Cancel puts back the axes the file had when the panel was opened.", {} },
+          "a click in the tracks. **New** adds an axis, beside the first one or in the footer only. Changes show at once "
+          "and are saved with the file; Cancel puts back the axes it had when the panel was opened.", {} },
         { "p-issues", "panels", "Issues",
           "A list of the file's issues (Window > Issues; closed until you open it). **Ctrl+F8**, or a right-click on "
           "the waveform or the spectrogram > Create Issue while the panel is open, keeps the selection (or the "

@@ -108,10 +108,13 @@ public:
     /** Axis entries of this file (the Scale form): time / amplitude / frequency
         axes with their units, offset, scale, visibility and order. The session's
         display state is derived from them (sc::axes::applyEntries), and they are
-        persisted with the file's metadata bundle. Empty = the built-in defaults
-        (or, when the file has legacy calibration / alternative references, those
-        migrated to entries - see Application::axesOf). */
+        persisted with the file's metadata bundle when its other fields do not
+        say the same. Empty = axesFrom (scale). */
     std::vector<sc::axes::Entry> axes;
+    /** The axes the file's other fields stand for: the calibration `s`, the
+        alternative references and the custom frequency factor as entries, the
+        built-in defaults without any. */
+    std::vector<sc::axes::Entry> axesFrom (const ScaleCalibration& s) const;
 
     /** Raw payload of the source file's "bkdk" RIFF chunk, kept so WAV
         saves can preserve it byte-for-byte. Empty when the source had none.

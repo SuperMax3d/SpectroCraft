@@ -127,6 +127,15 @@ bool applyDefaultUnits (List& entries, const ScaleCalibration& defaultScale);
     today's default. */
 void markUnitSource (const List& before, List& next, const ScaleCalibration& defaultScale);
 
+/** What a file keeps of its axes (the "axes" of its metadata): every entry, a
+    default unit taken out (issue #325), or nothing when `rebuilt`, the list the
+    file's other fields give back (migrateLegacy), says the same. */
+List toStore (List entries, List rebuilt);
+/** Axes read from a file, made ready for use: one axis of each kind at least,
+    and the main amplitude axis in the unit of the file's "scale", which is the
+    calibration whatever the list says (a bkdk chunk, the mobile app). */
+void completeStored (List& entries, const ScaleCalibration& scale);
+
 /** Writes the entries into the session's existing display state: the primary
     entry of each kind drives timeAxisMode / timeOffsetSecs / waveVScaleMode /
     the file's ScaleCalibration / specFreqScaleMode + factor, and every

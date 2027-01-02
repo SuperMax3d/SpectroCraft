@@ -419,6 +419,166 @@ static void testDefaultUnitSaved325()
     CHECK (scAssertCounter().count.load() == assertsBefore, "#326: no assertion");
 }
 
+// The rest of the Scale form is saved with the file too: the time offset, the
+// time unit and every other field of its axes (Max, PR #326).
+static void testAxesSaved326()
+{
+    using namespace unit325;
+    using Kind = sc::axes::Kind;
+    const int assertsBefore = scAssertCounter().count.load();
+    const juce::File store = makeTempFile ("unit326e.recent");
+    store.deleteFile();
+    const juce::File wav = makeTempFile ("unit326e.wav"), flac = makeTempFile ("unit326e.flac"), ses = makeTempFile ("unit326e.json");
+    const juce::File side = sc::fileMetaSidecarPath (wav);
+    auto fresh = [&wav, &side]
+    {
+        side.deleteFile();
+        CHECK (writeWav (wav, 2, 8000.0, 8000, tone), "#326: an ordinary WAV");
+    };
+    std::string err;
+    auto save = [&err] (Application& app) { return app.saveDocument (*app.doc(), app.doc()->file, false, &err) && ! app.docIsUnsaved (*app.doc()); };
+    auto axis = [] (sc::axes::List& l, Kind k) -> sc::axes::Entry& { return *std::find_if (l.begin(), l.end(), [k] (const auto& e) { return e.kind == k; }); };
+    auto stored = [] (const juce::File& f)
+    {
+        FileDoc d;
+        CHECK (d.load (f), "#326: read back " + f.getFileName());
+        return juce::JSON::parse (juce::String (d.buildMetaJson()))["axes"];
+    };
+    auto shifted = [&axis] (const Application& app, double offset, int units)
+    {
+        auto l = app.axisEntries;
+        axis (l, Kind::Time).offset = offset;
+        axis (l, Kind::Time).units = units;
+        return l;
+    };
+
+    // Each time unit with its offset, at the next launch.
+    const TimeAxisMode modes[] { TimeAxisMode::Time, TimeAxisMode::Seconds, TimeAxisMode::Sample };
+    for (int units = 0; units < 3; ++units)
+    {
+        fresh();
+        {
+            Application app (store);
+            CHECK (app.openFile (wav) && app.setAxisEntries (shifted (app, 3600.25, units), "Scale") && save (app), "#326: offset and unit saved: " + err);
+        }
+        Application app (store);
+        CHECK (app.openFile (wav) && app.timeOffsetSecs == 3600.25 && app.timeAxisMode == modes[units] && ! app.scale().isCalibrated()
+                   && ! app.docIsUnsaved (*app.doc()) && ! app.undo().canUndo(), "#326: the time axis is back, unit " + juce::String (units));
+        // Another file keeps its own time axis, this one's comes back with it.
+        CHECK (writeWav (flac.withFileExtension ("wav"), 1, 8000.0, 8000, tone) && app.openFile (flac.withFileExtension ("wav"))
+                   && app.timeOffsetSecs == 0.0 && app.timeAxisMode == TimeAxisMode::Time, "#326: not the next file's");
+        app.activate (0);
+        CHECK (app.timeOffsetSecs == 3600.25 && app.timeAxisMode == modes[units], "#326: back to the first file");
+        flac.withFileExtension ("wav").deleteFile();
+    }
+
+    // Every field of every axis, in the WAV, its sidecar, a FLAC and a session file.
+    fresh();
+    {
+        Application app (store);
+        CHECK (app.openFile (wav), "#326: open");
+        auto list = shifted (app, -12.5, 1);
+        axis (list, Kind::Time).name = "Take";
+        axis (list, Kind::Time).scale = 2.0;
+        axis (list, Kind::Amplitude).units = 3;
+        axis (list, Kind::Amplitude).chanScale = { 1.5, 3.0 };
+        axis (list, Kind::Frequency).units = 1;
+        sc::axes::Entry more;
+        more.kind = Kind::Time;  more.name = "Samples";  more.units = 2;  more.offset = 1.0;
+        list.insert (list.begin() + 1, more);
+        more = {};
+        more.kind = Kind::Frequency;  more.name = "Order";  more.units = 2;  more.scale = 0.04;  more.type = sc::axes::Type::FooterOnly;
+        list.push_back (more);
+        more = {};
+        more.kind = Kind::Amplitude;  more.name = "Plain";  more.units = 1;  more.visible = false;
+        list.push_back (more);
+        CHECK (app.setAxisEntries (list, "Scale") && save (app), "#326: every field saved: " + err);
+        for (auto& e : list) e.source = Source::File;
+        auto same = [&] (const char* where)
+        {
+            auto now = app.axisEntries;
+            for (auto& e : now) e.source = Source::File;
+            CHECK (now == list && app.scale().fullScaleFor (1) == 3.0 && app.scale().unit == Unit::Pascal, juce::String ("#326: every axis is back from ") + where);
+        };
+        CHECK (app.reloadDoc (0), "#326: read again");
+        same ("the WAV");
+        CHECK (app.setActiveDocMetaMode (sc::MetaMode::External) && side.existsAsFile() && app.reloadDoc (0), "#326: metadata in its own file");
+        same ("the .meta.json");
+        CHECK (app.saveDocument (*app.doc(), flac, true, &err) && app.reloadDoc (0), "#326: a FLAC: " + err);
+        same ("the FLAC");
+        CHECK (app.transformToSession (&err) && app.saveDocument (*app.doc(), ses, true, &err), "#326: a session: " + err);
+        app.closeFile();
+        CHECK (app.openFile (ses), "#326: the session file");
+        same ("the session file");
+    }
+
+    // Nothing more than before in a file whose other fields say it all.
+    fresh();
+    {
+        Application app (store);
+        CHECK (app.openFile (wav) && save (app) && stored (wav).isVoid(), "#326: nothing changed: no axes written");
+        CHECK (app.setAxisEntries (shifted (app, 2.0, 0), "Scale") && save (app) && stored (wav).size() == 3, "#326: an offset: the axes are written");
+        app.undoStep();
+        CHECK (save (app) && stored (wav).isVoid(), "#326: undone: they are gone again");
+        CHECK (app.setAxisEntries (withAmplitude (app, 3, 1.5), "Scale") && save (app) && is (onDisk (wav), Unit::Pascal, 1.5, Source::File), "#326: a unit");
+    }
+
+    // With a default unit: it is not written with the axes either, and a file with stored axes follows it.
+    fresh();
+    {
+        Application app (store);
+        CHECK (app.openFile (wav) && app.setAxisEntries (shifted (app, 2.0, 1), "Scale") && save (app), "#326: an offset, no unit");
+        app.closeFile();
+        app.setDefaultUnits (Unit::Pascal, 2.0);
+        CHECK (app.openFile (wav) && is (app.scale(), Unit::Pascal, 2.0, Source::Default) && app.timeOffsetSecs == 2.0, "#326: the default applies to it");
+        app.doc()->metaDirty = true;
+        CHECK (save (app) && ! onDisk (wav).isCalibrated() && (int) stored (wav)[1]["units"] == 0, "#326: and is not saved with it");
+        app.setDefaultUnits (Unit::Volts, 5.0);
+        CHECK (is (app.scale(), Unit::Volts, 5.0, Source::Default) && app.timeOffsetSecs == 2.0, "#326: another default");
+        CHECK (app.setAxisEntries (withAmplitude (app, 0, 1.0), "Scale") && save (app) && app.reloadDoc (0)
+                   && app.scale().isChosenNone() && app.timeOffsetSecs == 2.0, "#326: dB chosen for it stays");
+        app.setDefaultUnits (Unit::None, 1.0);
+    }
+
+    // The unit is the "scale" field's: the phone app or a bkdk chunk may have set it since.
+    {
+        FileDoc d;
+        CHECK (d.load (wav) && d.axes.size() == 3, "#326: load");
+        d.scale = {};
+        d.scale.unit = Unit::Grams;
+        d.scale.fullScaleValue = 4.0;
+        CHECK (d.writeMetaSidecar (wav), "#326: calibrated elsewhere");
+        Application app (store);
+        CHECK (app.openFile (wav) && is (app.scale(), Unit::Grams, 4.0, Source::File) && app.timeOffsetSecs == 2.0
+                   && sc::axes::primary (app.axisEntries, Kind::Amplitude)->name == "Amplitude g", "#326: its unit, this file's time axis");
+        CHECK (app.setAxisEntries (withAmplitude (app, 3, 1.0), "Scale") && save (app), "#326: 1 Pa");
+        auto root = juce::JSON::parse (side.loadFileAsString());
+        root["scale"].getDynamicObject()->setProperty ("unit", 0);
+        CHECK (side.replaceWithText (juce::JSON::toString (root)) && app.reloadDoc (0) && ! app.scale().isCalibrated() && app.waveVScaleMode == 1,
+               "#326: the unit taken away elsewhere");
+
+        // A list cut short or from elsewhere: every kind has an axis all the same.
+        root.getDynamicObject()->setProperty ("axes", juce::JSON::parse (R"([{"kind":0,"name":"T","units":9,"offset":1.5,"scale":0,"type":7}])"));
+        CHECK (side.replaceWithText (juce::JSON::toString (root)) && app.reloadDoc (0) && app.axisEntries.size() == 3 && app.timeOffsetSecs == 1.5
+                   && app.timeScaleFactor == 1.0 && sc::axes::primary (app.axisEntries, Kind::Time) != nullptr, "#326: an incomplete list");
+    }
+
+    // A hidden amplitude axis keeps its unit for when it is shown again.
+    fresh();
+    {
+        Application app (store);
+        CHECK (app.openFile (wav) && app.setAxisEntries (withAmplitude (app, 3, 1.5), "Scale"), "#326: 1.5 Pa");
+        auto list = app.axisEntries;
+        axis (list, Kind::Amplitude).visible = false;
+        CHECK (app.setAxisEntries (list, "Scale") && save (app) && app.reloadDoc (0) && ! app.scale().isCalibrated(), "#326: hidden");
+        list = app.axisEntries;
+        axis (list, Kind::Amplitude).visible = true;
+        CHECK (app.setAxisEntries (list, "Scale") && app.scale().unit == Unit::Pascal && app.scale().fullScaleFor (0) == 1.5, "#326: shown again: 1.5 Pa");
+    }
+    for (const auto& f : { store, wav, flac, ses, side }) f.deleteFile();
+    CHECK (scAssertCounter().count.load() == assertsBefore, "#326: no assertion");
+}
+
 // The panel's fields, and the same through AI control.
 static void testDefaultUnitPanel325()
 {

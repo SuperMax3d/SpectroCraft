@@ -940,9 +940,9 @@ bool parseBundle (const juce::String& json, MetaBundle& out, std::string* errOut
         out.altRef = ar;
     }
 
-    // Axis entries of the Scale form. When the document has none, the caller
-    // rebuilds them from the legacy calibration / alternative references above
-    // (Application::axesOf), so files written by older versions are unchanged.
+    // Axis entries of the Scale form. When the document has none, they are
+    // rebuilt from the calibration / alternative references above
+    // (FileDoc::axesFrom), so files written by older versions are unchanged.
     out.haveAxes = p.contains ("axes");
     {
         std::vector<sc::axes::Entry> ax;

@@ -443,6 +443,49 @@ void markUnitSource (const List& before, List& next, const ScaleCalibration& def
         if (&e != now && e.source == Source::Default) e.source = Source::User;
 }
 
+List toStore (List entries, List rebuilt)
+{
+    for (auto* l : { &entries, &rebuilt })
+    {
+        applyDefaultUnits (*l, ScaleCalibration {});
+        for (auto& e : *l) e.source = ScaleCalibration::Source::File;   // "scale" says it
+    }
+    return entries == rebuilt ? List {} : entries;
+}
+
+void completeStored (List& entries, const ScaleCalibration& scale)
+{
+    for (const auto& d : defaults())
+        if (countKind (entries, d.kind) == 0)
+            entries.push_back (d);
+
+    auto* e = const_cast<Entry*> (mainAmplitude (entries));
+    const bool shown = e == primary (entries, Kind::Amplitude);
+    int units = e->units;
+    if (scale.isCalibrated())
+    {
+        units = unitsFromCalibration (scale);
+        e->scale = scale.fullScaleValue > 0.0 ? scale.fullScaleValue : 1.0;
+        e->chanScale.clear();
+        if (scale.hasPerChannelValues())
+            for (const double v : scale.channelFullScale) e->chanScale.push_back (v > 0.0 ? v : 1.0);
+    }
+    else if (shown && calibrationUnit (e->units) != ScaleCalibration::Unit::None)
+    {
+        units = defaultUnits (Kind::Amplitude);   // the unit was taken away since; a hidden axis keeps its own
+        e->scale = 1.0;
+        e->chanScale.clear();
+    }
+    // A name the user typed stays; a built-in one follows the unit.
+    bool builtIn = e->name.trim() == kindName (Kind::Amplitude);
+    for (int u = 0; u < unitNames (Kind::Amplitude).size(); ++u)
+        builtIn = builtIn || e->name.trim() == defaultName (Kind::Amplitude, u);
+    if (units != e->units && builtIn)
+        e->name = defaultName (Kind::Amplitude, units);
+    e->units = units;
+    e->source = scale.source;
+}
+
 List migrateLegacy (const Legacy& in, bool& hadLegacy)
 {
     List l;
@@ -582,7 +625,7 @@ bool fromJson (const juce::var& v, List& out, bool& hadKey)
         e.offset  = props.getWithDefault ("offset", 0.0);
         e.scale   = props.getWithDefault ("scale", 1.0);
         e.visible = (int) props.getWithDefault ("visible", 1) != 0;
-        e.type    = (Type) (int) props.getWithDefault ("type", 0);
+        e.type    = (int) props.getWithDefault ("type", 0) == (int) Type::FooterOnly ? Type::FooterOnly : Type::AddAxis;
         if (e.kind != Kind::Time && e.kind != Kind::Amplitude && e.kind != Kind::Frequency)
             continue;
         const int maxUnits = unitNames (e.kind).size();

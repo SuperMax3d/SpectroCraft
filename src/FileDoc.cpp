@@ -239,6 +239,8 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
                    : (scmdB.haveFreqAnalysis ? scmdB.freqAnalysis : sc::FreqAnalysisState {});
     haveStoredAltRef       = unifiedB.haveAltRef || scmdB.haveAltRef;
     haveStoredFreqAnalysis = unifiedB.haveFreqAnalysis || scmdB.haveFreqAnalysis;
+    // The Scale form's axes, from where the scale comes from.
+    axes = unifiedB.haveScale || unifiedB.haveAxes ? unifiedB.axes : scmdB.axes;
 
     keptUnit = ScaleCalibration {};
 
@@ -283,6 +285,9 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
         }
     }
 
+    if (!axes.empty ())
+        sc::axes::completeStored (axes, scale);
+
     // Transcription: unified > SCTT chunk (legacy files may carry it embedded
     // even when other categories live in sidecars).
     sctt = ScttData {};
@@ -319,6 +324,26 @@ bool FileDoc::load (const juce::File& f, std::function<void(float)> onProgress,
     return true;
 }
 
+std::vector<sc::axes::Entry> FileDoc::axesFrom (const ScaleCalibration& s) const
+{
+    sc::axes::Legacy lg;
+    lg.scale = s;
+    lg.specFreqScaleMode = altRef.freqScaleMode;
+    lg.specFreqFactor    = altRef.freqFactor;
+    for (const auto& r : altRef.altTimeRefs)
+        lg.altTime.push_back ({ r.name, { r.refMain, r.altValue } });
+    for (const auto& r : altRef.altFreqRefs)
+        lg.altFreq.push_back ({ r.name, { r.refMain, r.altValue } });
+
+    bool hadLegacy = false;
+    auto migrated = sc::axes::migrateLegacy (lg, hadLegacy);
+    if (hadLegacy) return migrated;
+    auto built = sc::axes::defaults();
+    for (auto& e : built)   // "no unit" may be the user's choice (issue #325)
+        if (e.kind == sc::axes::Kind::Amplitude) e.source = s.source;
+    return built;
+}
+
 sc::MetaBundle FileDoc::currentBundle (const juce::File& folder) const
 {
     sc::MetaBundle b;
@@ -337,6 +362,7 @@ sc::MetaBundle FileDoc::currentBundle (const juce::File& folder) const
     sc::fillVideoRelativePaths (b.videoTracks, folder);
     b.scale        = scale;
     b.altRef       = altRef;
+    b.axes         = sc::axes::toStore (axes, axesFrom (scale.source == ScaleCalibration::Source::Default ? ScaleCalibration {} : scale));
     b.freqAnalysis = freqAnalysis;
     if (session.active ())
         b.session = sc::session::toVar (session, folder);
@@ -541,6 +567,8 @@ void FileDoc::applyBundle (const sc::MetaBundle& b)
     if (b.haveMicCompensation) micCompensation = b.micCompensation;
     scale           = b.scale;
     altRef          = b.altRef;
+    axes            = b.axes;
+    if (!axes.empty ()) sc::axes::completeStored (axes, scale);
     freqAnalysis    = b.freqAnalysis;
     sctt            = b.transcription;
     refreshScttJson ();

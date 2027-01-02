@@ -32487,6 +32487,7 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("default unit: files without a unit (#325)", testDefaultUnitFiles325);
     SC_RUN_TEST ("default unit: the Scale form, undo, Cancel, sessions (#325)", testDefaultUnitScaleForm325);
     SC_RUN_TEST ("default unit: when it is saved with a file (#325)", testDefaultUnitSaved325);
+    SC_RUN_TEST ("default unit: the time offset, unit and other axes saved with the file (#326)", testAxesSaved326);
     SC_RUN_TEST ("default unit: the Configuration panel and AI control (#325)", testDefaultUnitPanel325);
     SC_RUN_TEST ("report: the model, markup, edits, JSON, places (#311)", testReportModel311);
     SC_RUN_TEST ("report: pages, contents, clicks, HTML and PDF (#311)", testReportLayout311);

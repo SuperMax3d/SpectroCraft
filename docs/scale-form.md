@@ -125,11 +125,22 @@ Entries live in the document's `MetaBundle` (`axes`), i.e. in the embedded SCMD
 RIFF chunk of a WAV or in the `.meta.json` sidecar. `Application::activate()`
 applies them to the session; `pushActiveDocMeta()` writes them back.
 
-A file whose metadata carries the older state is migrated automatically
-(`sc::axes::migrateLegacy`): a calibration becomes an amplitude axis with that
-unit and scale, a custom frequency factor becomes a scaled frequency axis, and
-each alternative reference becomes a **Footer Only** axis with its ratio. The
-legacy fields are kept in step so older versions still read the file.
+Everything the form shows comes back with the file: each axis' name, unit,
+offset, scale, type, visibility and order, the time offset and the time unit
+included (Max, PR #326; only the amplitude unit, the frequency factor and the
+ratios of the extra axes did before). The list is the `axes` array, written
+when the other fields do not give the same axes back (`sc::axes::toStore`): a
+file nobody touched in the form, or one with a unit and nothing else, has none.
+The unit of the main amplitude axis is the one of `scale`, whatever `axes` says
+(`sc::axes::completeStored`): a `bkdk` chunk or the phone app may have set it
+since. A hidden amplitude axis keeps its unit for when it is shown again.
+
+A file without `axes`, from an older version or not, gets them from its other
+fields (`FileDoc::axesFrom`, `sc::axes::migrateLegacy`): a calibration becomes
+an amplitude axis with that unit and scale, a custom frequency factor becomes a
+scaled frequency axis, and each alternative reference becomes a **Footer Only**
+axis with its ratio. Those fields are kept in step so older versions still read
+the file.
 
 `Application::setAxisEntries (list, description)` is the only way to change
 them. It applies the entries, marks the metadata dirty and records **one

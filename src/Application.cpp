@@ -1082,28 +1082,9 @@ void Application::keepDefaultUnits (FileDoc& d)
 
 sc::axes::List Application::axesOf (const FileDoc& d)
 {
-    if (! d.axes.empty())
-        return d.axes;
-
-    // A file written before the Scale form: rebuild the entries from what it
-    // does carry (calibration, alternative references, custom frequency units)
-    // so nothing is lost, and fall back to the built-in defaults otherwise.
-    sc::axes::Legacy lg;
-    lg.scale = d.scale;
-    lg.specFreqScaleMode = d.altRef.freqScaleMode;
-    lg.specFreqFactor    = d.altRef.freqFactor;
-    for (const auto& r : d.altRef.altTimeRefs)
-        lg.altTime.push_back ({ r.name, { r.refMain, r.altValue } });
-    for (const auto& r : d.altRef.altFreqRefs)
-        lg.altFreq.push_back ({ r.name, { r.refMain, r.altValue } });
-
-    bool hadLegacy = false;
-    auto migrated = sc::axes::migrateLegacy (lg, hadLegacy);
-    if (hadLegacy) return migrated;
-    auto built = sc::axes::defaults();
-    for (auto& e : built)   // "no unit" may be the user's choice (issue #325)
-        if (e.kind == sc::axes::Kind::Amplitude) e.source = d.scale.source;
-    return built;
+    // A file saved without axes of its own (nothing changed in the Scale form,
+    // or an older version): what its other fields stand for.
+    return d.axes.empty() ? d.axesFrom (d.scale) : d.axes;
 }
 
 void Application::applyAxisEntries()
