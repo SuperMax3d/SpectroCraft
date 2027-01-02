@@ -276,15 +276,24 @@ struct ScaleFormPanel::Block : public juce::Component
         if (kind == sc::axes::Kind::Time) addAndMakeVisible (offsetLabel);
     }
 
+    void showUnitSource (const sc::axes::Entry& e)   // issue #325
+    {
+        units.setTooltip (isMain && e.source == ScaleCalibration::Source::Default
+                              ? "The default unit (Window > Configuration > View): this file has none of its own. Any "
+                                "change made in this form makes it the file's, saved with it."
+                              : "");
+    }
+
     void setFrom (const sc::axes::Entry& e)
     {
         const auto& list = sc::axes::unitNames (kind);
         units.clear();
-        for (int i = 0; i < list.size(); ++i)
-            units.addItem (list[i], i + 1);
+        for (const int i : sc::axes::unitOrder (kind))
+            units.addItem (list[i], i + 1);   // the id is the unit, not its place in the list
         units.setSelectedId (std::clamp (e.units, 0, list.size() - 1) + 1, false);
         previousUnits = std::clamp (e.units, 0, list.size() - 1);
 
+        showUnitSource (e);
         name.setText (e.name, false);
         offset.setText (juce::String (e.offset, 6), false);
         scale.setText (juce::String (e.scale, 6), false);
@@ -589,12 +598,17 @@ void ScaleFormPanel::cancelChanges()
     // The active file's only (the others keep theirs), and never an empty list.
     if (const auto* d = app.doc())
         if (const auto it = openedWith.find (d->id);
-            it != openedWith.end() && ! it->second.empty() && app.axisEntries != it->second)
+            it != openedWith.end() && ! it->second.empty())
         {
-            app.setAxisEntries (sc::axes::List (it->second), "Scale (cancelled)");
-            shown = app.axisEntries;
-            if (app.onStateChange) app.onStateChange ();
-            rebuild();
+            auto list = it->second;
+            sc::axes::applyDefaultUnits (list, app.defaultUnitsFor (*d));   // it may have changed since (issue #325)
+            if (app.axisEntries != list)
+            {
+                app.setAxisEntries (list, "Scale (cancelled)");
+                shown = app.axisEntries;
+                if (app.onStateChange) app.onStateChange ();
+                rebuild();
+            }
         }
     closeForm();
 }
@@ -659,7 +673,13 @@ void ScaleFormPanel::commit (bool rebuildAfter)
     // The blocks already show what was just applied. Recording that before
     // the state callback runs keeps refreshFromApp() (called from it) from
     // rebuilding the form under the field being typed in.
-    if (! rebuildAfter) shown = app.axisEntries;
+    if (! rebuildAfter)
+    {
+        shown = app.axisEntries;
+        for (auto& blk : blocks)
+            if (blk->entryIndex >= 0 && blk->entryIndex < (int) shown.size())
+                blk->showUnitSource (shown[(size_t) blk->entryIndex]);
+    }
     if (app.onStateChange) app.onStateChange ();
     if (rebuildAfter) rebuild();
 }

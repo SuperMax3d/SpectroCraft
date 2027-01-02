@@ -1,5 +1,6 @@
 // SpectroCraft - axis scale entries (see include/AxisScale.h).
 #include "AxisScale.h"
+#include "MusicSheet.h"   // note names
 #include "TimeFormat.h"   // formatClockTime / parseTimeText
 
 #include <algorithm>
@@ -57,7 +58,7 @@ const juce::StringArray& unitNames (Kind k)
 {
     static const juce::StringArray timeUnits  { "hh:mm:ss.xxxx", "ss.xxxx", "samples" };
     static const juce::StringArray ampUnits   { "dB", "None", "Volt", "Pascal", "g" };
-    static const juce::StringArray freqUnits  { "Hz", "%", "None" };
+    static const juce::StringArray freqUnits  { "Hz", "%", "None", "Hz (1/3 Octave)", "Musical Notes" };
     switch (k)
     {
         case Kind::Amplitude: return ampUnits;
@@ -74,6 +75,15 @@ int defaultUnits (Kind k)
         case Kind::Frequency: return 0;   // Hz
         default:              return 0;   // hh:mm:ss.xxxx
     }
+}
+
+std::vector<int> unitOrder (Kind k)
+{
+    if (k == Kind::Frequency)
+        return { kFreqHz, kFreqThirdOctave, kFreqNotes, kFreqPercent, kFreqNone };
+    std::vector<int> all ((size_t) unitNames (k).size());
+    for (size_t i = 0; i < all.size(); ++i) all[i] = (int) i;
+    return all;
 }
 
 List defaults()
@@ -213,9 +223,29 @@ double displayValueFrequency (const Entry& e, double fHz, double nyq)
     return fHz * sc;
 }
 
+juce::String noteText (double hz)
+{
+    if (! (hz > 0.0) || ! std::isfinite (hz)) return {};
+    const double midi = music::hzToMidi (hz);
+    const int note = (int) std::ceil (midi - 0.5 - 1e-9);   // halfway: the note under it
+    const double cents = (midi - note) * 100.0;
+    const auto text = formatTickNumber (std::abs (cents), 1);
+    return music::noteName (note) + (text == "0" ? juce::String() : (cents > 0.0 ? " +" : " -") + text + "c");
+}
+
+juce::String frequencyColumnName (const Entry& e) { return e.units == kFreqNotes ? e.name + " (MIDI)" : e.name; }
+
+juce::String frequencyColumnValue (const Entry& e, double fHz, double nyq)
+{
+    const double v = displayValueFrequency (e, fHz, nyq);
+    if (e.units != kFreqNotes) return juce::String (v, 3);
+    return v > 0.0 ? juce::String (music::hzToMidi (v), 3) : juce::String();
+}
+
 juce::String formatFrequency (const Entry& e, double fHz, double nyq)
 {
     const double v = displayValueFrequency (e, fHz, nyq);
+    if (e.units == kFreqNotes) return noteText (v);
     if (e.units == 1) return juce::String (v, 2) + "%";
     if (e.units == 2) return juce::String (v, 1);
     // Hz: the compact form the frequency axis uses today.
@@ -243,6 +273,7 @@ juce::String formatTickNumber (double v, int maxDecimals)
 
 juce::String formatFrequencyTick (const Entry& e, double displayed)
 {
+    if (e.units == kFreqNotes) return noteText (displayed);
     if (e.units == 1) return formatTickNumber (displayed) + " %";
     if (e.units == 2) return formatTickNumber (displayed);
     if (std::abs (displayed) >= 1000.0) return formatTickNumber (displayed / 1000.0) + " kHz";
@@ -252,6 +283,7 @@ juce::String formatFrequencyTick (const Entry& e, double displayed)
 juce::String formatFrequencyAxis (const Entry& e, double fHz, double nyq)
 {
     const double v = displayValueFrequency (e, fHz, nyq);
+    if (e.units == kFreqNotes) return noteText (v);
     if (e.units == 1) return juce::String (v, 2) + " %";
     if (e.units == 2) return juce::String (v, 1);
 
@@ -355,6 +387,137 @@ ScaleCalibration::Unit calibrationUnit (int units)
     }
 }
 
+const Entry* mainAmplitude (const List& entries)
+{
+    if (const Entry* p = primary (entries, Kind::Amplitude)) return p;
+    const Entry* first = nullptr;
+    for (const auto& e : entries)
+        if (e.kind == Kind::Amplitude)
+        {
+            if (e.isAddAxis()) return &e;
+            if (first == nullptr) first = &e;
+        }
+    return first;
+}
+
+ScaleCalibration calibrationOf (const List& entries)
+{
+    ScaleCalibration sc;
+    if (const Entry* a = primary (entries, Kind::Amplitude))
+    {
+        sc.unit = calibrationUnit (a->units);
+        sc.fullScaleValue = (a->units >= 2) ? a->scaleFor (-1) : 0.0;
+        if (a->hasPerChannelScale() && a->units >= 2)
+            sc.channelFullScale = a->chanScale;
+        sc.source = a->source;
+    }
+    else if (const Entry* m = mainAmplitude (entries); m != nullptr && m->source == ScaleCalibration::Source::Default)
+        sc.source = m->source;   // hidden: still the default's, not "no unit"
+    return sc;
+}
+
+bool applyDefaultUnits (List& entries, const ScaleCalibration& def)
+{
+    using Source = ScaleCalibration::Source;
+    auto* e = const_cast<Entry*> (mainAmplitude (entries));
+    if (e == nullptr || e->source == Source::User) return false;
+    const bool given = e->source == Source::Default, calibrated = def.isCalibrated();
+    if (! given && (calibrationUnit (e->units) != ScaleCalibration::Unit::None || ! calibrated))
+        return false;   // the file has its own unit, or there is none to give
+
+    const Entry was = *e;
+    const int units = calibrated ? unitsFromCalibration (def) : defaultUnits (Kind::Amplitude);
+    // A name the user typed stays; the built-in one follows the unit.
+    if (e->name.trim() == defaultName (Kind::Amplitude, e->units) || e->name.trim() == kindName (Kind::Amplitude))
+        e->name = defaultName (Kind::Amplitude, units);
+    e->units = units;
+    e->scale = calibrated ? def.fullScaleValue : 1.0;
+    e->chanScale.clear();
+    e->source = calibrated ? def.source : Source::File;
+    return *e != was;
+}
+
+void markUnitSource (const List& before, List& next, const ScaleCalibration& def)
+{
+    using Source = ScaleCalibration::Source;
+    auto* now = const_cast<Entry*> (mainAmplitude (next));
+    if (now == nullptr) return;
+    const Entry* was = mainAmplitude (before);
+    // The Scale form's fields show 6 decimals: a scale that only lost the
+    // digits after them was not edited.
+    auto sameScale = [] (const Entry& a, const Entry& b)
+    {
+        constexpr double tol = 6.0e-7;
+        if (calibrationUnit (a.units) != calibrationUnit (b.units) || std::abs (a.scale - b.scale) > tol
+            || a.chanScale.size() != b.chanScale.size())
+            return false;
+        for (size_t i = 0; i < a.chanScale.size(); ++i)
+            if (std::abs (a.chanScale[i] - b.chanScale[i]) > tol) return false;
+        return true;
+    };
+    const bool edited = was == nullptr || ! sameScale (*now, *was);
+    if (now->source != Source::Default)
+    {
+        if (edited) now->source = Source::User;
+    }
+    else if (was != nullptr && was->source == Source::Default)
+    {
+        if (! edited)   // the exact default, not the form's 6 decimals
+        {
+            now->scale = was->scale;
+            now->chanScale = was->chanScale;
+        }
+        if (next != before) now->source = Source::User;
+    }
+    else
+        applyDefaultUnits (next, def);
+    for (auto& e : next)   // another axis is the main one now: this one is no default any more
+        if (&e != now && e.source == Source::Default) e.source = Source::User;
+}
+
+List toStore (List entries, List rebuilt)
+{
+    for (auto* l : { &entries, &rebuilt })
+    {
+        applyDefaultUnits (*l, ScaleCalibration {});
+        for (auto& e : *l) e.source = ScaleCalibration::Source::File;   // "scale" says it
+    }
+    return entries == rebuilt ? List {} : entries;
+}
+
+void completeStored (List& entries, const ScaleCalibration& scale)
+{
+    for (const auto& d : defaults())
+        if (countKind (entries, d.kind) == 0)
+            entries.push_back (d);
+
+    auto* e = const_cast<Entry*> (mainAmplitude (entries));
+    const bool shown = e == primary (entries, Kind::Amplitude);
+    int units = e->units;
+    if (scale.isCalibrated())
+    {
+        units = unitsFromCalibration (scale);
+        e->scale = scale.fullScaleValue > 0.0 ? scale.fullScaleValue : 1.0;
+        e->chanScale.clear();
+        if (scale.hasPerChannelValues())
+            for (const double v : scale.channelFullScale) e->chanScale.push_back (v > 0.0 ? v : 1.0);
+    }
+    else if (shown && calibrationUnit (e->units) != ScaleCalibration::Unit::None)
+    {
+        units = defaultUnits (Kind::Amplitude);   // the unit was taken away since; a hidden axis keeps its own
+        e->scale = 1.0;
+        e->chanScale.clear();
+    }
+    // A name the user typed stays; a built-in one follows the unit.
+    bool builtIn = e->name.trim() == kindName (Kind::Amplitude);
+    for (int u = 0; u < unitNames (Kind::Amplitude).size(); ++u)
+        builtIn = builtIn || e->name.trim() == defaultName (Kind::Amplitude, u);
+    if (units != e->units && builtIn)
+        e->name = defaultName (Kind::Amplitude, units);
+    e->units = units;
+    e->source = scale.source;
+}
+
 List migrateLegacy (const Legacy& in, bool& hadLegacy)
 {
     List l;
@@ -408,6 +571,7 @@ List migrateLegacy (const Legacy& in, bool& hadLegacy)
         if (sc.hasPerChannelValues())
             for (const double v : sc.channelFullScale)
                 e.chanScale.push_back (v > 0.0 ? v : 1.0);
+        e.source = sc.source;
         e.name = (e.units == 0) ? "Amplitude dB"
                                 : (e.units == 1) ? "Amplitude"
                                 : juce::String ("Amplitude ") + unitNames (Kind::Amplitude)[e.units];
@@ -493,7 +657,7 @@ bool fromJson (const juce::var& v, List& out, bool& hadKey)
         e.offset  = props.getWithDefault ("offset", 0.0);
         e.scale   = props.getWithDefault ("scale", 1.0);
         e.visible = (int) props.getWithDefault ("visible", 1) != 0;
-        e.type    = (Type) (int) props.getWithDefault ("type", 0);
+        e.type    = (int) props.getWithDefault ("type", 0) == (int) Type::FooterOnly ? Type::FooterOnly : Type::AddAxis;
         if (e.kind != Kind::Time && e.kind != Kind::Amplitude && e.kind != Kind::Frequency)
             continue;
         const int maxUnits = unitNames (e.kind).size();

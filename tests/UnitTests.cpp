@@ -48,6 +48,7 @@
 #include "BlindSeparation.h"   // issue #68
 #include "HarmonicsDialog.h"   // issue #219
 #include "ScaleForm.h"
+#include "FrequencyMarks.h"   // issue #328
 #include "Resampler.h"
 #include "FFTHelpers.h"
 #include "SpectralSelection.h"
@@ -16609,10 +16610,8 @@ static void testSplitSpectralSelectionViewRefresh()
     // The ground-truth render below uses a fixed FFT size, so pin the view to
     // manual mode too (auto is on by default and would pick its own size).
     app.settings.fftAuto = false;
-    // This test compares raw tile data against the paint; turn off overlay
-    // grids (1/3-octave lines are white dashes that exceed the tolerance).
-    app.settings.showThirdOctaveGrid = false;
-    // The grey frequency grid is an overlay the ground-truth render lacks too:
+    // This test compares raw tile data against the paint. The grey frequency
+    // grid is an overlay the ground-truth render lacks:
     // its 500 Hz line sits on channel 1's 500 Hz tone, which the calibrated
     // spectrogram (+9 dB vs the old |X|/N scale) now draws far brighter than
     // the line, so the difference there exceeds the tolerance.
@@ -16691,7 +16690,7 @@ static void testSplitSpectralSelectionViewRefresh()
     }
 
     // No settings restore/save here: the former saveSettings() persisted
-    // fft_auto=0 and show_third_oct_grid=0 for every later test of the run.
+    // fft_auto=0 for every later test of the run.
     win.reset ();
     wav.deleteFile ();
 }
@@ -30568,156 +30567,8 @@ static void testWaveformZeroLine()
     wav.deleteFile();
 }
 
-// ------------------------------------------------------- 1/3 octave grid
-static void testThirdOctaveGrid()
-{
-    // The IEC 61260-1 preferred centre frequencies inside a range.
-    const auto cs = SpectralView::thirdOctaveCentres (100.0, 2000.0);
-    const std::vector<double> expect = { 100, 125, 160, 200, 250, 315, 400,
-                                         500, 630, 800, 1000, 1250, 1600,
-                                         2000 };
-    CHECK (cs == expect, "centres are the IEC preferred values in range");
-    // Between the p=1 band (…40, 50, 63, 80 Hz) and the p=2 band (100 Hz
-    // and up) there is no centre frequency at all.
-    CHECK (SpectralView::thirdOctaveCentres (90.0, 99.0).empty (),
-          "no centre inside a sub-band range yields no bands");
-
-    // The overlay actually paints: with the grid on, the rendered view must
-    // differ from the grid-off render.
-    const juce::File wav = makeTempFile ("thirdoct.wav");
-    writeWav (wav, 1, 8000.0, 32000, [] (int, int64_t f, double rate)
-    {
-        return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi
-                                        * 440.0 * (double) f / rate);
-    });
-
-    Application app;
-    CHECK (app.audioEngine().loadFile (wav), "open wav for third-octave grid test");
-    app.settings.logFrequency = true;   // deterministic frequency mapping
-    app.settings.showFreqGrid = false;  // keep the diff free of other grid lines
-
-    SpectralView view (app);
-    view.setSize (480, 320);
-    view.setViewRange (0.0, 4.0);
-    view.setVisibleChannels ({ 0 });
-    view.setFrequencyRange (100.0, 2000.0);
-
-    auto render = [&] () -> juce::Image
-    {
-        view.setSettings (app.settings);
-        juce::Image img (juce::Image::ARGB, 480, 320, true);
-        { juce::Graphics g (img); view.paint (g); }
-        return img;
-    };
-
-    app.settings.showThirdOctaveGrid = false;
-    const auto off = render ();
-    app.settings.showThirdOctaveGrid = true;
-    const auto on = render ();
-
-    int diffPixels = 0;
-    for (int y = 0; y < 320; ++y)
-        for (int x = 0; x < 480; ++x)
-        {
-            const auto a = off.getPixelAt (x, y), b = on.getPixelAt (x, y);
-            if (std::abs ((int) a.getRed() - (int) b.getRed()) > 8
-                || std::abs ((int) a.getGreen() - (int) b.getGreen()) > 8)
-                ++diffPixels;
-        }
-    CHECK (off != on && diffPixels >= 50,
-          "the 1/3 octave grid overlay draws visible lines");
-
-    // Nothing is drawn below the 40 Hz band: in a low range, everything under
-    // the 40 Hz band's lower border (~35.5 Hz) must match the grid-off render
-    // while lines at/above it differ.
-    {
-        app.settings.logFrequency = false;   // exact linear mapping
-        view.setFrequencyRange (10.0, 60.0);
-        app.settings.showThirdOctaveGrid = false;
-        const auto off2 = render ();
-        app.settings.showThirdOctaveGrid = true;
-        const auto on2 = render ();
-
-        const auto rows = view.rowRects();
-        CHECK (rows.size () == 1, "single channel row for the low-range grid test");
-        if (!rows.empty ())
-        {
-            const juce::Rectangle<int> rr = rows[0];
-            const float yBorder = (float) rr.getY()
-                                  + view.freqToY (std::sqrt (31.5 * 40.0), rr.getHeight());
-
-            int diffAbove = 0, diffBelow = 0;
-            for (int y = rr.getY(); y < rr.getBottom(); ++y)
-                for (int x = 0; x < 480; ++x)
-                {
-                    const auto a = off2.getPixelAt (x, y), b = on2.getPixelAt (x, y);
-                    if (std::abs ((int) a.getRed() - (int) b.getRed()) > 8
-                        || std::abs ((int) a.getGreen() - (int) b.getGreen()) > 8)
-                    {
-                        // A +/-4 px band around the border line itself is
-                        // ignored: that is where its anti-aliasing may land.
-                        if (y < yBorder - 4.0f)       diffAbove += 1;
-                        else if (y > yBorder + 4.0f)  diffBelow += 1;
-                    }
-                }
-            CHECK (diffAbove >= 50,
-                  "grid lines are drawn at/above the 40 Hz band");
-            CHECK (diffBelow == 0,
-                  "no grid line or label below the 40 Hz band's lower border");
-        }
-    }
-
-    // Zoom density control: as bands compress on screen the grid must fade
-    // out and stop entirely below 5 px per band, instead of drawing a dense
-    // mess of dashed lines when fully zoomed out.
-    {
-        app.settings.logFrequency = true;   // uniform band heights in log scale
-        view.setSettings (app.settings);   // the view keeps its own copy
-        view.setSize (480, 120);
-
-        auto diffCount = [&] () -> int
-        {
-            app.settings.showThirdOctaveGrid = false;
-            const auto offR = render ();
-            app.settings.showThirdOctaveGrid = true;
-            const auto onR = render ();
-            int n = 0;
-            for (int y = 0; y < 120; ++y)
-                for (int x = 0; x < 480; ++x)
-                    if (offR.getPixelAt (x, y) != onR.getPixelAt (x, y)) ++n;
-            return n;
-        };
-
-        // The on-screen height of the 100 Hz band (borders at sqrt(80*100)
-        // and sqrt(100*125) Hz) for the current range.
-        auto bandHeight = [&] () -> float
-        {
-            const auto rows = view.rowRects();
-            if (rows.empty ()) return -1.0f;
-            const juce::Rectangle<int> rr = rows[0];
-            auto yOf = [&] (double f) { return (float) rr.getY() + view.freqToY (f, rr.getHeight()); };
-            return std::abs (yOf (std::sqrt (100.0 * 125.0)) - yOf (std::sqrt (80.0 * 100.0)));
-        };
-
-        // Mid-zoom: the bands land inside the fade zone (5..12 px) and must
-        // still be drawn, just with reduced opacity.
-        view.setFrequencyRange (40.0, 540.0);
-        const float hMid = bandHeight ();
-        CHECK (hMid > 5.0f && hMid < 12.0f, "mid-zoom band height is inside the fade zone");
-        CHECK (diffCount () > 0, "bands in the fade zone still draw grid lines");
-
-        // Fully zoomed out over the whole Nyquist range: every band compresses
-        // below the stop threshold and nothing may be drawn.
-        view.setFrequencyRange (2.0, 4000.0);
-        const float hZoom = bandHeight ();
-        CHECK (hZoom > 0.0f && hZoom < 5.0f,
-              "fully zoomed-out band height is below the stop threshold");
-        CHECK (diffCount () == 0, "below the stop threshold the grid draws nothing");
-    }
-
-    wav.deleteFile ();
-}
-
+// ------------------------------------------------------- 1/3 octave labels
+// (the 1/3 octave lines themselves: regression/frequency_grid_328.inc)
 // The band number labels must appear in every 1/3-octave band that has room
 // for them: centred when possible, nudged clear of the channel label (L/R or
 // "N") on collision, and dropped only when no position fits.
@@ -30765,16 +30616,6 @@ static void testMenuBarOrder()
     CHECK (iFx >= 0 && iView >= 0 && iWin >= 0, "all three menus exist");
     CHECK (iView == iFx + 1 && iWin == iView + 1,
           "View sits between Effects and Window");
-
-    // The View menu carries the new grid item (listed directly under
-    // "Show Frequency Grid" in the menu definition): toggling it by ID must
-    // flip the setting. Pin the flag first: a fresh Application loads the
-    // persisted value from disk, which an earlier test may have changed.
-    app.settings.showThirdOctaveGrid = true;
-    win->menuItemSelected (MainWindow::MenuIDs::ViewShowThirdOctGrid, iView);
-    CHECK (!app.settings.showThirdOctaveGrid,
-          "the 1/3 octave grid item toggles the setting off via the View menu");
-    app.settings.showThirdOctaveGrid = true;
 }
 
 // ------------------------------------------------------- fft axis wheel zoom
@@ -32162,6 +32003,8 @@ static void testWriteDataToNewChannels()
 #include "regression/scale_307.inc"        // Time rulers in the axis' unit at every zoom, the Scale form as a dock panel (#307)
 #include "regression/report_311.inc"       // The Report panel: reports on pages, references, exports, AI control (#311)
 #include "regression/report_312.inc"       // Max's review of PR #312: title page, captions, header / footer, fields, taskbar icons
+#include "regression/default_unit_325.inc"  // Window > Configuration > View > Default unit: files without a unit of their own (#325)
+#include "regression/frequency_grid_328.inc"  // Hz (1/3 Octave) and Musical Notes as units, the grids' looks, Show Grid (#328)
 #include "regression/report_312b.inc"      // Max's second review of PR #312: header / footer on the page, logos, hidden captions
 
 
@@ -32483,6 +32326,15 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("top ruler: the window with the Music Sheet track (#295)", testRuler295Window);
     SC_RUN_TEST ("time rulers: the axis' unit at every zoom (#307)", testRulerLabels307);
     SC_RUN_TEST ("scale form: a dock panel, its place remembered (#307)", testScalePanel307);
+    SC_RUN_TEST ("default unit: files without a unit (#325)", testDefaultUnitFiles325);
+    SC_RUN_TEST ("default unit: the Scale form, undo, Cancel, sessions (#325)", testDefaultUnitScaleForm325);
+    SC_RUN_TEST ("default unit: when it is saved with a file (#325)", testDefaultUnitSaved325);
+    SC_RUN_TEST ("default unit: the time offset, unit and other axes saved with the file (#326)", testAxesSaved326);
+    SC_RUN_TEST ("frequency grid: 1/3 octaves and notes, their units and marks (#328)", testFrequencyUnits328);
+    SC_RUN_TEST ("frequency grid: the spectrogram's axis, lines and dashes (#328)", testFrequencyGridView328);
+    SC_RUN_TEST ("frequency grid: the axes' Show Grid, Configuration and AI control (#328)", testShowGrid328);
+    SC_RUN_TEST ("frequency grid: the analysis panel and the exported columns (#328)", testFrequencyUnitsAnalysis328);
+    SC_RUN_TEST ("default unit: the Configuration panel and AI control (#325)", testDefaultUnitPanel325);
     SC_RUN_TEST ("report: the model, markup, edits, JSON, places (#311)", testReportModel311);
     SC_RUN_TEST ("report: pages, contents, clicks, HTML and PDF (#311)", testReportLayout311);
     SC_RUN_TEST ("report: saved with the file, places follow the edits and undo (#311)", testReportFile311);
@@ -32939,7 +32791,6 @@ static int scRunUnitTestsImpl()
     SC_RUN_TEST ("tables dedicated strip", testTablesDedicatedStrip);
     SC_RUN_TEST ("single instance mode", testSingleInstance);
     SC_RUN_TEST ("waveform zero line", testWaveformZeroLine);
-    SC_RUN_TEST ("1/3 octave grid", testThirdOctaveGrid);
     SC_RUN_TEST ("menu bar order", testMenuBarOrder);
     SC_RUN_TEST ("fft axis wheel zoom", testFFTAxisWheelZoom);
     SC_RUN_TEST ("selection channel clip", testSelectionChannelClip);

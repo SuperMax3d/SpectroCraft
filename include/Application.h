@@ -288,7 +288,7 @@ public:
     int waveVScaleMode = 0;        // waveform vertical axis: 0=Wav Units, 1=dB, 2=Normalized
     int specFreqScaleMode = 0;     // spectrogram frequency axis: 0=Hz, 1=Custom
     double specFreqFactor = 1.0;   // displayed(f) = f * factor (Custom mode)
-    int specFreqUnits = 0;         // 0=Hz, 1=% of Nyquist, 2=bare numbers
+    int specFreqUnits = 0;         // the main frequency axis' unit (sc::axes::kFreqHz ...)
 
     // Alternative scale overlays (spectrogram right-click "Alternative Scale").
     // Any number of reference points per axis; each is a linear rescale
@@ -469,7 +469,8 @@ public:
 
     /** For a freshly loaded doc that carried no stored display state, copy
         the current session's Frequency Analysis + axis-calibration settings
-        into it so activating the doc does not reset the user's view. */
+        into it so activating the doc does not reset the user's view. A doc
+        without a unit of its own takes the default unit (issue #325). */
     void inheritSessionMeta (FileDoc& d);
 
     /** Loads a file on a background thread (for large files). onProgress is
@@ -789,6 +790,26 @@ public:
     void applyAxisEntries();
     /** The entries of a document, or the built-in defaults when it has none. */
     static sc::axes::List axesOf (const FileDoc& d);
+
+    // ---- Default unit (issue #325; Window > Configuration > View) --------
+    /** What a full-scale sample stands for in the files without a unit of
+        their own: the open ones follow at once, the next ones when they are
+        opened. Kept in the settings; a file gets it when its Scale form is
+        changed, or with settings.saveDefaultUnit when it is saved. Unit None:
+        such files keep plain dB (the value is kept for the next time). */
+    void setDefaultUnits (ScaleCalibration::Unit unit, double fullScale);
+    /** Every open document without a unit of its own takes
+        settings.defaultScale (after it changed). */
+    void refreshDefaultUnits();
+    /** The same for one document; true when its scale changed. */
+    bool applyDefaultUnits (FileDoc& d);
+    /** The unit that applies to `d` while it has none of its own: the default
+        one, or the one that was saved with it (FileDoc::keptUnit). */
+    const ScaleCalibration& defaultUnitsFor (const FileDoc& d) const;
+    /** Called by everything that writes a document's metadata, before it does:
+        with settings.saveDefaultUnit, a default unit becomes the file's own
+        and is written with it. */
+    void keepDefaultUnits (FileDoc& d);
 
     /** Horizontal space every track reserves for its vertical axes: the widest
         one wins, the others get empty space (see sc::axes::axisStripWidth). */

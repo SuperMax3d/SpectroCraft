@@ -37,6 +37,9 @@ struct Entry
     std::vector<double> chanScale;    // Amplitude: one multiplier per channel (empty = scale)
     bool visible = true;
     Type type = Type::AddAxis;
+    /** The main amplitude axis: where its unit comes from (issue #325; not
+        in the JSON, the file's "scale" says it). */
+    ScaleCalibration::Source source = ScaleCalibration::Source::File;
 
     double scaleFor (int ch) const
     {
@@ -53,7 +56,7 @@ struct Entry
     {
         return kind == o.kind && name == o.name && units == o.units
             && offset == o.offset && scale == o.scale && chanScale == o.chanScale
-            && visible == o.visible && type == o.type;
+            && visible == o.visible && type == o.type && source == o.source;
     }
     bool operator!= (const Entry& o) const noexcept { return ! (*this == o); }
 };
@@ -68,11 +71,16 @@ const char* typeName (Type t);              // "Axis and Footer" / "Footer Only"
 /** The unit choices of a kind, in combo order.
     Time:      "hh:mm:ss.xxxx", "ss.xxxx", "samples"
     Amplitude: "dB", "None", "Volt", "Pascal", "g"
-    Frequency: "Hz", "%", "None"
+    Frequency: "Hz", "%", "None", "Hz (1/3 Octave)", "Musical Notes" (issue #328)
     Amplitude "None" is the uncalibrated plain -1..1 axis; a physical unit
     calibrates the file (the old Files panel "Set Unit and Scale"). */
 const juce::StringArray& unitNames (Kind k);
 int defaultUnits (Kind k);
+/** The Frequency units. The index is what the file keeps: a new unit goes last,
+    wherever unitOrder lists it. */
+inline constexpr int kFreqHz = 0, kFreqPercent = 1, kFreqNone = 2, kFreqThirdOctave = 3, kFreqNotes = 4;
+/** The indexes of a kind's units in the order the form lists them. */
+std::vector<int> unitOrder (Kind k);
 
 /** Default entries for a document without stored axis state: one axis per kind
     with the built-in names ("Time hh:mm:ss.xxxx", "Amplitude dB",
@@ -104,6 +112,34 @@ List migrateLegacy (const Legacy& in, bool& hadLegacy);
 int unitsFromCalibration (const ScaleCalibration& sc);
 /** The calibration unit an Amplitude units index stands for (None for dB / None). */
 ScaleCalibration::Unit calibrationUnit (int units);
+
+/** The entry that stands for the file's calibration: its main amplitude axis,
+    the first one while none is shown. nullptr without an amplitude axis. */
+const Entry* mainAmplitude (const List& entries);
+/** The calibration the shown main amplitude axis gives (none without one). */
+ScaleCalibration calibrationOf (const List& entries);
+
+/** Issue #325: gives the default unit (Window > Configuration > View) to the
+    main amplitude axis when the file has no unit of its own, and takes it back
+    when there is no default any more. The entry's source becomes
+    `defaultScale.source`: Default, or File for a default that was saved with
+    the file (FileDoc::keptUnit). True when the entry changed. */
+bool applyDefaultUnits (List& entries, const ScaleCalibration& defaultScale);
+/** After an edit of the entries (`before` -> `next`): a unit or a full scale
+    changed by hand becomes the file's own (no unit included), and so does a
+    default unit after any change at all, of whichever axis (Max, PR #326);
+    entries brought back with a default unit (the Scale form's Cancel) take
+    today's default. */
+void markUnitSource (const List& before, List& next, const ScaleCalibration& defaultScale);
+
+/** What a file keeps of its axes (the "axes" of its metadata): every entry, a
+    default unit taken out (issue #325), or nothing when `rebuilt`, the list the
+    file's other fields give back (migrateLegacy), says the same. */
+List toStore (List entries, List rebuilt);
+/** Axes read from a file, made ready for use: one axis of each kind at least,
+    and the main amplitude axis in the unit of the file's "scale", which is the
+    calibration whatever the list says (a bkdk chunk, the mobile app). */
+void completeStored (List& entries, const ScaleCalibration& scale);
 
 /** Writes the entries into the session's existing display state: the primary
     entry of each kind drives timeAxisMode / timeOffsetSecs / waveVScaleMode /
@@ -152,6 +188,16 @@ juce::String formatTickNumber (double v, int maxDecimals = 3);
 /** An extra frequency axis' tick label for a DISPLAYED value of its unit
     (not Hz): "1.25 kHz" / "500 Hz", "12.5 %", or the plain number. */
 juce::String formatFrequencyTick (const Entry& e, double displayed);
+
+/** A frequency as the nearest note (equal temperament, A4 = 440 Hz) and the
+    cents to it: "A4", "A4 +3c", "C#5 -12c". Empty at 0 Hz and under. */
+juce::String noteText (double hz);
+
+/** A frequency axis as a column of a table or of copied data: its name and a
+    frequency's value, always a number (a note's is its MIDI number, 69 = A4,
+    with decimals for the cents, which the name says; empty at 0 Hz). */
+juce::String frequencyColumnName (const Entry& e);
+juce::String frequencyColumnValue (const Entry& e, double fHz, double nyq);
 
 /* --------------------------------------------------------------------------
    The inverse of the formatters: what an entry's offset / scale must be for a

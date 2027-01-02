@@ -206,6 +206,8 @@ bool Application::mixdownSession (const FileDoc& d, const juce::File& target, co
     mix.shrink_to_fit();
     d.copyMetadataTo (out, target.getParentDirectory());
     out.scale = scale;
+    if (settings.saveDefaultUnit && out.scale.source == ScaleCalibration::Source::Default)
+        out.scale.source = ScaleCalibration::Source::File;   // written with it (issue #325)
     out.metaMode = sc::MetaMode::Embedded;   // one file that holds it all
     if (progress && ! progress (0.9))
         return fail ({});

@@ -702,7 +702,7 @@ Source: the `MenuIDs` enum (`include/MainWindow.h:485-547`, 93 enumerators, with
 | View | `ViewVerticalZoomIn/Out` | `zoomVerticalBoth` `:3041-3042` (`MainWindow` member) | `view.zoom {vertical}` (`NeedsUi`) | 1 |
 | View | `ViewShowWaveform`, `ViewShowSpectral`, `ViewShowLeftPanels` | `MainWindow` members `:2887-2906` | `view.show {waveform, spectral, leftPanels}` (`NeedsUi`) | 1 |
 | View | `ViewShowAllChannels`, `ChannelBase+i` | `:2849`, `toggleChannelVisible`/`visibleChannels` `:2829-2844` (`include/Application.h:260`) | `view.channels {visible}` | 1 |
-| View | `ViewAxisOnRight`, `ViewRulerAtBottom`, `ViewShowAmpGrid`, `ViewShowFreqGrid`, `ViewShowThirdOctGrid`, `ViewShowDedTrackGrid` | `app.settings.*` toggles + `onStateChange` `:2911-2952` | `settings.set` | 6 |
+| View | `ViewAxisOnRight`, `ViewRulerAtBottom`, `ViewShowAmpGrid`, `ViewShowFreqGrid`, `ViewShowDedTrackGrid` | `app.settings.*` toggles + `onStateChange` `:2911-2952` | `settings.set` | 6 |
 | View | `ViewColourMap` | no case (`include/MainWindow.h:503`) | — (dead) | — |
 | Selection | `SelectionToolTimeRange/Marquee/Lasso/Paintbrush`, `SelectionClear`, `SelectionBrushSmaller/Larger` | `setSelectionTool`, `clearSpectralSelection`, `stepBrushRadius` `:2858-2877` | `selection.tool`, `selection.clearSpectral`, `selection.brush` | 6 |
 | Transport | `TransportPlay/Stop/Pause/Loop` | `playWithAudioInit`, `app.stop/pause/toggleLoop` `:3044-3047` | `transport.play/stop/pause/loop` (`ensureAudioReady(2000)`) | 1 |

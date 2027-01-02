@@ -117,7 +117,8 @@ struct ConfigurationPanel::Row : public juce::Component
     juce::TextButton reset;
 };
 
-// Issue #260: one check box of the View tab.
+// Issue #260: one check box of the View tab. Issue #328: and, for a grid, the
+// list of its looks to the right of the text.
 struct ConfigurationPanel::ViewToggleRow : public juce::Component
 {
     explicit ViewToggleRow (ViewToggle t) : toggle (std::move (t))
@@ -130,17 +131,51 @@ struct ConfigurationPanel::ViewToggleRow : public juce::Component
         box.setColour (juce::ToggleButton::tickDisabledColourId, kFaint);
         box.onClick = [this] { if (toggle.set) toggle.set (box.getToggleState()); };
         addAndMakeVisible (box);
+        if (hasStyles())
+        {
+            for (int i = 0; i < toggle.styles.size(); ++i)
+                styles.addItem (toggle.styles[i], i + 1);
+            styles.setTooltip ("How the lines are drawn.");
+            styles.onChange = [this] { if (toggle.setStyle && styles.getSelectedId() > 0) toggle.setStyle (styles.getSelectedId() - 1); };
+            addAndMakeVisible (styles);
+        }
         show();
     }
+    bool hasStyles() const { return ! toggle.styles.isEmpty(); }
     void show()
     {
         box.setToggleState (toggle.isOn && toggle.isOn(), juce::dontSendNotification);
         box.setEnabled (! toggle.isEnabled || toggle.isEnabled());
+        if (hasStyles())
+            styles.setSelectedId (toggle.getStyle ? toggle.getStyle() + 1 : 1, juce::dontSendNotification);
     }
-    void resized() override { box.setBounds (getLocalBounds()); }
+    /** The room the check box and its text take. */
+    int boxWidth()
+    {
+        auto b = box.getBounds();
+        box.setSize (b.getWidth(), 24);   // the text's font follows the height
+        box.changeWidthToFitText();
+        const int w = box.getWidth();
+        box.setBounds (b);
+        return w;
+    }
+    void resized() override
+    {
+        auto b = getLocalBounds();
+        if (hasStyles())
+        {
+            box.setBounds (b.removeFromLeft (std::min (stylesX, b.getWidth() - 90)));
+            b.removeFromLeft (6);
+            styles.setBounds (b.removeFromLeft (std::min (b.getWidth(), 160)).reduced (0, 1));
+            return;
+        }
+        box.setBounds (b);
+    }
 
     ViewToggle toggle;
     juce::ToggleButton box;
+    juce::ComboBox styles;
+    int stylesX = 170;   // where the list starts: the same for every row that has one (layoutView)
 };
 
 // Issue #260: a choice of the View tab (its label, then the list).
@@ -254,6 +289,99 @@ struct ConfigurationPanel::ViewTextRow : public juce::Component
     juce::TextButton examples { "Examples" };
 };
 
+// Issue #325: the default unit: the list, the full-scale value, what it gives.
+struct ConfigurationPanel::ViewUnitRow : public juce::Component
+{
+    explicit ViewUnitRow (ViewUnit u) : unit (std::move (u))
+    {
+        setComponentID ("config-view-" + unit.id);
+        auto text = [this] (juce::Label& l, const juce::String& t, juce::Colour c, float size)
+        {
+            l.setText (t, juce::dontSendNotification);
+            l.setColour (juce::Label::textColourId, c);
+            l.setFont (size);
+            l.setTooltip (unit.tooltip);
+            addAndMakeVisible (l);
+        };
+        text (label, unit.label, kInk, 13.0f);
+        text (valueLabel, unit.valueLabel, kInk, 13.0f);
+        text (symbol, {}, kInk, 13.0f);
+        text (status, {}, kFaint, 12.0f);
+        status.setJustificationType (juce::Justification::topLeft);
+        status.setMinimumHorizontalScale (1.0f);
+        for (int i = 0; i < unit.units.size(); ++i)
+            combo.addItem (unit.units[i], i + 1);
+        combo.setTooltip (unit.tooltip);
+        combo.onChange = [this]
+        {
+            if (unit.set && combo.getSelectedId() > 0)
+                unit.set (combo.getSelectedId() - 1, unit.get ? unit.get().second : 1.0);
+            show (true);
+        };
+        addAndMakeVisible (combo);
+        value.setTooltip (unit.tooltip);
+        value.setSelectAllWhenFocused (true);
+        value.setInputRestrictions (24, "0123456789.,eE+-");
+        value.onReturnKey = [this] { commit(); };
+        value.onFocusLost = [this] { commit(); };
+        value.onEscapeKey = [this] { show (true); };
+        addAndMakeVisible (value);
+        keep.setButtonText (unit.keepLabel);
+        keep.setTooltip (unit.keepTooltip);
+        keep.setColour (juce::ToggleButton::textColourId, kInk);
+        keep.setColour (juce::ToggleButton::tickColourId, kInk);
+        keep.setColour (juce::ToggleButton::tickDisabledColourId, kFaint);
+        keep.onClick = [this] { if (unit.setKept) unit.setKept (keep.getToggleState()); show(); };
+        addAndMakeVisible (keep);
+        show (true);
+    }
+    /** `evenTyping`: also the number being typed (else it is left alone). */
+    void show (bool evenTyping = false)
+    {
+        const auto now = unit.get ? unit.get() : std::pair<int, double> { 0, 1.0 };
+        combo.setSelectedId (now.first + 1, juce::dontSendNotification);
+        if (evenTyping || ! value.hasKeyboardFocus (true))
+            value.setText (juce::String (now.second), false);
+        value.setEnabled (now.first > 0);
+        valueLabel.setEnabled (now.first > 0);
+        symbol.setText (unit.symbols[now.first], juce::dontSendNotification);
+        keep.setToggleState (unit.isKept && unit.isKept(), juce::dontSendNotification);
+        keep.setEnabled (now.first > 0);
+        status.setText (unit.describe ? unit.describe() : juce::String(), juce::dontSendNotification);
+    }
+    bool commit()
+    {
+        const double v = value.getText().trim().replaceCharacter (',', '.').getDoubleValue();
+        const bool ok = ! unit.accepts || unit.accepts (v);
+        // (The text as it was: nothing typed, the exact value stays.)
+        if (ok && unit.set && unit.get && value.getText() != juce::String (unit.get().second))
+            unit.set (unit.get().first, v);
+        show (true);
+        return ok;
+    }
+    void resized() override
+    {
+        auto b = getLocalBounds();
+        const int labelW = std::min (120, b.getWidth() / 3);
+        auto line = b.removeFromTop (kLine);
+        label.setBounds (line.removeFromLeft (labelW));
+        combo.setBounds (line.removeFromLeft (std::min (line.getWidth(), 260)).reduced (0, 2));
+        line = b.removeFromTop (kLine);
+        valueLabel.setBounds (line.removeFromLeft (labelW));
+        value.setBounds (line.removeFromLeft (std::min (line.getWidth() / 2, 100)).reduced (0, 2));
+        symbol.setBounds (line);
+        keep.setBounds (b.removeFromTop (kLine));
+        status.setBounds (b);
+    }
+    static constexpr int kLine = 28, kStatus = 34, kHeight = 3 * kLine + kStatus;
+
+    ViewUnit unit;
+    juce::Label label, valueLabel, symbol, status;
+    juce::ComboBox combo;
+    juce::TextEditor value;
+    juce::ToggleButton keep;
+};
+
 ConfigurationPanel::ConfigurationPanel()
 {
     setComponentID ("config-panel");
@@ -293,11 +421,17 @@ ConfigurationPanel::ConfigurationPanel()
 }
 
 void ConfigurationPanel::setViewOptions (std::vector<ViewToggle> toggles, std::vector<ViewChoice> choices,
-                                         std::vector<ViewText> texts)
+                                         std::vector<ViewText> texts, std::vector<ViewUnit> units)
 {
     viewToggles_.clear();
     viewChoices_.clear();
     viewTexts_.clear();
+    viewUnits_.clear();
+    for (auto& u : units)
+    {
+        viewUnits_.push_back (std::make_unique<ViewUnitRow> (std::move (u)));
+        viewContent_.addAndMakeVisible (*viewUnits_.back());
+    }
     for (auto& t : texts)
     {
         viewTexts_.push_back (std::make_unique<ViewTextRow> (std::move (t)));
@@ -321,6 +455,55 @@ void ConfigurationPanel::refreshView()
     for (auto& t : viewToggles_) t->show();
     for (auto& c : viewChoices_) c->show();
     for (auto& t : viewTexts_) t->show();
+    for (auto& u : viewUnits_) u->show();
+}
+
+ConfigurationPanel::ViewUnitRow* ConfigurationPanel::unitRow (const juce::String& id) const
+{
+    for (auto& u : viewUnits_)
+        if (u->unit.id == id) return u.get();
+    return nullptr;
+}
+
+bool ConfigurationPanel::setViewUnit (const juce::String& id, int unit)
+{
+    auto* r = unitRow (id);
+    if (r == nullptr || unit < 0 || unit >= r->unit.units.size()) return false;
+    r->combo.setSelectedId (unit + 1, juce::dontSendNotification);
+    r->combo.onChange();
+    return true;
+}
+
+bool ConfigurationPanel::typeViewUnitValue (const juce::String& id, const juce::String& text)
+{
+    auto* r = unitRow (id);
+    if (r == nullptr || ! r->value.isEnabled()) return false;
+    r->value.setText (text, false);
+    return r->commit();
+}
+
+juce::ComboBox* ConfigurationPanel::viewUnitFor (const juce::String& id) const
+{
+    auto* r = unitRow (id);
+    return r != nullptr ? &r->combo : nullptr;
+}
+
+juce::TextEditor* ConfigurationPanel::viewUnitValueFor (const juce::String& id) const
+{
+    auto* r = unitRow (id);
+    return r != nullptr ? &r->value : nullptr;
+}
+
+juce::ToggleButton* ConfigurationPanel::viewUnitKeepFor (const juce::String& id) const
+{
+    auto* r = unitRow (id);
+    return r != nullptr ? &r->keep : nullptr;
+}
+
+juce::String ConfigurationPanel::viewUnitStatus (const juce::String& id) const
+{
+    auto* r = unitRow (id);
+    return r != nullptr ? r->status.getText() : juce::String();
 }
 
 bool ConfigurationPanel::setViewText (const juce::String& id, const juce::String& text)
@@ -374,6 +557,26 @@ bool ConfigurationPanel::setViewToggle (const juce::String& id, bool on)
     return false;
 }
 
+bool ConfigurationPanel::setViewToggleStyle (const juce::String& id, int index)
+{
+    for (auto& t : viewToggles_)
+        if (t->toggle.id == id && index >= 0 && index < t->toggle.styles.size())
+        {
+            t->styles.setSelectedId (index + 1, juce::dontSendNotification);
+            if (t->toggle.setStyle) t->toggle.setStyle (index);
+            t->show();
+            return true;
+        }
+    return false;
+}
+
+juce::ComboBox* ConfigurationPanel::viewToggleStyleFor (const juce::String& id) const
+{
+    for (auto& t : viewToggles_)
+        if (t->toggle.id == id && t->hasStyles()) return &t->styles;
+    return nullptr;
+}
+
 bool ConfigurationPanel::setViewChoice (const juce::String& id, int index)
 {
     for (auto& c : viewChoices_)
@@ -418,8 +621,12 @@ void ConfigurationPanel::layoutView()
     int y = 8;
     viewTitle_.setBounds (10, y, w - 20, 18);
     y += 24;
+    int stylesX = 0;
+    for (auto& t : viewToggles_)
+        if (t->hasStyles()) stylesX = std::max (stylesX, t->boxWidth());
     for (auto& t : viewToggles_)
     {
+        t->stylesX = stylesX;
         t->setBounds (10, y, w - 20, 24);
         y += 26;
     }
@@ -428,6 +635,12 @@ void ConfigurationPanel::layoutView()
     {
         c->setBounds (10, y, w - 20, 28);
         y += 32;
+    }
+    for (auto& u : viewUnits_)
+    {
+        y += 6;
+        u->setBounds (10, y, w - 20, ViewUnitRow::kHeight);
+        y += ViewUnitRow::kHeight + 4;
     }
     for (auto& t : viewTexts_)
     {

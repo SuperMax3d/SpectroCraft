@@ -108,7 +108,12 @@ Unit vocabularies:
 
 - **Time**: `hh:mm:ss.xxxx`, `ss.xxxx`, `samples`
 - **Amplitude**: `dB`, `None`, `Volt`, `Pascal`, `g` (a physical unit calibrates the file, as the old "Set Unit and Scale" did)
-- **Frequency**: `Hz`, `%` (of Nyquist), `None`
+- **Frequency**: `Hz`, `%` (of Nyquist), `None`, `Hz (1/3 Octave)`, `Musical Notes` (issue #328)
+
+The index is what the file keeps, so a new unit goes last; the form lists them
+in the order of `sc::axes::unitOrder` (`Hz`, `Hz (1/3 Octave)`, `Musical Notes`,
+`%`, `None`). An older version shows an axis in
+one of the new units in Hz.
 
 The **first visible Axis and Footer entry of each kind is the main axis**: it
 drives the grid, the ruler, the level readouts and the existing session state
@@ -125,16 +130,68 @@ Entries live in the document's `MetaBundle` (`axes`), i.e. in the embedded SCMD
 RIFF chunk of a WAV or in the `.meta.json` sidecar. `Application::activate()`
 applies them to the session; `pushActiveDocMeta()` writes them back.
 
-A file whose metadata carries the older state is migrated automatically
-(`sc::axes::migrateLegacy`): a calibration becomes an amplitude axis with that
-unit and scale, a custom frequency factor becomes a scaled frequency axis, and
-each alternative reference becomes a **Footer Only** axis with its ratio. The
-legacy fields are kept in step so older versions still read the file.
+Everything the form shows comes back with the file: each axis' name, unit,
+offset, scale, type, visibility and order, the time offset and the time unit
+included (Max, PR #326; only the amplitude unit, the frequency factor and the
+ratios of the extra axes did before). The list is the `axes` array, written
+when the other fields do not give the same axes back (`sc::axes::toStore`): a
+file nobody touched in the form, or one with a unit and nothing else, has none.
+The unit of the main amplitude axis is the one of `scale`, whatever `axes` says
+(`sc::axes::completeStored`): a `bkdk` chunk or the phone app may have set it
+since. A hidden amplitude axis keeps its unit for when it is shown again.
+
+A file without `axes`, from an older version or not, gets them from its other
+fields (`FileDoc::axesFrom`, `sc::axes::migrateLegacy`): a calibration becomes
+an amplitude axis with that unit and scale, a custom frequency factor becomes a
+scaled frequency axis, and each alternative reference becomes a **Footer Only**
+axis with its ratio. Those fields are kept in step so older versions still read
+the file.
 
 `Application::setAxisEntries (list, description)` is the only way to change
 them. It applies the entries, marks the metadata dirty and records **one
 undoable step** (History shows "Scale"): undo/redo restores the axis list. An
 empty list is rejected — every kind keeps at least its main axis.
+
+### The default unit
+
+**Window > Configuration > View > Default unit** (issue #325,
+`Settings::defaultScale`, settings keys `default_unit` / `default_full_scale`)
+is the unit of the files that have none. Where a file's scale comes from is
+`ScaleCalibration::source`, mirrored by its main amplitude axis
+(`Entry::source`, `sc::axes::mainAmplitude`):
+
+| source | meaning | saved with the file |
+|---|---|---|
+| `File` | read with the file, or no unit at all | as it is |
+| `Default` | the default unit | no: written as no unit (see below) |
+| `User` | set in the Scale form | yes, *dB* included (`"noUnit": 1` in `scale`) |
+
+A `Default` scale becomes the file's own, and is saved with it, in two cases:
+
+- **any change in the Scale form**, of whichever axis (unit, amplitude, time,
+  frequency, name, visibility, an axis added or removed): it becomes `User`,
+  with the default's exact value;
+- with **Save the default unit in the files** on (`Settings::saveDefaultUnit`,
+  key `save_default_unit`, off for a new user), **any save**, of a file changed
+  or not: `Application::keepDefaultUnits`, called by everything that writes a
+  document's metadata before it does (`beginSave`, `saveActiveDocMeta`,
+  `setActiveDocMetaMode`), makes it `File`. `FileDoc::keptUnit` remembers it, so
+  that Undo and Cancel bring that one back, not a default chosen since. The
+  other WAV files of a session are not given it: the session's file is.
+
+`ScaleCalibration::followsDefault()` is a `Default` scale, or a `File` one
+without a unit. `Application::applyDefaultUnits` gives such a document today's
+default: when it is loaded (`inheritSessionMeta`), when it is created
+(`pushActiveDocMetaTo`), and for every open document when the default changes
+(`setDefaultUnits`, `refreshDefaultUnits`). It is no edit: no undo step,
+nothing to save. `setAxisEntries` goes through `sc::axes::markUnitSource`,
+which decides what an edit makes the file's own; the 6 decimals of the form's
+fields are no change, and hiding the only amplitude axis is not choosing *dB*.
+A blank new file takes the default, or
+without one the active file's unit, as before; a copy keeps the unit of the
+file it comes from. Undo and **Cancel** bring the default back, at
+the value it has by then. Tests: `tests/regression/default_unit_325.inc`
+(`SC_UNIT325_SNAPSHOT=<folder>` writes pictures).
 
 ## Shared geometry and one look for every track
 
@@ -180,6 +237,19 @@ digit of the tick value (`sc::axes::formatTickNumber`): the main axis used to
 round to one decimal of kHz and an extra axis labelled the main axis' positions
 in its own unit, rounded, so a line at 1605 Hz read "1.6 kHz". Extra strips
 spell the unit out (`sc::axes::formatFrequencyTick`: `1.25 kHz`, `12.5 %`).
+**1/3 octaves and notes have marks of their own** (issue #328;
+`include/FrequencyMarks.h`, `sc::axes::frequencyMarks`): for
+`Hz (1/3 Octave)` a label at each band's nominal centre and a grid line at each
+border (the borders fade out from 12 px to 5 px a band, the octaves' borders and
+centres stay longer), for `Musical Notes` a line and a label at each note, C
+first, then G, E, D and A, F and B, the sharps, then the cents once two notes at
+most are in view. They are chosen from the places on screen only (`pos`, a
+function from Hz to pixels), so they suit a linear, a log or any other frequency
+scale. With fewer than two labels in view (zoomed in inside one band) the axis
+ticks at nice values again. The Frequency Analysis panel uses the same marks
+when one of these axes is chosen in Unit > Frequency; copied data and tables get
+a note as its MIDI number (`sc::axes::frequencyColumnValue`).
+
 The time rulers tick at nice displayed values, and the amplitude axes label
 fixed dB levels with their exact converted value.
 

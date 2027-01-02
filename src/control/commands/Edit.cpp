@@ -252,10 +252,20 @@ std::vector<SettingKey> settingKeys()
         b ("track_ruler_bottom", &Settings::trackRulerAtBottom),
         b ("show_amp_grid", &Settings::showAmpGrid),
         b ("show_freq_grid", &Settings::showFreqGrid),
-        b ("show_third_oct_grid", &Settings::showThirdOctaveGrid),
+        b ("amp_grid_dashed", &Settings::ampGridDashed),     // light gray dashes, not dark lines (issue #328)
+        b ("freq_grid_dashed", &Settings::freqGridDashed),
         b ("show_ded_track_grid", &Settings::showDedicatedTrackGrid),
         b ("brush_size_percent", &Settings::brushSizeInPercent),   // Selection > Size in Percentage (PR #203)
         b ("smooth_line", &Settings::smoothLine),                  // Selection > Smooth Line (issue #226)
+        // The default unit (issue #325): what a full-scale sample stands for in the files without a unit of their own.
+        { "default_unit", PType::String, [] (const Settings& s) { return juce::var (ScaleCalibration::unitKey (s.defaultScale.unit)); },
+          [] (Settings& s, const juce::var& v) { s.defaultScale.unit = ScaleCalibration::unitFromKey (v.toString());
+                                                 return juce::var (ScaleCalibration::unitKey (s.defaultScale.unit)); } },
+        { "default_full_scale", PType::Number, [] (const Settings& s) { return juce::var (s.defaultScale.fullScaleValue); },
+          [] (Settings& s, const juce::var& v) { const double x = v;
+                                                 if (ScaleCalibration::isDefaultFullScale (x)) s.defaultScale.fullScaleValue = x;
+                                                 return juce::var (s.defaultScale.fullScaleValue); } },
+        b ("save_default_unit", &Settings::saveDefaultUnit),   // written in such a file when it is saved
         b ("export_axes", &Settings::exportAxes),
         b ("export_markers", &Settings::exportMarkers),
         b ("export_selections", &Settings::exportSelections),
@@ -301,6 +311,12 @@ Outcome settingsSetCmd (Context& ctx)
                 return invalid ("values." + n, "an API-settable setting (see settings.get)",
                                 n.startsWith ("control_") ? "control settings cannot be changed through the API"
                                                           : "unknown setting \"" + n + "\"");
+            if (n == "default_unit")   // one of the units' names
+            {
+                if (! kv.value.isString() || kv.value.toString() != ScaleCalibration::unitKey (ScaleCalibration::unitFromKey (kv.value.toString())))
+                    return invalid ("values." + n, "\"none\", \"volt\", \"pascal\" or \"g\"", "wrong value for " + n);
+                continue;
+            }
             const bool isBool = sk == nullptr || sk->type == PType::Boolean;
             if (isBool ? !kv.value.isBool() : !(kv.value.isInt() || kv.value.isInt64() || kv.value.isDouble()))
                 return invalid ("values." + n, isBool ? "boolean" : "integer", "wrong type for " + n);
@@ -320,6 +336,7 @@ Outcome settingsSetCmd (Context& ctx)
     }
     ctx.app.saveSettings();
     ctx.app.saveAiSettings();
+    ctx.app.refreshDefaultUnits();   // the open files follow default_unit / default_full_scale (issue #325)
     if (ctx.app.onStateChange) ctx.app.onStateChange();
     return Outcome::success (obj ({ { "applied", applied }, { "clamped", clamped }, { "persisted", true } }));
 }
@@ -699,7 +716,7 @@ void registerEditCommands (CommandRegistry& r)
     r.add ({ "settings.get", "Read settings (same clamps and names as the settings store)", "settings",
              { P ("keys", PType::Array).items (PType::String) }, {}, Query, {}, settingsGetCmd });
     r.add ({ "settings.set", "Change settings (clamped like the app, persisted); control_* refused", "settings",
-             { P ("values", PType::Object).req().describe ("{name: value}; see settings.get") }, {}, None, {}, settingsSetCmd });
+             { P ("values", PType::Object).req().describe ("{name: value}; see settings.get") }, {}, NoDocSwitch, {}, settingsSetCmd });
 
     r.add ({ "recent.list", "Open Recent list", "recent", {}, {}, Query, {}, recentListCmd });
     r.add ({ "recent.remove", "Remove a path from Open Recent", "recent", { P ("path", PType::String).req() }, {}, None, {}, recentRemoveCmd });

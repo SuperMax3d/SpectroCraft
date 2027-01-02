@@ -33,20 +33,9 @@ void applyEntries (Application& app, const List& entries)
     // ---- Amplitude: the primary entry IS the file's calibration. ----
     if (auto* d = app.doc())
     {
-        if (const Entry* a = primary (entries, Kind::Amplitude))
-        {
-            d->scale.unit = calibrationUnit (a->units);
-            d->scale.fullScaleValue = (a->units >= 2) ? a->scaleFor (-1) : 0.0;
-            d->scale.channelFullScale.clear();
-            if (a->hasPerChannelScale() && a->units >= 2)
-                d->scale.channelFullScale = a->chanScale;
-            app.waveVScaleMode = (a->units == 0) ? 1 : (a->units == 1) ? 2 : 0;
-        }
-        else
-        {
-            d->scale = ScaleCalibration{};
-            app.waveVScaleMode = 1;
-        }
+        const Entry* a = primary (entries, Kind::Amplitude);
+        d->scale = calibrationOf (entries);
+        app.waveVScaleMode = (a == nullptr || a->units == 0) ? 1 : (a->units == 1) ? 2 : 0;
         d->altRef.altTimeRefs.clear();
         d->altRef.altFreqRefs.clear();
     }
@@ -55,7 +44,9 @@ void applyEntries (Application& app, const List& entries)
     if (const Entry* f = primary (entries, Kind::Frequency))
     {
         const double sc = (f->scale != 0.0 ? f->scale : 1.0);
-        app.specFreqScaleMode = (f->units == 0 && std::abs (sc - 1.0) < 1e-12) ? 0 : 1;
+        // (1/3 octaves and notes are Hz, graduated another way: issue #328.)
+        const bool hz = f->units == kFreqHz || f->units == kFreqThirdOctave || f->units == kFreqNotes;
+        app.specFreqScaleMode = (hz && std::abs (sc - 1.0) < 1e-12) ? 0 : 1;
         app.specFreqFactor    = sc;
         app.specFreqUnits     = f->units;
     }

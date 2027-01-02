@@ -7,6 +7,7 @@
 #include "WaveformView.h"
 #include "Appearance.h"   // Window > Configuration (issue #234)
 #include "Diagnostics.h"
+#include "FrequencyMarks.h"   // the grid lines' two looks (issue #328)
 #include "TrackIndicators.h"
 #include <algorithm>
 #include <cmath>
@@ -148,13 +149,8 @@ void WaveformView::resized() { dirty = true; }
 
 // ---------------------------------------------------------------- interaction
 
-// Build and show the right-click context menu (zoom + edit actions).
-// Called from a mouse handler, so withMousePosition() lands exactly where clicked.
-static void showViewContextMenu (Application& app, int sessionClip, int sessionLane,
-                                 const std::function<void(int)>& onAction)
+juce::PopupMenu WaveformView::contextMenuFor (Application& app, bool onAmpAxis, int sessionClip, int sessionLane)
 {
-    if (!onAction) return;
-
     juce::PopupMenu m;
     using enum ContextMenuIDs;
     // Issue #258: while Window > Issues is open, an issue on the selection
@@ -190,12 +186,23 @@ static void showViewContextMenu (Application& app, int sessionClip, int sessionL
     // built-in choices.
     m.addSeparator();
     m.addItem (CtxScaleForm, "Scale...", true, false);
+    if (onAmpAxis)
+        m.addItem (CtxShowGrid, "Show Grid", true, app.settings.showAmpGrid);   // issue #328
     // The file this document came from (a brand-new document has none yet).
     const bool hasPath = app.doc() != nullptr
                          && ! app.doc()->file.getFullPathName().isEmpty();
     m.addItem (CtxOpenFolder, "Open Containing Folder", hasPath, false);
     m.addItem (CtxCopyFullFilename, "Copy Full Filename", hasPath, false);   // issue #315
+    return m;
+}
 
+// Shows contextMenuFor() and passes the chosen item on. Called from a mouse
+// handler, so withMousePosition() lands exactly where clicked.
+static void showViewContextMenu (Application& app, bool onAmpAxis, int sessionClip, int sessionLane,
+                                 const std::function<void(int)>& onAction)
+{
+    if (!onAction) return;
+    auto m = WaveformView::contextMenuFor (app, onAmpAxis, sessionClip, sessionLane);
     if (const int sel = m.showMenu (juce::PopupMenu::Options().withMousePosition());
         sel != 0)
         onAction (sel);
@@ -728,7 +735,7 @@ void WaveformView::mouseUp (const juce::MouseEvent&)
                     sClip = sc::session::clipAtPoint (d->session, geo, { dragStartX, dragStartY });
                     sLane = sc::session::laneAtY (d->session, geo, dragStartY);
                 }
-                showViewContextMenu (app, sClip, sLane, [this, onAxis, sClip, sLane] (int id)
+                showViewContextMenu (app, onAxis, sClip, sLane, [this, onAxis, sClip, sLane] (int id)
                 {
                     if (id == CtxZoomOutFull && onAxis) { resetVerticalZoom(); return; }
                     if (app.runSessionContextItem (id, sClip, sLane)) return;
@@ -1854,7 +1861,8 @@ void WaveformView::updateHoverSample (int x, int y)
 static const double kAmpTickLevels[] = { 0.0, -6.0, -12.0, -18.0, -24.0 };
 
 // Grid lines only, drawn BEFORE the waveforms so the signal covers them. Same
-// colour and weight as the dedicated tables track's grid.
+// colour and weight as the dedicated tables track's grid, or light gray dashes
+// (Settings::ampGridDashed, issue #328).
 void WaveformView::drawAmplitudeGrid (juce::Graphics& g,
                                       const std::vector<juce::Rectangle<int>>& rows,
                                       const std::vector<int>& rowChans)
@@ -1863,6 +1871,13 @@ void WaveformView::drawAmplitudeGrid (juce::Graphics& g,
     if (pr.getHeight() <= 0 || rows.empty() || ! app.settings.showAmpGrid) return;
 
     g.setColour (sc::axes::axisGridColour());
+    auto line = [&] (float y)
+    {
+        if (app.settings.ampGridDashed)
+            sc::axes::drawGridLine (g, (float) pr.getX(), (float) pr.getRight(), y, true);
+        else
+            g.drawHorizontalLine ((int) y, (float) pr.getX(), (float) pr.getRight());
+    };
     for (size_t r = 0; r < rows.size(); ++r)
     {
         const auto& rr = rows[r];
@@ -1878,7 +1893,7 @@ void WaveformView::drawAmplitudeGrid (juce::Graphics& g,
                 // both are shifted by the vertical offset.
                 const float y = center + (float) ((vOffset - sign * a) * ampScale);
                 if (y < pr.getY() || y > pr.getBottom()) continue;
-                g.drawHorizontalLine ((int) y, (float) pr.getX(), (float) pr.getRight());
+                line (y);
             }
         }
 
@@ -1886,7 +1901,7 @@ void WaveformView::drawAmplitudeGrid (juce::Graphics& g,
         // follows the vertical pan unlike the fixed row-centre line.
         const float yZero = center + (float) (vOffset * ampScale);
         if (yZero >= pr.getY() && yZero <= pr.getBottom())
-            g.drawHorizontalLine ((int) yZero, (float) pr.getX(), (float) pr.getRight());
+            line (yZero);
     }
 }
 

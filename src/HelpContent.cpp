@@ -151,13 +151,19 @@ const std::vector<Topic>& topics()
         { "p-config", "panels", "Configuration",
           "The tracks' opacities and colours: the selection, the stored analysis ranges, the waveform, the "
           "playhead, the notes. "
-          "Changes show and are saved at once; Reset All brings back the defaults.", {} },
+          "Changes show and are saved at once; Reset All brings back the defaults. The **View** tab chooses what the "
+          "tracks and the window show, how each grid is drawn (dark gray lines or light gray dashes, the list beside its "
+          "check box; a right-click on a vertical axis > Show Grid turns its grid on or off), and the **Default unit**: with Pascal and a full scale of 1, every file without "
+          "a unit of its own opens as 1 Pa at full scale, its levels in dB-SPL. Files with their own unit keep it. "
+          "**Save the default unit in the files** writes it in each of them when it is saved; without it, only a file "
+          "changed in the Scale form (Window > Scale) is saved with a unit.", {} },
         { "p-scale", "panels", "Scale",
           "The axes of the file (Window > Scale, or right-click the waveform or the spectrogram > Scale...): one column "
           "each for time, amplitude and frequency. Each axis has its **units** (time: hh:mm:ss.xxxx, seconds or "
-          "samples), an offset (time) and a scale; the crosshair buttons take them from the playhead, the selection or "
-          "a click in the tracks. **New** adds an axis, beside the first one or in the footer only. Changes show at once; "
-          "Cancel puts back the axes the file had when the panel was opened.", {} },
+          "samples; frequency: Hz, Hz (1/3 Octave), Musical Notes...; the grid follows them), an offset (time) and a "
+          "scale; the crosshair buttons take them from the playhead, the selection or "
+          "a click in the tracks. **New** adds an axis, beside the first one or in the footer only. Changes show at once "
+          "and are saved with the file; Cancel puts back the axes it had when the panel was opened.", {} },
         { "p-issues", "panels", "Issues",
           "A list of the file's issues (Window > Issues; closed until you open it). **Ctrl+F8**, or a right-click on "
           "the waveform or the spectrogram > Create Issue while the panel is open, keeps the selection (or the "

@@ -6230,6 +6230,18 @@ void MainWindow::installConfigViewOptions()
         };
         return t;
     };
+    // Issue #328: a grid's look, chosen to the right of its check box.
+    auto gridStyle = [this] (ConfigurationPanel::ViewToggle t, bool Settings::* dashed)
+    {
+        t.styles = { "Dark Gray Lines", "Light Gray Dashes" };
+        t.getStyle = [this, dashed] { return app.settings.*dashed ? 1 : 0; };
+        t.setStyle = [this, dashed] (int i)
+        {
+            app.settings.*dashed = i == 1;
+            if (app.onStateChange) app.onStateChange();   // repaints and saves
+        };
+        return t;
+    };
     std::vector<ConfigurationPanel::ViewToggle> toggles;
     toggles.push_back (toggle ("toolbar", "Toolbar", "Show the toolbar (tools, transport, custom buttons).",
                                ViewShowToolbar, [this] { return toolbarVisible_; }));
@@ -6240,12 +6252,13 @@ void MainWindow::installConfigViewOptions()
                                ViewAxisOnRight, [this] { return app.settings.trackAxisOnRight; }));
     toggles.push_back (toggle ("rulerAtBottom", "Time Ruler at Bottom", "The time ruler under the tracks.",
                                ViewRulerAtBottom, [this] { return app.settings.trackRulerAtBottom; }));
-    toggles.push_back (toggle ("ampGrid", "Show Amplitude Grid", "Horizontal level lines in the waveform.",
-                               ViewShowAmpGrid, [this] { return app.settings.showAmpGrid; }));
-    toggles.push_back (toggle ("freqGrid", "Show Frequency Grid", "Horizontal frequency lines in the spectrogram.",
-                               ViewShowFreqGrid, [this] { return app.settings.showFreqGrid; }));
-    toggles.push_back (toggle ("thirdOctGrid", "Show 1/3 Octave Grid", "The 1/3 octave bands' borders and centres in the spectrogram.",
-                               ViewShowThirdOctGrid, [this] { return app.settings.showThirdOctaveGrid; }));
+    toggles.push_back (gridStyle (toggle ("ampGrid", "Show Amplitude Grid",
+                                          "Horizontal level lines in the waveform (also Show Grid in the amplitude axis' right-click menu).",
+                                          ViewShowAmpGrid, [this] { return app.settings.showAmpGrid; }), &Settings::ampGridDashed));
+    toggles.push_back (gridStyle (toggle ("freqGrid", "Show Frequency Grid",
+                                          "Horizontal frequency lines in the spectrogram (also Show Grid in the frequency axis' right-click "
+                                          "menu). They follow the frequency axis' unit in the Scale form: Hz, Hz (1/3 Octave), Musical Notes...",
+                                          ViewShowFreqGrid, [this] { return app.settings.showFreqGrid; }), &Settings::freqGridDashed));
     toggles.push_back (toggle ("dedTrackGrid", "Show Dedicated Track Grid", "Horizontal value lines in the dedicated tables track.",
                                ViewShowDedTrackGrid, [this] { return app.settings.showDedicatedTrackGrid; }));
     toggles.push_back (toggle ("markerIndicators", "Marker Indicators", "The markers' ranges over the tracks, in their colour.",
@@ -6314,7 +6327,36 @@ void MainWindow::installConfigViewOptions()
     };
     for (const auto& e : sc::macro::examples())
         macro.examples.push_back ({ e.name, e.text });
-    configPanel_->setViewOptions (std::move (toggles), { f9 }, { macro });
+    // Issue #325: the unit of the files without one of their own.
+    ConfigurationPanel::ViewUnit unit;
+    unit.id = "defaultUnit";
+    unit.label = "Default unit:";
+    unit.valueLabel = "Full scale:";
+    unit.tooltip = "The unit of every file that has none of its own (an ordinary WAV), and what a full-scale sample (1.0) "
+                   "stands for in it: with Pascal and 1, its levels read in dB-SPL for 1 Pa at full scale. Open files "
+                   "follow at once. A file calibrated by its own data or in the Scale form keeps its unit.";
+    unit.units = { "None (dB)", "Volt", "Pascal", "g" };   // ScaleCalibration::Unit's order
+    unit.symbols = { "", "V", "Pa", "g" };
+    unit.get = [this] { return std::make_pair ((int) app.settings.defaultScale.unit, app.settings.defaultScale.fullScaleValue); };
+    unit.set = [this] (int u, double v) { app.setDefaultUnits ((ScaleCalibration::Unit) u, v); };
+    unit.accepts = [] (double v) { return ScaleCalibration::isDefaultFullScale (v); };
+    unit.describe = [this]
+    {
+        const auto& def = app.settings.defaultScale;
+        if (! def.isCalibrated()) return juce::String ("Files without a unit show dB relative to full scale.");
+        return "Files without a unit: full scale is " + ScaleCalibration::formatLevelValue (def.fullScaleValue, 6) + def.unitSuffix()
+                   + " (" + ScaleCalibration::formatLevelDb (0.0, def) + ").";
+    };
+    unit.keepLabel = "Save the default unit in the files";
+    unit.keepTooltip = "On: a file without a unit of its own is saved with the default one, and keeps it whatever the default "
+                       "becomes. Off: only when something was changed in its Scale form (unit, amplitude, time, frequency...).";
+    unit.isKept = [this] { return app.settings.saveDefaultUnit; };
+    unit.setKept = [this] (bool on)
+    {
+        app.settings.saveDefaultUnit = on;
+        app.saveSettings();
+    };
+    configPanel_->setViewOptions (std::move (toggles), { f9 }, { macro }, { unit });
 }
 
 MainWindow::ListKey MainWindow::listKeyFor (const juce::KeyPress& key)
@@ -6890,12 +6932,6 @@ void MainWindow::menuItemSelected (int menuItemID, int topLevelMenuIndex)
     {
         app.settings.showFreqGrid = !app.settings.showFreqGrid;
         if (app.onStateChange) app.onStateChange ();
-        return;
-    }
-    if (menuItemID == ViewShowThirdOctGrid)
-    {
-        app.settings.showThirdOctaveGrid = !app.settings.showThirdOctaveGrid;
-        if (app.onStateChange) app.onStateChange ();   // repaints + persists
         return;
     }
     // Marker / transcription indicators over the data tracks (issue #154):
@@ -8000,6 +8036,13 @@ void MainWindow::handleContextMenuAction (int id)
         // while the form is open. ----
         case CtxScaleForm:
             openScaleForm (ctxScaleKind);
+            break;
+        // Issue #328: the grid of the axis that was right-clicked, as its
+        // check box in Window > Configuration > View.
+        case CtxShowGrid:
+            menuItemSelected (ctxScaleKind == (int) sc::axes::Kind::Amplitude ? ViewShowAmpGrid : ViewShowFreqGrid,
+                              std::max (0, getMenuBarNames().indexOf ("View")));
+            if (configPanel_) configPanel_->refreshView();
             break;
         case CtxOpenFolder:
             openActiveDocFolder();

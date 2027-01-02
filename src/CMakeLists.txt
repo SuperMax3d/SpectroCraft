@@ -30,6 +30,7 @@ target_sources (SpectroCraft
         ${CMAKE_CURRENT_SOURCE_DIR}/Envelope.cpp      # amplitude-over-time envelope effect
         ${CMAKE_CURRENT_SOURCE_DIR}/AxisScale.cpp     # per-file axis entries (the Scale form's model)
         ${CMAKE_CURRENT_SOURCE_DIR}/AxisScaleApp.cpp  # axis entries: the Application / view half
+        ${CMAKE_CURRENT_SOURCE_DIR}/FrequencyMarks.cpp   # frequency axes in 1/3 octaves and notes, grid lines (issue #328)
         ${CMAKE_CURRENT_SOURCE_DIR}/TimeFormat.cpp    # time, ruler and scale-label text helpers (UI-free)
         ${CMAKE_CURRENT_SOURCE_DIR}/ScaleForm.cpp     # the Scale form (modeless, always-on-top)
         ${CMAKE_CURRENT_SOURCE_DIR}/SpectralView.cpp

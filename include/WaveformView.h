@@ -160,6 +160,10 @@ public:
     std::function<void(double t0, double t1)> onChange;
     // Notified when the local vertical zoom changes (wheel / keys / fit).
     std::function<void()> onVerticalZoomChanged;
+    /** The right-click menu: zoom, edit, Scale..., and Show Grid (issue #328)
+        when onAmpAxis, the vertical axis. sessionClip / sessionLane: the
+        session file and track under the mouse, -1 for none. */
+    static juce::PopupMenu contextMenuFor (Application& app, bool onAmpAxis, int sessionClip = -1, int sessionLane = -1);
     // Right-click context menu action selected (ContextMenuIDs); handled by MainWindow.
     std::function<void(int)> onContextAction;
     // Status-bar probe: cursor time + amplitude under the mouse (empty clears).
