@@ -147,8 +147,147 @@ static void testLot6Commands()
                == "invalid_params" && !app.settings.controlEnabled, "settings.set refuses control_* keys");
     CHECK (ctlCode (ctlCall (app, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "nope", 1 } }) } }))) == "invalid_params",
            "settings.set refuses unknown keys");
-    const auto sg = ctlResult (ctlCall (app, "settings.get", scctl::obj ({ { "keys", scctl::arr ({ "fft_size", "snap_zero" }) } })));
-    CHECK ((int) sg.getProperty ("values", {}).getProperty ("fft_size", 0) == 65536, "settings.get reads back");
+    const auto sg = ctlResult (ctlCall (app, "settings.get", scctl::obj ({ { "keys", scctl::arr ({ "fft_size", "snap_zero", "freq_scale" }) } })));
+    CHECK ((int) sg.getProperty ("values", {}).getProperty ("fft_size", 0) == 65536
+               && sg.getProperty ("values", {}).hasProperty ("freq_scale"), "settings.get reads back");
+    {
+        const auto origScale = app.settings.freqScale();
+        auto sm = ctlCall (app, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "freq_scale", "mel" } }) } }));
+        CHECK (ctlOk (sm) && app.settings.freqScale() == FreqScale::Mel
+                   && ctlResult (sm).getProperty ("applied", {}).getProperty ("freq_scale", "").toString() == "mel"
+                   && ctlResult (sm).getProperty ("clamped", {}).size() == 0,
+               "settings.set applies string freq_scale=mel");
+        CHECK (ctlCode (ctlCall (app, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "freq_scale", "bogus" } }) } })))
+                   == "invalid_params" && app.settings.freqScale() == FreqScale::Mel,
+               "settings.set refuses unknown freq_scale values");
+        CHECK (ctlCode (ctlCall (app, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "freq_scale", 2 } }) } })))
+                   == "invalid_params" && app.settings.freqScale() == FreqScale::Mel,
+               "settings.set refuses non-string freq_scale values");
+        auto sl = ctlCall (app, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "log_freq", false } }) } }));
+        CHECK (ctlOk (sl) && app.settings.freqScale() == FreqScale::Linear,
+               "settings.set log_freq=false clears mel and switches to linear");
+        app.settings.setFreqScale (origScale);
+    }
+
+    // Paired freq_scale / log_freq writes must be independent of JSON key order,
+    // reject conflicts atomically without mutating live or saved preferences,
+    // and match settings.get readback.
+    {
+        const juce::File store = makeTempFile ("settings_pair_order.props");
+        if (store.existsAsFile()) store.deleteFile();
+        {
+            Application sa (store);
+            // Single-key writes & type validation.
+            CHECK (ctlOk (ctlCall (sa, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "freq_scale", "mel" } }) } })))
+                       && sa.settings.freqScale() == FreqScale::Mel,
+                   "settings.set single freq_scale=mel");
+            CHECK (ctlOk (ctlCall (sa, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "log_freq", true } }) } })))
+                       && sa.settings.freqScale() == FreqScale::Log,
+                   "settings.set single log_freq=true");
+            CHECK (ctlOk (ctlCall (sa, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "log_freq", false } }) } })))
+                       && sa.settings.freqScale() == FreqScale::Linear,
+                   "settings.set single log_freq=false");
+            CHECK (ctlCode (ctlCall (sa, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "log_freq", "true" } }) } })))
+                       == "invalid_params" && sa.settings.freqScale() == FreqScale::Linear,
+                   "settings.set rejects non-boolean log_freq");
+            CHECK (ctlCode (ctlCall (sa, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "freq_scale", "bark" } }) } })))
+                       == "invalid_params" && sa.settings.freqScale() == FreqScale::Linear,
+                   "settings.set rejects unknown freq_scale");
+
+            // All 6 consistent/conflicting (freq_scale, log_freq) pairs in both JSON key orders.
+            struct PairCase { const char* scale; bool logFlag; bool ok; FreqScale expect; };
+            const PairCase pairs[] = {
+                { "mel",    false, true,  FreqScale::Mel    },
+                { "mel",    true,  false, FreqScale::Log    },
+                { "linear", false, true,  FreqScale::Linear },
+                { "linear", true,  false, FreqScale::Log    },
+                { "log",    true,  true,  FreqScale::Log    },
+                { "log",    false, false, FreqScale::Linear },
+            };
+            for (const auto& p : pairs)
+            {
+                for (int order = 0; order < 2; ++order)
+                {
+                    // Start from a different scale so a silent no-op cannot pass.
+                    const FreqScale startScale = (p.expect == FreqScale::Log) ? FreqScale::Mel : FreqScale::Log;
+                    sa.settings.setFreqScale (startScale);
+                    sa.saveSettings();
+
+                    auto vals = order == 0
+                        ? scctl::obj ({ { "freq_scale", p.scale }, { "log_freq", p.logFlag } })
+                        : scctl::obj ({ { "log_freq", p.logFlag }, { "freq_scale", p.scale } });
+                    const auto resp = ctlCall (sa, "settings.set", scctl::obj ({ { "values", vals } }));
+                    const juce::String label = juce::String (p.scale) + "/" + (p.logFlag ? "true" : "false")
+                                             + (order == 0 ? " (freq_scale first)" : " (log_freq first)");
+                    if (p.ok)
+                    {
+                        const auto ap = ctlResult (resp).getProperty ("applied", {});
+                        const auto got = ctlResult (ctlCall (sa, "settings.get",
+                                            scctl::obj ({ { "keys", scctl::arr ({ "freq_scale", "log_freq" }) } })))
+                                             .getProperty ("values", {});
+                        CHECK (ctlOk (resp) && sa.settings.freqScale() == p.expect
+                                   && ap.getProperty ("freq_scale", "").toString() == p.scale
+                                   && (bool) ap.getProperty ("log_freq", ! p.logFlag) == p.logFlag
+                                   && got.getProperty ("freq_scale", "").toString() == p.scale
+                                   && (bool) got.getProperty ("log_freq", ! p.logFlag) == p.logFlag,
+                               "settings.set consistent pair " + label);
+                    }
+                    else
+                    {
+                        CHECK (ctlCode (resp) == "invalid_params" && sa.settings.freqScale() == startScale,
+                               "settings.set rejects conflicting pair " + label);
+                    }
+                }
+            }
+
+            // Sorted-key readback of Mel settings written back cleanly.
+            CHECK (ctlOk (ctlCall (sa, "settings.set", scctl::obj ({ { "values", scctl::obj ({ { "freq_scale", "mel" } }) } }))),
+                   "set Mel before sorted readback");
+            const auto readVals = ctlResult (ctlCall (sa, "settings.get",
+                                      scctl::obj ({ { "keys", scctl::arr ({ "freq_scale", "log_freq" }) } })))
+                                      .getProperty ("values", {});
+            juce::StringArray sortedKeys;
+            if (auto* ro = readVals.getDynamicObject())
+                for (const auto& kv : ro->getProperties())
+                    sortedKeys.add (kv.name.toString());
+            sortedKeys.sort (false);
+            auto sortedObj = scctl::obj();
+            for (const auto& k : sortedKeys)
+                scctl::set (sortedObj, k, readVals.getProperty (k, {}));
+            const auto wb = ctlCall (sa, "settings.set", scctl::obj ({ { "values", sortedObj } }));
+            const auto wbAp = ctlResult (wb).getProperty ("applied", {});
+            const auto wbGet = ctlResult (ctlCall (sa, "settings.get",
+                                   scctl::obj ({ { "keys", scctl::arr ({ "freq_scale", "log_freq" }) } })))
+                                   .getProperty ("values", {});
+            CHECK (ctlOk (wb) && sa.settings.freqScale() == FreqScale::Mel
+                       && wbAp.getProperty ("freq_scale", "").toString() == "mel"
+                       && (bool) wbAp.getProperty ("log_freq", true) == false
+                       && wbGet.getProperty ("freq_scale", "").toString() == "mel"
+                       && (bool) wbGet.getProperty ("log_freq", true) == false,
+                   "settings.set sorted Mel readback stays Mel and applied matches settings.get");
+
+            // Unrelated valid setting before a conflicting pair: live settings AND
+            // saved preferences on disk remain unchanged on rejection.
+            CHECK (ctlOk (ctlCall (sa, "settings.set", scctl::obj ({ { "values",
+                       scctl::obj ({ { "fft_size", 2048 }, { "snap_zero", false }, { "freq_scale", "mel" } }) } }))),
+                   "baseline settings saved to isolated store");
+            const auto badAtomic1 = ctlCall (sa, "settings.set", scctl::obj ({ { "values",
+                scctl::obj ({ { "fft_size", 8192 }, { "snap_zero", true }, { "freq_scale", "mel" }, { "log_freq", true } }) } }));
+            const auto badAtomic2 = ctlCall (sa, "settings.set", scctl::obj ({ { "values",
+                scctl::obj ({ { "fft_size", 8192 }, { "snap_zero", true }, { "log_freq", false }, { "freq_scale", "log" } }) } }));
+            CHECK (ctlCode (badAtomic1) == "invalid_params" && ctlCode (badAtomic2) == "invalid_params"
+                       && sa.settings.fftSize == 2048 && ! sa.settings.snapToZeroCrossings
+                       && sa.settings.freqScale() == FreqScale::Mel,
+                   "conflicting pair leaves live settings untouched even after earlier valid keys");
+        }
+        {
+            Application reloaded (store);
+            CHECK (reloaded.settings.fftSize == 2048 && ! reloaded.settings.snapToZeroCrossings
+                       && reloaded.settings.freqScale() == FreqScale::Mel,
+                   "conflicting pair leaves persisted preferences on disk untouched");
+        }
+        store.deleteFile();
+    }
 
     // Recent files, metadata, actions, tables, record.
     CHECK (ctlResult (ctlCall (app, "recent.list")).getProperty ("recent", {}).size() >= 1, "recent.list");

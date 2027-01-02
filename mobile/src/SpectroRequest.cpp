@@ -10,7 +10,7 @@ bool sameButTime (const Request& a, const Request& b)
     const auto& s = a.settings;
     const auto& t = b.settings;
     return a.w == b.w && a.h == b.h && a.channel == b.channel
-        && s.fftSize == t.fftSize && s.logFrequency == t.logFrequency
+        && s.fftSize == t.fftSize && s.logFrequency == t.logFrequency && s.melFrequency == t.melFrequency
         && s.minFrequency == t.minFrequency && s.maxFrequency == t.maxFrequency
         && s.dbMinDb == t.dbMinDb && s.dbMaxDb == t.dbMaxDb && s.gain == t.gain && s.bias == t.bias
         && s.windowType == t.windowType && s.hopSize == t.hopSize && s.fftMultiRes == t.fftMultiRes;

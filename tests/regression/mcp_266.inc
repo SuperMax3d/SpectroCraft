@@ -77,6 +77,15 @@ static void testMcpFrequencyBoundedExport266()
                && mcp207::closeTo (res["bounds"]["frequency"]["highHz"], 8000.0) && res["bounds"]["frequency"]["scale"].toString() == "log",
            "#266: log scale from 1 Hz, capped at Nyquist: " + scctl::toLine (res["bounds"]["frequency"]));
     png.deleteFile();
+    // Mel scale without explicit bounds defaults to 0 Hz .. Nyquist and reports the Mel mapping.
+    r = call (app, "export.spectrogram", exportParams (png, R"(,"frequencyScale":"mel","width":64,"height":64)"));
+    res = runJob (app, r);
+    CHECK (ctlOk (r) && mcp207::closeTo (res["bounds"]["frequency"]["lowHz"], 0.0)
+               && mcp207::closeTo (res["bounds"]["frequency"]["highHz"], 8000.0)
+               && res["bounds"]["frequency"]["scale"].toString() == "mel"
+               && res["bounds"]["mapping"].toString().contains ("700"),
+           "#266: mel scale defaults to 0 Hz .. Nyquist: " + scctl::toLine (res["bounds"]));
+    png.deleteFile();
     CHECK (ctlCode (call (app, "export.spectrogram", exportParams (png, R"(,"minFreqHz":900,"maxFreqHz":100)"))) == "invalid_params"
                && ! png.existsAsFile(),
            "#266: an empty frequency window is refused");
@@ -102,9 +111,202 @@ static void testMcpFrequencyBoundedExport266()
                    && ob["frequency"]["scale"].toString() == "linear" && mcp207::closeTo (ob["time"]["start"], 0.5, 1e-3),
                "#266: overlays with the frequency window and the region");
         CHECK (sv != nullptr && std::abs (sv->getFreqMin() - viewLo) < 1e-9, "#266: the view keeps its own frequency window");
+        png.deleteFile();
+        r = call (app, "export.spectrogram",
+                  exportParams (png, R"(,"start":0.5,"end":1.5,"minFreqHz":0,"maxFreqHz":4000,"frequencyScale":"mel","width":600,"height":400,"overlays":{"axes":true}})"),
+                  win.get());
+        res = runJob (app, r);
+        const auto mb = res["bounds"];
+        CHECK (ctlOk (r) && png.existsAsFile() && mcp207::closeTo (mb["frequency"]["lowHz"], 0.0, 1e-3)
+                   && mcp207::closeTo (mb["frequency"]["highHz"], 4000.0, 1e-3)
+                   && mb["frequency"]["scale"].toString() == "mel"
+                   && sv != nullptr && std::abs (sv->getFreqMin() - viewLo) < 1e-9,
+               "#266: overlays export in Mel from 0 Hz without modifying the view");
         win.reset();
     }
     png.deleteFile();
+
+    // ---- Effective export range validation at 48 kHz (Mel / Log, headless & overlays) ----
+    {
+        const juce::File wav48 = makeTempFile ("mcp266_48k.wav");
+        writeWav (wav48, 1, 48000.0, 48000, [] (int, int64_t n, double sr)
+        {
+            return 0.6f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 1000.0 * (double) n / sr);
+        });
+        Application app48;
+        app48.colourMap = ColourMap::Classic;
+        CHECK (app48.openFile (wav48), "#266: open 48 kHz fixture");
+        const juce::File outPng = makeTempFile ("mcp266_48k_out.png");
+        outPng.deleteFile();
+        const juce::File sentinelPng = makeTempFile ("mcp266_48k_sentinel.png");
+        const juce::String sentinelBody ("DO_NOT_TRUNCATE_SENTINEL");
+        sentinelPng.replaceWithText (sentinelBody);
+
+        // Headless: Mel without limits -> 0..24000 Hz.
+        r = call (app48, "export.spectrogram", exportParams (outPng, R"(,"frequencyScale":"mel","width":120,"height":160)"));
+        res = runJob (app48, r);
+        CHECK (ctlOk (r) && outPng.existsAsFile()
+                   && mcp207::closeTo (res["bounds"]["frequency"]["lowHz"], 0.0)
+                   && mcp207::closeTo (res["bounds"]["frequency"]["highHz"], 24000.0)
+                   && res["bounds"]["frequency"]["scale"].toString() == "mel",
+               "#266: 48 kHz headless Mel without limits -> 0..24000 Hz");
+        outPng.deleteFile();
+
+        // Headless: Log with 0..0.5, 0..1, Nyquist..above, and float-collapsing limits -> invalid_params, no write.
+        for (const char* badExtra : {
+            R"(,"minFreqHz":0,"maxFreqHz":0.5,"frequencyScale":"log","width":64,"height":64)",
+            R"(,"minFreqHz":0,"maxFreqHz":1,"frequencyScale":"log","width":64,"height":64)",
+            R"(,"minFreqHz":24000,"maxFreqHz":30000,"frequencyScale":"mel","width":64,"height":64)",
+            R"(,"minFreqHz":20000,"maxFreqHz":20000.0001,"frequencyScale":"mel","width":64,"height":64)" })
+        {
+            outPng.deleteFile();
+            const auto br = call (app48, "export.spectrogram", exportParams (outPng, badExtra));
+            CHECK (ctlCode (br) == "invalid_params" && ! outPng.existsAsFile(),
+                   "#266: headless invalid effective range rejected: " + juce::String (badExtra));
+        }
+
+        // Rejected headless render with confirm:true must not truncate an existing file.
+        {
+            const auto br = call (app48, "export.spectrogram",
+                                  exportParams (sentinelPng, R"(,"minFreqHz":0,"maxFreqHz":1,"frequencyScale":"log","confirm":true)"));
+            CHECK (ctlCode (br) == "invalid_params" && sentinelPng.loadFileAsString() == sentinelBody,
+                   "#266: rejected headless export leaves existing destination untouched");
+        }
+
+        // Headless: Log 0..10 Hz -> valid PNG, 1..10 Hz, valid inverse mapping.
+        r = call (app48, "export.spectrogram",
+                  exportParams (outPng, R"(,"minFreqHz":0,"maxFreqHz":10,"frequencyScale":"log","width":64,"height":64)"));
+        res = runJob (app48, r);
+        CHECK (ctlOk (r) && outPng.existsAsFile()
+                   && mcp207::closeTo (res["bounds"]["frequency"]["lowHz"], 1.0)
+                   && mcp207::closeTo (res["bounds"]["frequency"]["highHz"], 10.0)
+                   && res["bounds"]["frequency"]["scale"].toString() == "log"
+                   && res["bounds"]["mapping"].toString().contains ("lowHz * (highHz / lowHz)"),
+               "#266: headless Log 0..10 Hz clamps to 1..10 Hz");
+        outPng.deleteFile();
+
+        // Headless: custom Mel range (200..4000 Hz) maps 1 kHz tone to the predicted Mel row.
+        auto checkMelToneRow = [&] (const juce::File& file, const juce::var& boundsObj, const juce::String& label)
+        {
+            const juce::Image img = juce::ImageFileFormat::loadFrom (file);
+            const int px = (int) boundsObj["plot"]["x"], py = (int) boundsObj["plot"]["y"];
+            const int pw = (int) boundsObj["plot"]["width"], ph = (int) boundsObj["plot"]["height"];
+            const double lo = (double) boundsObj["frequency"]["lowHz"], hi = (double) boundsObj["frequency"]["highHz"];
+            const double t = (std::log1p (1000.0 / 700.0) - std::log1p (lo / 700.0))
+                           / (std::log1p (hi / 700.0) - std::log1p (lo / 700.0));
+            const double predRow = (1.0 - t) * (double) ph;
+            int bestRow = -1;
+            double bestVal = -1.0;
+            for (int y = 0; y < ph; ++y)
+            {
+                double sum = 0.0;
+                for (int x = pw / 5; x < (pw * 4) / 5; x += 6)
+                {
+                    const auto c = img.getPixelAt (px + x, py + y);
+                    sum += 0.299 * c.getRed() + 0.587 * c.getGreen() + 0.114 * c.getBlue();
+                }
+                if (sum > bestVal) { bestVal = sum; bestRow = y; }
+            }
+            CHECK (img.isValid() && bestRow >= 0 && std::abs ((double) bestRow - predRow) <= 2.5,
+                   label + " (peak=" + juce::String (bestRow) + ", pred=" + juce::String (predRow, 1) + ")");
+        };
+        r = call (app48, "export.spectrogram",
+                  exportParams (outPng, R"(,"minFreqHz":200,"maxFreqHz":4000,"frequencyScale":"mel","width":300,"height":300)"));
+        res = runJob (app48, r);
+        CHECK (ctlOk (r) && outPng.existsAsFile() && mcp207::closeTo (res["bounds"]["frequency"]["lowHz"], 200.0)
+                   && mcp207::closeTo (res["bounds"]["frequency"]["highHz"], 4000.0),
+               "#266: headless custom Mel 200..4000 Hz bounds");
+        checkMelToneRow (outPng, res["bounds"], "#266: headless custom Mel 200..4000 Hz peak row");
+        outPng.deleteFile();
+
+        // Overlays through the real MainWindow / UiBridge.
+        {
+            std::unique_ptr<MainWindow> win (new MainWindow (app48, "mcp 266 48k"));
+            win->setSize (1200, 800);
+            win->resized();
+            auto* sv = win->spectralViewComp();
+            const auto origScale = app48.settings.freqScale();
+            app48.settings.setFreqScale (FreqScale::Mel);
+            if (app48.onStateChange) app48.onStateChange();
+            sv->setFrequencyRange (0.0, 0.5);
+
+            // Repro: live Mel 0..0.5 Hz + overlays + frequencyScale:"log" (omitted bounds) -> invalid_params, no PNG, view intact.
+            r = call (app48, "export.spectrogram",
+                      exportParams (outPng, R"(,"frequencyScale":"log","overlays":{"axes":true})"), win.get());
+            CHECK (ctlCode (r) == "invalid_params" && ! outPng.existsAsFile()
+                       && sv->getFreqScale() == FreqScale::Mel
+                       && mcp207::closeTo (sv->getFreqMin(), 0.0, 1e-9)
+                       && mcp207::closeTo (sv->getFreqMax(), 0.5, 1e-9),
+                   "#266: overlay Log export from 0..0.5 Hz Mel view returns invalid_params without writing or mutating view");
+
+            // Rejected overlay render with confirm:true must not truncate an existing destination.
+            r = call (app48, "export.spectrogram",
+                      exportParams (sentinelPng, R"(,"frequencyScale":"log","overlays":{"axes":true},"confirm":true)"), win.get());
+            CHECK (ctlCode (r) == "invalid_params" && sentinelPng.loadFileAsString() == sentinelBody
+                       && sv->getFreqScale() == FreqScale::Mel && mcp207::closeTo (sv->getFreqMax(), 0.5, 1e-9),
+                   "#266: rejected overlay export leaves existing destination and live view untouched");
+
+            // Explicit invalid overlay ranges: Log 0..0.5, Log 0..1, Nyquist..above, float-collapsing limits.
+            for (const char* badOv : {
+                R"(,"minFreqHz":0,"maxFreqHz":0.5,"frequencyScale":"log","overlays":{"axes":true})",
+                R"(,"minFreqHz":0,"maxFreqHz":1,"frequencyScale":"log","overlays":{"axes":true})",
+                R"(,"minFreqHz":24000,"maxFreqHz":30000,"frequencyScale":"mel","overlays":{"axes":true})",
+                R"(,"minFreqHz":20000,"maxFreqHz":20000.0001,"frequencyScale":"mel","overlays":{"axes":true})" })
+            {
+                outPng.deleteFile();
+                const auto br = call (app48, "export.spectrogram", exportParams (outPng, badOv), win.get());
+                CHECK (ctlCode (br) == "invalid_params" && ! outPng.existsAsFile()
+                           && sv->getFreqScale() == FreqScale::Mel
+                           && mcp207::closeTo (sv->getFreqMin(), 0.0, 1e-9)
+                           && mcp207::closeTo (sv->getFreqMax(), 0.5, 1e-9),
+                       "#266: overlay invalid effective range rejected: " + juce::String (badOv));
+            }
+
+            // Explicit valid Log 0..10 Hz with overlays -> 1..10 Hz, live Mel 0..0.5 Hz untouched.
+            r = call (app48, "export.spectrogram",
+                      exportParams (outPng, R"(,"minFreqHz":0,"maxFreqHz":10,"frequencyScale":"log","width":200,"height":160,"overlays":{"axes":true})"),
+                      win.get());
+            res = runJob (app48, r);
+            CHECK (ctlOk (r) && outPng.existsAsFile()
+                       && mcp207::closeTo (res["bounds"]["frequency"]["lowHz"], 1.0, 1e-3)
+                       && mcp207::closeTo (res["bounds"]["frequency"]["highHz"], 10.0, 1e-3)
+                       && res["bounds"]["frequency"]["scale"].toString() == "log"
+                       && sv->getFreqScale() == FreqScale::Mel
+                       && mcp207::closeTo (sv->getFreqMin(), 0.0, 1e-9)
+                       && mcp207::closeTo (sv->getFreqMax(), 0.5, 1e-9),
+                   "#266: overlay Log 0..10 Hz clamps to 1..10 Hz and preserves live Mel window");
+            outPng.deleteFile();
+
+            // Custom Mel 200..4000 Hz with axes overlay -> peak row matches plot origin + height.
+            r = call (app48, "export.spectrogram",
+                      exportParams (outPng, R"(,"minFreqHz":200,"maxFreqHz":4000,"frequencyScale":"mel","width":300,"height":300,"overlays":{"axes":true})"),
+                      win.get());
+            res = runJob (app48, r);
+            CHECK (ctlOk (r) && outPng.existsAsFile()
+                       && mcp207::closeTo (res["bounds"]["frequency"]["lowHz"], 200.0, 1e-3)
+                       && mcp207::closeTo (res["bounds"]["frequency"]["highHz"], 4000.0, 1e-3)
+                       && (int) res["bounds"]["plot"]["width"] == 300 && (int) res["bounds"]["plot"]["height"] == 300,
+                   "#266: overlay custom Mel 200..4000 Hz bounds");
+            checkMelToneRow (outPng, res["bounds"], "#266: overlay custom Mel 200..4000 Hz peak row");
+            outPng.deleteFile();
+
+            // Hidden spectrogram still reports failed (not invalid_params).
+            win->setViewVisible ("spectral", false);
+            r = call (app48, "export.spectrogram",
+                      exportParams (outPng, R"(,"minFreqHz":200,"maxFreqHz":4000,"frequencyScale":"mel","overlays":{"axes":true})"),
+                      win.get());
+            CHECK (ctlCode (r) == "failed" && ! outPng.existsAsFile(),
+                   "#266: hidden spectrogram still returns failed");
+            win->setViewVisible ("spectral", true);
+
+            app48.settings.setFreqScale (origScale);
+            if (app48.onStateChange) app48.onStateChange();
+            win.reset();
+        }
+        sentinelPng.deleteFile();
+        outPng.deleteFile();
+        wav48.deleteFile();
+    }
     CHECK (scAssertCounter().count.load() == assertsBefore, "#266: no assertion (export)");
     wav.deleteFile();
 }

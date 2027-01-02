@@ -307,7 +307,7 @@ static void testSmoothLineInApp226()
         view.setSize (600, 300);
         view.setViewRange (0.0, 4.0);
         view.setVisibleChannels ({ 0 });
-        app.settings.logFrequency = false;   // the curve and its chord far apart on screen
+        app.settings.setFreqScale (FreqScale::Linear);   // the curve and its chord far apart on screen
         view.setSettings (app.settings);
         const auto rows = view.rowRects();
         CHECK (rows.size() == 1, "#226: one channel row");

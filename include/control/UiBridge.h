@@ -6,6 +6,7 @@
 // showEditError - the bridge only exposes non-blocking UI operations.
 #include <JuceHeader.h>
 #include "Report.h"
+#include "Settings.h"
 #include <atomic>
 #include <functional>
 
@@ -67,13 +68,15 @@ public:
         bool axes = false, markers = false, selections = false, drawings = false, filenameHeader = false;
         int plotWidth = 0, plotHeight = 0;
         double lowHz = -1.0, highHz = -1.0;
-        int logScale = -1;   // -1 as the view, 0 linear, 1 logarithmic
+        int logScale = -1;   // -1 as the view, 0 linear, 1 logarithmic, 2 mel
     };
     struct ExportLayout
     {
         int imageWidth = 0, imageHeight = 0, plotX = 0, plotY = 0, plotWidth = 0, plotHeight = 0;
         double start = 0.0, end = 0.0, lowHz = 0.0, highHz = 0.0;
         bool logFrequency = false;
+        FreqScale freqScale = FreqScale::Log;
+        bool invalidRange = false;
     };
     virtual std::function<bool (const std::atomic<bool>*)> spectralExportJobFor (const juce::File& png, const ExportRequest& r,
                                                                                  ExportLayout* layout)

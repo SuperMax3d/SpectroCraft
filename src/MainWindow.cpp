@@ -1089,7 +1089,13 @@ MainWindow::MainWindow (Application& appIn, const juce::String& name)
         }
     };
     specVScroll->onChange = [this] (double lo, double hi) {
-        if (spectralView && hi > lo) spectralView->setFrequencyRange (lo, hi);
+        if (spectralView && hi > lo)
+        {
+            spectralView->setFrequencyRange (lo, hi);
+            // Keep the thumb synchronized with the authoritative view range
+            // if the view clamped or declined the request (no recursive onChange).
+            specVScroll->setWindow (spectralView->getFreqMin(), spectralView->getFreqMax());
+        }
     };
 
     // Status bar at the very bottom of the window.
@@ -1690,7 +1696,12 @@ void MainWindow::setupViews()
     spectralView->onHoverTime = onHoverTime;
 
     controlsPanel->onResetFreq = [this] {
-        if (spectralView) { spectralView->resetFrequencyRange(); spectralView->repaint(); }
+        if (spectralView)
+        {
+            spectralView->setSettings (app.settings);
+            spectralView->resetFrequencyRange();
+            spectralView->repaint();
+        }
     };
 
     // Spectral Controls > Refresh button (also F5): discard every cached tile
@@ -3656,10 +3667,17 @@ void MainWindow::syncSharedState()
         // Cheap overlay-only repaint: marker list contents may have changed
         // even though the pointer did not.
         spectralView->repaint();
-        // A log/linear frequency switch must remap the vertical bar now,
+        // A frequency-scale switch must remap the vertical bar now,
         // not at the next zoom.
-        if (specVScroll && specVScroll->isLogarithmic () != spectralView->isLogFrequency ())
-            updateScrollBars ();
+        if (specVScroll)
+        {
+            const auto fs = spectralView->getFreqScale();
+            const auto want = (fs == FreqScale::Mel) ? ValueScrollBar::ScaleMode::Mel
+                            : (fs == FreqScale::Log) ? ValueScrollBar::ScaleMode::Log
+                                                     : ValueScrollBar::ScaleMode::Linear;
+            if (specVScroll->getScaleMode() != want)
+                updateScrollBars ();
+        }
     }
     if (tablesPanel)
     {
@@ -8072,13 +8090,18 @@ void MainWindow::handleContextMenuAction (int id)
                 controlsPanel->setFftSizeSelection (SpectralControlsPanel::kFftMultiResId);
             break;
         case CtxAxisLinear:
-            if (!app.settings.logFrequency) break;
-            app.settings.logFrequency = false;
+            if (app.settings.freqScale() == FreqScale::Linear) break;
+            app.settings.setFreqScale (FreqScale::Linear);
             if (controlsPanel) controlsPanel->syncLogToggle ();
             break;
         case CtxAxisLog:
-            if (app.settings.logFrequency) break;
-            app.settings.logFrequency = true;
+            if (app.settings.freqScale() == FreqScale::Log) break;
+            app.settings.setFreqScale (FreqScale::Log);
+            if (controlsPanel) controlsPanel->syncLogToggle ();
+            break;
+        case CtxAxisMel:
+            if (app.settings.freqScale() == FreqScale::Mel) break;
+            app.settings.setFreqScale (FreqScale::Mel);
             if (controlsPanel) controlsPanel->syncLogToggle ();
             break;
     }
@@ -11407,6 +11430,7 @@ juce::var spectralStateOf (const Application& app)
     o->setProperty ("fftMultiRes", s.fftMultiRes);
     o->setProperty ("windowType", s.windowType);
     o->setProperty ("logFrequency", s.logFrequency);
+    o->setProperty ("freqScale", freqScaleKey (s.freqScale()));
     o->setProperty ("dbMin", (double) s.dbMinDb);
     o->setProperty ("dbMax", (double) s.dbMaxDb);
     o->setProperty ("gain", (double) s.gain);
@@ -11433,6 +11457,12 @@ void applySpectralState (Application& app, const juce::var& v)
     s.fftMultiRes = (bool) v.getProperty ("fftMultiRes", s.fftMultiRes);
     s.windowType = juce::jlimit (0, 2, (int) v.getProperty ("windowType", s.windowType));
     s.logFrequency = (bool) v.getProperty ("logFrequency", s.logFrequency);
+    s.melFrequency = false;
+    {
+        const auto fsStr = v.getProperty ("freqScale", "").toString();
+        if (fsStr.isNotEmpty())
+            s.setFreqScale (freqScaleFromKey (fsStr, s.freqScale()));
+    }
     const float lo = (float) (double) v.getProperty ("dbMin", (double) s.dbMinDb);
     const float hi = (float) (double) v.getProperty ("dbMax", (double) s.dbMaxDb);
     if (hi > lo) { s.dbMinDb = lo; s.dbMaxDb = hi; }
@@ -11713,7 +11743,11 @@ void MainWindow::showReportReference (const sc::report::Reference& ref)
     {
         case RefKind::Spectrogram:
             if (! showSpectralView) setViewVisible ("spectral", true);
-            if (spectralView != nullptr && ref.highHz > ref.lowHz) spectralView->setFrequencyRange (ref.lowHz, ref.highHz);
+            if (spectralView != nullptr)
+            {
+                spectralView->setSettings (app.settings);
+                if (ref.highHz > ref.lowHz) spectralView->setFrequencyRange (ref.lowHz, ref.highHz);
+            }
             break;
         case RefKind::Waveform:
             if (! showWaveformView) setViewVisible ("waveform", true);
@@ -13124,12 +13158,16 @@ void MainWindow::updateScrollBars()
         waveVScroll->setWindow (c - h, c + h);
     }
 
-    // Spectrogram: track is [1 Hz, Nyquist]; the thumb shows the visible range.
+    // Spectrogram: track is [0 Hz, Nyquist] in Mel (or [1 Hz, Nyquist] in Log/Linear).
     if (specVScroll && spectralView && app.audioEngine().isFileLoaded())
     {
         const double nyq = 0.5 * app.audioEngine().sampleRate();
-        specVScroll->setLogarithmic (spectralView->isLogFrequency());   // match the axis mapping
-        specVScroll->setRange (1.0, nyq);
+        const auto fs = spectralView->getFreqScale();
+        const auto sm = (fs == FreqScale::Mel) ? ValueScrollBar::ScaleMode::Mel
+                      : (fs == FreqScale::Log) ? ValueScrollBar::ScaleMode::Log
+                                               : ValueScrollBar::ScaleMode::Linear;
+        specVScroll->setScaleMode (sm);   // match the axis mapping
+        specVScroll->setRange (fs == FreqScale::Mel ? 0.0 : 1.0, nyq);
         specVScroll->setWindow (spectralView->getFreqMin(), spectralView->getFreqMax());
     }
 
@@ -14342,7 +14380,7 @@ std::function<bool (const std::atomic<bool>*)> MainWindow::spectralExportJob (co
 std::function<bool (const std::atomic<bool>*)> MainWindow::spectralExportJobFor (const juce::File& png, const ExportRequest& r,
                                                                                 ExportLayout* layout)
 {
-    if (spectralView == nullptr) return {};
+    if (spectralView == nullptr || !showSpectralView) return {};
     SpectralView::SpectralExportOptions o;
     o.axes = r.axes;
     o.markers = r.markers;
@@ -14364,6 +14402,8 @@ std::function<bool (const std::atomic<bool>*)> MainWindow::spectralExportJobFor 
         layout->start = l.start;             layout->end = l.end;
         layout->lowHz = l.lowHz;             layout->highHz = l.highHz;
         layout->logFrequency = l.logFrequency;
+        layout->freqScale = l.freqScale;
+        layout->invalidRange = l.invalidRange;
     }
     return job;
 }

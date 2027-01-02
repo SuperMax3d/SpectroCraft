@@ -89,3 +89,29 @@ def test_step_validate():
     good, bad = res["responses"]
     assert good["ok"] is True
     assert bad["ok"] is False and bad["error"]["code"] == "invalid_params"
+
+
+def test_settings_freq_scale_pair_order():
+    initial = _run([{"cmd": "settings.get", "params": {"keys": ["freq_scale"]}}])
+    assert initial["exitCode"] == 0, initial
+    orig_scale = initial["responses"][0]["result"]["values"]["freq_scale"]
+    try:
+        res = _run(
+            [
+                {"cmd": "settings.set", "params": {"values": {"freq_scale": "mel", "log_freq": False}}},
+                {"cmd": "settings.get", "params": {"keys": ["freq_scale", "log_freq"]}},
+                {"cmd": "settings.set", "params": {"values": {"log_freq": False, "freq_scale": "mel"}}},
+                {"cmd": "settings.set", "params": {"values": {"freq_scale": "mel", "log_freq": True}}},
+                {"cmd": "settings.get", "params": {"keys": ["freq_scale", "log_freq"]}},
+            ],
+            continue_on_error=True,
+        )
+        r = res["responses"]
+        assert [x["ok"] for x in r] == [True, True, True, False, True], r
+        assert r[0]["result"]["applied"] == {"freq_scale": "mel", "log_freq": False}
+        assert r[1]["result"]["values"] == {"freq_scale": "mel", "log_freq": False}
+        assert r[2]["result"]["applied"] == {"freq_scale": "mel", "log_freq": False}
+        assert r[3]["error"]["code"] == "invalid_params"
+        assert r[4]["result"]["values"] == {"freq_scale": "mel", "log_freq": False}
+    finally:
+        _run([{"cmd": "settings.set", "params": {"values": {"freq_scale": orig_scale}}}])

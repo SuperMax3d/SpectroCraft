@@ -31,7 +31,7 @@ struct SpectralExportOptions
     // frequency window / scale instead of the view's (0 / negative: the view's).
     int plotWidth = 0, plotHeight = 0;
     double lowHz = -1.0, highHz = -1.0;
-    int logScale = -1;            // -1: as the view; 0: linear; 1: logarithmic
+    int logScale = -1;            // -1: as the view; 0: linear; 1: logarithmic; 2: mel
 };
 
 // What an export drew (issue #266): the image, the plot inside it and the
@@ -42,6 +42,8 @@ struct SpectralExportLayout
     int plotX = 0, plotY = 0, plotWidth = 0, plotHeight = 0;
     double start = 0.0, end = 0.0, lowHz = 0.0, highHz = 0.0;
     bool logFrequency = false;
+    FreqScale freqScale = FreqScale::Log;
+    bool invalidRange = false;
 };
 
 class SpectralView : public juce::Component,
@@ -143,7 +145,52 @@ public:
     }
     void setSettings (const Settings& s)
     {
-        if (s != settings_) { settings_ = s; imageDirty = true; repaint(); }
+        if (s != settings_)
+        {
+            const FreqScale prev = settings_.freqScale();
+            const FreqScale next = s.freqScale();
+            settings_ = s;
+            bool rangeChanged = false;
+            if (prev != next)
+            {
+                const double rate = app.audioEngine().sampleRate();
+                const double nyq = rate > 0.0 ? rate * 0.5 : (double) s.maxFrequency;
+                const double defLo = std::max (1.0, (double) s.minFrequency);
+                const double defHi = nyq > 0.0 ? std::min (nyq, (double) s.maxFrequency) : (double) s.maxFrequency;
+                const double oldMin = freqMin, oldMax = freqMax;
+                if (next == FreqScale::Mel)
+                {
+                    const bool atDefaultFull = (std::abs (oldMin - defLo) <= 1e-6
+                                                || (prev == FreqScale::Linear && oldMin <= 1.0 + 1e-6))
+                                            && std::abs (oldMax - defHi) <= 1e-6;
+                    if (atDefaultFull)
+                    {
+                        freqMin = 0.0;
+                        if (nyq > 0.0)
+                            freqMax = nyq;
+                    }
+                    else if (oldMin <= 1.0 + 1e-6)
+                    {
+                        freqMin = 0.0;
+                    }
+                }
+                else if (prev == FreqScale::Mel)
+                {
+                    if (freqMin < 1.0)
+                        freqMin = lowHzAfterMel (next, freqMax, defLo, 1.0);
+                    if (freqMax <= freqMin)
+                        freqMax = std::min (nyq > 0.0 ? nyq : (double) s.maxFrequency,
+                                            std::max (freqMin * 1.02, freqMin + 1.0));
+                    if (oldMin < 1.0 && nyq > 0.0 && std::abs (oldMax - nyq) <= 1e-6 && defHi > freqMin)
+                        freqMax = defHi;
+                }
+                rangeChanged = (freqMin != oldMin || freqMax != oldMax);
+            }
+            imageDirty = true;
+            repaint();
+            if (rangeChanged && onFrequencyRangeChanged)
+                onFrequencyRangeChanged (freqMin, freqMax);
+        }
     }
 
     // Force a full spectral re-render (e.g. after the colour map changed,
@@ -166,7 +213,8 @@ public:
     double getFreqMax() const { return freqMax; }
     // True when the frequency axis is logarithmic (the vertical scrollbar
     // must then map log(Hz) too: ValueScrollBar::setLogarithmic).
-    bool isLogFrequency() const { return settings_.logFrequency; }
+    bool isLogFrequency() const { return settings_.freqScale() == FreqScale::Log; }
+    FreqScale getFreqScale() const { return settings_.freqScale(); }
     /** The Spectral Controls' settings the view renders with (unit tests). */
     const Settings& renderSettings() const { return settings_; }
 

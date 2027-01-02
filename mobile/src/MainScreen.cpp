@@ -1,4 +1,5 @@
 #include "MainScreen.h"
+#include "SpectroRange.h"
 #include "AnalysisRange.h"
 #include "AudioRoute.h"
 #include "LiveAudio.h"
@@ -272,14 +273,24 @@ MainScreen::MainScreen (AppContext& c)
         calibrationPane->refresh();
     });
     editPane->onChannelChanged = [this] (int ch) { waveform.setChannel (ch); spectrogram.setChannel (ch); };
-    editPane->onLogFrequencyChanged = [this] (bool log) { spectrogram.setLogFrequency (log); };
+    editPane->onFreqScaleChanged = [this] (FreqScale sc)
+    {
+        const auto prev = spectrogram.getFreqScale();
+        const double prevLo = spectrogram.getFreqMin();
+        spectrogram.setFreqScale (sc);
+        spectro_range::saveScaleChoice (ctx.props, prev, sc, prevLo, ctx.document.sampleRate() * 0.5);
+    };
+    {
+        const auto savedScale = ctx.props.getValue ("spectroFreqScale", "");
+        if (savedScale.isNotEmpty())
+            editPane->setFreqScale (freqScaleFromKey (savedScale, FreqScale::Log));
+    }
     spectrogram.onFrequencyScaleChosen = [this] (double lo, double hi)
     {
         // kept for the next files and the next launches, until it is set again
         // (not a low-rate file's, issue #229: the sound files keep theirs)
-        if (ctx.document.sampleRate() * 0.5 < analysis::kLowRateNyquistHz) return;
-        ctx.props.setValue ("spectroMinHz", lo);
-        ctx.props.setValue ("spectroMaxHz", hi >= ctx.document.sampleRate() * 0.5 - 0.5 ? 0.0 : hi);
+        spectro_range::saveChosenRange (ctx.props, spectrogram.getFreqScale(),
+                                        lo, hi, ctx.document.sampleRate() * 0.5);
     };
     editPane->onDisplayChanged = [this] { ctx.document.spectral().clearCache(); spectrogram.contentChanged(); };
     editPane->onStereoPanChanged = [this] { spectrogram.contentChanged(); };
@@ -416,12 +427,10 @@ void MainScreen::documentReplaced()
     ctx.view.setDuration (ctx.document.duration(), ctx.recorder.isRecording());
     if (! ctx.recorder.isRecording()) ctx.view.showAll();
     {
-        // the scale last set on purpose (0 = up to the file's Nyquist frequency)
-        const double nyquist = ctx.document.sampleRate() * 0.5, hi = ctx.props.getDoubleValue ("spectroMaxHz", 0.0);
-        if (nyquist < analysis::kLowRateNyquistHz)   // an accelerometer take (issue #229): its whole range
-            spectrogram.setFrequencyRange (analysis::wholeRangeLowHz (nyquist), nyquist);
-        else
-            spectrogram.setFrequencyRange (ctx.props.getDoubleValue ("spectroMinHz", 20.0), hi > 0.0 ? std::min (hi, nyquist) : nyquist);
+        // the scale last set on purpose (-1 = scale default low Hz, 0 = Mel 0 Hz floor / Nyquist)
+        const double nyquist = ctx.document.sampleRate() * 0.5;
+        const auto r = spectro_range::restoreRange (ctx.props, spectrogram.getFreqScale(), nyquist);
+        spectrogram.setFrequencyRange (r.lo, r.hi);
     }
     waveform.setChannel (0);
     spectrogram.setChannel (0);
@@ -878,9 +887,10 @@ void MainScreen::showMainMenu()
     m.addItem (2, "Spectrogram", true, layout == Layout::Spectrogram);
     m.addItem (3, "Waveform and Spectrogram", true, layout == Layout::Both);
     m.addSeparator();
-    const bool log = editPane->logFrequency();
-    m.addItem (4, "Spectrogram Log", true, log);
-    m.addItem (5, "Spectrogram Linear", true, ! log);
+    const FreqScale fs = editPane->freqScale();
+    m.addItem (4, "Spectrogram Log", true, fs == FreqScale::Log);
+    m.addItem (5, "Spectrogram Linear", true, fs == FreqScale::Linear);
+    m.addItem (10, "Spectrogram Mel", true, fs == FreqScale::Mel);
     m.addSeparator();
     for (int db : { 60, 90, 120, 150 })
         range.addItem (100 + db, juce::String (db) + " dB", true, editPane->displayRangeDb() == db);
@@ -928,7 +938,9 @@ void MainScreen::showMainMenu()
         if (r == 1) safe->setLayout (Layout::Waveform);
         else if (r == 2) safe->setLayout (Layout::Spectrogram);
         else if (r == 3) safe->setLayout (Layout::Both);
-        else if (r == 4 || r == 5) safe->editPane->setLogFrequency (r == 4);
+        else if (r == 4) safe->editPane->setFreqScale (FreqScale::Log);
+        else if (r == 5) safe->editPane->setFreqScale (FreqScale::Linear);
+        else if (r == 10) safe->editPane->setFreqScale (FreqScale::Mel);
         else if (r == 6) safe->saveDocument();
         else if (r == 7) safe->saveDocumentAs();
         else if (r == 8) safe->newDocument();

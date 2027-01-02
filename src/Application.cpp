@@ -182,6 +182,12 @@ void Application::loadSettings ()
     settings.fftAuto       = recentStore->getIntValue ("fft_auto", settings.fftAuto ? 1 : 0) != 0;
     settings.fftMultiRes   = recentStore->getIntValue ("fft_multires", settings.fftMultiRes ? 1 : 0) != 0;
     settings.logFrequency  = recentStore->getIntValue ("log_freq", settings.logFrequency ? 1 : 0) != 0;
+    settings.melFrequency  = false;
+    {
+        const juce::String fsKey = recentStore->getValue ("freq_scale", "");
+        if (fsKey.isNotEmpty())
+            settings.setFreqScale (freqScaleFromKey (fsKey, settings.freqScale()));
+    }
     // Spectral Controls > Readability (issue #69).
     settings.readability   = recentStore->getIntValue ("readability", settings.readability ? 1 : 0) != 0;
     {
@@ -402,6 +408,7 @@ void Application::saveSettings ()
     recentStore->removeValue ("auto_time_slices");      // Auto's parameters, gone since issue #210
     recentStore->removeValue ("auto_bins_per_pixel");
     recentStore->setValue ("log_freq", settings.logFrequency ? 1 : 0);
+    recentStore->setValue ("freq_scale", freqScaleKey (settings.freqScale()));
     recentStore->setValue ("readability", settings.readability ? 1 : 0);
     recentStore->setValue ("readability_freq", (double) settings.freqBalance);
     recentStore->setValue ("readability_time", (double) settings.timeBalance);

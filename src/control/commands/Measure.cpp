@@ -529,17 +529,21 @@ double r6 (double v) { return std::isfinite (v) ? std::round (v * 1.0e6) / 1.0e6
 // (left edge .. right edge) and its frequency window (bottom edge .. top
 // edge, linear or logarithmic in between).
 juce::var exportBoundsVar (int imageW, int imageH, int plotX, int plotY, int plotW, int plotH,
-                           double t0, double t1, double lowHz, double highHz, bool logFrequency)
+                           double t0, double t1, double lowHz, double highHz, FreqScale scale)
 {
+    const juce::String freqFormula =
+        scale == FreqScale::Log
+            ? "Hz = lowHz * (highHz / lowHz) ^ ((plot.y + plot.height - y) / plot.height)"
+        : scale == FreqScale::Mel
+            ? "Hz = 700 * ((1 + lowHz / 700) * ((1 + highHz / 700) / (1 + lowHz / 700)) ^ ((plot.y + plot.height - y) / plot.height) - 1)"
+            : "Hz = lowHz + (plot.y + plot.height - y) / plot.height * (highHz - lowHz)";
     return obj ({ { "image", obj ({ { "width", imageW }, { "height", imageH } }) },
                   { "plot", obj ({ { "x", plotX }, { "y", plotY }, { "width", plotW }, { "height", plotH } }) },
                   { "time", obj ({ { "start", r6 (t0) }, { "end", r6 (t1) } }) },
                   { "frequency", obj ({ { "lowHz", r6 (lowHz) }, { "highHz", r6 (highHz) },
-                                        { "scale", logFrequency ? "log" : "linear" } }) },
+                                        { "scale", freqScaleKey (scale) } }) },
                   { "mapping", juce::String ("seconds = time.start + (x - plot.x) / plot.width * (time.end - time.start); ")
-                                   + (logFrequency
-                                          ? "Hz = lowHz * (highHz / lowHz) ^ ((plot.y + plot.height - y) / plot.height)"
-                                          : "Hz = lowHz + (plot.y + plot.height - y) / plot.height * (highHz - lowHz)")
+                                   + freqFormula
                                    + " (x, y: pixel edges from the image's top-left corner)" } });
 }
 
@@ -549,8 +553,19 @@ bool frequencyWindowOf (Context& ctx, double nyq, double& lo, double& hi, int& s
 {
     lo = ctx.has ("minFreqHz") ? ctx.num ("minFreqHz", 0.0) : -1.0;
     hi = ctx.has ("maxFreqHz") ? ctx.num ("maxFreqHz", 0.0) : -1.0;
-    scale = ctx.has ("frequencyScale") ? (ctx.str ("frequencyScale") == "log" ? 1 : 0) : -1;
+    if (ctx.has ("frequencyScale"))
+    {
+        const auto fs = ctx.str ("frequencyScale");
+        scale = fs == "mel" ? 2 : (fs == "log" ? 1 : 0);
+    }
+    else
+        scale = -1;
     if (lo < 0.0 && hi < 0.0) return true;
+    if (!std::isfinite (lo) || !std::isfinite (hi))
+    {
+        bad = invalid ("maxFreqHz", "finite frequency limits in Hz", "the frequency window is not finite");
+        return false;
+    }
     if (lo < 0.0) lo = 0.0;
     if (hi < 0.0) hi = nyq;
     hi = std::min (hi, nyq);
@@ -561,6 +576,16 @@ bool frequencyWindowOf (Context& ctx, double nyq, double& lo, double& hi, int& s
         return false;
     }
     return true;
+}
+
+Outcome invalidExportFreqOutcome (FreqScale scale, double nyq)
+{
+    const double floorHz = scale == FreqScale::Log ? 1.0 : 0.0;
+    return invalid ("maxFreqHz",
+                    "> max(minFreqHz, " + juce::String (floorHz, 0) + " Hz) and <= "
+                        + juce::String (nyq) + " Hz (Nyquist) at render precision",
+                    "the effective frequency window for " + juce::String (freqScaleKey (scale))
+                        + " scale is empty or reversed");
 }
 
 Outcome exportSpectrogramCmd (Context& ctx)
@@ -620,11 +645,15 @@ Outcome exportSpectrogramCmd (Context& ctx)
         UiBridge::ExportLayout lay;
         auto job = ctx.ui->spectralExportJobFor (png, req, &lay);
         if (!job)
+        {
+            if (lay.invalidRange)
+                return invalidExportFreqOutcome (lay.freqScale, nyq);
             return Outcome::failure (err::failed, "nothing to export: the spectrogram is not shown",
                                      obj ({ { "hint", "show the spectrogram (view.show)" } }));
+        }
         const auto ovCopy = ov;
         const auto bounds = exportBoundsVar (lay.imageWidth, lay.imageHeight, lay.plotX, lay.plotY, lay.plotWidth, lay.plotHeight,
-                                             lay.start, lay.end, lay.lowHz, lay.highHz, lay.logFrequency);
+                                             lay.start, lay.end, lay.lowHz, lay.highHz, lay.freqScale);
         return runMeasure (ctx, "Exporting the spectrogram", true,
             [job, png, ovCopy, bounds] (const ms::ProgressFn& prog) {
                 std::atomic<bool> cancel { false };
@@ -643,17 +672,26 @@ Outcome exportSpectrogramCmd (Context& ctx)
     const int w = ctx.integer ("width", 1920), h = ctx.integer ("height", 600);
     const AudioEngine* eng = &ctx.doc->engine;
     Settings s = ctx.app.settings;   // copy (colour map, FFT, dB range)
-    if (scale >= 0) s.logFrequency = scale != 0;
+    if (scale >= 0) s.setFreqScale (scale == 2 ? FreqScale::Mel : (scale == 1 ? FreqScale::Log : FreqScale::Linear));
+    double rawLo = (double) s.minFrequency;
+    double rawHi = (double) s.maxFrequency;
     if (lowHz >= 0.0)
     {
-        s.minFrequency = (float) lowHz;
-        s.maxFrequency = (float) highHz;
+        rawLo = lowHz;
+        rawHi = highHz;
     }
-    // What renderToPixels spans (rowFrequency): the log scale starts at 1 Hz
-    // at least, both end at Nyquist at most.
-    const double drawnLow = s.logFrequency ? std::max (1.0, (double) s.minFrequency) : (double) s.minFrequency;
-    const double drawnHigh = s.logFrequency ? std::min (nyq, (double) s.maxFrequency) : (double) s.maxFrequency;
-    const auto bounds = exportBoundsVar (w, h, 0, 0, w, h, r.t0, r.t1, drawnLow, drawnHigh, s.logFrequency);
+    else if (s.freqScale() == FreqScale::Mel)
+    {
+        rawLo = 0.0;
+        rawHi = nyq;
+    }
+    const FreqScale drawnScale = s.freqScale();
+    float effLo = 0.0f, effHi = 0.0f;
+    if (!resolveExportFreqRange (drawnScale, rawLo, rawHi, nyq, false, effLo, effHi))
+        return invalidExportFreqOutcome (drawnScale, nyq);
+    s.minFrequency = effLo;
+    s.maxFrequency = effHi;
+    const auto bounds = exportBoundsVar (w, h, 0, 0, w, h, r.t0, r.t1, (double) effLo, (double) effHi, drawnScale);
     const juce::File src = ctx.doc->file;
     return runMeasure (ctx, "Exporting the spectrogram", true,
         [eng, s, src, png, w, h, r, bounds] (const ms::ProgressFn& prog) {
@@ -898,8 +936,8 @@ void registerMeasureCommands (CommandRegistry& r)
                    .describe ("Image height (with overlays: the plot's height; default the view's)"),
                P ("minFreqHz", PType::Number).min (0).describe ("Bottom of the frequency window (Hz; default as the view / settings)"),
                P ("maxFreqHz", PType::Number).min (0).describe ("Top of the frequency window (Hz, at most Nyquist)"),
-               P ("frequencyScale", PType::String).oneOf ({ "linear", "log" })
-                   .describe ("The frequency axis (default as the view / settings); log starts at 1 Hz at least"),
+               P ("frequencyScale", PType::String).oneOf ({ "linear", "log", "mel" })
+                   .describe ("The frequency axis (default as the view / settings); log starts at 1 Hz at least, mel starts at 0 Hz; returns invalid_params if the effective rendered window is empty or reversed"),
                P ("overlays", PType::Object).props ({ P ("axes", PType::Boolean), P ("markers", PType::Boolean),
                                                       P ("selections", PType::Boolean), P ("drawings", PType::Boolean),
                                                       P ("filenameHeader", PType::Boolean) })

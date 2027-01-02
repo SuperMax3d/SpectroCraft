@@ -1,7 +1,9 @@
 #pragma once
 // SpectroCraft - shared settings and colour maps
 #include <JuceHeader.h>
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <vector>
 
 // Shared layout constants so the waveform and spectral views line up:
@@ -50,6 +52,7 @@ enum ContextMenuIDs : int
     CtxAxisLinear         = 33,
     CtxAxisLog            = 34,
     CtxFftMultiRes        = 35,   // "Multi-resolution" (issue #17)
+    CtxAxisMel            = 36,   // Mel frequency scale
     // Sessions (issue #21): right-click on the tracks.
     CtxSessionAddTrack    = 40,
     CtxSessionRemoveFile  = 41,   // the referenced file under the mouse
@@ -69,6 +72,98 @@ enum ContextMenuIDs : int
 
 // Time-axis scale for the shared time window (both views, footer, markers).
 enum class TimeAxisMode : int { Time = 0, TimeOffset = 1, Sample = 2, Seconds = 3 };
+
+// Spectrogram frequency-axis scale: Linear, Logarithmic, or Mel
+// (m(f) = 2595 * log10(1 + f / 700), nearly linear below ~500 Hz and logarithmic above).
+enum class FreqScale : int { Linear = 0, Log = 1, Mel = 2 };
+
+inline constexpr double kMelCornerHz = 700.0;
+
+inline double freqScaleFloor (FreqScale scale) noexcept
+{
+    return scale == FreqScale::Log ? 1.0 : 0.0;
+}
+
+// Leaving a Mel window that includes 0 Hz: restore the usual log minimum
+// only if it leaves comfortable room for the current view (at least an octave
+// and minSpanHz above logLowHz, so e.g. 0-10 Hz or 0-21.5 Hz stays near 1 Hz).
+inline double lowHzAfterMel (FreqScale next, double highHz, double logLowHz, double minSpanHz) noexcept
+{
+    const double minHi = std::max (logLowHz + minSpanHz, logLowHz * 2.0);
+    return next == FreqScale::Log && highHz >= minHi ? std::max (1.0, logLowHz) : 1.0;
+}
+
+inline double freqToAxis (double fHz, FreqScale scale) noexcept
+{
+    switch (scale)
+    {
+        case FreqScale::Log:    return std::log (std::max (1.0, fHz));
+        case FreqScale::Mel:    return std::log1p (std::max (0.0, fHz) / kMelCornerHz);
+        case FreqScale::Linear:
+        default:                return fHz;
+    }
+}
+
+inline double axisToFreq (double a, FreqScale scale) noexcept
+{
+    switch (scale)
+    {
+        case FreqScale::Log:    return std::exp (a);
+        case FreqScale::Mel:    return kMelCornerHz * std::expm1 (a);
+        case FreqScale::Linear:
+        default:                return a;
+    }
+}
+
+inline const char* freqScaleKey (FreqScale scale) noexcept
+{
+    switch (scale)
+    {
+        case FreqScale::Log:    return "log";
+        case FreqScale::Mel:    return "mel";
+        case FreqScale::Linear:
+        default:                return "linear";
+    }
+}
+
+inline bool isFreqScaleKey (const juce::String& key) noexcept
+{
+    return key == "linear" || key == "log" || key == "mel";
+}
+
+// Effective frequency interval actually rendered by SpectralEngine (which stores
+// frequency bounds in float Settings::minFrequency / maxFrequency). Applies the
+// scale floor (1 Hz for Log, 0 Hz for Mel, 1 Hz for Linear when capped to the
+// live view), Nyquist cap, and float render precision check. Returns false when
+// the resulting interval is non-finite, empty, or reversed.
+inline bool resolveExportFreqRange (FreqScale scale, double rawLo, double rawHi,
+                                    double nyq, bool viewFloorAndCap,
+                                    float& outLo, float& outHi) noexcept
+{
+    if (!std::isfinite (rawLo) || !std::isfinite (rawHi) || !(nyq > 0.0) || !std::isfinite (nyq))
+        return false;
+    const double floorHz = scale == FreqScale::Log ? 1.0
+                         : scale == FreqScale::Mel ? 0.0
+                                                   : (viewFloorAndCap ? 1.0 : 0.0);
+    const double effLo = std::max (floorHz, rawLo);
+    const double effHi = (scale != FreqScale::Linear || viewFloorAndCap)
+                       ? std::min (nyq, rawHi) : rawHi;
+    const float fLo = (float) effLo;
+    const float fHi = (float) effHi;
+    if (!std::isfinite (fLo) || !std::isfinite (fHi) || !(fHi > fLo))
+        return false;
+    outLo = fLo;
+    outHi = fHi;
+    return true;
+}
+
+inline FreqScale freqScaleFromKey (const juce::String& key, FreqScale fallback) noexcept
+{
+    if (key == "linear") return FreqScale::Linear;
+    if (key == "log")    return FreqScale::Log;
+    if (key == "mel")    return FreqScale::Mel;
+    return fallback;
+}
 
 struct Settings
 {
@@ -90,6 +185,18 @@ struct Settings
     int hopSize = 512;
     int windowType = 1;   // 0=rect 1=hann 2=hamming
     bool logFrequency = true;
+    bool melFrequency = false;  // Mel frequency scale (overrides logFrequency when true)
+
+    FreqScale freqScale() const noexcept
+    {
+        if (melFrequency) return FreqScale::Mel;
+        return logFrequency ? FreqScale::Log : FreqScale::Linear;
+    }
+    void setFreqScale (FreqScale sc) noexcept
+    {
+        melFrequency = (sc == FreqScale::Mel);
+        logFrequency = (sc == FreqScale::Log);
+    }
     float minFrequency = 20.0f;
     float maxFrequency = 20000.0f;
     // Spectrogram level window in dB relative to full scale (0 = FS): the
@@ -323,7 +430,8 @@ struct Settings
             && readability == o.readability && freqBalance == o.freqBalance
             && timeBalance == o.timeBalance
             && hopSize == o.hopSize && windowType == o.windowType
-            && logFrequency == o.logFrequency && minFrequency == o.minFrequency
+            && logFrequency == o.logFrequency && melFrequency == o.melFrequency
+            && minFrequency == o.minFrequency
             && maxFrequency == o.maxFrequency
             && dbMinDb == o.dbMinDb && dbMaxDb == o.dbMaxDb
             && gain == o.gain && bias == o.bias && smoothing == o.smoothing
@@ -336,7 +444,7 @@ struct Settings
     bool samePersistent (const Settings& o) const
     {
         return fftSize == o.fftSize && fftAuto == o.fftAuto && fftMultiRes == o.fftMultiRes
-            && logFrequency == o.logFrequency
+            && logFrequency == o.logFrequency && melFrequency == o.melFrequency
             && snapToZeroCrossings == o.snapToZeroCrossings
             && fftAxisMode == o.fftAxisMode && fftLocalN == o.fftLocalN
             && fftThirdOctOrder == o.fftThirdOctOrder

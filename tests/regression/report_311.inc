@@ -555,6 +555,30 @@ static void testReportPanel311()
         panel->clickAt (pp, box.getCentre(), 2);
         CHECK (approx (app.viewStart, 1.0, 1e-3), "#311: a mouse double-click does it too");
 
+        // A Mel spectrogram reference restores both Mel scale and its exact frequency window
+        // even when reopened from Log mode (without setSettings clobbering 10 Hz -> 0 Hz).
+        {
+            const auto origScale = app.settings.freqScale();
+            auto* sv = win->spectralViewComp();
+            const double nyq = app.audioEngine().sampleRate() * 0.5;
+            const double wantHi = std::min (nyq, 20000.0);
+            app.settings.setFreqScale (FreqScale::Mel);
+            if (app.onStateChange) app.onStateChange();
+            sv->setFrequencyRange (10.0, wantHi);
+            CHECK (panel->insertReference (RefKind::Spectrogram, &err), "#311: Insert > Spectrogram (Mel): " + err);
+            const int melBlock = panel->caret().block;
+            app.settings.setFreqScale (FreqScale::Log);
+            if (app.onStateChange) app.onStateChange();
+            sv->resetFrequencyRange();
+            CHECK (panel->openReference (melBlock), "#311: open Mel spectrogram reference");
+            CHECK (app.settings.freqScale() == FreqScale::Mel && sv->getFreqScale() == FreqScale::Mel
+                       && approx (sv->getFreqMin(), 10.0, 1e-6) && approx (sv->getFreqMax(), wantHi, 1e-6),
+                   "#311: Mel reference restores exact frequency window without clobbering");
+            panel->undo();   // leave the report's figure count untouched for the checks below
+            app.settings.setFreqScale (origScale);
+            if (app.onStateChange) app.onStateChange();
+        }
+
         // ---- A link to the selection, followed ---------------------------------------
         app.setSelection ({ 3.0, 3.5 });
         panel->setCaret (endOf (*panel->report(), { body, -1 }));

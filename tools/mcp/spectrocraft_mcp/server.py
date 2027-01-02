@@ -671,7 +671,7 @@ def create_server(bridge: Bridge | None = None) -> SpectroCraftMCP:
         height: int | None = None,
         min_freq_hz: Annotated[float | None, Field(description="Bottom of the frequency window (Hz)")] = None,
         max_freq_hz: Annotated[float | None, Field(description="Top of the frequency window (Hz)")] = None,
-        frequency_scale: Annotated[str | None, Field(description="linear or log (default: as the app shows it)")] = None,
+        frequency_scale: Annotated[str | None, Field(description="linear, log, or mel (default: as the app shows it)")] = None,
         axes: bool | None = None,
         markers: bool | None = None,
         selections: bool | None = None,

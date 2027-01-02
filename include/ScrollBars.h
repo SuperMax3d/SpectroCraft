@@ -1,6 +1,7 @@
 #pragma once
 // SpectroCraft - Custom scrollbars (zoom/pan sliders)
 #include <JuceHeader.h>
+#include "Settings.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -68,14 +69,20 @@ public:
     {
         if (lo != winLo || hi != winHi) { winLo = lo; winHi = hi; repaint(); }
     }
-    /** Logarithmic track (e.g. the spectrogram's log-frequency axis): the
-        thumb, pan, jump and edge zoom then work in log(value) so the bar
-        matches the axis. Ignored while rangeMin <= 0. */
+    /** Frequency-axis track mapping (linear, logarithmic, or Mel): the
+        thumb, pan, jump and edge zoom work in axis space so the bar matches
+        the spectrogram axis. Log mode is ignored while rangeMin <= 0. */
+    enum class ScaleMode { Linear = 0, Log = 1, Mel = 2 };
+    void setScaleMode (ScaleMode m)
+    {
+        if (m != scaleMode) { scaleMode = m; repaint(); }
+    }
+    ScaleMode getScaleMode() const { return scaleMode; }
     void setLogarithmic (bool shouldBeLog)
     {
-        if (shouldBeLog != logScale) { logScale = shouldBeLog; repaint(); }
+        setScaleMode (shouldBeLog ? ScaleMode::Log : ScaleMode::Linear);
     }
-    bool isLogarithmic() const { return logScale; }
+    bool isLogarithmic() const { return scaleMode == ScaleMode::Log; }
 
     // State accessors (public so the logic can be tested headlessly).
     enum class Mode { None, Pan, TopEdge, BottomEdge };
@@ -99,15 +106,23 @@ public:
 
 private:
     double rangeMin = 0.0, rangeMax = 1.0, winLo = 0.0, winHi = 1.0;
-    bool logScale = false;
+    ScaleMode scaleMode = ScaleMode::Linear;
     Mode mode = Mode::None;
     int dragStartY = 0;
     double dragWinLo = 0.0, dragWinHi = 1.0;
 
-    // Value <-> track-space mapping (identity unless logarithmic).
-    bool useLog() const { return logScale && rangeMin > 0.0; }
-    double toU (double v) const { return useLog() ? std::log (std::max (v, rangeMin)) : v; }
-    double fromU (double u) const { return useLog() ? std::exp (u) : u; }
+    // Value <-> track-space mapping (identity unless logarithmic or Mel).
+    bool useLog() const { return scaleMode == ScaleMode::Log && rangeMin > 0.0; }
+    double toU (double v) const
+    {
+        if (scaleMode == ScaleMode::Mel) return freqToAxis (v, FreqScale::Mel);
+        return useLog() ? std::log (std::max (v, rangeMin)) : v;
+    }
+    double fromU (double u) const
+    {
+        if (scaleMode == ScaleMode::Mel) return axisToFreq (u, FreqScale::Mel);
+        return useLog() ? std::exp (u) : u;
+    }
 
     JUCE_DECLARE_NON_COPYABLE (ValueScrollBar)
 };

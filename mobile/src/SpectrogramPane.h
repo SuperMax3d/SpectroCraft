@@ -44,12 +44,17 @@ public:
     std::function<markers::Edge (int id, markers::Edge, double t)> onMarkerEdgeDrag;
     std::function<void (int id)> onMarkerEdgeDragEnd;
 
-    /** Frequency range shown (Hz); log or linear axis. */
+    /** Frequency range shown (Hz); log, linear, or Mel axis. */
     void setFrequencyRange (double lo, double hi);
     /** The scale was set on purpose (its menu, or a double tap on it), not by a
         pinch: the range to keep for the next files, until it is set again. */
     std::function<void (double lo, double hi)> onFrequencyScaleChosen;
     void setLogFrequency (bool log);
+    void setFreqScale (FreqScale scale);
+    FreqScale getFreqScale() const noexcept { return freqScale; }
+    double getFreqMin() const noexcept { return fLo; }
+    double getFreqMax() const noexcept { return fHi; }
+    double defaultLowHz() const;
     /** Development hook: the precision reticle at (fx, fy), fractions of the plot. */
     void showPreciseAt (float fx, float fy)
     {
@@ -101,6 +106,7 @@ private:
     double dragFromTime = 0.0;         // its fixed end
     juce::Rectangle<float> plotArea() const;
     double nyquist() const;
+    double minAllowedHz() const noexcept { return freqScale == FreqScale::Mel ? 0.0 : 1.0; }
     double yToFreq (double y) const;
     double freqToY (double f) const;
     void requestRender();
@@ -125,7 +131,7 @@ private:
     bool showRuler = true;
     int chan = 0;
     double fLo = 20.0, fHi = 20000.0;
-    bool logAxis = true;
+    FreqScale freqScale = FreqScale::Log;
     double writeHead = -1.0;
     bool takeRunning = false;
     bool axisPress = false;   // the current touch started on the scale

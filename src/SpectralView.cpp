@@ -132,8 +132,17 @@ SpectralView::SpectralView (Application& appIn)
     // MainWindow's KeyListener.
     setWantsKeyboardFocus (true);
     settings_ = appIn.settings;
-    freqMin = std::max (1.0, (double) appIn.settings.minFrequency);
-    freqMax = std::min (app.audioEngine().sampleRate() * 0.5, (double) appIn.settings.maxFrequency);
+    if (settings_.freqScale() == FreqScale::Mel)
+    {
+        freqMin = 0.0;
+        const double nyq = app.audioEngine().sampleRate() * 0.5;
+        freqMax = nyq > 0.0 ? nyq : (double) appIn.settings.maxFrequency;
+    }
+    else
+    {
+        freqMin = std::max (1.0, (double) appIn.settings.minFrequency);
+        freqMax = std::min (app.audioEngine().sampleRate() * 0.5, (double) appIn.settings.maxFrequency);
+    }
 }
 
 SpectralView::~SpectralView() {}
@@ -220,31 +229,28 @@ std::vector<sc::csec::view::Item> SpectralView::sectionItems() const
 float SpectralView::freqToY (double freq, int height) const
 {
     const double rate = app.audioEngine().sampleRate();
-    const double fMin = std::max (1.0, freqMin);
+    const FreqScale sc = settings_.freqScale();
+    const double floorHz = (sc == FreqScale::Mel) ? 0.0 : 1.0;
+    const double fMin = std::max (floorHz, freqMin);
     const double fMax = std::min (rate * 0.5, freqMax);
     if (fMax <= fMin) return 0;
-    if (settings_.logFrequency)
-    {
-        const double lmin = std::log (fMin), lmax = std::log (fMax);
-        const double t = (std::log (std::max (1.0, freq)) - lmin) / (lmax - lmin);
-        return (float) ((1.0 - t) * height);
-    }
-    const double t = (freq - fMin) / (fMax - fMin);
+    const double aMin = freqToAxis (fMin, sc);
+    const double aMax = freqToAxis (fMax, sc);
+    const double t = (freqToAxis (std::max (floorHz, freq), sc) - aMin) / (aMax - aMin);
     return (float) ((1.0 - t) * height);
 }
 
 double SpectralView::yToFreq (float y, int height) const
 {
     const double rate = app.audioEngine().sampleRate();
-    const double fMin = std::max (1.0, freqMin);
+    const FreqScale sc = settings_.freqScale();
+    const double floorHz = (sc == FreqScale::Mel) ? 0.0 : 1.0;
+    const double fMin = std::max (floorHz, freqMin);
     const double fMax = std::min (rate * 0.5, freqMax);
     const double t = 1.0 - (double) y / std::max (1, height);
-    if (settings_.logFrequency)
-    {
-        const double lmin = std::log (fMin), lmax = std::log (fMax);
-        return std::exp (lmin + t * (lmax - lmin));
-    }
-    return fMin + t * (fMax - fMin);
+    const double aMin = freqToAxis (fMin, sc);
+    const double aMax = freqToAxis (fMax, sc);
+    return axisToFreq (aMin + t * (aMax - aMin), sc);
 }
 
 void SpectralView::resized() { dirty = true; imageDirty = true; }
@@ -352,8 +358,10 @@ juce::PopupMenu SpectralView::contextMenuFor (Application& app, double clickT, d
         fftMenu.addItem (CtxFftMultiRes, SpectralEngine::multiResLabel (multiResSizes), true,
                          app.settings.fftMultiRes);
         fftMenu.addSeparator();
-        fftMenu.addItem (CtxAxisLinear, "Linear",      !app.settings.logFrequency);
-        fftMenu.addItem (CtxAxisLog,    "Logarithmic",  app.settings.logFrequency);
+        const FreqScale fs = app.settings.freqScale();
+        fftMenu.addItem (CtxAxisLinear, "Linear",      fs == FreqScale::Linear);
+        fftMenu.addItem (CtxAxisLog,    "Logarithmic", fs == FreqScale::Log);
+        fftMenu.addItem (CtxAxisMel,    "Mel",         fs == FreqScale::Mel);
 
         m.addSeparator();
         m.addSubMenu ("FFT Size", fftMenu);
@@ -2023,8 +2031,10 @@ void SpectralView::fitAll()
 void SpectralView::resetFrequencyRange()
 {
     const double rate = app.audioEngine().sampleRate();
-    const double lo = std::max (1.0, (double) app.settings.minFrequency);
-    const double hi = std::min (rate * 0.5, (double) app.settings.maxFrequency);
+    const double nyq = rate * 0.5;
+    const bool isMel = (settings_.freqScale() == FreqScale::Mel);
+    const double lo = isMel ? 0.0 : std::max (1.0, (double) app.settings.minFrequency);
+    const double hi = isMel ? nyq : std::min (nyq, (double) app.settings.maxFrequency);
     if (lo == freqMin && hi == freqMax)
         return;
     freqMin = lo;
@@ -2038,9 +2048,21 @@ void SpectralView::resetFrequencyRange()
 void SpectralView::setFrequencyRange (double lo, double hi)
 {
     const double rate = app.audioEngine().sampleRate();
-    lo = std::clamp (lo, 1.0, rate * 0.5);
-    hi = std::clamp (hi, 1.0, rate * 0.5);
-    if (hi <= lo * 1.01) return; // degenerate range
+    const double nyq = rate * 0.5;
+    const FreqScale sc = settings_.freqScale();
+    const double floorHz = (sc == FreqScale::Mel) ? 0.0 : 1.0;
+    lo = std::clamp (lo, floorHz, nyq);
+    hi = std::clamp (hi, floorHz, nyq);
+    if (!(hi > lo)) return;
+    // Allow translating an existing valid span (e.g. panning a narrow Mel
+    // window up to high frequencies where Hz width is < 1% of lo) while
+    // keeping the minimum-span guard when zooming in to a smaller window.
+    const double curLo = std::max (floorHz, freqMin), curHi = std::min (nyq, freqMax);
+    const double curAxisSpan = (curHi > curLo) ? (freqToAxis (curHi, sc) - freqToAxis (curLo, sc)) : 0.0;
+    const double newAxisSpan = freqToAxis (hi, sc) - freqToAxis (lo, sc);
+    const bool isTranslation = curAxisSpan > 0.0 && newAxisSpan >= curAxisSpan * (1.0 - 1e-6);
+    if (!isTranslation && hi <= std::max (lo * 1.01, lo + 0.01)) return; // degenerate zoom range
+    if (!((float) hi > (float) lo)) return;                              // collapses at render precision
     if (lo == freqMin && hi == freqMax)
         return;
     freqMin = lo;
@@ -2102,22 +2124,35 @@ SpectralView::PngExportJob SpectralView::preparePngExport (const juce::File& fil
     const double nyq = app.audioEngine().sampleRate() * 0.5;
     const double viewFreqMin = freqMin, viewFreqMax = freqMax;
     const bool viewLog = settings_.logFrequency;
+    const bool viewMel = settings_.melFrequency;
     struct Restore
     {
-        SpectralView& v; double lo, hi; bool log;
-        ~Restore() { v.freqMin = lo; v.freqMax = hi; v.settings_.logFrequency = log; }
-    } restore { *this, viewFreqMin, viewFreqMax, viewLog };
-    if (opts.lowHz >= 0.0 && opts.highHz > opts.lowHz)
-    {
-        freqMin = std::max (1.0, opts.lowHz);
-        freqMax = std::min (nyq, opts.highHz);
-    }
+        SpectralView& v; double lo, hi; bool log, mel;
+        ~Restore() { v.freqMin = lo; v.freqMax = hi; v.settings_.logFrequency = log; v.settings_.melFrequency = mel; }
+    } restore { *this, viewFreqMin, viewFreqMax, viewLog, viewMel };
     if (opts.logScale >= 0)
-        settings_.logFrequency = opts.logScale != 0;
+        settings_.setFreqScale (opts.logScale == 2 ? FreqScale::Mel
+                                : (opts.logScale != 0 ? FreqScale::Log : FreqScale::Linear));
+    const double rawLo = (opts.lowHz >= 0.0 && opts.highHz > opts.lowHz) ? opts.lowHz : freqMin;
+    const double rawHi = (opts.lowHz >= 0.0 && opts.highHz > opts.lowHz) ? opts.highHz : freqMax;
+    float effLo = 0.0f, effHi = 0.0f;
+    if (!resolveExportFreqRange (settings_.freqScale(), rawLo, rawHi, nyq, true, effLo, effHi))
+    {
+        if (layout != nullptr)
+        {
+            layout->invalidRange = true;
+            layout->freqScale = settings_.freqScale();
+            layout->lowHz = rawLo;
+            layout->highHz = rawHi;
+        }
+        return {};
+    }
+    freqMin = (double) effLo;
+    freqMax = (double) effHi;
 
     Settings rs = settings_;
-    rs.minFrequency = (float) std::max (1.0, freqMin);
-    rs.maxFrequency = (float) std::min (nyq, freqMax);
+    rs.minFrequency = effLo;
+    rs.maxFrequency = effHi;
     const RenderSnapshot snap = makeRenderSnapshot();
 
     // The export canvas follows the current axis/ruler placement (View
@@ -2158,6 +2193,7 @@ SpectralView::PngExportJob SpectralView::preparePngExport (const juce::File& fil
         layout->lowHz = rs.minFrequency;
         layout->highHz = rs.maxFrequency;
         layout->logFrequency = rs.logFrequency;
+        layout->freqScale = rs.freqScale();
     }
     juce::String headerText;
     if (header)
@@ -2295,56 +2331,34 @@ void SpectralView::panFrequencyByCursorY (int y)
     for (const auto& rr : rows)
         if (rr.contains (dragStartX, dragStartY)) { row = rr; break; }
 
-    const int dy = y - panLastY;
+    // Linear drags keep moving outside the row (#216). On a log or Mel
+    // axis keep the existing limit of one row per pass.
+    const auto dragY = [&] (int pos)
+    {
+        return settings_.freqScale() == FreqScale::Linear ? pos
+            : std::clamp (pos, row.getY(), row.getBottom());
+    };
+    const int dy = dragY (y) - dragY (panLastY);
     panLastY = y;
     if (dy == 0 || row.getHeight() <= 0) return;
-
-    const double nyq = app.audioEngine().sampleRate() * 0.5;
-    if (settings_.logFrequency && freqMin > 1e-9)
-    {
-        // Full-step ratio between the previous and current cursor positions,
-        // clamped to the row so a cursor outside it cannot run away.
-        const float yPrev = std::clamp ((float) (y - dy), (float) row.getY(), (float) row.getBottom());
-        const float yNow  = std::clamp ((float) y,        (float) row.getY(), (float) row.getBottom());
-        const double Rfull = yToFreq ((float) (yPrev - row.getY()), row.getHeight())
-                           / yToFreq ((float) (yNow  - row.getY()), row.getHeight());
-        const double R = std::sqrt (std::max (1e-30, Rfull));
-        // At 1 Hz or Nyquist the range stops and keeps its ratio: pinning
-        // one edge alone squeezed it, a zoom (issue #216).
-        const double lo = std::max (1.0, freqMin), hi = std::min (nyq, freqMax);
-        if (!(hi > lo)) return;
-        const double r = std::clamp (R, std::min (1.0, 1.0 / lo), std::max (1.0, nyq / hi));
-        if (r != 1.0)
-            setFrequencyRange (lo * r, hi * r);
-    }
-    else
-    {
-        // yToFreq is linear in pixels: half the per-pixel step. Stops at
-        // 1 Hz or Nyquist keeping the span (issue #216).
-        const double lo = std::max (1.0, freqMin), hi = std::min (nyq, freqMax);
-        if (!(hi > lo)) return;
-        const double dFull = (hi - lo) * (double) dy / row.getHeight();
-        const double d = std::clamp (kPanSpeedFactor * dFull, std::min (0.0, 1.0 - lo), std::max (0.0, nyq - hi));
-        if (d != 0.0)
-            setFrequencyRange (lo + d, hi + d);
-    }
+    panFrequencyBy (kPanSpeedFactor * dy / row.getHeight());
 }
 
 void SpectralView::panFrequencyBy (double fraction)
 {
     // Moves the frequency range by `fraction` of its span in the axis' own
-    // scale (log or linear), keeping the span at the limits (issue #211).
+    // scale (linear, log, or Mel), keeping the span at the limits (issue #211).
     if (!std::isfinite (fraction) || fraction == 0.0) return;
     const double nyq = app.audioEngine().sampleRate() * 0.5;
-    const double lo = std::max (1.0, freqMin), hi = std::min (nyq, freqMax);
+    const FreqScale sc = settings_.freqScale();
+    const double floorHz = (sc == FreqScale::Mel) ? 0.0 : 1.0;
+    const double lo = std::max (floorHz, freqMin), hi = std::min (nyq, freqMax);
     if (!(hi > lo)) return;
-    const bool logAxis = settings_.logFrequency;
-    auto toAxis = [logAxis] (double f) { return logAxis ? std::log (f) : f; };
-    auto fromAxis = [logAxis] (double v) { return logAxis ? std::exp (v) : v; };
-    const double a0 = toAxis (lo), a1 = toAxis (hi), aMin = toAxis (1.0), aMax = toAxis (nyq);
+    const double a0 = freqToAxis (lo, sc), a1 = freqToAxis (hi, sc);
+    const double aMin = freqToAxis (floorHz, sc), aMax = freqToAxis (nyq, sc);
     const double shift = std::clamp ((a1 - a0) * fraction, aMin - a0, aMax - a1);
     if (shift == 0.0) return;
-    setFrequencyRange (fromAxis (a0 + shift), fromAxis (a1 + shift));
+    setFrequencyRange (axisToFreq (a0 + shift, sc), axisToFreq (a1 + shift, sc));
 }
 
 void SpectralView::zoomFreqAtY (float y, double factor)
@@ -2357,23 +2371,19 @@ void SpectralView::zoomFreqAtY (float y, double factor)
     const float yc = std::clamp (y, (float) pr.getY(), (float) pr.getBottom());
 
     const double rate = app.audioEngine().sampleRate();
-    const double fCursor = std::clamp (yToFreq (yc - (float) pr.getY(), pr.getHeight()), 1.0, rate * 0.5);
-    double lo = std::max (1.0, freqMin);
-    double hi = std::min (rate * 0.5, freqMax);
+    const double nyq = rate * 0.5;
+    const FreqScale sc = settings_.freqScale();
+    const double floorHz = (sc == FreqScale::Mel) ? 0.0 : 1.0;
+    const double fCursor = std::clamp (yToFreq (yc - (float) pr.getY(), pr.getHeight()), floorHz, nyq);
+    double lo = std::max (floorHz, freqMin);
+    double hi = std::min (nyq, freqMax);
 
-    if (settings_.logFrequency)
-    {
-        const double llo = std::log (lo), lhi = std::log (hi), lf = std::log (fCursor);
-        lo = std::exp (std::clamp (lf + (llo - lf) / factor, std::log (1.0), std::log (rate * 0.5)));
-        hi = std::exp (std::clamp (lf + (lhi - lf) / factor, std::log (1.0), std::log (rate * 0.5)));
-    }
-    else
-    {
-        lo = std::clamp (fCursor + (lo - fCursor) / factor, 1.0, rate * 0.5);
-        hi = std::clamp (fCursor + (hi - fCursor) / factor, 1.0, rate * 0.5);
-    }
+    const double aLo = freqToAxis (lo, sc), aHi = freqToAxis (hi, sc), aF = freqToAxis (fCursor, sc);
+    const double aMin = freqToAxis (floorHz, sc), aMax = freqToAxis (nyq, sc);
+    lo = axisToFreq (std::clamp (aF + (aLo - aF) / factor, aMin, aMax), sc);
+    hi = axisToFreq (std::clamp (aF + (aHi - aF) / factor, aMin, aMax), sc);
 
-    if (hi <= lo * 1.01 || (lo == freqMin && hi == freqMax))
+    if (hi <= std::max (lo * 1.01, lo + 0.01) || (lo == freqMin && hi == freqMax))
         return; // degenerate or unchanged range
     freqMin = lo;
     freqMax = hi;
@@ -2416,7 +2426,8 @@ void SpectralView::paint (juce::Graphics& g)
         // The engine uses the passed Settings for everything: feed it this
         // view's local frequency limits.
         Settings rs = settings_;
-        rs.minFrequency = (float) std::max (1.0, freqMin);
+        const double floorHz = (rs.freqScale() == FreqScale::Mel) ? 0.0 : 1.0;
+        rs.minFrequency = (float) std::max (floorHz, freqMin);
         rs.maxFrequency = (float) std::min (app.audioEngine().sampleRate() * 0.5, freqMax);
 
         // Reuse the image while its size holds (no full-frame reallocation
@@ -2548,7 +2559,8 @@ Settings SpectralView::effectiveSettingsFor (const Settings& base, int widthPx, 
     // The frequency axis may have been zoomed/panned since the panel last
     // sent its settings: render with this view's live limits, not whatever
     // minFrequency/maxFrequency the caller's copy still carries.
-    rs.minFrequency = (float) std::max (1.0, s.fMin);
+    const double floorHz = (rs.freqScale() == FreqScale::Mel) ? 0.0 : 1.0;
+    rs.minFrequency = (float) std::max (floorHz, s.fMin);
     rs.maxFrequency = (float) std::min (s.sampleRate * 0.5, s.fMax);
     // The shown length: the collapsed sections take no pixels (issue #283).
     const double span = s.shownSpan > 0.0 ? s.shownSpan : s.t1 - s.t0;
@@ -2589,7 +2601,8 @@ std::array<int, 3> SpectralView::multiResSizesForCurrentZoom() const
 {
     const double rate = app.audioEngine().isFileLoaded() ? app.audioEngine().sampleRate() : 48000.0;
     Settings s = settings_;
-    s.minFrequency = (float) std::max (1.0, freqMin);
+    const double floorHz = (s.freqScale() == FreqScale::Mel) ? 0.0 : 1.0;
+    s.minFrequency = (float) std::max (floorHz, freqMin);
     s.maxFrequency = (float) std::min (rate * 0.5, freqMax);
     const double timeScale = app.audioEngine().isFileLoaded()
         ? SpectralEngine::multiResTimeScale (shownSpan(), std::max (1, plotRect().getWidth()),
@@ -2849,8 +2862,9 @@ juce::String SpectralView::formatFreqTickLabel (double displayed, bool plainHz)
 void SpectralView::drawFrequencyRuler (juce::Graphics& g)
 {
     const double rate = app.audioEngine().sampleRate();
+    const FreqScale sc = settings_.freqScale();
     const double fMax = std::min (rate * 0.5, freqMax);
-    const double fMin = std::max (1.0, freqMin);
+    const double fMin = std::max (sc == FreqScale::Mel ? 0.0 : 1.0, freqMin);
 
     // A channel label sits at the vertical centre of each row; keep tick
     // labels out of that zone.
@@ -2885,7 +2899,7 @@ void SpectralView::drawFrequencyRuler (juce::Graphics& g)
         const double dMin = fMin * k, dMax = fMax * k;
         auto put = [&] (double d, bool minor, bool label) { emit (d / k, minor, label); };
 
-        if (settings_.logFrequency)
+        if (sc == FreqScale::Log)
         {
             // Adaptive log ticks so the axis never goes empty when zoomed in:
             // decades stay major and every digit per decade is drawn a bit
@@ -2968,6 +2982,101 @@ void SpectralView::drawFrequencyRuler (juce::Graphics& g)
                 for (double d : ticks)
                     put (d, std::abs (std::log10 (d) - std::round (std::log10 (d))) > 1e-9, true);
             }
+        }
+        else if (sc == FreqScale::Mel)
+        {
+            // Mel ruler: hierarchical nice frequencies filtered by minimum pixel
+            // separation so full-range 0..22 kHz shows clean, well-spaced ticks
+            // (100..500, 700, 1k, 1.2k, 1.5k, 2k..5k by 0.5k, 6k..10k, 12k, 15k, 20k)
+            // while zooming in smoothly subdivides with 1-2-5 steps.
+            auto yOf = [&] (double d) { return (float) rr.getY() + freqToY (d / k, rr.getHeight()); };
+            const double minGapPx = 17.5;
+
+            struct MelTick { double d; bool minor; };
+            std::vector<MelTick> chosen;
+            auto fits = [&] (double d)
+            {
+                if (d < dMin - 1e-9 || d > dMax + 1e-9) return false;
+                if (d <= 0.0) return false;
+                const float y = yOf (d);
+                for (const auto& t : chosen)
+                    if (std::abs (yOf (t.d) - y) < minGapPx) return false;
+                return true;
+            };
+            auto tryAdd = [&] (double d, bool minor)
+            {
+                if (fits (d)) chosen.push_back ({ d, minor });
+            };
+
+            const int pLo = (int) std::floor (std::log10 (std::max (1e-6, dMin > 0.0 ? dMin : dMax * 1e-4))) - 1;
+            const int pHi = (int) std::ceil (std::log10 (std::max (1e-6, dMax)));
+
+            // Descending by decade so higher landmarks (e.g. 100 Hz) take
+            // precedence over crowded sub-decade values (e.g. 50 Hz) at full zoom.
+            // Tier 0 (major landmarks): 1, 2, 5 * 10^p
+            for (int p = pHi; p >= pLo; --p)
+            {
+                const double base = std::pow (10.0, (double) p);
+                for (double m : { 5.0, 2.0, 1.0 })
+                    tryAdd (m * base, false);
+            }
+            // Tier 1 (primary ticks): 1.5, 3, 4, 7, 6, 8 * 10^p
+            for (int p = pHi; p >= pLo; --p)
+            {
+                const double base = std::pow (10.0, (double) p);
+                for (double m : { 1.5, 3.0, 4.0, 7.0, 6.0, 8.0 })
+                    tryAdd (m * base, false);
+            }
+            // Tier 2 (intermediate ticks): 1.2, 2.5, 3.5, 4.5, 9 * 10^p
+            for (int p = pHi; p >= pLo; --p)
+            {
+                const double base = std::pow (10.0, (double) p);
+                for (double m : { 1.2, 2.5, 3.5, 4.5, 9.0 })
+                    tryAdd (m * base, true);
+            }
+
+            std::sort (chosen.begin(), chosen.end(),
+                       [] (const MelTick& a, const MelTick& b) { return a.d < b.d; });
+
+            // Gap-fill when zoomed in (or where adjacent ticks are far apart on screen).
+            const double gapThresh = std::max (48.0, rr.getHeight() * 0.16);
+            std::vector<double> anchors;
+            anchors.push_back (dMin);
+            for (const auto& t : chosen) anchors.push_back (t.d);
+            anchors.push_back (dMax);
+
+            for (size_t idx = 0; idx + 1 < anchors.size(); ++idx)
+            {
+                const double a = anchors[idx], b = anchors[idx + 1];
+                if (b <= a + 1e-9) continue;
+                const double gapPx = std::abs (yOf (b) - yOf (a));
+                if (gapPx < gapThresh) continue;
+                const double span = b - a;
+                for (double e = std::floor (std::log10 (span / 8.0));
+                     e <= std::ceil (std::log10 (span / 2.0)) + 1.0; ++e)
+                {
+                    bool found = false;
+                    for (double m : { 1.0, 2.0, 5.0 })
+                    {
+                        const double step = m * std::pow (10.0, e);
+                        const double count = span / step;
+                        if (count >= 2.0 && count <= 8.0 && gapPx / count >= minGapPx)
+                        {
+                            for (double i = std::ceil (a / step - 1e-9); i * step < b - step * 1e-3; ++i)
+                                if (i * step > a + step * 1e-3 && fits (i * step))
+                                    chosen.push_back ({ i * step, true });
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (found) break;
+                }
+            }
+
+            std::sort (chosen.begin(), chosen.end(),
+                       [] (const MelTick& a, const MelTick& b) { return a.d < b.d; });
+            for (const auto& t : chosen)
+                put (t.d, t.minor, true);
         }
         else
         {
@@ -4556,7 +4665,7 @@ std::vector<DrawingItem> SpectralView::transformedDrawings (juce::Point<int> pi)
     // 0 (1 Hz on a log axis) to Nyquist. Nothing goes past them.
     const float L = (float) timeToX (0.0), R = (float) timeToX (dur);
     const float T = (float) row.getY () + (float) freqToY (nyq, row.getHeight ());
-    const float B = (float) row.getY () + (float) freqToY (settings_.logFrequency ? 1.0 : 0.0, row.getHeight ());
+    const float B = (float) row.getY () + (float) freqToY (settings_.freqScale() == FreqScale::Log ? 1.0 : 0.0, row.getHeight ());
     const auto box = drawEditBox_;
 
     std::function<juce::Point<float> (juce::Point<float>)> map;

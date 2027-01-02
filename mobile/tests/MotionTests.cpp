@@ -9,6 +9,8 @@
 #include "MobileDocument.h"
 #include "MotionInput.h"
 #include "Recorder.h"
+#include "Settings.h"
+#include "SpectroRange.h"
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -288,7 +290,162 @@ public:
             expectEquals (wholeRangeLowHz (12.5), 1.0);
             expectEquals (narrowestSpanHz (24000.0, 10.0), 10.0);
             expectEquals (narrowestSpanHz (50.0, 50.0), 10.0);
+            const double logLow = wholeRangeLowHz (24000.0), span = narrowestSpanHz (24000.0, 10.0);
+            expectEquals (lowHzAfterMel (FreqScale::Log, 10.0, logLow, span), 1.0);
+            expectEquals (lowHzAfterMel (FreqScale::Log, 21.5, logLow, span), 1.0);
+            expectEquals (lowHzAfterMel (FreqScale::Log, 24000.0, logLow, span), 20.0);
+            expectEquals (lowHzAfterMel (FreqScale::Linear, 24000.0, logLow, span), 1.0);
             expect (100.0 * 0.5 < kLowRateNyquistHz && 8000.0 * 0.5 >= kLowRateNyquistHz);
+        }
+
+        beginTest ("spectrogram range restore matches live scale switch (Mel, Log, Linear, low-rate)");
+        {
+            using namespace scm::spectro_range;
+            constexpr double kNyq48 = 24000.0;
+
+            // Table of Mel 0..hi saves -> switch to Log / Linear -> reload 48 kHz -> return to Mel.
+            struct Case
+            {
+                double hi;
+                double logLo, logHi;
+                double linLo, linHi;
+            };
+            const Case cases[] = {
+                {    10.0,  1.0,    11.0, 1.0,    11.0 },
+                {    15.0,  1.0,    15.0, 1.0,    15.0 },
+                {    20.0,  1.0,    20.0, 1.0,    20.0 },
+                {    21.5,  1.0,    21.5, 1.0,    21.5 },
+                {    35.0,  1.0,    35.0, 1.0,    35.0 },
+                {    40.0, 20.0,    40.0, 1.0,    40.0 },
+                {   100.0, 20.0,   100.0, 1.0,   100.0 },
+                { 24000.0, 20.0, 24000.0, 1.0, 24000.0 },
+            };
+
+            for (const auto& c : cases)
+            {
+                // Mel -> Log -> reopen Log -> back to Mel
+                {
+                    juce::PropertySet props;
+                    const auto chosen = clampRange (FreqScale::Mel, 0.0, c.hi, kNyq48);
+                    saveChosenRange (props, FreqScale::Mel, chosen.lo, chosen.hi, kNyq48);
+                    expectEquals (props.getDoubleValue ("spectroMinHz", -99.0), 0.0);
+                    expectEquals (props.getDoubleValue ("spectroMaxHz", -99.0), c.hi >= kNyq48 - 0.5 ? 0.0 : c.hi);
+
+                    const auto liveLog = rangeForScaleChange (FreqScale::Mel, FreqScale::Log, chosen.lo, chosen.hi, kNyq48);
+                    saveScaleChoice (props, FreqScale::Mel, FreqScale::Log, chosen.lo, kNyq48);
+                    expectEquals (props.getValue ("spectroFreqScale"), juce::String ("log"));
+                    const auto reopenedLog = restoreRange (props, FreqScale::Log, kNyq48);
+                    expectWithinAbsoluteError (liveLog.lo, c.logLo, 1e-9);
+                    expectWithinAbsoluteError (liveLog.hi, c.logHi, 1e-9);
+                    expectWithinAbsoluteError (reopenedLog.lo, c.logLo, 1e-9);
+                    expectWithinAbsoluteError (reopenedLog.hi, c.logHi, 1e-9);
+
+                    const auto backMel = rangeForScaleChange (FreqScale::Log, FreqScale::Mel, liveLog.lo, liveLog.hi, kNyq48);
+                    expectWithinAbsoluteError (backMel.lo, 0.0, 1e-9);
+                    saveScaleChoice (props, FreqScale::Log, FreqScale::Mel, liveLog.lo, kNyq48);
+                    const auto reopenedMel = restoreRange (props, FreqScale::Mel, kNyq48);
+                    expectWithinAbsoluteError (reopenedMel.lo, 0.0, 1e-9);
+                    expectWithinAbsoluteError (reopenedMel.hi, c.hi, 1e-9);
+                }
+
+                // Mel -> Linear -> reopen Linear -> back to Mel
+                {
+                    juce::PropertySet props;
+                    const auto chosen = clampRange (FreqScale::Mel, 0.0, c.hi, kNyq48);
+                    saveChosenRange (props, FreqScale::Mel, chosen.lo, chosen.hi, kNyq48);
+                    const auto liveLin = rangeForScaleChange (FreqScale::Mel, FreqScale::Linear, chosen.lo, chosen.hi, kNyq48);
+                    saveScaleChoice (props, FreqScale::Mel, FreqScale::Linear, chosen.lo, kNyq48);
+                    expectEquals (props.getValue ("spectroFreqScale"), juce::String ("linear"));
+                    const auto reopenedLin = restoreRange (props, FreqScale::Linear, kNyq48);
+                    expectWithinAbsoluteError (liveLin.lo, c.linLo, 1e-9);
+                    expectWithinAbsoluteError (liveLin.hi, c.linHi, 1e-9);
+                    expectWithinAbsoluteError (reopenedLin.lo, c.linLo, 1e-9);
+                    expectWithinAbsoluteError (reopenedLin.hi, c.linHi, 1e-9);
+
+                    const auto backMel = rangeForScaleChange (FreqScale::Linear, FreqScale::Mel, liveLin.lo, liveLin.hi, kNyq48);
+                    expectWithinAbsoluteError (backMel.lo, 0.0, 1e-9);
+                    saveScaleChoice (props, FreqScale::Linear, FreqScale::Mel, liveLin.lo, kNyq48);
+                    const auto reopenedMel = restoreRange (props, FreqScale::Mel, kNyq48);
+                    expectWithinAbsoluteError (reopenedMel.lo, 0.0, 1e-9);
+                    expectWithinAbsoluteError (reopenedMel.hi, c.hi, 1e-9);
+                }
+            }
+
+            // Fresh ordinary Linear view defaults to 20..24000 Hz (distinct from Mel -> Linear 1..24000 Hz).
+            {
+                juce::PropertySet freshProps;
+                const auto freshLin = restoreRange (freshProps, FreqScale::Linear, kNyq48);
+                expectWithinAbsoluteError (freshLin.lo, 20.0, 1e-9);
+                expectWithinAbsoluteError (freshLin.hi, kNyq48, 1e-9);
+
+                // Explicit whole-range save in Linear stores -1 / 0 and restores 20..24000.
+                saveChosenRange (freshProps, FreqScale::Linear, 20.0, kNyq48, kNyq48);
+                expectEquals (freshProps.getDoubleValue ("spectroMinHz", -99.0), -1.0);
+                expectEquals (freshProps.getDoubleValue ("spectroMaxHz", -99.0), 0.0);
+                const auto explicitLin = restoreRange (freshProps, FreqScale::Linear, kNyq48);
+                expectWithinAbsoluteError (explicitLin.lo, 20.0, 1e-9);
+                expectWithinAbsoluteError (explicitLin.hi, kNyq48, 1e-9);
+
+                // Unsaved Mel default (spectroMinHz = -1) switched to Linear preserves 1..24000 without saving zoom.
+                juce::PropertySet melToLinProps;
+                const auto melDef = restoreRange (melToLinProps, FreqScale::Mel, kNyq48);
+                expectWithinAbsoluteError (melDef.lo, 0.0, 1e-9);
+                const auto liveLin = rangeForScaleChange (FreqScale::Mel, FreqScale::Linear, melDef.lo, melDef.hi, kNyq48);
+                saveScaleChoice (melToLinProps, FreqScale::Mel, FreqScale::Linear, melDef.lo, kNyq48);
+                const auto reopenedLin = restoreRange (melToLinProps, FreqScale::Linear, kNyq48);
+                expectWithinAbsoluteError (liveLin.lo, 1.0, 1e-9);
+                expectWithinAbsoluteError (reopenedLin.lo, 1.0, 1e-9);
+                expectWithinAbsoluteError (reopenedLin.hi, kNyq48, 1e-9);
+                expectEquals (melToLinProps.getDoubleValue ("spectroMaxHz", 0.0), 0.0);
+
+                // Legacy persisted spectroMinHz = -1 with narrow spectroMaxHz still resolves cleanly without swap.
+                juce::PropertySet legacyProps;
+                legacyProps.setValue ("spectroMinHz", -1.0);
+                legacyProps.setValue ("spectroMaxHz", 15.0);
+                const auto legacyLog = restoreRange (legacyProps, FreqScale::Log, kNyq48);
+                expectWithinAbsoluteError (legacyLog.lo, 1.0, 1e-9);
+                expectWithinAbsoluteError (legacyLog.hi, 15.0, 1e-9);
+                const auto legacyLin = restoreRange (legacyProps, FreqScale::Linear, kNyq48);
+                expectWithinAbsoluteError (legacyLin.lo, 1.0, 1e-9);
+                expectWithinAbsoluteError (legacyLin.hi, 15.0, 1e-9);
+            }
+
+            // Custom low (100..5000 Hz) survives scale changes and adapts to a lower-Nyquist (8 kHz -> 4 kHz) file.
+            {
+                juce::PropertySet props;
+                saveChosenRange (props, FreqScale::Mel, 100.0, 5000.0, kNyq48);
+                expectEquals (props.getDoubleValue ("spectroMinHz", -99.0), 100.0);
+                expectEquals (props.getDoubleValue ("spectroMaxHz", -99.0), 5000.0);
+                for (FreqScale sc : { FreqScale::Mel, FreqScale::Log, FreqScale::Linear })
+                {
+                    const auto r48 = restoreRange (props, sc, kNyq48);
+                    expectWithinAbsoluteError (r48.lo, 100.0, 1e-9);
+                    expectWithinAbsoluteError (r48.hi, 5000.0, 1e-9);
+                    const auto r8 = restoreRange (props, sc, 4000.0);
+                    expectWithinAbsoluteError (r8.lo, 100.0, 1e-9);
+                    expectWithinAbsoluteError (r8.hi, 4000.0, 1e-9);
+                }
+            }
+
+            // Low-rate recording (issue #229: 100 Hz take -> Nyquist 50 Hz) opens on its whole range
+            // and leaves saved audio preferences untouched.
+            {
+                juce::PropertySet props;
+                saveChosenRange (props, FreqScale::Mel, 0.0, 21.5, kNyq48);
+                const auto lowLog = restoreRange (props, FreqScale::Log, 50.0);
+                expectWithinAbsoluteError (lowLog.lo, 1.0, 1e-9);
+                expectWithinAbsoluteError (lowLog.hi, 50.0, 1e-9);
+                const auto lowMel = restoreRange (props, FreqScale::Mel, 50.0);
+                expectWithinAbsoluteError (lowMel.lo, 0.0, 1e-9);
+                expectWithinAbsoluteError (lowMel.hi, 50.0, 1e-9);
+                saveChosenRange (props, FreqScale::Log, 5.0, 30.0, 50.0);
+                saveScaleChoice (props, FreqScale::Mel, FreqScale::Linear, 0.0, 50.0);
+                expectEquals (props.getDoubleValue ("spectroMinHz", -99.0), 0.0);
+                expectEquals (props.getDoubleValue ("spectroMaxHz", -99.0), 21.5);
+                const auto audioAgain = restoreRange (props, FreqScale::Log, kNyq48);
+                expectWithinAbsoluteError (audioAgain.lo, 1.0, 1e-9);
+                expectWithinAbsoluteError (audioAgain.hi, 21.5, 1e-9);
+            }
         }
 
         beginTest ("the Android manifest asks for the fast sensor rates and does not require a sensor");
