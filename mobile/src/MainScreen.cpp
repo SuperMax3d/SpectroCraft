@@ -1,4 +1,5 @@
 #include "MainScreen.h"
+#include "SpectroRange.h"
 #include "AnalysisRange.h"
 #include "AudioRoute.h"
 #include "LiveAudio.h"
@@ -274,8 +275,10 @@ MainScreen::MainScreen (AppContext& c)
     editPane->onChannelChanged = [this] (int ch) { waveform.setChannel (ch); spectrogram.setChannel (ch); };
     editPane->onFreqScaleChanged = [this] (FreqScale sc)
     {
+        const auto prev = spectrogram.getFreqScale();
+        const double prevLo = spectrogram.getFreqMin();
         spectrogram.setFreqScale (sc);
-        ctx.props.setValue ("spectroFreqScale", freqScaleKey (sc));
+        spectro_range::saveScaleChoice (ctx.props, prev, sc, prevLo, ctx.document.sampleRate() * 0.5);
     };
     {
         const auto savedScale = ctx.props.getValue ("spectroFreqScale", "");
@@ -286,10 +289,8 @@ MainScreen::MainScreen (AppContext& c)
     {
         // kept for the next files and the next launches, until it is set again
         // (not a low-rate file's, issue #229: the sound files keep theirs)
-        if (ctx.document.sampleRate() * 0.5 < analysis::kLowRateNyquistHz) return;
-        const bool isDefaultLo = std::abs (lo - spectrogram.defaultLowHz()) < 0.5;
-        ctx.props.setValue ("spectroMinHz", isDefaultLo ? -1.0 : lo);
-        ctx.props.setValue ("spectroMaxHz", hi >= ctx.document.sampleRate() * 0.5 - 0.5 ? 0.0 : hi);
+        spectro_range::saveChosenRange (ctx.props, spectrogram.getFreqScale(),
+                                        lo, hi, ctx.document.sampleRate() * 0.5);
     };
     editPane->onDisplayChanged = [this] { ctx.document.spectral().clearCache(); spectrogram.contentChanged(); };
     editPane->onStereoPanChanged = [this] { spectrogram.contentChanged(); };
@@ -426,22 +427,10 @@ void MainScreen::documentReplaced()
     ctx.view.setDuration (ctx.document.duration(), ctx.recorder.isRecording());
     if (! ctx.recorder.isRecording()) ctx.view.showAll();
     {
-        // the scale last set on purpose (-1 = scale default low Hz, 0 = up to the file's Nyquist frequency)
+        // the scale last set on purpose (-1 = scale default low Hz, 0 = Mel 0 Hz floor / Nyquist)
         const double nyquist = ctx.document.sampleRate() * 0.5;
-        const double savedLo = ctx.props.getDoubleValue ("spectroMinHz", -1.0);
-        const double hi = ctx.props.getDoubleValue ("spectroMaxHz", 0.0);
-        const double defLo = spectrogram.defaultLowHz();
-        if (nyquist < analysis::kLowRateNyquistHz)   // an accelerometer take (issue #229): its whole range
-            spectrogram.setFrequencyRange (defLo, nyquist);
-        else
-        {
-            const double targetHi = hi > 0.0 ? std::min (hi, nyquist) : nyquist;
-            double lo = savedLo < 0.0 ? defLo : savedLo;
-            if (lo < 1.0 && spectrogram.getFreqScale() != FreqScale::Mel)
-                lo = lowHzAfterMel (spectrogram.getFreqScale(), targetHi,
-                                    analysis::wholeRangeLowHz (nyquist), analysis::narrowestSpanHz (nyquist, 10.0));
-            spectrogram.setFrequencyRange (lo, targetHi);
-        }
+        const auto r = spectro_range::restoreRange (ctx.props, spectrogram.getFreqScale(), nyquist);
+        spectrogram.setFrequencyRange (r.lo, r.hi);
     }
     waveform.setChannel (0);
     spectrogram.setChannel (0);

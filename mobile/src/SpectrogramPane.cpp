@@ -1,4 +1,5 @@
 #include "SpectrogramPane.h"
+#include "SpectroRange.h"
 #include "AnalysisRange.h"
 #include "MobileStyle.h"
 #include "SafeArea.h"
@@ -250,21 +251,14 @@ double SpectrogramPane::nyquist() const
 
 double SpectrogramPane::defaultLowHz() const
 {
-    return freqScale == FreqScale::Mel ? 0.0 : analysis::wholeRangeLowHz (nyquist());
+    return spectro_range::defaultLowHz (freqScale, nyquist());
 }
 
 void SpectrogramPane::setFrequencyRange (double lo, double hi)
 {
-    if (hi < lo) std::swap (lo, hi);
-    const double nyq = nyquist();
-    const double floorHz = minAllowedHz();
-    const double span = analysis::narrowestSpanHz (nyq, 10.0);   // issue #229: low sample rates too
-    lo = juce::jlimit (floorHz, std::max (floorHz, nyq - span), lo);
-    hi = juce::jlimit (lo + span, std::max (lo + span, nyq), hi);
-    if (freqScale == FreqScale::Log && hi / std::max (1.0, lo) < 1.2)
-        hi = std::min (nyq, std::max (1.0, lo) * 1.2);
-    fLo = lo;
-    fHi = hi;
+    const auto r = spectro_range::clampRange (freqScale, lo, hi, nyquist());
+    fLo = r.lo;
+    fHi = r.hi;
     requestRender();
     repaint();
 }
@@ -278,19 +272,9 @@ void SpectrogramPane::setFreqScale (FreqScale scale)
 {
     const FreqScale prev = freqScale;
     freqScale = scale;
-    const double nyq = nyquist();
-    const double logDefLo = analysis::wholeRangeLowHz (nyq);
-    if (scale == FreqScale::Mel && prev != FreqScale::Mel)
-    {
-        if (fLo <= 1.0 + 1e-6 || std::abs (fLo - logDefLo) <= 1e-6)
-            fLo = 0.0;
-    }
-    else if (prev == FreqScale::Mel && scale != FreqScale::Mel && fLo < 1.0)
-    {
-        const double span = analysis::narrowestSpanHz (nyq, 10.0);
-        setFrequencyRange (lowHzAfterMel (scale, fHi, logDefLo, span), fHi);
-        return;
-    }
+    const auto r = spectro_range::rangeForScaleChange (prev, scale, fLo, fHi, nyquist());
+    fLo = r.lo;
+    fHi = r.hi;
     requestRender();
     repaint();
 }

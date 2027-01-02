@@ -52,6 +52,8 @@ public:
     void setLogFrequency (bool log);
     void setFreqScale (FreqScale scale);
     FreqScale getFreqScale() const noexcept { return freqScale; }
+    double getFreqMin() const noexcept { return fLo; }
+    double getFreqMax() const noexcept { return fHi; }
     double defaultLowHz() const;
     /** Development hook: the precision reticle at (fx, fy), fractions of the plot. */
     void showPreciseAt (float fx, float fy)
